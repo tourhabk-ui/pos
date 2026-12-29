@@ -1,6 +1,6 @@
 # Схема базы данных Ведара
 
-> Снято 2026-12-29 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1624_uzon_geysers_tolbachik_passports.sql`.
+> Снято 2026-12-29 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1628_krasheninnikov_history_passages.sql`.
 > Файл порождён `scripts/gen-db-schema.ts` (`npm run db:schema-doc`); править руками бессмысленно — следующий прогон перепишет.
 > Что здесь НЕ учтено: дрейф прода после baseline, не отражённый миграциями. Судья дрейфа — `GET /api/cron/schema-drift` на проде (`lib/db/schema-drift.ts`). Значений данных в файле нет — только имена и типы.
 
@@ -8,7 +8,7 @@
 |---|---:|
 | Таблиц | 365 |
 | Представлений (VIEW) | 13 |
-| Колонок | 4663 |
+| Колонок | 4664 |
 | Внешних ключей | 421 |
 | Таблиц без единого FK в обе стороны | 105 |
 
@@ -470,9 +470,9 @@ SOS пишет `sos_events` (`app/api/safety/sos`, §7). Внешние сигн
 
 `id uuid!=` `ark_id uuid!` `position integer!` `image_data bytea` `s3_url text` `s3_key text` `mime_type varchar!=` `width integer!` `height integer!` `caption text` `author text` `license text` `license_url text` `source_url text` `created_at timestamptz!=` `hidden_reason text` `partner_id uuid`
 
-**place_history_attestations** · 20 кол. · PK id · индексов 4
+**place_history_attestations** · 21 кол. · PK id · индексов 4
 
-`id bigint!=` `place_id text!` `source_key text!` `locator text!` `source_version text` `scan_url text` `original_text text!` `translated_text text` `model text` `data jsonb` `observed_year integer` `published_year integer` `name_in_source text` `match_signals jsonb!=` `status text!=` `reject_reason text` `reviewed_by uuid` `reviewed_at timestamptz` `fetched_at timestamptz!=` `created_at timestamptz!=`
+`id bigint!=` `place_id text!` `source_key text!` `locator text!` `source_version text` `scan_url text` `original_text text!` `translated_text text` `model text` `data jsonb` `observed_year integer` `published_year integer` `name_in_source text` `match_signals jsonb!=` `status text!=` `reject_reason text` `reviewed_by uuid` `reviewed_at timestamptz` `fetched_at timestamptz!=` `created_at timestamptz!=` `old_names text[]!=`
 
 **place_park_links** · 4 кол. · PK place_id, park_slug · park_slug → parks.slug · индексов 2
 
