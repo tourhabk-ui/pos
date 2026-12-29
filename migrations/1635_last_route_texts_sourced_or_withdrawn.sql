@@ -1,4 +1,4 @@
--- Migration 1634: последние описания маршрутов без источника
+-- Migration 1635: последние описания маршрутов без источника
 -- Created: 2026-12-29
 --
 -- Завершает 1630, 1631 и 1633. Слова владельца 29.12: «нужно искать на Камчатских источниках».
@@ -19,14 +19,14 @@
 
 BEGIN;
 
-CREATE TEMP TABLE _texts_1634 (
+CREATE TEMP TABLE _texts_1635 (
   slug      text PRIMARY KEY,
   old_start text NOT NULL,
   new_text  text NOT NULL,
   facts     jsonb NOT NULL
 ) ON COMMIT DROP;
 
-INSERT INTO _texts_1634 (slug, old_start, new_text, facts) VALUES
+INSERT INTO _texts_1635 (slug, old_start, new_text, facts) VALUES
   ('ozero-zelenoe-marshrut',
    $t$Озеро Зеленое входит в число природных достопримечательностей Камчатск$t$,
    $t$Летний поход к озеру Зелёному в природном парке «Вилючинский». В одну сторону 6,1 км, это 2–2,5 часа.
@@ -198,7 +198,7 @@ WITH old AS (
   SELECT kr.id, COALESCE(kr.ark_id, kr.id) AS entity_id, kr.title, LENGTH(kr.description) AS prev_chars,
          s.new_text, s.facts
     FROM kamchatka_routes kr
-    JOIN _texts_1634 s ON s.slug = kr.slug
+    JOIN _texts_1635 s ON s.slug = kr.slug
    WHERE kr.merged_into_id IS NULL
      AND starts_with(btrim(kr.description), s.old_start)
      AND NOT EXISTS (
@@ -212,7 +212,7 @@ upd AS (
            WHEN btrim(COALESCE(kr.description_withdrawn, '')) = '' THEN kr.description
            ELSE kr.description_withdrawn || E'\n\n' || kr.description END,
          description_withdrawn_reason = concat_ws('; ', kr.description_withdrawn_reason,
-           'источник не записан, о самом месте — общие слова и догадки — миграция 1634'),
+           'источник не записан, о самом месте — общие слова и догадки — миграция 1635'),
          description_withdrawn_at = NOW(),
          description = old.new_text,
          updated_at = NOW()
@@ -226,8 +226,8 @@ SELECT upd.entity_id, 'route', upd.title, 'fact-correction', upd.facts, jsonb_ar
   FROM upd;
 
 -- ── Источника нет — текст снимается (приём 1609) ──
-CREATE TEMP TABLE _empty_1634 (slug text PRIMARY KEY, old_start text NOT NULL) ON COMMIT DROP;
-INSERT INTO _empty_1634 VALUES
+CREATE TEMP TABLE _empty_1635 (slug text PRIMARY KEY, old_start text NOT NULL) ON COMMIT DROP;
+INSERT INTO _empty_1635 VALUES
   ('vodopad-fobos-marshrut', $t$Водопад Фобос — это треккинговый маршрут на Камчатке, который ведет к$t$),
   ('ozero-bolshoj-kar-marshrut', $t$Озеро Большой Кар спрятано в глубокой выемке горного рельефа, которая$t$),
   ('pohod-na-gornoe-ozero-kar', $t$Поход к горному озеру Кар знакомит с характерными для Камчатки высоког$t$),
@@ -242,11 +242,11 @@ UPDATE kamchatka_routes kr
          WHEN btrim(COALESCE(kr.description_withdrawn, '')) = '' THEN kr.description
          ELSE kr.description_withdrawn || E'\n\n' || kr.description END,
        description_withdrawn_reason = concat_ws('; ', kr.description_withdrawn_reason,
-         'источник не записан и не нашёлся, о самом месте — общие слова — миграция 1634'),
+         'источник не записан и не нашёлся, о самом месте — общие слова — миграция 1635'),
        description_withdrawn_at = NOW(),
        description = NULL,
        updated_at = NOW()
-  FROM _empty_1634 s
+  FROM _empty_1635 s
  WHERE kr.slug = s.slug AND kr.merged_into_id IS NULL
    AND starts_with(btrim(kr.description), s.old_start)
    AND NOT EXISTS (
@@ -280,10 +280,10 @@ SELECT entity_id, 'route', title, 'fact-correction',
   FROM upd;
 
 -- ── Поля по паспорту: только прежнее значение ──
-CREATE TEMP TABLE _fields_1634 (
+CREATE TEMP TABLE _fields_1635 (
   slug text PRIMARY KEY, was numeric, km numeric, note text, park text, url text
 ) ON COMMIT DROP;
-INSERT INTO _fields_1634 VALUES
+INSERT INTO _fields_1635 VALUES
   ('voshozhdenie-na-avachinskij-vulkan', 14, 7.5, 'в одну сторону', 'Природный парк «Налычево»',
    'https://www.vulcanikamchatki.ru/files/pasport_7_voshozhdenie_na_avachinskij_vulkan.pdf'),
   ('ozero-zelenoe-marshrut', 4.86, 6.1, 'в одну сторону', 'Природный парк «Вилючинский»',
@@ -303,7 +303,7 @@ UPDATE kamchatka_routes kr
        mchs_registration_required = TRUE,
        mchs_phone = COALESCE(NULLIF(btrim(kr.mchs_phone), ''), '+7 (4152) 30-10-81'),
        updated_at = NOW()
-  FROM _fields_1634 f
+  FROM _fields_1635 f
  WHERE kr.slug = f.slug AND kr.merged_into_id IS NULL
    AND kr.distance_km = f.was AND kr.distance_note IS NULL
    AND COALESCE(NULLIF(btrim(kr.official_passport_url), ''), f.url) = f.url
@@ -360,29 +360,29 @@ DECLARE
   v_left text;
 BEGIN
   SELECT string_agg(s.slug, ', ' ORDER BY s.slug) INTO v_left
-    FROM _texts_1634 s
+    FROM _texts_1635 s
    WHERE NOT EXISTS (
      SELECT 1 FROM kamchatka_routes kr
       WHERE kr.slug = s.slug AND kr.merged_into_id IS NULL AND kr.description = s.new_text);
   IF v_left IS NULL THEN
-    RAISE NOTICE '[1634] все 22 описания на месте';
+    RAISE NOTICE '[1635] все 22 описания на месте';
   ELSE
-    RAISE WARNING '[1634] новый текст не лёг (нет записи, переписан или решение владельца): %', v_left;
+    RAISE WARNING '[1635] новый текст не лёг (нет записи, переписан или решение владельца): %', v_left;
   END IF;
   SELECT string_agg(s.slug, ', ' ORDER BY s.slug) INTO v_left
-    FROM _empty_1634 s
+    FROM _empty_1635 s
     JOIN kamchatka_routes kr ON kr.slug = s.slug AND kr.merged_into_id IS NULL
    WHERE btrim(COALESCE(kr.description, '')) <> '';
   IF v_left IS NOT NULL THEN
-    RAISE WARNING '[1634] текст не снят (переписан или решение владельца): %', v_left;
+    RAISE WARNING '[1635] текст не снят (переписан или решение владельца): %', v_left;
   END IF;
   SELECT string_agg(f.slug, ', ' ORDER BY f.slug) INTO v_left
-    FROM _fields_1634 f
+    FROM _fields_1635 f
    WHERE NOT EXISTS (
      SELECT 1 FROM kamchatka_routes kr
       WHERE kr.slug = f.slug AND kr.merged_into_id IS NULL AND kr.distance_km = f.km AND kr.official_passport_url = f.url);
   IF v_left IS NOT NULL THEN
-    RAISE WARNING '[1634] поля по паспорту не легли (нет записи или значение уже другое): %', v_left;
+    RAISE WARNING '[1635] поля по паспорту не легли (нет записи или значение уже другое): %', v_left;
   END IF;
 END $$;
 
