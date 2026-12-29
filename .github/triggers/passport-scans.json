@@ -8,16 +8,8 @@
   "lists": [],
   "passports": [
     {
-      "slug": "dimshikanskij-kordon-zima",
-      "url": "https://www.vulcanikamchatki.ru/images/2024/pasporta_zima_2025/bystrinskiy/pasport_4_dimshikanskij_kordon.pdf"
-    },
-    {
       "slug": "dimshikanskij-kordon-leto",
       "url": "https://www.vulcanikamchatki.ru/files/pasporta_2024/12_pasport_ppb_esso_-_dimshikanskij_kordon.pdf"
-    },
-    {
-      "slug": "kanon-snoubordistov-zima",
-      "url": "https://www.vulcanikamchatki.ru/images/2024/pasporta_zima_2025/bystrinskiy/pasport_5_kan_on_snoubordistov.pdf"
     },
     {
       "slug": "kanon-snoubordistov-leto",
@@ -26,5 +18,6 @@
   ],
   "run2_result": "Прогон Actions 52250522111, 28.12: прочитаны 13 паспортов и два списка. Зимний паспорт Верблюда ответил 500. На vulcanikamchatki.ru 53 ссылки на PDF: Ганальских востряков, Диких озерков и сопки Никольской среди них нет. Страница реестра visitkamchatka.ru отдаёт без скриптов только три служебных PDF, списка паспортов в ней нет. По итогам — миграция 1613.",
   "run3_result": "Прогон Actions 52251237570, 28.12: зимний паспорт Верблюда снова ответил 500 — прочитать его нельзя, пока сайт парка его не отдаёт. Сезон маршрута в 1613 — со страницы парка.",
-  "run4_result": "Прогон Actions 52251602998, 28.12: паспорт восхождения на Авачинский и список маршрутов парка прочитаны; по ним — миграция 1613."
+  "run4_result": "Прогон Actions 52251602998, 28.12: паспорт восхождения на Авачинский и список маршрутов парка прочитаны; по ним — миграция 1613.",
+  "run5_result": "Прогон Actions 52422474068, 29.12: летние паспорта Димшиканского кордона (10 км в одну сторону, 2–8 часов) и Каньона Сноубордистов (12 км до горы Левая, подъём с 500 до 1600 м) прочитаны. Зимние паспорта обоих ответили 500. На сайте ничего не менялось."
 }
