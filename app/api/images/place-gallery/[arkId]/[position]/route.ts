@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { pool } from '@/lib/db-pool';
 import { s3PublicUrl } from '@/lib/storage/s3';
 import { webpWidthOf } from '@/lib/images/photo-key';
-import { webpOfStored } from '@/lib/images/serve-s3-webp';
+import { webpOfBytes, webpOfStored } from '@/lib/images/serve-s3-webp';
 import { imageTypeByPath, ourStoredUrl, serveStoredObject } from '@/lib/images/serve-stored';
 import { galleryShownSql } from '@/lib/places/gallery-shown';
 import { CARD_SOURCE_MAX_BYTES, toCardWebp } from '@/lib/images/gallery-card';
@@ -40,14 +40,14 @@ async function cardCopy(req: Request, source: Uint8Array | { ourUrl: string }): 
 }
 
 /** Снимок галереи — с нашего домена, как герой места (11.11, lib/images/serve-stored). */
-async function sendStored(req: Request, url: string, source: string, forCard = false): Promise<Response> {
+async function sendStored(req: Request, url: string, source: string, forCard = false, shortCache = forCard): Promise<Response> {
   const ours = ourStoredUrl(url);
   if (ours) {
     if (forCard) {
       const card = await cardCopy(req, { ourUrl: ours });
       if (card) return card;
     }
-    return serveStoredObject(ours, req, { cache: forCard ? CACHE_ORIGINAL_FALLBACK : CACHE_LONG, fallbackType: imageTypeByPath(url), logScope: 'gallery', source });
+    return serveStoredObject(ours, req, { cache: shortCache ? CACHE_ORIGINAL_FALLBACK : CACHE_LONG, fallbackType: imageTypeByPath(url), logScope: 'gallery', source });
   }
   return NextResponse.redirect(url, { status: 302, headers: { 'Cache-Control': CACHE_LONG, 'X-Source': source } });
 }
@@ -115,13 +115,17 @@ export async function GET(req: NextRequest, { params }: Props) {
     const storedUrl = row?.s3_url || (row?.s3_key ? s3PublicUrl(row.s3_key) : null);
     const copy = width && storedUrl ? await webpOfStored(storedUrl, width) : null;
     if (copy) return copy;
+    // Просили копию, отдан оригинал — ненадолго: копия получится в следующий раз (ревью #4846).
+    const shortCache = forCard || width !== null;
 
-    if (row?.s3_url) return await sendStored(req, row.s3_url, 's3', forCard);
+    if (row?.s3_url) return await sendStored(req, row.s3_url, 's3', forCard, shortCache);
 
     const keyUrl = row?.s3_key ? s3PublicUrl(row.s3_key) : null;
-    if (keyUrl) return await sendStored(req, keyUrl, 's3-key', forCard);
+    if (keyUrl) return await sendStored(req, keyUrl, 's3-key', forCard, shortCache);
 
     if (row?.image_data) {
+      const small = width ? await webpOfBytes(new Uint8Array(row.image_data), width) : null;
+      if (small) return small;
       if (forCard) {
         const card = await cardCopy(req, new Uint8Array(row.image_data));
         if (card) return card;
@@ -131,7 +135,7 @@ export async function GET(req: NextRequest, { params }: Props) {
       return new NextResponse(new Uint8Array(row.image_data), {
         headers: {
           'Content-Type': row.mime_type,
-          'Cache-Control': forCard ? CACHE_ORIGINAL_FALLBACK : CACHE_LONG,
+          'Cache-Control': shortCache ? CACHE_ORIGINAL_FALLBACK : CACHE_LONG,
           'X-Source': 'stored',
         },
       });

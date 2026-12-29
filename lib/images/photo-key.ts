@@ -81,6 +81,15 @@ export function isPersonalPhotoKey(key: string): boolean {
   return key.startsWith('reviews/') || key.startsWith('user-photos/');
 }
 
+/**
+ * Снимок места отдаёт только дверь места: она спрашивает базу, показан ли кадр
+ * и есть ли согласие партнёра (ревью #4846). По ключу хранилища его копия не
+ * отдаётся, и адрес с таким ключом не строится.
+ */
+export function isGatedPhotoKey(key: string): boolean {
+  return key.startsWith('places/');
+}
+
 export function s3WebpVariantOf(parts: readonly string[]): S3WebpVariant | null {
   const key = parts.join('/');
   if (key.includes('..')) return null;

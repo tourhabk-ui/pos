@@ -51,6 +51,14 @@ async function writeCached(filePath: string, buf: Buffer): Promise<void> {
   }
 }
 
+function cutWebp(input: Uint8Array, width: S3WebpWidth): Promise<Buffer> {
+  return sharp(input, { failOn: 'truncated' })
+    .rotate()
+    .resize(width, undefined, { fit: 'inside', withoutEnlargement: true })
+    .webp({ quality: width <= 320 ? 78 : 80 })
+    .toBuffer();
+}
+
 async function buildVariant(url: string, variant: S3WebpVariant, filePath: string): Promise<BuildOutcome> {
   let upstream: Response;
   try {
@@ -96,11 +104,7 @@ async function buildVariant(url: string, variant: S3WebpVariant, filePath: strin
   }
 
   try {
-    const out = await sharp(inputBuf, { failOn: 'truncated' })
-      .rotate()
-      .resize(variant.width, undefined, { fit: 'inside', withoutEnlargement: true })
-      .webp({ quality: variant.width <= 320 ? 78 : 80 })
-      .toBuffer();
+    const out = await cutWebp(inputBuf, variant.width);
 
     await writeCached(filePath, out);
     return { ok: true, buf: out, contentType: 'image/webp' };
@@ -154,6 +158,17 @@ export async function serveS3WebpVariant(
     return NextResponse.json({ error: outcome.error }, { status: outcome.status });
   }
   return imageResponse(outcome.buf, outcome.contentType, outcome.fallback ? 'fallback' : 'miss', cacheHeader);
+}
+
+/** Копия снимка места, чьи байты ещё лежат в базе. null — не получилась, отдаётся оригинал. */
+export async function webpOfBytes(bytes: Uint8Array, width: S3WebpWidth): Promise<Response | null> {
+  if (bytes.byteLength === 0 || bytes.byteLength > MAX_SOURCE_BYTES) return null;
+  try {
+    return imageResponse(await cutWebp(bytes, width), 'image/webp', 'miss', CACHE_HEADER);
+  } catch (err) {
+    console.error('[images/s3-webp] копия из байтов базы не получилась, отдаю оригинал', { width, err: err instanceof Error ? err.message : String(err) });
+    return null;
+  }
 }
 
 /**

@@ -29,7 +29,7 @@ describe('у каждого рода снимка есть адрес копии
     const keys = [
       'tours/3f2a-11/1735500000000.fy30.jpg', 'partners/12/logo-1735.png', 'partners/12/hero-1735.webp',
       'uploads/1735-abcdef.png', 'reviews/0a1b2c.jpg', 'user-photos/77/9c1d-22.jpg',
-      `places/${ARK}/gallery-5.jpeg`, 'images/gallery/bukhta_0a1b2c3d.jpg', 'photos/lavovaya-pad/gusakova-dve-vershiny.jpg',
+      'images/gallery/bukhta_0a1b2c3d.jpg', 'photos/lavovaya-pad/gusakova-dve-vershiny.jpg',
     ];
     for (const key of keys) {
       const copy = photoSrc(`${S3}/${key}`, 640);
@@ -88,6 +88,48 @@ describe('раздача', () => {
 
     const full = await ask('');
     expect(full.headers.get('content-type')).toBe('image/jpeg');
+  });
+
+  it.each([
+    ['route', () => import('@/app/api/images/route/[routeId]/route'), { routeId: ARK }],
+    ['place-gallery', () => import('@/app/api/images/place-gallery/[arkId]/[position]/route'), { arkId: ARK, position: '2' }],
+  ])('%s: байты в базе тоже режутся; копия не вышла — оригинал ненадолго', async (_name, load, params) => {
+    vi.stubEnv('S3_BUCKET', BUCKET);
+    vi.stubEnv('S3_ENDPOINT', 'https://s3.twcstorage.ru');
+    const { NextRequest } = await import('next/server');
+    const { GET } = await load() as { GET: (r: unknown, c: unknown) => Promise<Response> };
+    const ask = () => GET(new NextRequest('https://vedarai.ru/api/images/x?w=320'), { params: Promise.resolve(params) });
+    const row = { mime_type: 'image/jpeg', s3_url: null, s3_key: null, thumb_url: null };
+
+    queryMock.mockResolvedValue({ rows: [{ ...row, image_data: await bigJpeg() }] });
+    const small = await ask();
+    expect((await sharp(Buffer.from(await small.arrayBuffer())).metadata()).width).toBe(320);
+
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    queryMock.mockResolvedValue({ rows: [{ ...row, image_data: Buffer.from('не снимок') }] });
+    const original = await ask();
+    expect(original.status).toBe(200);
+    expect(original.headers.get('cache-control')).not.toContain('immutable');
+
+    let calls = 0;
+    vi.stubGlobal('fetch', vi.fn(async () => (++calls === 1 ? Promise.reject(new Error('timeout')) : new Response('jpeg', { status: 200 }))));
+    queryMock.mockResolvedValue({ rows: [{ ...row, image_data: null, s3_url: `${S3}/places/${ARK}/broken-${Date.now()}.jpg` }] });
+    const late = await ask();
+    expect(late.status).toBe(200);
+    expect(late.headers.get('cache-control')).not.toContain('immutable');
+  });
+
+  it('снимок места по ключу хранилища копией не отдаётся: показ решает дверь места', async () => {
+    const key = `places/${ARK}/hidden.jpg`;
+    expect(photoSrc(`${S3}/${key}`, 640)).toBe(`${S3}/${key}`);
+    vi.stubEnv('S3_BUCKET', BUCKET);
+    vi.stubEnv('S3_ENDPOINT', 'https://s3.twcstorage.ru');
+    const fetched = vi.fn();
+    vi.stubGlobal('fetch', fetched);
+    const { GET } = await import('@/app/api/images/s3/[...key]/route');
+    const res = await GET(new Request('https://vedarai.ru/x'), { params: Promise.resolve({ key: `${key}.640.webp`.split('/') }) });
+    expect(res.status).toBe(404);
+    expect(fetched).not.toHaveBeenCalled();
   });
 
   it('снимок человека: копия старше суток не отдаётся, если исходник убран', async () => {

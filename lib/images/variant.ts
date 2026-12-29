@@ -16,7 +16,7 @@
  */
 
 import manifest from './photo-variants.json';
-import { isUploadPhotoKey } from './photo-key';
+import { isGatedPhotoKey, isUploadPhotoKey } from './photo-key';
 
 const VARIANTS = new Map<string, number[]>(
   (manifest as Array<{ src: string; widths: number[] }>).map((e) => [e.src, e.widths]),
@@ -42,7 +42,7 @@ function s3WebpBase(src: string): string | null {
   if (match) return `/api/images/s3/${match[1]!}`;
   // Снимок из формы загрузки: расширение исходника остаётся в имени копии.
   const key = (S3_ANY_KEY.exec(src) ?? OWN_PHOTO.exec(src))?.[1];
-  return key && isUploadPhotoKey(key) ? `/api/images/s3/${key}` : null;
+  return key && isUploadPhotoKey(key) && !isGatedPhotoKey(key) ? `/api/images/s3/${key}` : null;
 }
 
 function placePhotoAt(src: string, width: number): string {
