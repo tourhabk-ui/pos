@@ -36,6 +36,7 @@ withPg('Safety Decision Ledger на настоящем PostgreSQL', () => {
     const { Pool } = await import('pg');
     pool = new Pool({ connectionString: PG_URL, max: 4 });
     await pool.query(readFileSync(join(process.cwd(), 'migrations', '925_safety_decision_events.sql'), 'utf-8'));
+    await pool.query(readFileSync(join(process.cwd(), 'migrations', '1631_safety_ledger_prune.sql'), 'utf-8'));
     ledger = await import('@/lib/safety/ledger');
   });
 
@@ -89,5 +90,58 @@ withPg('Safety Decision Ledger на настоящем PostgreSQL', () => {
     const b = ledger.hashPayload({ alert_type: 'fire_danger', title: 'X' });
     expect(a).toBe(b);
     expect(a).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('1631: уходят только пульс и дословные повторы старше 90 дней, прочее база не отдаёт', async () => {
+    const hash = `prune-${Date.now()}`;
+    // Журнал пополняется и между прогонами: судим только свои строки.
+    const mine: string[] = [];
+    const add = async (label: string, r: { type: string; days: number; entity?: string; hash?: string | null; prior?: string; reason?: string; details?: object }) => {
+      const { rows } = await pool.query<{ id: string }>(
+        `INSERT INTO safety_decision_events (entity_id, event_type, actor_type, actor_id, payload_hash, prior_event_id, decision_reason, details, created_at)
+         VALUES ($1, $2, 'system', $3, $4, $5, $6, $7, NOW() - make_interval(days => $8::int)) RETURNING id::text`,
+        [r.entity ?? null, r.type, `prune:${label}`, r.hash === undefined ? hash : r.hash, r.prior ?? null, r.reason ?? null, JSON.stringify(r.details ?? {}), r.days]);
+      mine.push(rows[0]!.id);
+      return rows[0]!.id;
+    };
+    // Первая цепочка поста и два её перечитывания.
+    const n1 = await add('keep-n1', { type: 'signal_normalized', days: 120, details: { title: 'Циклон' } });
+    await add('keep-r1', { type: 'risk_classified', days: 120, prior: n1, details: { severity: 2 } });
+    await add('keep-pub', { type: 'published', days: 120, prior: n1, entity: '77' });
+    const n2 = await add('drop-n2', { type: 'signal_normalized', days: 119, details: { title: 'Циклон' } });
+    await add('drop-r2', { type: 'risk_classified', days: 119, prior: n2, details: { severity: 2 } });
+    await add('keep-d1', { type: 'dedup_skipped', days: 119, entity: '77', reason: 'срок продлён', details: { extended_expires_at: '1' } });
+    await add('drop-d2', { type: 'dedup_skipped', days: 118, entity: '77', reason: 'срок продлён', details: { extended_expires_at: '2' } });
+    // Перемены — история, а не повтор.
+    await add('keep-regrade', { type: 'dedup_skipped', days: 118, entity: '77', reason: 'разряд поднят', details: { extended_expires_at: '2', regraded_to_severity: 3 } });
+    await add('keep-r3', { type: 'risk_classified', days: 118, details: { severity: 3 } });
+    // Повтор, на который ссылается «опубликовано», остаётся вместе с ним.
+    const n3 = await add('keep-n3', { type: 'signal_normalized', days: 117, details: { title: 'Циклон' } });
+    await add('keep-pub3', { type: 'published', days: 117, prior: n3, entity: '78' });
+    // Пульс, запись PTWC с отпечатком, рассылка людям, свежие строки.
+    await add('drop-pulse', { type: 'source_observed', days: 100, hash: null });
+    await add('drop-fail', { type: 'fetch_failed', days: 100, hash: null });
+    await add('keep-ptwc', { type: 'source_observed', days: 100, hash: `${hash}-ptwc` });
+    await add('keep-told', { type: 'traveller_notified', days: 100, hash: null, entity: '77' });
+    await add('keep-suppressed', { type: 'dedup_skipped', days: 100, hash: null, entity: '77' });
+    await add('keep-fresh', { type: 'source_observed', days: 80, hash: null });
+    await add('keep-fresh-repeat', { type: 'signal_normalized', days: 80, details: { title: 'Циклон' } });
+
+    await expect(pool.query(`DELETE FROM safety_decision_events WHERE actor_id = 'prune:keep-pub'`)).rejects.toThrow(/append-only/);
+    await expect(pool.query(`DELETE FROM safety_decision_events WHERE actor_id = 'prune:keep-fresh'`)).rejects.toThrow(/append-only/);
+    await expect(pool.query(`UPDATE safety_decision_events SET decision_reason = 'x' WHERE actor_id = 'prune:drop-pulse'`)).rejects.toThrow(/append-only/);
+
+    const { PURGE_STEPS, runRetentionPurge } = await import('@/lib/legal/retention-purge');
+    const steps = PURGE_STEPS.filter((x) => x.table === 'safety_decision_events');
+    const query = (sql: string, params: unknown[]) => (sql.startsWith('INSERT INTO retention_purge_log')
+      ? Promise.resolve({ rows: [], rowCount: 1 }) : pool.query(sql, params));
+    // Два прогона: повтор-родитель уходит после своих потомков.
+    for (let i = 0; i < 2; i++) expect((await runRetentionPurge(query, { apply: true, steps })).failed).toBe(0);
+    const { rows } = await pool.query<{ a: string }>(`SELECT actor_id AS a FROM safety_decision_events WHERE id::text = ANY($1::text[])`, [mine]);
+    const left = rows.map((r) => r.a.slice(6));
+    expect(left.filter((x) => x.startsWith('drop'))).toEqual([]);
+    expect(left.sort()).toEqual(['keep-d1', 'keep-fresh', 'keep-fresh-repeat', 'keep-n1', 'keep-n3', 'keep-ptwc', 'keep-pub', 'keep-pub3',
+      'keep-r1', 'keep-r3', 'keep-regrade', 'keep-suppressed', 'keep-told']);
+    expect((await runRetentionPurge(query, { apply: true, steps })).total).toBe(0);
   });
 });

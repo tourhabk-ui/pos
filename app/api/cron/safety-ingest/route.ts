@@ -9,6 +9,7 @@ import { ingestRoadChannelHtml, type RoadChannelResult } from '@/lib/services/sa
 import { ingestVisitkamchatkaChannelHtml, type VisitkamchatkaChannelResult } from '@/lib/services/safety/visitkamchatka-channel';
 import { pendingBasisChecks } from '@/lib/safety/road-basis-queue';
 import { appendSafetyEvent } from '@/lib/safety/ledger';
+import { pulseDue, pulseOver } from '@/lib/safety/ledger-pulse';
 import { sourceReport, TRIGGER_LABEL, type IngestTrigger, ingestRunStatus, ingestRunDetail, type RunSource, type IngestRunStatus } from '@/lib/services/safety/ingest-outcome';
 import { pruneRejectedGenres, type PruneResult } from '@/lib/services/safety/alert-prune';
 import { capDatedWarnings, type DatedCapResult } from '@/lib/services/safety/dated-warning-cap';
@@ -54,7 +55,7 @@ import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
  * сырой пост.
  *
  * Safety Decision Ledger (925): здесь же — source_observed/fetch_failed,
- * по одному источнику за прогон. not_configured/not_fetched НЕ эмитят
+ * по одному источнику; тот же исход — не чаще раза в час. not_configured/not_fetched НЕ эмитят
  * source_observed — источник в этих состояниях не был опрошен вовсе,
  * фиксировать «наблюдение» было бы неправдой (§4.0).
  */
@@ -77,7 +78,9 @@ async function entryFor(
     // Жив, если пришёл хоть один сырой пост ИЛИ что-то классифицировалось.
     status = rawItems > 0 || result.events.length > 0 ? 'ok' : 'empty';
   }
-  if (status === 'ok' || status === 'empty') {
+  // Новый пост пишется всегда; тот же исход — не чаще раза в час (ledger-pulse).
+  if ((status === 'ok' || status === 'empty')
+      && (inserted > 0 || pulseDue(`observed:${key}`, `${status}:${result?.errors.length ? 'partial' : 'full'}`))) {
     await appendSafetyEvent({
       entityId: null,
       eventType: 'source_observed',
@@ -88,7 +91,8 @@ async function entryFor(
   }
   // Частичный отказ (часть items не разобралась) не исключает source_observed
   // выше — оба факта верны одновременно, если результат вообще был.
-  if (result && result.errors.length > 0) {
+  if (result && result.errors.length === 0) pulseOver(`failed:${key}`);
+  if (result && result.errors.length > 0 && pulseDue(`failed:${key}`, result.errors.join('; '))) {
     await appendSafetyEvent({
       entityId: null,
       eventType: 'fetch_failed',
@@ -587,18 +591,20 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
       WHERE decided.lrs_id = lrs.id
     `, [VOLCANO_STALE_DAYS, KFEGS_MAX_AGE_DAYS + 1, closures.seasonal, closures.hazardIds, closures.hazardPhrases]);
     });
-    // Safety Decision Ledger (925): одно событие на прогон, не на алерт — сам
+    // Safety Decision Ledger (925): одно событие на прогон (с 30.12 — не чаще раза в час), не на алерт — сам
     // SQL агрегатный (array_agg/MAX(severity) по CTE), per-alert разбивка
     // здесь не восстановима без переписывания запроса на построчный проход
     // (отдельная задача, не эта фаза). Честно фиксируем факт «пересчёт
     // прошёл», не «алерт X повлиял на точку Y» (§4.0).
-    await appendSafetyEvent({
-      entityId: null,
-      eventType: 'route_or_tour_impact_calculated',
-      actorType: 'system',
-      actorId: 'safety-ingest.updateRealTimeStatus',
-      details: { updated: r.rowCount ?? 0 },
-    });
+    if (pulseDue('impact', 'ok')) {
+      await appendSafetyEvent({
+        entityId: null,
+        eventType: 'route_or_tour_impact_calculated',
+        actorType: 'system',
+        actorId: 'safety-ingest.updateRealTimeStatus',
+        details: { updated: r.rowCount ?? 0 },
+      });
+    }
     return { updated: r.rowCount ?? 0 };
   } catch (e) {
     return { updated: 0, error: `real-time update failed: ${(e as Error).message}` };

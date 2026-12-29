@@ -61,6 +61,8 @@ export interface PurgeStep {
   action: PurgeAction;
   /** Почему это действие, словами. */
   why: string;
+  /** Уже срока: удаляются только строки, прошедшие это условие (функция в базе). */
+  rowRule?: string;
   /**
    * Своя уборка писателя таблицы — до общих пачек и только с `apply`. Нужна,
    * когда удаляемая строка должна оставить след: истёкший черновик заявки
@@ -107,6 +109,13 @@ export const PURGE_STEPS: readonly PurgeStep[] = [
   del('kuzmich_safety_reviews', 'отрывок ответа мог повторять слова человека; запись и так чистит старше 30 дней'),
   del('mcp_write_attempts', 'хэши телефона и клиента; запись и так чистит старше 30 дней'),
   del('funnel_events', 'хэш посетителя; разбор воронки и так чистит старше 90 дней'),
+  // Журнал решений по безопасности (30.12, миграция 1631): правило строки —
+  // функция базы, та же, что у триггера. История предупреждений остаётся.
+  {
+    table: 'safety_decision_events', column: 'created_at', days: TECH_LOG_DAYS, action: { kind: 'delete' },
+    rowRule: 'safety_decision_event_prunable',
+    why: 'только пульс источников и дословные повторы; первая запись, каждая перемена, «опубликовано» и «сообщено людям» остаются',
+  },
   // Память агентов (#3433, 16.11): срок ставит писатель — тревоги 12 ч,
   // разведка по группам 3–7 дней, ссылки 60. Читатели истёкшее не видят, но
   // до этого шага его не удалял никто (`agentMemory.cleanup()` не звался).
@@ -145,7 +154,7 @@ function checkNames(step: PurgeStep): void {
   const cols = a.kind === 'anonymize'
     ? [...a.nullable, ...(a.notNull ?? []), ...(a.jsonDrop ? [a.jsonDrop.column, ...a.jsonDrop.keys] : [])]
     : [];
-  for (const n of [step.table, step.column, ...cols]) {
+  for (const n of [step.table, step.column, ...(step.rowRule ? [step.rowRule] : []), ...cols]) {
     if (!NAME.test(n)) throw new Error(`retention-purge: недопустимое имя ${n}`);
   }
 }
@@ -155,7 +164,7 @@ const keyArray = (keys: readonly string[]): string => `ARRAY[${keys.map((k) => `
 
 /** Условие «за сроком и ещё не убрано». $1 — дни. */
 function staleWhere(step: PurgeStep): string {
-  const age = `${step.column} < NOW() - make_interval(days => $1::int)`;
+  const age = `${step.column} < NOW() - make_interval(days => $1::int)${step.rowRule ? ` AND ${step.rowRule}(${step.table})` : ''}`;
   if (step.action.kind === 'delete') return age;
   const j = step.action.jsonDrop;
   const left = [
