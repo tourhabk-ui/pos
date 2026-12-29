@@ -19,7 +19,7 @@ import {
   EXPORT_SQL_NO_UTM,
   SUSPECTED_MIN_REPEATS,
   VISITS_IN_PERIOD_SQL,
-  visitLogCountsSql,
+  VISIT_LOG_COUNTS_SQL,
   visitLogSql,
   type VisitLogTab,
 } from '@/lib/analytics/suspected-bot';
@@ -137,7 +137,7 @@ withPg('журнал заходов и CSV на схеме page_views', () => {
     expect(byTab.get('search')?.map((r) => r.ua_family)).toEqual(['google']);
     expect(byTab.get('self')?.map((r) => r.session_id)).toEqual(['probe-self']);
 
-    const counts = await pool.query<Record<string, number>>(visitLogCountsSql(true), [HOURS, SUSPECTED_MIN_REPEATS, AI_FAMILY_NAMES]);
+    const counts = await pool.query<Record<string, number>>(VISIT_LOG_COUNTS_SQL, [HOURS, SUSPECTED_MIN_REPEATS, AI_FAMILY_NAMES]);
     expect(counts.rows[0]).toEqual({ people: 3, suspected: 3, ai: 1, search: 1, self: 1 });
 
     const filtered = await pool.query(visitLogSql('people', true, true, true), params);
@@ -168,6 +168,10 @@ withPg('журнал заходов и CSV на схеме page_views', () => {
       expect(csv.fields.map((f) => f.name)).toEqual(Object.keys(HEADERS_NO_UTM));
       expect(csv.rows.filter((r) => r.suspected_bot === true)).toHaveLength(3);
       assertPrivate(csv.fields.map((f) => f.name), csv.rows);
+
+      const from = new Date(Date.now() - 3_600_000); const to = new Date(Date.now() + 3_600_000);
+      const digest = await client.query<Record<string, number>>(VISITS_IN_PERIOD_SQL, [HOURS, SUSPECTED_MIN_REPEATS, from, to]);
+      expect(digest.rows[0]?.people).toBe(1);
 
       const people = await client.query(
         visitLogSql('people', true, false, false),
@@ -219,6 +223,12 @@ withPg('журнал заходов и CSV на схеме page_views', () => {
          ('/synthetic/place-reload', NULL, 'mark-reload', NULL, 4000, false, false, 'mobile', true, 'browser', 'reload-addr', false, false, NULL),
          ('/synthetic/place-reload', NULL, 'mark-reload', NULL, 4000, false, false, 'mobile', true, 'browser', 'reload-addr', false, false, NULL),
          ('/synthetic/places/avacha)', NULL, 'mark-broken-link', NULL, NULL, false, true, 'mobile', true, 'browser', NULL, false, false, NULL),
+         ('/synthetic/places/...', NULL, 'mark-cut-link', NULL, NULL, false, true, 'mobile', true, 'browser', NULL, false, false, NULL),
+         ('/synthetic/place-mix', NULL, 'mark-mix-dzen', NULL, 5000, false, false, 'mobile', true, 'browser', 'mix-addr', false, false, 'dzen'),
+         ('/synthetic/place-mix', NULL, 'mark-mix-1', NULL, 5000, false, false, 'mobile', true, 'browser', 'mix-addr', false, false, NULL),
+         ('/synthetic/place-mix', NULL, 'mark-mix-2', NULL, 5000, false, false, 'mobile', true, 'browser', 'mix-addr', false, false, NULL),
+         ('/synthetic/place-a', 'https://yandex.ru/search?text=x', 'mark-search-reload', NULL, 3000, false, false, 'mobile', true, 'browser', 'series-addr', false, false, NULL),
+         ('/synthetic/place-a', 'https://example.test/synthetic/place-a', 'mark-search-reload', NULL, 3000, false, false, 'mobile', true, 'browser', 'series-addr', false, false, NULL),
          ('/synthetic/places/avacha...', NULL, 'mark-broken-dots', NULL, NULL, false, true, 'mobile', true, 'browser', NULL, false, false, NULL),
          ('/mcp)', 'https://www.google.com/search?q=vedar', 'mark-probe-search', NULL, NULL, false, true, 'mobile', true, 'browser', 'probe-search-addr', false, false, NULL)`,
         ['${token}'],
@@ -235,7 +245,7 @@ withPg('журнал заходов и CSV на схеме page_views', () => {
         expect(bySession(id)[0]?.suspected_bot, id).toBe(true);
       }
       expect(bySession('mark-probe-template')[0]?.path).toBe('/trip/${token}');
-      for (const id of ['mark-search', 'mark-multi', 'mark-human-404', 'mark-route-404', 'mark-home', 'mark-dzen-1', 'mark-twice-1', 'mark-probe-search', 'mark-reload', 'mark-broken-link', 'mark-broken-dots']) {
+      for (const id of ['mark-search', 'mark-multi', 'mark-human-404', 'mark-route-404', 'mark-home', 'mark-dzen-1', 'mark-twice-1', 'mark-probe-search', 'mark-reload', 'mark-broken-link', 'mark-broken-dots', 'mark-cut-link', 'mark-mix-1', 'mark-mix-2', 'mark-search-reload']) {
         expect(bySession(id).every((r) => r.suspected_bot === false), id).toBe(true);
       }
 
@@ -258,7 +268,7 @@ withPg('журнал заходов и CSV на схеме page_views', () => {
       expect(suspectedIds).not.toContain('mark-self-probe');
 
       // Число на вкладке и сама вкладка — одно правило.
-      const counts = await client.query<Record<string, number>>(visitLogCountsSql(true), [HOURS, SUSPECTED_MIN_REPEATS, AI_FAMILY_NAMES]);
+      const counts = await client.query<Record<string, number>>(VISIT_LOG_COUNTS_SQL, [HOURS, SUSPECTED_MIN_REPEATS, AI_FAMILY_NAMES]);
       expect(counts.rows[0]?.people).toBe(people.rows.length);
       expect(counts.rows[0]?.suspected).toBe(suspected.rows.length);
 

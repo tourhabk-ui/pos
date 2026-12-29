@@ -14,10 +14,10 @@
  *   - probe — адрес проверки, который вернул 404 (шаблон, лишний знак, известный
  *     проверочный путь). Обычный 404 живого посетителя сам по себе не метит.
  *
- * Сильный признак человека снимает series и probe (empty и так требует пустой источник
- * и отсутствие времени): переход из поиска, ChatGPT или Дзена, несколько разных
- * страниц за визит, долгое чтение. Метка ссылки (utm) учитывается только в запросах,
- * где колонки меток есть: запасной запрос без них её не видит и не должен на неё ссылаться.
+ * Сильный признак человека снимает все три и действует на весь визит, а не на одну его
+ * строку: переход из поиска, ChatGPT или Дзена (адрес источника или метка ссылки),
+ * несколько разных страниц, долгое чтение. Такой визит не идёт и в счёт повторов соседям
+ * по адресу.
  *
  * Проверки команды по тем же меткам, что у зрителей ролика, отдельно не помечаются:
  * надёжного признака «это команда, а не зритель» в строке нет. Свой заход уже лежит в is_self.
@@ -121,7 +121,7 @@ function sqlText(s: string): string {
  * на конце здесь нет: так портится ссылка, скопированная из переписки, и нажал её человек.
  * Обычный отсутствующий слаг места или маршрута тоже не проверка.
  */
-const PROBE_CHARS = ['$', '{', '}', '<', '>', '*', '/..', '%24', '%7b', '%7d', '/%2e%2e'] as const;
+const PROBE_CHARS = ['$', '{', '}', '<', '>', '*', '/../', '%24', '%7b', '%7d', '/%2e%2e'] as const;
 const PROBE_PREFIXES = [
   '/.well-known', '/mcp', '/wp-admin', '/wp-login', '/wp-content', '/phpmyadmin',
   '/.env', '/server-status', '/.git',
@@ -152,26 +152,19 @@ function humanReferrerSql(referrerExpr: string): string {
   return humanHostSql(host);
 }
 
-/** Метка ссылки человека. Только там, где колонка utm_source есть: запасной запрос её не называет. */
-export function humanUtmSql(sourceExpr: string): string {
+/** Метка ссылки человека: короткое слово или хост из того же списка. */
+function humanUtmSql(sourceExpr: string): string {
   const exact = HUMAN_UTM_EXACT.map(sqlLiteral).join(', ');
   const host = `regexp_replace(lower(btrim(COALESCE(${sourceExpr}, ''))), '^www\\.', '')`;
   return `(lower(btrim(COALESCE(${sourceExpr}, ''))) = ANY(ARRAY[${exact}]::text[]) OR ${humanHostSql(host)})`;
-}
-
-function shieldedBotSql(sourceExpr: string, botExpr: string): string {
-  return `CASE WHEN ${humanUtmSql(sourceExpr)} THEN false ELSE ${botExpr} END`;
-}
-
-function shieldedReasonSql(sourceExpr: string, reasonExpr: string): string {
-  return `CASE WHEN ${humanUtmSql(sourceExpr)} THEN NULL::text ELSE ${reasonExpr} END`;
 }
 
 /**
  * CTE для журнала: строки окна [$1 часов] вместе с сутками до окна.
  * Колонки наружу: всё из page_views + suspected_bot + suspected_reason.
  * ip_hash наружу не отдаётся. $2 — SUSPECTED_MIN_REPEATS.
- * Колонок меток здесь нет: запасной запрос без них обязан выполняться.
+ * Метка ссылки берётся через to_jsonb: колонки может не быть (миграция 1565), и запрос
+ * обязан выполниться без неё — тогда метки просто нет.
  */
 export const SUSPECTED_CTE = `
   WITH win AS (
@@ -179,6 +172,7 @@ export const SUSPECTED_CTE = `
            COALESCE(p.session_id, 'id:' || p.id::text) AS session_key,
            split_part(split_part(p.path, '?', 1), '#', 1) AS norm_path,
            (p.created_at AT TIME ZONE 'Asia/Kamchatka')::date AS kday,
+           to_jsonb(p) ->> 'utm_source' AS link_mark,
            COUNT(*) OVER (PARTITION BY COALESCE(p.session_id, 'id:' || p.id::text)) AS session_views,
            COUNT(*) OVER (
              PARTITION BY COALESCE(p.session_id, 'id:' || p.id::text),
@@ -190,7 +184,7 @@ export const SUSPECTED_CTE = `
   marked AS (
     SELECT w.*,
            (w.session_views > w.session_same_path) AS multi_page,
-           ${humanReferrerSql('w.referrer')} AS human_source,
+           BOOL_OR(${humanReferrerSql('w.referrer')} OR ${humanUtmSql('w.link_mark')}) OVER (PARTITION BY w.session_key) AS human_source,
            COALESCE(MAX(w.dwell_ms) OVER (PARTITION BY w.session_key), 0) >= ${LONG_READ_MS} AS long_read
       FROM win w
   ),
@@ -198,7 +192,7 @@ export const SUSPECTED_CTE = `
     SELECT m.*,
            (NOT m.is_bot AND NOT m.is_self AND m.client_beacon
             AND COALESCE(m.referrer, '') = '' AND COALESCE(m.from_path, '') = ''
-            AND m.dwell_ms IS NULL AND m.session_views <= 1) AS empty_landing,
+            AND m.dwell_ms IS NULL AND m.session_views <= 1 AND NOT m.human_source) AS empty_landing,
            (NOT m.is_bot AND NOT m.is_self AND m.client_beacon
             AND NOT m.multi_page AND NOT m.human_source AND NOT m.long_read) AS series_candidate,
            (NOT m.is_bot AND NOT m.is_self AND m.is_not_found
@@ -256,8 +250,7 @@ const J_SHAPED = `
 export const EXPORT_SQL = `${SUSPECTED_CTE},
   j AS (
     ${SHAPED},
-         created_at, utm_source, utm_medium, utm_campaign, target_step,
-         ${shieldedBotSql('utm_source', 'suspected_bot')} AS suspected_bot
+         created_at, utm_source, utm_medium, utm_campaign, target_step, suspected_bot
       FROM judged
      WHERE created_at >= NOW() - make_interval(hours => $1::int)
   ),
@@ -278,7 +271,6 @@ export const EXPORT_SQL = `${SUSPECTED_CTE},
  * Колонок меток ещё нет (миграция 1565 не накатана): журнал без них, но с
  * признаком подозрения. Колонки считаются здесь же, а не выбираются по
  * алиасам из judged — тех алиасов в judged нет (#4700).
- * Метку ссылки здесь не снять: колонки нет, ссылаться на неё нельзя.
  */
 export const EXPORT_SQL_NO_UTM = `${SUSPECTED_CTE}
   ${SHAPED},
@@ -303,12 +295,6 @@ export function visitLogSql(tab: VisitLogTab, utmOnly: boolean, nfOnly: boolean,
   const utmCols = withUtm
     ? 'utm_source, utm_medium, utm_campaign, target_step'
     : 'NULL::text AS utm_source, NULL::text AS utm_medium, NULL::text AS utm_campaign, NULL::text AS target_step';
-  const suspectedExpr = withUtm
-    ? shieldedBotSql('utm_source', 'suspected_bot')
-    : 'suspected_bot';
-  const reasonExpr = withUtm
-    ? shieldedReasonSql('utm_source', 'suspected_reason')
-    : 'suspected_reason';
   const filters = [
     TAB_WHERE[tab],
     utmOnly && withUtm ? '(utm_source IS NOT NULL OR utm_medium IS NOT NULL OR utm_campaign IS NOT NULL)' : 'TRUE',
@@ -327,8 +313,7 @@ export function visitLogSql(tab: VisitLogTab, utmOnly: boolean, nfOnly: boolean,
            is_not_found, is_bot, anomaly_bot, is_self, device, ua_family,
            substring(referrer from '^[a-z]+://([^/?#]+)') AS referrer_host,
            split_part(split_part(from_path, '?', 1), '#', 1) AS from_path,
-           dwell_ms, session_id, ${suspectedExpr} AS suspected_bot,
-           ${reasonExpr} AS suspected_reason,
+           dwell_ms, session_id, suspected_bot, suspected_reason,
            ${utmCols}
       FROM judged
      WHERE created_at >= NOW() - make_interval(hours => $1::int)
@@ -349,18 +334,15 @@ export function visitLogSql(tab: VisitLogTab, utmOnly: boolean, nfOnly: boolean,
    LIMIT $3`;
 }
 
-/** Счётчики вкладок. $1 часы, $2 порог, $3 семейства ИИ. Метку снимает только если колонка есть. */
-export function visitLogCountsSql(withUtm: boolean): string {
-  const flag = withUtm ? shieldedBotSql('utm_source', 'suspected_bot') : 'suspected_bot';
-  return `${SUSPECTED_CTE}
-  SELECT COUNT(*) FILTER (WHERE NOT is_self AND NOT is_bot AND NOT (${flag}))::int AS people,
-         COUNT(*) FILTER (WHERE NOT is_self AND ((${flag}) OR anomaly_bot))::int AS suspected,
+/** Счётчики вкладок. $1 часы, $2 порог, $3 семейства ИИ. */
+export const VISIT_LOG_COUNTS_SQL = `${SUSPECTED_CTE}
+  SELECT COUNT(*) FILTER (WHERE NOT is_self AND NOT is_bot AND NOT suspected_bot)::int AS people,
+         COUNT(*) FILTER (WHERE NOT is_self AND (suspected_bot OR anomaly_bot))::int AS suspected,
          COUNT(*) FILTER (WHERE NOT is_self AND is_bot AND ua_family = ANY ($3::text[]))::int AS ai,
-         COUNT(*) FILTER (WHERE NOT is_self AND NOT (${flag}) AND (is_bot OR anomaly_bot) AND (ua_family IS NULL OR NOT (ua_family = ANY ($3::text[]))))::int AS search,
+         COUNT(*) FILTER (WHERE NOT is_self AND NOT suspected_bot AND (is_bot OR anomaly_bot) AND (ua_family IS NULL OR NOT (ua_family = ANY ($3::text[]))))::int AS search,
          COUNT(*) FILTER (WHERE is_self)::int AS self
     FROM judged
    WHERE created_at >= NOW() - make_interval(hours => $1::int)`;
-}
 
 /** Столько страница была открыта, чтобы назвать посещение чтением (дайджест владельцу). */
 export const READING_MS = 10_000;
@@ -376,6 +358,6 @@ export const VISITS_IN_PERIOD_SQL = `${SUSPECTED_CTE}
          COUNT(*) FILTER (WHERE NOT human AND NOT is_self)::int                        AS robot_views,
          COUNT(*) FILTER (WHERE is_self)::int                                          AS own_views
     FROM (SELECT visitor_hash, dwell_ms, is_self,
-                 (NOT is_bot AND NOT is_self AND NOT COALESCE(${shieldedBotSql('utm_source', 'suspected_bot')}, FALSE)) AS human
+                 (NOT is_bot AND NOT is_self AND NOT COALESCE(suspected_bot, FALSE)) AS human
             FROM judged
            WHERE created_at >= $3::timestamptz AND created_at < $4::timestamptz) v`;
