@@ -124,4 +124,22 @@ describe('страница', () => {
     expect(ld.itemListElement[0].item).toMatchObject({ startDate: '2027-01-02T11:30:00+12:00', isAccessibleForFree: true });
     expect(sportEventsJsonLd(e, new Date('2027-03-01T00:00:00Z'))).toBeNull();
   });
+
+  it('описание в разметке — слова афиши; неназванное источником не дописано', () => {
+    const e = okEvents(
+      row({ end_time: '20:00', fee: 'mixed', audience_svo: 1, other_venue: 'стартовая поляна' }),
+      row({ id: 11, title: 'Забег', start_time: '12:00', end_time: '', fee: 'donation', facility_name: '' }),
+    );
+    const [full, bare] = (sportEventsJsonLd(e, NOW) as { itemListElement: Array<{ item: Record<string, unknown> }> }).itemListElement.map((x) => x.item);
+    expect(full).toMatchObject({
+      endDate: '2027-01-02T20:00:00+12:00',
+      description: 'Коньки. Ледовая арена «Вулкан», стартовая поляна. Частично платно. Детям из семей СВО.',
+    });
+    render(<SportEventsView now={NOW} freeOnly={false} read={read(row({ end_time: '20:00', fee: 'mixed', audience_svo: 1, other_venue: 'стартовая поляна' }))} />);
+    const shown = screen.getByRole('region', { name: '2 января, суббота' }).textContent ?? '';
+    for (const fact of String(full.description).replace(/\.$/, '').split('. ')) expect(shown).toContain(fact);
+
+    expect(bare.description).toBe('Коньки.');
+    for (const key of ['endDate', 'organizer', 'performer', 'image']) expect(bare).not.toHaveProperty(key);
+  });
 });

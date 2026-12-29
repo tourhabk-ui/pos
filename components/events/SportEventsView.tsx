@@ -5,14 +5,8 @@
 import Link from 'next/link';
 import { ExternalLink } from 'lucide-react';
 import {
-  SPORT41_SITE_URL, upcomingByDay, type SportEvent, type SportEventFee, type SportEventsRead,
+  SPORT41_SITE_URL, SPORT_FEE_WORDS, SVO_WORDS, sportEventPlace, upcomingByDay, type SportEvent, type SportEventsRead,
 } from '@/lib/calendar/sport41';
-
-const FEE_WORDS: Record<SportEventFee, string> = {
-  free: 'Бесплатно',
-  paid: 'Платно',
-  mixed: 'Частично платно',
-};
 
 const dayFmt = (opts: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('ru-RU', { ...opts, timeZone: 'Asia/Kamchatka' });
 const dayDate = (day: string) => new Date(`${day}T12:00:00+12:00`);
@@ -24,12 +18,12 @@ const dayShort = (day: string) => dayFmt({ day: 'numeric', month: 'short' }).for
 const SOURCE_LINK = 'underline font-semibold text-[var(--ocean)]';
 
 function EventRow({ e }: { e: SportEvent }) {
-  const place = [e.venue, e.venueNote].filter(Boolean).join(', ');
+  const place = sportEventPlace(e);
   return (
     <li className="py-3 grid gap-x-6 gap-y-0.5 sm:grid-cols-[7rem_1fr]">
       <p className="flex items-baseline justify-between gap-3 sm:flex-col sm:justify-start sm:gap-1">
         <span className="font-semibold tabular-nums">{e.start}{e.end ? `–${e.end}` : ''}</span>
-        {e.fee && <span className="text-sm text-[var(--text-secondary)]">{FEE_WORDS[e.fee]}</span>}
+        {e.fee && <span className="text-sm text-[var(--text-secondary)]">{SPORT_FEE_WORDS[e.fee]}</span>}
       </p>
       <div className="min-w-0">
         <h3 className="text-base font-semibold leading-snug">
@@ -44,7 +38,7 @@ function EventRow({ e }: { e: SportEvent }) {
           </a>
         </h3>
         <p className="text-sm text-[var(--text-secondary)]">{[e.sport, place].filter(Boolean).join(' · ')}</p>
-        {e.forSvoFamilies && <p className="text-sm text-[var(--text-secondary)]">Детям из семей СВО</p>}
+        {e.forSvoFamilies && <p className="text-sm text-[var(--text-secondary)]">{SVO_WORDS}</p>}
       </div>
     </li>
   );

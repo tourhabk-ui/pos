@@ -15,6 +15,11 @@ describe('/gonka-beringiya 2027', () => {
     expect(e['@type']).toBe('SportsEvent');
     expect(e.startDate).toBe('2027-02-27');
     expect(e).not.toHaveProperty('endDate');
+    // Организатор и описание — то, что названо на самой странице; снимка гонки и участников у нас нет.
+    expect(l.before + l.after).toContain(`организатор — ${(e.organizer as { name: string }).name}`);
+    expect(String(e.description)).toContain('Мильково → Палана → Эссо');
+    expect(e).not.toHaveProperty('performer');
+    expect(e).not.toHaveProperty('image');
   });
   it('таблица 2027 выше архива 2026, без сроков заявок из АиФ', () => {
     const t2027 = l.before.indexOf('### Дистанции Берингии-2027');

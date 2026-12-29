@@ -27,13 +27,19 @@ export function BeringiyaStatus() {
   );
 }
 
-/** SportsEvent без endDate: дата финиша не объявлена. */
+/**
+ * SportsEvent без endDate: дата финиша не объявлена. Организатор — как он назван
+ * в карточке гонки на Orgeo (источник 4 на странице). Снимка гонки и списка
+ * участников у Ведара нет: кадр страницы — собаки питомника, и подпись это
+ * говорит, — поэтому image и performer здесь не стоят.
+ */
 export function beringiyaEventJsonLd(): Record<string, unknown> {
   return {
     '@context': 'https://schema.org',
     '@type': 'SportsEvent',
     '@id': 'https://vedarai.ru/gonka-beringiya#event',
     name: 'Гонка на собачьих упряжках «Берингия» 2027',
+    description: 'Старт 27 февраля 2027 года в селе Мильково. Маршрут Мильково → Палана → Эссо, около 1 200 км.',
     sport: 'Гонки на собачьих упряжках',
     startDate: '2027-02-27',
     eventStatus: 'https://schema.org/EventScheduled',
@@ -43,6 +49,7 @@ export function beringiyaEventJsonLd(): Record<string, unknown> {
       name: 'с. Мильково',
       address: { '@type': 'PostalAddress', addressLocality: 'с. Мильково', addressRegion: 'Камчатский край', addressCountry: 'RU' },
     },
+    organizer: { '@type': 'Organization', name: 'Sleddogparty Team' },
     url: 'https://vedarai.ru/gonka-beringiya',
   };
 }
