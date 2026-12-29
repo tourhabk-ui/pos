@@ -43,6 +43,7 @@ const MIGRATION_1615 = readFileSync(join(process.cwd(), 'migrations/1615_sopka_p
 const MIGRATION_1616 = readFileSync(join(process.cwd(), 'migrations/1616_esso_two_routes_zone.sql'), 'utf-8');
 const MIGRATION_1617 = readFileSync(join(process.cwd(), 'migrations/1617_cheremshanka_one_card.sql'), 'utf-8');
 const MIGRATION_1618 = readFileSync(join(process.cwd(), 'migrations/1618_esso_tupikin_zamok_one_card.sql'), 'utf-8');
+const MIGRATION_1619 = readFileSync(join(process.cwd(), 'migrations/1619_umbrella_park_nine_routes.sql'), 'utf-8');
 
 withPg('модель не пишет тексты мест (слово владельца 22.10)', () => {
   let pool: import('pg').Pool;
@@ -699,6 +700,63 @@ withPg('модель не пишет тексты мест (слово влад�
         { twin_visible: false, merged: true },
         { zone: 'northern', park_name: 'Ключевской', gain: 400, difficulty: 'hard', meta: 'hard', twin_visible: true, merged: null, places: null, tours: null },
       ]);
+    });
+
+    it('1619: девять маршрутов получают настоящий парк; район, подъём и длина — по паспорту; записанное человеком остаётся', async () => {
+      const UMBRELLA = 'Природный парк «Вулканы Камчатки»';
+      const PARKS: Record<string, string> = {
+        'visitkamchatka-5-stroyka': 'Налычево',
+        'visitkamchatka-aagskiye': 'Налычево',
+        'visitkamchatka-talovsk-centre': 'Налычево',
+        'visitkamchatka-green-lake-winter': 'Вилючинский',
+        'visitkamchatka-k-dachnym': 'Южно-Камчатский',
+        'visitkamchatka-tolbachik-around': 'Ключевской',
+        'visitkamchatka-po-sledam-izverzheniy': 'Ключевской',
+        'dimshikanskij-kordon-marshrut': 'Быстринский',
+        'kanon-snoubordistov-marshrut': 'Быстринский',
+      };
+      const SLUGS = [...Object.keys(PARKS), 'sosed-1619'];
+      const put = async (o: { park: string; zone: string; gain: number; km: number; note: string | null }) => {
+        await pool.query('DELETE FROM kamchatka_routes WHERE slug = ANY($1::text[])', [SLUGS]);
+        for (const slug of SLUGS) await route(slug, slug, 'По паспорту.', { park: o.park });
+        await pool.query(
+          `UPDATE kamchatka_routes SET zone = $2, elevation_gain_m = $3, distance_km = $4, distance_note = $5
+            WHERE slug = ANY($1::text[])`, [SLUGS, o.zone, o.gain, o.km, o.note]);
+      };
+      const state = async () => Object.fromEntries((await pool.query<{ slug: string }>(
+        `SELECT slug, park_name AS park, zone, elevation_gain_m::int AS gain, distance_km::float8 AS km, distance_note AS note, updated_at
+           FROM kamchatka_routes WHERE slug = ANY($1::text[])`, [SLUGS])).rows.map(({ slug, ...r }) => [slug, r]));
+
+      await put({ park: UMBRELLA, zone: 'avachinsky', gain: 560, km: 9.03, note: null });
+      await pool.query(MIGRATION_1619);
+      const after = await state();
+      const { federalizedPark } = await import('@/lib/safety/park-permit');
+      for (const [slug, name] of Object.entries(PARKS)) {
+        const park = `Природный парк «${name}»`;
+        const tolbachik = name === 'Ключевской';
+        const canyon = slug === 'kanon-snoubordistov-marshrut';
+        expect({ slug, ...after[slug] }).toMatchObject({
+          slug, park,
+          zone: tolbachik ? 'northern' : 'avachinsky',
+          gain: slug === 'visitkamchatka-green-lake-winter' ? null : 560,
+          km: canyon ? 12 : 9.03,
+          note: canyon ? 'в одну сторону, до вершины горы Левой' : null,
+        });
+        // Слова о разрешении выбираются по имени парка: зонтичное имя о
+        // национальном парке не говорило.
+        expect({ slug, federal: federalizedPark(park) !== null })
+          .toEqual({ slug, federal: tolbachik || name === 'Южно-Камчатский' });
+      }
+      expect(federalizedPark(UMBRELLA)).toBeNull();
+      expect(after['sosed-1619']).toMatchObject({ park: UMBRELLA, zone: 'avachinsky', gain: 560, km: 9.03, note: null });
+      await pool.query(MIGRATION_1619);
+      expect(await state()).toEqual(after);
+
+      // Записал человек — остаётся.
+      await put({ park: 'Парк от владельца', zone: 'western', gain: 610, km: 11, note: 'от владельца' });
+      const human = await state();
+      await pool.query(MIGRATION_1619);
+      expect(await state()).toEqual(human);
     });
   });
 });
