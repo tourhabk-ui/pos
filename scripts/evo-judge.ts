@@ -890,7 +890,11 @@ export function renderReport(judged: Judged[], balance?: string, intel: JudgedIn
     info = by('needs_info'), un = by('unjudged');
 
   const lines: string[] = [];
-  lines.push(`Разобрано находок: **${judged.length}**`);
+  // Счёт — только того, о чём спросили модель: с ним шаг workflow «Красный, если
+  // не разобрано ничего» сверяет число неразобранных. Факты журнала — своей строкой.
+  const facts = judged.filter((j) => isProdErrorFact(j.finding)).length;
+  lines.push(`Разобрано находок: **${judged.length - facts}**`);
+  if (facts > 0) lines.push(`Ошибок сайта из журнала: **${facts}** — это факты, модель их не судила; в таблице они «по делу».`);
   // Счёт — сразу под числом находок: «не разобрано» и «денег нет» перестают
   // быть загадкой, которую читают из текста чужой ошибки.
   if (balance) lines.push(balance);

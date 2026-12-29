@@ -12,8 +12,11 @@
  * отправки во внешнюю модель.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import * as yaml from 'js-yaml';
 import {
   renderReport, balanceLine, selectForJudging, splitGenres, readSnippet,
   readSnippetOutcome, describeOutcome,
@@ -882,6 +885,24 @@ describe('ошибки сайта из журнала — факт, а не пр
     expect(isDegraded([...judgeFacts([page]), mute])).toBe(true);
     expect(isDegraded(judgeFacts([page]))).toBe(false);
     expect(renderReport([...judgeFacts([page]), mute])).toContain('НИ ОДНОЙ');
+  });
+
+  it('шаг workflow краснеет при немом судье, даже когда рядом есть факт журнала', () => {
+    // Исполняется сам шаг, а не пересказ его условия.
+    const wf = yaml.load(WF) as { jobs: Record<string, { steps: Array<{ name?: string; run?: string }> }> };
+    const script = Object.values(wf.jobs).flatMap((x) => x.steps).find((x) => x.name === 'Красный, если не разобрано ничего')?.run ?? '';
+    expect(script).toContain('/tmp/report.md');
+    const dir = mkdtempSync(join(tmpdir(), 'judge-'));
+    const code = (judged: Judged[]): number | null => {
+      const file = join(dir, 'report.md');
+      writeFileSync(file, renderReport(judged));
+      return spawnSync('bash', ['-c', script.replaceAll('/tmp/report.md', file)], { encoding: 'utf8' }).status;
+    };
+    const claim = (verdict: Judged['verdict']): Judged => ({ finding: f('c', 'bug', 'Дефект кода'), verdict, reason: 'причина' });
+    expect(code([...judgeFacts([page]), claim('unjudged')])).toBe(1);
+    expect(code([...judgeFacts([page]), claim('noise')])).toBe(0);
+    expect(code(judgeFacts([page]))).toBe(0);
+    rmSync(dir, { recursive: true });
   });
 
   it('узнаётся по заголовку сканера, а не по любому упоминанию', () => {
