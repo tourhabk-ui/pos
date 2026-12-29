@@ -25,6 +25,8 @@ import { shownPhotoSql } from '@/lib/images/origin';
 // что перепись рассказывала владельцу про градиент.
 import { cardImage } from '@/lib/routes/card-image';
 import { placeOnLiveRouteSql } from '@/lib/places/on-route';
+import { isoUtcSql } from '@/lib/db/timestamp-iso';
+import { parkClosureMark } from '@/lib/safety/park-closure-mark';
 import { loadPlaceTourCounts, placeHasToursSql } from '@/lib/places/place-tours';
 import { allPlacesOrderSql, isAllPlacesFeed } from '@/lib/routes/places-all-order';
 import { loadRouteCardTourPhotos, routeTourLinksSql, tourPhotoAllowedSql } from '@/lib/routes/tour-photos';
@@ -367,6 +369,12 @@ export interface CatalogItem {
   hazards: string[];
   /** Живой статус точки из location_real_time_status; null — данных нет */
   isOpen: boolean | null;
+  /**
+   * Маршруты парка, где стоит место, закрыты — словами пометки (#4807);
+   * null — закрытия не знаем, а не «парк открыт». У маршрута всегда null:
+   * о его дне говорит оценка на карточке маршрута.
+   */
+  parkClosure: string | null;
   /**
    * Род навигационных данных маршрута для бейджа в списке выбора
    * (Трек / Набросок / Линия не проверена / Точки). Считается по реальной
@@ -723,6 +731,11 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
          (ari.route_id IS NOT NULL AND ${shownPhotoSql('ari.model')}) AS has_real_image,
          -- Живой статус места (открыто/закрыто) — свойство точки, не тура
          lrs.is_open,
+         -- Пересчёт сводок — для пометки «маршруты парка закрыты» (#4807)
+         lrs.recommender_status         AS rt_status,
+         lrs.status_reason              AS rt_reason,
+         lrs.active_alerts              AS rt_alerts,
+         ${isoUtcSql('lrs.updated_at')} AS rt_updated_at,
          -- Род навигационных данных маршрута: РЕАЛЬНАЯ geometry из
          -- kamchatka_routes (payload->'geometry' — метаданные, не линия).
          -- Строка маршрута ищется по обоим id: id VIEW = COALESCE(ark_id, id).
@@ -847,6 +860,15 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
       hasRealImage,
       hazards:      resolveHazards(r),
       isOpen:       (r.is_open as boolean | null) ?? null,
+      parkClosure:  ((r.kind as string | null) ?? 'place') === 'place'
+        ? parkClosureMark({
+            isOpen: null,
+            status: (r.rt_status as string | null) ?? null,
+            updatedAt: (r.rt_updated_at as string | null) ?? null,
+            reason: (r.rt_reason as string | null) ?? null,
+            activeAlerts: (r.rt_alerts as string[] | null) ?? null,
+          })
+        : null,
       lineGrade:    ((r.kind as string | null) ?? 'place') === 'route'
         ? lineGradeForList(
             Boolean(r.has_line),

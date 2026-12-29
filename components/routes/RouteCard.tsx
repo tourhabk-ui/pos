@@ -57,6 +57,8 @@ export interface RouteItem {
   topOperatorName?: string;
   /** Живой статус точки (location_real_time_status); null/undefined — данных нет */
   isOpen?: boolean | null;
+  /** «Маршруты парка закрыты» словами (#4807); null/undefined — закрытия не знаем */
+  parkClosure?: string | null;
   /** Зона/район места в базе (avachinsky, northern, western, eastern, krai_koryak, kuril_north, commander). */
   zone?: string | null;
   onRoute?: boolean | null;

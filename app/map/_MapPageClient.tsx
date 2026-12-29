@@ -183,6 +183,8 @@ interface RoutePoint {
   /** Активные ограничения места (#836): офлайн — из пакета, онлайн — из API. */
   restrictions?: string[];
   restrictionsAt?: number | null;
+  /** «Маршруты парка закрыты» (#4807): только онлайн; в пакете закрытие стоит в restrictions. */
+  parkClosure?: string | null;
   /** Через место идёт живой маршрут; undefined/null — не знаем (офлайн-кэш). */
   onRoute?: boolean | null;
   /** places.slug — для списка «Топ-16 МЧС» (T-346). */
@@ -614,7 +616,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
         if (!data.success) return;
         const points: RoutePoint[] = (data.data ?? [])
           .filter((r: { lat: number | null; lng: number | null }) => r.lat != null && r.lng != null)
-          .map((r: { id: string; title: string; locationType: string | null; activityType: string | null; lat: number; lng: number; description: string; volcanoStatus?: string | null; geometry?: MapMarkerGeometry | null; isOpen?: boolean | null; onRoute?: boolean | null; urlSlug?: string | null }) => ({
+          .map((r: { id: string; title: string; locationType: string | null; activityType: string | null; lat: number; lng: number; description: string; volcanoStatus?: string | null; geometry?: MapMarkerGeometry | null; isOpen?: boolean | null; parkClosure?: string | null; onRoute?: boolean | null; urlSlug?: string | null }) => ({
             id:           r.id,
             title:         r.title,
             locationType:  r.locationType ?? 'other',
@@ -627,6 +629,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             // Онлайн каталог отдаёт is_open точки (#2079): закрытая точка
             // получает «Закрыто» в попапе, как в скачанном пакете.
             restrictions:  withClosure([], r.isOpen),
+            parkClosure:   r.parkClosure ?? null,
             onRoute:       r.onRoute ?? null,
             urlSlug:       r.urlSlug ?? null,
           }));
@@ -791,7 +794,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       description: desc,
       // Ограничения (дорога закрыта, пропускной режим, пожар) — в попап
       // отдельным блоком. В офлайне приходят из скачанного пакета (#836).
-      restrictions:   r.restrictions ?? undefined,
+      restrictions:   r.parkClosure ? [...(r.restrictions ?? []), r.parkClosure] : r.restrictions ?? undefined,
       restrictionsAt: r.restrictionsAt ?? null,
       color,
       href:        `/routes/${r.id}`,
@@ -810,14 +813,15 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
 
   const closurePoints = useMemo<MapOverlayPoint[]>(() => {
     return allRoutes
-      .filter((r) => (r.restrictions && r.restrictions.length > 0))
+      .filter((r) => (r.restrictions && r.restrictions.length > 0) || r.parkClosure)
       .map((r) => ({
         id: r.id,
         title: r.title,
         lat: r.lat,
         lng: r.lng,
         slug: r.urlSlug ?? undefined,
-        reason: r.restrictions?.[0],
+        reason: r.restrictions?.[0] ?? r.parkClosure ?? undefined,
+        closure: r.restrictions && r.restrictions.length > 0 ? 'place' : 'park',
       }));
   }, [allRoutes]);
 
@@ -1755,6 +1759,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               urlSlug: selectedPlaceData.urlSlug,
               restrictions: selectedPlaceData.restrictions,
               restrictionsAt: selectedPlaceData.restrictionsAt,
+              parkClosure: selectedPlaceData.parkClosure,
             }}
             userPos={userPos}
             isOffline={false}
@@ -1783,6 +1788,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               urlSlug: vedarMatchedRoute?.urlSlug ?? null,
               restrictions: vedarMatchedRoute?.restrictions,
               restrictionsAt: vedarMatchedRoute?.restrictionsAt,
+              parkClosure: vedarMatchedRoute?.parkClosure,
             }}
             userPos={userPos}
             isOffline={false}

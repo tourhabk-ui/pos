@@ -89,6 +89,7 @@ function toCompactPlace(item: CatalogItem): RouteItem {
     difficulty: item.difficulty ?? null,
     durationDays: null,
     isOpen: item.isOpen ?? null,
+    parkClosure: item.parkClosure ?? null,
   };
 }
 

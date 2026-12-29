@@ -554,7 +554,7 @@ export default function SosPage() {
 
       {/* Данные + отправка в Telegram + SMS на 112 */}
       <div style={{ ...CARD, padding: '14px' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '10px', marginBottom: '12px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px', marginBottom: '12px' }}>
           <div style={{ minWidth: 0 }}>
             <label htmlFor="sos-name" style={FIELD_LABEL}>Ваше имя</label>
             <input

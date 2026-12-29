@@ -728,6 +728,15 @@ withPg('поиск маршрута по виду места пути', () => {
       }
       // Закрытое место: запись самого места, is_open = false.
       await pool.query(`INSERT INTO location_real_time_status (agent_route_id, is_open) VALUES ($1::uuid, FALSE)`, [ark['ПП Вулкан 03']]);
+      // Место в закрытом парке: свежий пересчёт, закрытие не первой строкой (#4807).
+      // Второе — тот же текст, но пересчёт вчерашний: пометки нет.
+      for (const [title, age] of [['ПП Вулкан 01', '5 minutes'], ['ПП Вулкан 02', '1 day']]) {
+        await pool.query(
+          `INSERT INTO location_real_time_status (agent_route_id, is_open, recommender_status, status_reason, active_alerts, updated_at)
+           VALUES ($1::uuid, TRUE, 'red', 'place_alert', ARRAY['Лавинная опасность', 'Закрыты природные парки: «Южно-Камчатский»'], NOW() - $2::interval)`,
+          [ark[title], age],
+        );
+      }
     });
 
     afterAll(async () => {
@@ -796,6 +805,12 @@ withPg('поиск маршрута по виду места пути', () => {
       const { items } = await feed(1, 2000);
       const closed = items.filter((i) => i.isOpen === false).map((i) => i.title);
       expect(closed).toEqual(['ПП Вулкан 03']);
+    });
+
+    it('закрытый парк доходит до списка мест словами; вчерашний пересчёт — нет (#4807)', async () => {
+      const { items } = await feed(1, 2000);
+      const marks = items.filter((i) => mine([i]).length > 0 && i.parkClosure).map((i) => [i.title, i.parkClosure]);
+      expect(marks).toEqual([['ПП Вулкан 01', 'Маршруты парка закрыты']]);
     });
 
     it('сбой подзапроса про туры не прячется: порядок строится одним запросом без N+1', async () => {

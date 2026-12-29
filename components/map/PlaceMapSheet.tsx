@@ -19,6 +19,8 @@ interface InitialData {
   urlSlug?: string | null;
   restrictions?: string[];
   restrictionsAt?: number | null;
+  /** «Маршруты парка закрыты» из списка мест карты (#4807). */
+  parkClosure?: string | null;
 }
 
 interface RouteLink {
@@ -35,6 +37,7 @@ interface DetailData {
   placeStatus: string | null;
   statusSource: string | null;
   statusUpdatedAt: string | null;
+  parkClosure: string | null;
   slug: string | null;
 }
 
@@ -161,6 +164,7 @@ export function PlaceMapSheet({
           placeStatus,
           statusSource,
           statusUpdatedAt,
+          parkClosure: typeof realtime?.parkClosure === 'string' ? realtime.parkClosure : null,
           slug: typeof body.slug === 'string' && body.slug.trim() ? body.slug.trim() : null,
         });
         setLoaded({ id, state: 'ok' });
@@ -184,8 +188,13 @@ export function PlaceMapSheet({
     ? initialData.restrictions[0]
     : null;
 
-  const safetyStatusText = formatPlaceSheetStatus({
-    placeStatus: detail?.placeStatus ?? initialRestriction,
+  // Закрытие парка — своей строкой: первым в статусе места может стоять другое
+  // предупреждение (лавины), и о закрытых маршрутах шторка промолчала бы. Своего
+  // статуса у места нет — закрытие и есть статус, без чужого источника.
+  const parkClosure = detail && detailState === 'ok' ? detail.parkClosure : initialData.parkClosure ?? null;
+  const ownStatus = detail?.placeStatus ?? initialRestriction;
+  const safetyStatusText = !ownStatus && parkClosure ? parkClosure : formatPlaceSheetStatus({
+    placeStatus: ownStatus,
     source: detail?.statusSource ?? (initialRestriction ? 'МЧС / КГКУ' : null),
     updatedAt: detail?.statusUpdatedAt ?? initialData.restrictionsAt ?? null,
     regionalAlertCount,
@@ -307,6 +316,9 @@ export function PlaceMapSheet({
             data-testid="sheet-safety-status"
             className="rounded-xl border border-[var(--border)] bg-[var(--bg-secondary)] px-3 py-2.5 mb-2.5 text-xs leading-relaxed text-[var(--text-primary)]"
           >
+            {ownStatus && parkClosure && (
+              <p className="mb-1 font-semibold" data-testid="sheet-park-closed">{parkClosure}</p>
+            )}
             {safetyStatusText}
           </div>
 

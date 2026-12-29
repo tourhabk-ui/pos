@@ -85,6 +85,20 @@ const PLACES = [
     onRoute: true,
     urlSlug: 'vulkan-gorelyj',
     isOpen: true,
+    parkClosure: 'Маршруты парка закрыты',
+  },
+  {
+    id: 'p3',
+    title: 'Мыс Маячный',
+    locationType: 'viewpoint',
+    activityType: null,
+    lat: 52.89,
+    lng: 158.7,
+    description: 'Мыс',
+    onRoute: true,
+    urlSlug: 'mys-mayachnyj',
+    isOpen: true,
+    parkClosure: null,
   },
 ];
 
@@ -179,8 +193,20 @@ describe('/map v2 PR 3 — поповер «Слои» и безопасност
     expect(screen.getByTestId('map-layers-popover')).toBeTruthy();
 
     // По умолчанию МЧС-закрытия передаются на карту
+    // Закрытое место и место в закрытом парке — разными знаками (#4807); открытого нет.
+    await waitFor(() => {
+      const points = h.leaflet[h.leaflet.length - 1].closurePoints as Array<{ id: string; closure?: string; reason?: string }>;
+      expect(points.map((p) => [p.id, p.closure, p.reason])).toEqual([
+        ['p1', 'place', 'Закрыто'],
+        ['p2', 'park', 'Маршруты парка закрыты'],
+      ]);
+    });
     const before = h.leaflet[h.leaflet.length - 1];
-    expect(Array.isArray(before.closurePoints)).toBe(true);
+    // Те же слова стоят в попапе маркера, у места без закрытия — ничего.
+    const markers = before.markers as Array<{ id: string; restrictions?: string[] }>;
+    expect(markers.map((m) => [m.id, m.restrictions ?? []])).toEqual([
+      ['p1', ['Закрыто']], ['p2', ['Маршруты парка закрыты']], ['p3', []],
+    ]);
 
     // Выключаем слой МЧС-закрытий
     fireEvent.click(screen.getByTestId('map-overlay-mchsClosures'));
