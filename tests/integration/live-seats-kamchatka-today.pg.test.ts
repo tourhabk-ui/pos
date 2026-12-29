@@ -82,6 +82,9 @@ withPg('«Другая дата»: сегодня — по Камчатке, н�
     expect(Array.isArray(got) ? got.map((x) => x.date) : got).toEqual(expected);
   });
 
+  /** DATE уходит в JSON моментом местной полуночи: день читается в поясе машины. */
+  const dayOf = (v: string | null | undefined): string | null =>
+    !v ? null : /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : new Date(v).toLocaleDateString('sv-SE');
   const day = async (o: number) => (await pool.query<{ d: string }>(`SELECT (${KAM_TODAY} + $1::int)::text AS d`, [o])).rows[0].d;
 
   it('календарь карточки тура и даты Ведара начинаются с сегодняшнего дня Камчатки', async () => {
@@ -104,9 +107,8 @@ withPg('«Другая дата»: сегодня — по Камчатке, н�
     expect((await loadOwnTours(ids.operator)).map((t) => t.open_dates)).toEqual([2]);
 
     const { GET } = await import('@/app/api/public/now/route');
-    const now = JSON.stringify(await (await GET()).json());
-    expect(now).toContain(await day(0));
-    expect(now).not.toContain(await day(-1));
+    const now = await (await GET()).json() as { data?: { nextDeparture: { date: string } }; nextDeparture?: { date: string } };
+    expect(dayOf((now.data ?? now).nextDeparture?.date)).toBe(await day(0));
   });
 
   it('ближайший выезд маршрута на странице компании — сегодня, а не вчера (представление, 1638)', async () => {
@@ -124,7 +126,7 @@ withPg('«Другая дата»: сегодня — по Камчатке, н�
     const vm = await pool.query<{ d: string }>(`SELECT next_departure_date::text AS d FROM v_route_marketplace WHERE tour_id = $1::bigint`, [ids.tour]);
     expect(vm.rows.map((r) => r.d)).toEqual([await day(0)]);
     const body = await res.json() as { data: Array<{ nextDeparture: string | null }> };
-    expect(body.data.map((r) => r.nextDeparture?.slice(0, 10))).toEqual([await day(0)]);
+    expect(body.data.map((r) => dayOf(r.nextDeparture))).toEqual([await day(0)]);
   });
 
   it('ни одно представление базы не сравнивает даты с CURRENT_DATE', async () => {
