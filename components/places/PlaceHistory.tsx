@@ -4,7 +4,7 @@
  * описание не должно читаться как нынешнее состояние места. Видна одна
  * выписка, остальные — под «ещё» (нативный details, текст есть в HTML).
  */
-import { historySourceWords, historyYearWords, type HistoryItem, type PlaceHistory } from '@/lib/history/words';
+import { historySourceWords, historyWhenWords, type HistoryItem, type PlaceHistory } from '@/lib/history/words';
 import { textHeight } from '@/lib/places/place-columns';
 import { pluralRu } from '@/lib/tours/multi-dates';
 
@@ -21,7 +21,8 @@ export function placeHistoryHeight(h: Shown): number {
 /** Строка под блоком: сколько лет назад это было и где смотреть нынешнее. */
 function pastNote(h: Extract<PlaceHistory, { state: 'ok' }>): string {
   if (h.items.every((i) => !i.verbatim)) return 'Это прошлые извержения, а не обстановка сегодня: она выше на странице.';
-  const year = h.items.find((i) => i.verbatim)?.observedYear ?? null;
+  const first = h.items.find((i) => i.verbatim);
+  const year = first?.observedYear ?? first?.observedPeriod?.[1] ?? null;
   const now = 'Что там сейчас — выше на странице.';
   if (year === null) return `Так место описывали раньше. ${now}`;
   const ago = h.currentYear - year;
@@ -32,10 +33,15 @@ function Item({ item }: { item: HistoryItem }) {
   const source = historySourceWords(item.source);
   return (
     <div data-history-item className="space-y-1">
-      <p className="text-base font-semibold text-[var(--text-primary)]">{historyYearWords(item.observedYear)}</p>
+      <p className="text-base font-semibold text-[var(--text-primary)]">{historyWhenWords(item)}</p>
       {item.verbatim
         ? <blockquote className="border-l-2 border-[var(--border)] pl-3 text-base text-[var(--text-primary)]">«{item.text}»</blockquote>
         : <p className="text-base text-[var(--text-primary)]">{item.text}</p>}
+      {item.oldNames.length > 0 && (
+        <p className="text-sm text-[var(--text-secondary)]">
+          Старое имя места: {item.oldNames.map((n) => `«${n}»`).join(', ')}.
+        </p>
+      )}
       {item.note && <p className="text-sm text-[var(--text-secondary)]">{item.note}</p>}
       <p className="text-sm text-[var(--text-secondary)] break-words">
         {item.translation && `${item.translation}. `}

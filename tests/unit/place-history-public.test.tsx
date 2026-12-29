@@ -14,7 +14,7 @@ const { poolQuery } = vi.hoisted(() => ({ poolQuery: vi.fn() }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: (...a: unknown[]) => poolQuery(...a) } }));
 
 import { historyItems, historyLinesForAgent, loadPlaceHistory, pickHistory, type ApprovedRow } from '@/lib/history/public';
-import { historyYearWords, type PlaceHistory } from '@/lib/history/words';
+import { historyWhenWords, historyYearWords, type PlaceHistory } from '@/lib/history/words';
 import { historyJsonLd } from '@/lib/history/jsonld';
 import { HISTORY_SOURCES, sourceAllowsApproval } from '@/lib/history/sources';
 import { GVP_CONFIRMED_PAIRS } from '@/lib/geo/gvp-confirmed-pairs';
@@ -44,14 +44,6 @@ const book = (o: Partial<ApprovedRow> = {}): ApprovedRow => ({
 const exact = GVP_CONFIRMED_PAIRS.find((p) => p.confidence === 'exact')!;
 const member = GVP_CONFIRMED_PAIRS.find((p) => p.confidence === 'complex-member')!;
 
-/** Книга с проверенным правом: в реестре таких пока нет, поэтому право подставлено на время теста. */
-function withBookRights(key: string, run: () => void): void {
-  const src = HISTORY_SOURCES[key] as { rights: string };
-  const was = src.rights;
-  src.rights = 'ok';
-  try { run(); } finally { src.rights = was; }
-}
-
 beforeEach(() => { poolQuery.mockReset(); });
 afterEach(cleanup);
 
@@ -76,7 +68,7 @@ describe('реестр источников (#4779)', () => {
 
 describe('отбор выписок', () => {
   it('источник с непроверенным правом и незаписанный источник наружу не идут', () => {
-    expect(historyItems(exact.placeId, [book(), book({ source_key: 'neizvestno' })])).toEqual([]);
+    expect(historyItems(exact.placeId, [book({ source_key: 'komarov-1912' }), book({ source_key: 'neizvestno' })])).toEqual([]);
   });
 
   it('запись, из которой не собралась строка, не показывается', () => {
@@ -89,10 +81,19 @@ describe('отбор выписок', () => {
   });
 
   it('книги — первыми по возрастанию года, извержения — от последнего; не больше трёх', () => {
-    withBookRights('krasheninnikov-1755', () => {
-      const items = historyItems(exact.placeId, [eruption('1', 1990), eruption('2', 2025), book({ id: '901', observed_year: 1740 }), book()]);
-      expect(pickHistory(items).map((i) => i.id)).toEqual(['900', '901', '2']);
-    });
+    const items = historyItems(exact.placeId, [eruption('1', 1990), eruption('2', 2025), book({ id: '901', observed_year: 1740 }), book()]);
+    expect(pickHistory(items).map((i) => i.id)).toEqual(['900', '901', '2']);
+  });
+
+  it('год в отрывке не назван — годы, когда автор был на Камчатке, а не год печати', () => {
+    const [i] = historyItems(exact.placeId, [book({ observed_year: null })]);
+    expect(historyWhenWords(i!)).toBe('1737–1741 гг.');
+    expect(historyWhenWords(historyItems(exact.placeId, [book()])[0]!)).toBe('1737 г.');
+  });
+
+  it('старое имя — только то, что стоит в самой цитате', () => {
+    const [i] = historyItems(exact.placeId, [book({ original_text: 'а от камчадалов Колкокро называется', old_names: ['Колкокро', 'Выдумка'] })]);
+    expect(i!.oldNames).toEqual(['Колкокро']);
   });
 
   it('сбой базы — «не прочиталось» с SQLSTATE в логе, пустой ответ — «нет»', async () => {
@@ -140,6 +141,19 @@ describe('блок на карточке', () => {
     expect(container.querySelector('blockquote')!.textContent).toBe('«пробный перевод»');
     expect(container.textContent).toContain('Перевод Ведара с немецкого');
     expect(container.textContent).toContain('Так место видели 284 года назад');
+  });
+
+  it('книга без года в тексте: годы автора, издание, старое имя; в разметке и у агента — то же', async () => {
+    poolQuery.mockResolvedValueOnce({ rows: [book({ observed_year: null, original_text: 'проба Колкокро', old_names: ['Колкокро'] })] });
+    const h = await loadPlaceHistory(exact.placeId, NOW);
+    if (h.state !== 'ok') throw new Error('ждали выписку');
+    const { container } = render(<PlaceHistoryBlock history={h} />);
+    expect(container.textContent).toContain('1737–1741 гг.');
+    expect(container.textContent).toContain('текст по изданию 1949 г.');
+    expect(container.textContent).toContain('Старое имя места: «Колкокро»');
+    expect(container.textContent).toContain('Так место видели 286 лет назад');
+    expect(historyJsonLd(h).subjectOf![0]).toMatchObject({ '@type': 'Quotation', temporalCoverage: '1737/1741' });
+    expect(historyLinesForAgent(h)[1]).toMatch(/^- 1737–1741 гг\.: .*Старое имя места: «Колкокро»\..*Источник: С\. П\. Крашенинников/);
   });
 
   it('не прочиталось — строка сбоя, а не пустой раздел', () => {

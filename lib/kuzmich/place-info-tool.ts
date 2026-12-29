@@ -37,12 +37,15 @@ import { describeForAgent } from '@/lib/places/description-voice';
 import { asProfileSource, honestSafetyFields } from '@/lib/safety/profile-source';
 import { containsPattern, foldYo, yoFoldedSql } from '@/lib/db/like';
 import { KUZMICH_KNOWLEDGE_SCOPE_SQL } from '@/lib/kuzmich/knowledge-scope';
-import { historyLinesForAgent, loadPlaceHistory } from '@/lib/history/public';
+import { historyLinesForAgent, loadPlaceHistory, oldNameMatchSql } from '@/lib/history/public';
+import { isOldName, oldNameWords } from '@/lib/history/words';
 import { loadPlaceTours, offerLinesForAgent } from '@/lib/places/place-tours';
 import { getPublicBaseUrl } from '@/lib/config';
 import { permitLinesForRoutes, routePermitCasesFor } from '@/lib/parks/route-permit';
 
 export interface PlaceRow {
+  /** Старое имя, по которому нашлось место (lib/history/words, OldName). */
+  old_name?: unknown;
   /** id места — для ссылки на карточку (только в чате, см. pageLinks). */
   id?: string;
   name: string; description: string | null; category: string | null; district: string | null; is_visible?: boolean | null;
@@ -209,6 +212,9 @@ export function composePlaceInfo(query: string, places: PlaceRow[], notes: NoteR
     const cat = primary.category ? ` [${primary.category}]` : '';
     const district = primary.district ? ` (${primary.district})` : '';
     const card = [`${primary.name}${cat}${district}`, ...placeFactLines(primary)];
+    if (isOldName(primary.old_name)) {
+      card.splice(1, 0, `Найдено по запросу: ${oldNameWords(primary.old_name)}. Сейчас место называется «${primary.name}».`);
+    }
     // Голос описания (lib/places/description-voice): дневник — рассказ о
     // поездке, которой не было, и его «вчера», «фумаролы работают» агент
     // принял бы за наблюдение о сегодняшнем состоянии места. Не отдаём и
@@ -249,14 +255,17 @@ export async function placeInfoForKuzmich(placeName: string, opts: PlaceInfoOpti
       `SELECT p.id::text AS id, p.name, p.description, p.category, p.district, p.is_visible,
               p.location_type, p.lat, p.lng,
               lsp.altitude_m, lsp.hazard_types, lsp.profile_source, lsp.nearest_medical_km,
-              lsp.sat_communicator_required, lsp.registration_required
+              lsp.sat_communicator_required, lsp.registration_required, old.name AS old_name
          FROM places p
          LEFT JOIN location_safety_profile lsp ON lsp.agent_route_id = p.ark_id
-        WHERE p.merged_into_id IS NULL AND (${placeMatch.clause})
+         -- Старое имя из одобренной выписки (#4784): только у видимого места и
+         -- только имя целиком; в ответе оно подписано как старое.
+         LEFT JOIN LATERAL (SELECT ${oldNameMatchSql('p', `$${exactParam}`)} AS name) old ON p.is_visible IS NOT FALSE
+        WHERE p.merged_into_id IS NULL AND ((${placeMatch.clause}) OR old.name IS NOT NULL)
         -- Точное имя или псевдоним — первым (аудит 09.11: «Курильское озеро»
         -- отдавало кальдеру), потом вулкан (#2888: «Ключевской» — и парк, и
         -- вулкан), потом кратчайшее имя — lib/places/name-match.
-        ORDER BY ${placeRankOrderSql('p', exactParam)}
+        ORDER BY (old.name IS NOT NULL) DESC, ${placeRankOrderSql('p', exactParam)}
         LIMIT 3`,
       [...placeMatch.params, exactNameKey(placeName)],
     ),
