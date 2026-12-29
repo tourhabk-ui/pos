@@ -50,6 +50,7 @@ const MIGRATION_1623 = readFileSync(join(process.cwd(), 'migrations/1623_five_vo
 const MIGRATION_1624 = readFileSync(join(process.cwd(), 'migrations/1624_uzon_geysers_tolbachik_passports.sql'), 'utf-8');
 const MIGRATION_1625 = readFileSync(join(process.cwd(), 'migrations/1625_karymskoe_lake_short_line.sql'), 'utf-8');
 const MIGRATION_1627 = readFileSync(join(process.cwd(), 'migrations/1627_foreign_lines_and_six_place_points.sql'), 'utf-8');
+const MIGRATION_1630 = readFileSync(join(process.cwd(), 'migrations/1630_five_route_texts_sourced.sql'), 'utf-8');
 const MIGRATION_1620 = readFileSync(join(process.cwd(), 'migrations/1620_passport_mchs_flag_three_routes.sql'), 'utf-8');
 
 withPg('модель не пишет тексты мест (слово владельца 22.10)', () => {
@@ -1064,6 +1065,66 @@ withPg('модель не пишет тексты мест (слово влад�
       expect(kept[BYSTR]).toMatchObject({ line: true, km: 0.5, lat: 56.0228042 });
       expect(kept['vulkan-karymskiy']).toMatchObject({ line: false, level: 'easy', meta: 'Лёгкий' });
       expect((await placeState())['sopka-nikolskaya']).toEqual([53.02, 158.64]);
+      await clean();
+    });
+
+    it('1630: пять выдуманных описаний сняты, четыре заменены текстом с источником, своё остаётся', async () => {
+      const { routeTextSource } = await import('@/lib/routes/description-source');
+      const OLD: Record<string, string> = {
+        'hodutkinskie-termalnye-istochniki-marshrut': 'Ходуткинские термальные источники представляют собой группу естественных горячих ключей, расположенных в труднодоступной зоне.',
+        'etnicheskoe-stojbishche-kajnyran-marshrut': 'Треккинг к этническому стойбищу Кайныран — это возможность совместить активный отдых. Объект, вероятно, расположен в удаленной зоне.',
+        'mayak-bolsheretskij-marshrut': 'Треккинг к Маяку Большерецкому представляет собой путешествие к одному из объектов.',
+        'sopka-nikolskaya-2': 'Сопка Никольская — природное возвышение в Камчатском крае, рекомендованное для треккинга.',
+        'mys-zhupanova': 'Мыс Жупанова — это треккинговый маршрут на Камчатке, который проходит по территории.',
+      };
+      const NEW: Record<string, RegExp> = {
+        'hodutkinskie-termalnye-istochniki-marshrut': /88 °C/,
+        'etnicheskoe-stojbishche-kajnyran-marshrut': /Раздольный/,
+        'mayak-bolsheretskij-marshrut': /1956 года/,
+        'sopka-nikolskaya-2': /1854 году/,
+      };
+      const slugs = Object.keys(OLD);
+      const clean = () => pool.query('DELETE FROM kamchatka_routes WHERE slug = ANY($1)', [slugs]);
+      const state = async () => Object.fromEntries((await pool.query(
+        `SELECT slug, description, description_withdrawn AS withdrawn, description_withdrawn_reason AS reason, updated_at
+           FROM kamchatka_routes WHERE slug = ANY($1)`, [slugs])).rows.map((r) => [r.slug, r]));
+      const journal = async (slug: string) => (await pool.query<{ by: string; chars: number; facts: unknown }>(
+        `SELECT dp.written_by AS by, dp.chars, dp.facts_given AS facts FROM description_provenance dp
+           JOIN kamchatka_routes r ON dp.entity_id::text = COALESCE(r.ark_id, r.id)::text WHERE r.slug = $1`, [slug])).rows;
+
+      await clean();
+      for (const [slug, text] of Object.entries(OLD)) await route(slug, slug, text);
+      await pool.query(MIGRATION_1630);
+      const after = await state();
+      for (const [slug, text] of Object.entries(OLD)) {
+        expect(after[slug].withdrawn, slug).toBe(text);
+        expect(after[slug].reason, slug).toMatch(/миграция 1630$/);
+      }
+      for (const [slug, fact] of Object.entries(NEW)) {
+        expect(after[slug].description, slug).toMatch(fact);
+        expect(after[slug].description, slug).not.toMatch(/вероятно|Треккинг/);
+        const [w, ...rest] = await journal(slug);
+        expect(rest, slug).toEqual([]);
+        expect(routeTextSource(w, [...after[slug].description].length), slug).toBe('sourced');
+      }
+      // Источника нет — нет и текста, и записи о том, что он написан.
+      expect(after['mys-zhupanova'].description).toBeNull();
+      expect(await journal('mys-zhupanova')).toEqual([]);
+      await pool.query(MIGRATION_1630);
+      expect(await state()).toEqual(after);
+      for (const slug of Object.keys(NEW)) expect(await journal(slug), slug).toHaveLength(1);
+      await clean();
+
+      // Переписанное человеком и решение владельца остаются.
+      await route('mys-zhupanova', 'Мыс Жупанова', 'Свой текст.');
+      const owned = await route('sopka-nikolskaya-2', 'Сопка Никольская', OLD['sopka-nikolskaya-2']);
+      await pool.query(
+        `INSERT INTO description_provenance (entity_id, entity_kind, entity_title, written_by, facts_given, facts_count, chars)
+         VALUES ($1, 'route', 'Сопка Никольская', 'owner-decision', '[]'::jsonb, 0, 80)`, [owned]);
+      await pool.query(MIGRATION_1630);
+      const kept = await state();
+      expect(kept['mys-zhupanova']).toMatchObject({ description: 'Свой текст.', withdrawn: null });
+      expect(kept['sopka-nikolskaya-2']).toMatchObject({ description: OLD['sopka-nikolskaya-2'], withdrawn: null });
       await clean();
     });
 
