@@ -89,9 +89,12 @@ export function PlaceMapSheet({
   distLabel,
   regionalAlertCount = null,
 }: Props) {
-  const [detail, setDetail] = useState<DetailData | null>(null);
-  const [loaded, setLoaded] = useState<{ id: string; state: 'ok' | 'failed' } | null>(null);
-  const detailState: DetailState = loaded && loaded.id === initialData.id ? loaded.state : 'loading';
+  // Ответ хранится вместе с id своего места: лист не размонтируется при выборе
+  // другого места, и статус, фото или ссылка прежнего не должны стоять под новым именем.
+  const [loaded, setLoaded] = useState<{ id: string; detail: DetailData | null } | null>(null);
+  const own = loaded?.id === initialData.id ? loaded : null;
+  const detail = own?.detail ?? null;
+  const detailState: DetailState = !own ? 'loading' : own.detail ? 'ok' : 'failed';
   const [shareStatus, setShareStatus] = useState<string | null>(null);
   const fav = useWishlist('place', initialData.id);
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -110,13 +113,16 @@ export function PlaceMapSheet({
   useEffect(() => {
     if (isOffline) return;
     const id = initialData.id;
+    let left = false;
+    // Запоздавший ответ о прежнем месте не перезаписывает нынешнее.
+    const settle = (d: DetailData | null) => { if (!left) setLoaded({ id, detail: d }); };
     fetch(`/api/places/${id}`)
       .then((r) => r.json())
       .then((d: unknown) => {
         const body = typeof d === 'object' && d !== null
           ? (d as Record<string, unknown>).data as Record<string, unknown> | undefined
           : undefined;
-        if (!body) { setLoaded({ id, state: 'failed' }); return; }
+        if (!body) { settle(null); return; }
         const safety = typeof body.safety === 'object' && body.safety !== null ? body.safety as Record<string, unknown> : null;
         const realtime = typeof body.realtime === 'object' && body.realtime !== null ? body.realtime as Record<string, unknown> : null;
         const hazards = Array.isArray(safety?.hazardTypes)
@@ -156,7 +162,7 @@ export function PlaceMapSheet({
           }
         }
 
-        setDetail({
+        settle({
           photoUrl: (body.photoUrl as string | null) ?? null,
           routes,
           description: typeof body.description === 'string' ? body.description : null,
@@ -167,12 +173,12 @@ export function PlaceMapSheet({
           parkClosure: typeof realtime?.parkClosure === 'string' ? realtime.parkClosure : null,
           slug: typeof body.slug === 'string' && body.slug.trim() ? body.slug.trim() : null,
         });
-        setLoaded({ id, state: 'ok' });
       })
       .catch((err: unknown) => {
         console.error('[place-sheet] карточка места не загрузилась:', err instanceof Error ? err.name : 'unknown');
-        setLoaded({ id, state: 'failed' });
+        settle(null);
       });
+    return () => { left = true; };
   }, [initialData.id, isOffline]);
 
   const typeLabel = LOCATION_LABELS[initialData.locationType ?? 'other'] ?? 'Место';
@@ -191,7 +197,7 @@ export function PlaceMapSheet({
   // Закрытие парка — своей строкой: первым в статусе места может стоять другое
   // предупреждение (лавины), и о закрытых маршрутах шторка промолчала бы. Своего
   // статуса у места нет — закрытие и есть статус, без чужого источника.
-  const parkClosure = detail && detailState === 'ok' ? detail.parkClosure : initialData.parkClosure ?? null;
+  const parkClosure = detail ? detail.parkClosure : initialData.parkClosure ?? null;
   const ownStatus = detail?.placeStatus ?? initialRestriction;
   const safetyStatusText = !ownStatus && parkClosure ? parkClosure : formatPlaceSheetStatus({
     placeStatus: ownStatus,

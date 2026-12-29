@@ -1,0 +1,71 @@
+// @vitest-environment jsdom
+/**
+ * Лист места на карте не размонтируется, когда выбирают другое место
+ * (замечание ревью #4818, прислано владельцем 29.12). Судится рендером: под
+ * именем нового места не стоит ни статус, ни описание, ни ссылка прежнего.
+ */
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), back: vi.fn() }), usePathname: () => '/map' }));
+
+import { PlaceMapSheet } from '@/components/map/PlaceMapSheet';
+
+const AVALANCHE = 'Лавинная опасность на склонах Горелого';
+const body = (slug: string, description: string, alerts: string[]) => ({
+  success: true,
+  data: {
+    slug, description, photoUrl: null, routes: [{ id: `r-${slug}`, title: `Маршрут ${slug}` }],
+    realtime: { isOpen: true, activeAlerts: alerts, updatedAt: '2026-12-29T05:55:00Z' },
+  },
+});
+
+/** Ответы приходят, когда их отпустит тест. */
+function heldFetch() {
+  const waiting = new Map<string, { ok: (b: unknown) => void; fail: () => void }>();
+  vi.stubGlobal('fetch', vi.fn((url: string) => new Promise((resolve, reject) => {
+    waiting.set(url, { ok: (b) => resolve({ json: () => Promise.resolve(b) }), fail: () => reject(new Error('сеть')) });
+  })));
+  return (id: string) => waiting.get(`/api/places/${id}`)!;
+}
+const sheet = (id: string, title: string) => (
+  <PlaceMapSheet
+    initialData={{ id, title, locationType: 'volcano', lat: 52.5, lng: 158, description: '' }}
+    userPos={null} isOffline={false} onClose={() => {}} distLabel={null}
+  />
+);
+const text = () => screen.getByTestId('place-map-sheet').textContent ?? '';
+const links = () => screen.getAllByRole('link').map((a) => a.getAttribute('href') ?? '').join(' ');
+const nothingOfFirst = () => {
+  expect(text()).toContain('Мутновский');
+  expect(text()).not.toMatch(/Лавинная опасность|Описание Горелого|Маршрут gorelyj/);
+  expect(links()).not.toContain('gorelyj');
+};
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+describe('лист места: выбрали другое место', () => {
+  it('до ответа, после отказа и после ответа — только о новом месте', async () => {
+    const answer = heldFetch();
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { rerender } = render(sheet('p1', 'Горелый'));
+    await act(async () => answer('p1').ok(body('gorelyj', 'Описание Горелого', [AVALANCHE])));
+    await waitFor(() => expect(text()).toContain(AVALANCHE));
+
+    rerender(sheet('p2', 'Мутновский'));
+    nothingOfFirst();
+    await act(async () => answer('p2').fail());
+    await waitFor(() => expect(text()).toContain('Опасности места не загрузились'));
+    nothingOfFirst();
+  });
+
+  it('запоздавший ответ о прежнем месте не вытесняет нынешнее', async () => {
+    const answer = heldFetch();
+    const { rerender } = render(sheet('p1', 'Горелый'));
+    rerender(sheet('p2', 'Мутновский'));
+    await act(async () => answer('p2').ok(body('mutnovskij', 'Описание Мутновского', [])));
+    await waitFor(() => expect(text()).toContain('Описание Мутновского'));
+    await act(async () => answer('p1').ok(body('gorelyj', 'Описание Горелого', [AVALANCHE])));
+    expect(text()).toContain('Описание Мутновского');
+    nothingOfFirst();
+  });
+});
