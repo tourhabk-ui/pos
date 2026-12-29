@@ -47,6 +47,7 @@ const MIGRATION_1618 = readFileSync(join(process.cwd(), 'migrations/1618_esso_tu
 const MIGRATION_1619 = readFileSync(join(process.cwd(), 'migrations/1619_umbrella_park_nine_routes.sql'), 'utf-8');
 const MIGRATION_1621 = readFileSync(join(process.cwd(), 'migrations/1621_park_routes_sinegore_dajki.sql'), 'utf-8');
 const MIGRATION_1623 = readFileSync(join(process.cwd(), 'migrations/1623_five_volcano_routes_no_easy.sql'), 'utf-8');
+const MIGRATION_1624 = readFileSync(join(process.cwd(), 'migrations/1624_uzon_geysers_tolbachik_passports.sql'), 'utf-8');
 const MIGRATION_1620 = readFileSync(join(process.cwd(), 'migrations/1620_passport_mchs_flag_three_routes.sql'), 'utf-8');
 
 withPg('модель не пишет тексты мест (слово владельца 22.10)', () => {
@@ -929,6 +930,119 @@ withPg('модель не пишет тексты мест (слово влад�
       const kept = await state();
       expect(kept['vulkan-karymskiy']).toMatchObject({ level: 'hard', source: null });
       expect(kept['vulkan-mutnovskiy-874283be']).toMatchObject({ level: 'easy', source: 'passport' });
+      await clean();
+    });
+
+    it('1624: паспорта Узона и Долины гейзеров, одна карточка на Узон и на Толбачик, снятая длина не возвращается', async () => {
+      const [GEYSERS, UZON, WALK, LAKE, TOLBACHIK, UZON_TWIN, TOLBACHIK_TWIN] = ['dolina-geyzerov-385d1c98', 'visitkamchatka-uzon-land',
+        'kaldera-uzon-dolina-gejzerov', 'ozero-karymskoe-vulkana-akademii-nauk', 'visitkamchatka-tolbachik', 'kaldera-vulkana-uzon', 'vulkan-ploskij-tolbachik-2'];
+      const OTHER = 'sosednyaya-liniya';
+      const slugs = [GEYSERS, UZON, WALK, LAKE, TOLBACHIK, UZON_TWIN, TOLBACHIK_TWIN, OTHER];
+      const OLD = 'https://visitkamchatka.ru/upload/route_passports/';
+      // Текст карточки — тот, что положила 1606.
+      const uzonText = /'visitkamchatka-uzon-land', '[^']*',\s*'([^']+)'/.exec(MIGRATION_1606)![1];
+      const partner = (await pool.query<{ id: string }>(
+        `INSERT INTO partners (name, category, contact) VALUES ('Компания 1624', 'operator', '{}'::jsonb) RETURNING id::text`)).rows[0].id;
+      const arks = [await place('Место Узона', null), await place('Место Толбачика', null)];
+      // route-twins-enrich берёт маршрут, у которого есть место с тем же именем.
+      for (const name of [WALK, OTHER]) await place(name, null);
+      const line = JSON.stringify({ type: 'LineString', source: 'external',
+        coordinates: Array.from({ length: 12 }, (_, i) => [160.01 + i * 0.0015, 54.5, 650]) });
+      const clean = async () => {
+        await pool.query('DELETE FROM operator_tours WHERE operator_id::text = $1', [partner]);
+        await pool.query('DELETE FROM kamchatka_routes WHERE slug = ANY($1::text[])', [slugs]);
+      };
+      const seed = async (over: Record<string, string> = {}) => {
+        await clean();
+        const facts: Record<string, string> = {
+          [GEYSERS]: `distance_km = 1, distance_note = 'по настилам', duration_hours = 2.5, difficulty = 'easy', pdf_url = '${OLD}geyzers_kron.pdf'`,
+          [UZON]: `distance_km = 1.25, duration_hours = 2.5, pdf_url = '${OLD}uzon_land.pdf'`,
+          [WALK]: `distance_km = 1.1, difficulty = 'easy', difficulty_source = 'computed_v1', geometry = '${line}'::jsonb`,
+          [LAKE]: `distance_km = 0.4, difficulty = 'easy'`,
+          [TOLBACHIK]: `distance_km = 12, distance_note = 'в одну сторону'`,
+          [UZON_TWIN]: `distance_km = 1.1`, [TOLBACHIK_TWIN]: `distance_km = 1.7`,
+          [OTHER]: `geometry = '${line}'::jsonb`,
+        };
+        for (const slug of slugs) {
+          await route(slug, slug, slug === UZON ? uzonText : `Текст ${slug}`);
+          await pool.query(`UPDATE kamchatka_routes SET ${over[slug] ?? facts[slug]} WHERE slug = $1`, [slug]);
+        }
+        for (const [i, twin] of [UZON_TWIN, TOLBACHIK_TWIN].entries()) {
+          await pool.query(
+            `INSERT INTO route_waypoints (route_id, place_id, position, link_kind)
+             SELECT r.id, p.id, 0, 'waypoint' FROM kamchatka_routes r, places p WHERE r.slug = $1 AND p.ark_id::text = $2`, [twin, arks[i]]);
+          await pool.query(
+            `INSERT INTO operator_tours (operator_id, title, base_price, route_id)
+             SELECT $1::uuid, $2::text, 5000, id FROM kamchatka_routes WHERE slug = $2`, [partner, twin]);
+        }
+      };
+      const state = async () => Object.fromEntries((await pool.query(
+        `SELECT r.slug, r.distance_km::float8 AS km, r.duration_hours::float8 AS hours, r.difficulty, r.official_passport_url AS passport, r.pdf_url AS pdf,
+                r.passport_verified_at IS NOT NULL AS verified, r.is_visible AS visible, r.description, r.description_withdrawn AS withdrawn, r.updated_at,
+                (SELECT k.slug FROM kamchatka_routes k WHERE k.id::text = r.merged_into_id::text) AS into,
+                (SELECT count(*)::int FROM route_waypoints w WHERE w.route_id::text = r.id::text) AS places,
+                (SELECT json_agg(t.title) FROM operator_tours t WHERE t.route_id::text = r.id::text) AS tours
+           FROM kamchatka_routes r WHERE r.slug = ANY($1::text[])`, [slugs])).rows.map((r) => [r.slug, r]));
+
+      await seed();
+      await pool.query(MIGRATION_1624);
+      const after = await state();
+      const K = 'https://kronoki.ru/upload/iblock/';
+      expect(after[GEYSERS]).toMatchObject({ km: 1.1, hours: 2.5, difficulty: 'easy', passport: `${K}46d/hd0ypun0eila015ykwtfh7hv76n3ygyc.PDF`, verified: true });
+      expect(after[UZON]).toMatchObject({ km: 2.2, hours: 1.5, passport: `${K}f3f/ov274nvrp9azdy6x6qvzdx1aohpp4hup.PDF`,
+        pdf: `${K}f3f/ov274nvrp9azdy6x6qvzdx1aohpp4hup.PDF`, withdrawn: uzonText, places: 1, tours: [UZON_TWIN] });
+      expect(after[UZON].description).toContain('2,2 км');
+      expect(after[UZON].description).not.toContain('1,25');
+      expect(after[TOLBACHIK]).toMatchObject({ km: 12, places: 1, tours: [TOLBACHIK_TWIN] });
+      expect(after[WALK]).toMatchObject({ km: null, difficulty: null, visible: true });
+      expect(after[LAKE]).toMatchObject({ km: 0.4, difficulty: null, visible: true });
+      const { resolveMergedRoute } = await import('@/lib/routes/resolve-route-ref');
+      for (const [twin, keep] of [[UZON_TWIN, UZON], [TOLBACHIK_TWIN, TOLBACHIK]]) {
+        expect(after[twin]).toMatchObject({ visible: false, into: keep });
+        expect(await resolveMergedRoute(twin)).toBe(keep);
+      }
+      // Источник текста записан.
+      const { routeTextSource } = await import('@/lib/routes/description-source');
+      const { rows: [w] } = await pool.query<{ by: string; chars: number; facts: unknown }>(
+        `SELECT dp.written_by AS by, dp.chars, dp.facts_given AS facts FROM description_provenance dp
+           JOIN kamchatka_routes r ON dp.entity_id::text = COALESCE(r.ark_id, r.id)::text WHERE r.slug = $1`, [UZON]);
+      expect(routeTextSource(w, [...after[UZON].description].length)).toBe('sourced');
+      await pool.query(MIGRATION_1624);
+      expect(await state()).toEqual(after);
+
+      // Оба пересчёта меряют соседнюю линию, а снятую длину не возвращают.
+      const secret = process.env.CRON_SECRET;
+      process.env.CRON_SECRET = 'test-cron-secret';
+      const { NextRequest } = await import('next/server');
+      const call = async (name: 'route-fields-backfill' | 'route-twins-enrich', body: object) => {
+        const { POST } = name === 'route-fields-backfill'
+          ? await import('@/app/api/cron/route-fields-backfill/route') : await import('@/app/api/cron/route-twins-enrich/route');
+        const res = await POST(new NextRequest(`http://localhost/api/cron/${name}`, {
+          method: 'POST', headers: { authorization: 'Bearer test-cron-secret', 'content-type': 'application/json' }, body: JSON.stringify(body),
+        }));
+        expect(res.status).toBe(200);
+        return JSON.stringify(await res.json());
+      };
+      try {
+        const twins = await call('route-twins-enrich', { dry_run: true, limit: 60 });
+        expect(twins).toContain(OTHER);
+        expect(twins).not.toContain(WALK);
+        await call('route-fields-backfill', { step: 'distance', dry_run: false, limit: 200 });
+      } finally {
+        if (secret === undefined) delete process.env.CRON_SECRET; else process.env.CRON_SECRET = secret;
+      }
+      const measured = await state();
+      expect(measured[OTHER].km).toBeGreaterThan(0.5);
+      expect(measured[WALK].km).toBeNull();
+
+      // Записанное человеком остаётся: своя длина, свой паспорт, свой текст.
+      await seed({ [GEYSERS]: `distance_km = 1.3, official_passport_url = 'https://example.org/p.pdf'`, [WALK]: `distance_km = 14, difficulty = 'hard'`,
+        [UZON]: `distance_km = 3, description = 'Свой текст.'` });
+      await pool.query(MIGRATION_1624);
+      const kept = await state();
+      expect(kept[GEYSERS]).toMatchObject({ km: 1.3, passport: 'https://example.org/p.pdf' });
+      expect(kept[WALK]).toMatchObject({ km: 14, difficulty: 'hard' });
+      expect(kept[UZON]).toMatchObject({ km: 3, description: 'Свой текст.' });
       await clean();
     });
 
