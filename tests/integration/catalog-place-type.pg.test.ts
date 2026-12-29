@@ -1064,6 +1064,8 @@ withPg('карточка без своей линии не берёт чужую
     const bare = await add('bare-ark', null, { ark: true });
     const copy = await add('bare-ark-copy', null, { lat: 55.5, mergedInto: bare });
     await pool.query('UPDATE kamchatka_routes SET ark_id = $2::uuid WHERE id = $1::uuid', [copy, bare]);
+    // Живая строка записана последней: прежнее условие брало первую, то есть копию.
+    await pool.query('UPDATE kamchatka_routes SET updated_at = NOW() WHERE ark_id = $1::uuid AND merged_into_id IS NULL', [bare]);
     expect(await seen(bare)).toEqual({ card: null, gpx: null });
 
     const linked = await add('linked', 'https://portal.example');

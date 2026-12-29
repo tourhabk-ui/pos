@@ -14,6 +14,7 @@
  *    по обоим id. Маршрут с заполненным ark_id раньше молча терял трек,
  *    точки и находимость в поиске.
  */
+import { OWN_ROUTE_JOIN_SQL } from '@/lib/routes/borrowed-line';
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -119,7 +120,10 @@ describe('пространство id выбора маршрута едино (
 
   it('детальный эндпоинт находит строку kamchatka_routes по обоим id', () => {
     const src = read('lib/routes/route-detail.ts');
-    expect(src).toMatch(/kr\.id = ark\.id OR kr\.ark_id = ark\.id/);
+    // Условие то же, что у VIEW, и слитую копию не берёт. Поведение на базе —
+    // «карточка без своей линии…» в tests/integration/catalog-place-type.pg.test.ts.
+    expect(OWN_ROUTE_JOIN_SQL).toMatch(/COALESCE\(kr\.ark_id, kr\.id\) = ark\.id AND kr\.merged_into_id IS NULL/);
+    expect(src).toContain('${OWN_ROUTE_JOIN_SQL}');
     // Внутренние таблицы (waypoints, marketplace, view_count) ищутся по
     // каноническому id строки, а не по id VIEW.
     expect(src).toMatch(/routeDbId/);
