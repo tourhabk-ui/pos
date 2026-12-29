@@ -5,10 +5,28 @@
 /** Исход одного числа: значения за оба дня либо причина, почему их нет. */
 export type Metric<T> = { ok: true; today: T; yesterday: T } | { ok: false; error: string };
 
+/** Длина окна сводки в камчатских сутках. 1 — «сегодня» против «вчера». */
+export const SUMMARY_DAYS = [1, 7, 30, 90] as const;
+export type SummaryDays = (typeof SUMMARY_DAYS)[number];
+
+export type SummaryKey = 'people' | 'mcp' | 'a2a' | 'kuzmich' | 'requests' | 'drafts';
+
 export interface DaySummary {
-  /** Камчатские даты окон, YYYY-MM-DD. «Сегодня» — до текущей минуты. */
+  /**
+   * Первый день каждого из двух окон, YYYY-MM-DD по Камчатке. При окне в сутки это
+   * сегодня и вчера. При окне в N дней поле `today` каждого числа — последние N дней
+   * с сегодняшним, `yesterday` — N дней перед ними.
+   */
   today: string;
   yesterday: string;
+  /** Длина окна. Нет поля — сутки (прежний сервер). */
+  days?: SummaryDays;
+  /**
+   * С какого дня есть записи у каждого числа (null — записей нет). Без этого ноль за
+   * прошлые 90 дней не отличить от «учёт ещё не вёлся». Только при окне длиннее суток;
+   * `null` вместо всего объекта — не прочиталось.
+   */
+  starts?: Record<SummaryKey, string | null> | null;
   people: Metric<{ visitors: number; views: number; bot_views: number }>;
   mcp: Metric<{ calls: number; callers: number }>;
   a2a: Metric<{ requests: number; callers: number }>;

@@ -25,6 +25,11 @@
  *   (source 'seat_request'), не считается второй раз: запрос уже в числе.
  *   Свои и тестовые — отдельным числом, не в общем.
  * - черновики агентов — шаги agent_draft_*, без своих.
+ *
+ * Окно бывает длиннее суток (слово владельца 29.12: переключатель «7 / 30 / 90 дней»
+ * стоял над этими числами и их не менял). Запросы те же, двигаются только границы:
+ * последние N камчатских дней против N дней перед ними. Отпечатки посетителя и
+ * вызывающего суточные, поэтому один человек за N дней считается в каждый свой день.
  */
 
 import { pool } from '@/lib/db-pool';
@@ -36,12 +41,12 @@ import { KUZMICH_ANSWER_ACTION } from '@/lib/kuzmich/answer-ceiling';
 import { SEAT_ANSWER_BOOKING_SOURCE } from '@/lib/funnel/steps';
 
 export type { Metric, DaySummary } from '@/lib/analytics/day-summary-types';
-import type { Metric, DaySummary } from '@/lib/analytics/day-summary-types';
+import type { Metric, DaySummary, SummaryDays, SummaryKey } from '@/lib/analytics/day-summary-types';
 
-/** Границы окон: [вчера, сегодня) и [сегодня, сейчас]. */
-export function dayWindows(now: Date): { today: string; yesterday: string; from: Date; split: Date; to: Date } {
-  const today = kamchatkaDate(now);
-  const yesterday = shiftDate(today, -1);
+/** Границы окон: [вчера, сегодня) и [сегодня, сейчас]; при days = N — по N суток каждое. */
+export function dayWindows(now: Date, days: SummaryDays = 1): { today: string; yesterday: string; from: Date; split: Date; to: Date } {
+  const today = shiftDate(kamchatkaDate(now), 1 - days);
+  const yesterday = shiftDate(today, -days);
   return { today, yesterday, from: kamchatkaDayStart(yesterday), split: kamchatkaDayStart(today), to: now };
 }
 
@@ -78,6 +83,28 @@ export const DRAFTS_DAY_SQL = `SELECT ${DAY_OF('created_at', '$2')} AS d,
             AND is_self = FALSE
           GROUP BY 1, 2`;
 
+/** Самая ранняя запись каждого числа. */
+export const STARTS_SQL = `SELECT
+    (SELECT MIN(created_at) FROM page_views) AS people,
+    (SELECT MIN(created_at) FROM mcp_tool_calls) AS mcp,
+    (SELECT MIN(created_at) FROM a2a_requests) AS a2a,
+    (SELECT MIN(created_at) FROM ai_actions_log WHERE action_type = $1) AS kuzmich,
+    (SELECT MIN(created_at) FROM funnel_events WHERE step = 'request_submitted') AS requests,
+    (SELECT MIN(created_at) FROM funnel_events WHERE step = 'agent_draft_created') AS drafts`;
+
+async function readStarts(): Promise<DaySummary['starts']> {
+  try {
+    const { rows: [r] } = await pool.query<Record<SummaryKey, Date | string | null>>(STARTS_SQL, [KUZMICH_ANSWER_ACTION]);
+    if (!r) return null;
+    const day = (v: Date | string | null) => (v ? kamchatkaDate(new Date(v)) : null);
+    return { people: day(r.people), mcp: day(r.mcp), a2a: day(r.a2a), kuzmich: day(r.kuzmich), requests: day(r.requests), drafts: day(r.drafts) };
+  } catch (err) {
+    const code = (err as { code?: unknown } | null)?.code;
+    console.error('[day-summary] начало учёта не прочитано:', typeof code === 'string' ? code : 'нет SQLSTATE');
+    return null;
+  }
+}
+
 async function settle<T>(name: string, run: () => Promise<{ today: T; yesterday: T }>): Promise<Metric<T>> {
   try {
     return { ok: true, ...(await run()) };
@@ -95,9 +122,9 @@ function pick<R extends { d: Day }, T>(rows: R[], empty: T, map: (r: R) => T): {
   return { today: at('today'), yesterday: at('yesterday') };
 }
 
-export async function readDaySummary(now: Date = new Date()): Promise<DaySummary> {
-  const w = dayWindows(now);
-  const [people, mcp, a2a, kuzmich, requests, drafts] = await Promise.all([
+export async function readDaySummary(now: Date = new Date(), days: SummaryDays = 1): Promise<DaySummary> {
+  const w = dayWindows(now, days);
+  const [people, mcp, a2a, kuzmich, requests, drafts, starts] = await Promise.all([
     settle('люди', async () => {
       const { rows } = await pool.query<{ d: Day; visitors: number; views: number; bot_views: number }>(
         `SELECT ${DAY_OF('created_at', '$2')} AS d,
@@ -170,8 +197,9 @@ export async function readDaySummary(now: Date = new Date()): Promise<DaySummary
       };
       return { today: day('today'), yesterday: day('yesterday') };
     }),
+    days > 1 ? readStarts() : undefined,
   ]);
-  return { today: w.today, yesterday: w.yesterday, people, mcp, a2a, kuzmich, requests, drafts };
+  return { today: w.today, yesterday: w.yesterday, days, ...(days > 1 ? { starts } : {}), people, mcp, a2a, kuzmich, requests, drafts };
 }
 
 /** Строки запроса заявок → число суток: общее без своих, свои отдельно, виды, агенты. */

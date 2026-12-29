@@ -6,12 +6,16 @@
  * сутки»). Четыре числа за камчатские сегодня и вчера; каждое — ссылка на
  * свою подробную страницу. Число, которое не прочиталось, так и названо:
  * «не загрузилось» вместо нуля (§4.0). Правила счёта — lib/analytics/day-summary.
+ *
+ * С 29.12 числа слушаются переключателя периода в шапке обзора (слово владельца
+ * «исправить»: он стоял над ними и ничего в них не менял). За N дней рядом стоит число
+ * N дней перед ними, а если учёт тогда ещё не вёлся — это сказано словами, а не нулём.
  */
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Users, Plug, Network, MessageCircle, AlertTriangle, ArrowUpRight, Inbox, FileText } from 'lucide-react';
-import type { DaySummary, Metric } from '@/lib/analytics/day-summary-types';
+import type { DaySummary, Metric, SummaryDays, SummaryKey } from '@/lib/analytics/day-summary-types';
 import { FUNNEL_REQUEST_KIND_RU, type FunnelRequestKind } from '@/lib/funnel/steps';
 
 /**
@@ -46,8 +50,21 @@ import { surfaceLine } from '@/lib/kuzmich/chat-source';
 /** Ответ без поля (прежний сервер) — не ноль, а «не загрузилось» (§4.0). */
 const NOT_LOADED = { ok: false as const, error: 'не загрузилось' };
 
+const ddmm = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}`;
+
+/** С чем сравнить: число прежнего окна или слова, почему сравнения нет (§4.0). */
+export function previousLine(data: DaySummary, key: SummaryKey, previous: number): { text: string; comparable: boolean } {
+  const days = data.days ?? 1;
+  if (days === 1) return { text: `вчера ${previous}`, comparable: true };
+  if (!data.starts) return { text: 'сравнение не прочиталось', comparable: false };
+  const start = data.starts[key];
+  if (!start) return { text: 'записей ещё нет', comparable: false };
+  if (start > data.yesterday) return { text: `сравнить не с чем: учёт с ${ddmm(start)}`, comparable: false };
+  return { text: `прошлые ${days} дней ${previous}`, comparable: true };
+}
+
 interface Tile {
-  key: string;
+  key: SummaryKey;
   label: string;
   href: string;
   Icon: React.ComponentType<{ className?: string }>;
@@ -55,9 +72,10 @@ interface Tile {
   value: (m: Extract<Metric<unknown>, { ok: true }>) => { today: number; yesterday: number; sub: string };
 }
 
-function TileView({ t }: { t: Tile }) {
+function TileView({ t, data }: { t: Tile; data: DaySummary }) {
   const m = t.metric;
   const v = m.ok ? t.value(m) : null;
+  const prev = v ? previousLine(data, t.key, v.yesterday) : null;
   return (
     <Link
       href={t.href}
@@ -72,7 +90,7 @@ function TileView({ t }: { t: Tile }) {
       {v ? (
         <>
           <span className="block text-2xl font-semibold text-[var(--text-primary)] mt-1 tabular-nums">{v.today}</span>
-          <span className="block text-[11px] text-[var(--text-secondary)]">вчера {v.yesterday}</span>
+          <span className="block text-[11px] text-[var(--text-secondary)]">{prev?.text}</span>
           {v.sub && v.sub.split('\n').map((line) => (
             <span key={line} className="block text-[10px] text-[var(--text-muted)] mt-0.5">{line}</span>
           ))}
@@ -86,46 +104,49 @@ function TileView({ t }: { t: Tile }) {
   );
 }
 
-async function fetchSummary(): Promise<{ data: DaySummary } | { error: string }> {
+async function fetchSummary(days: SummaryDays): Promise<{ data: DaySummary } | { error: string }> {
   try {
-    const res = await fetch('/api/admin/analytics/day-summary');
+    const res = await fetch(`/api/admin/analytics/day-summary?days=${days}`);
     const json = await res.json();
-    if (!res.ok || !json.success) return { error: typeof json.error === 'string' ? json.error : 'Сводка суток не загрузилась' };
+    if (!res.ok || !json.success) return { error: typeof json.error === 'string' ? json.error : 'Сводка не загрузилась' };
     return { data: json.data as DaySummary };
   } catch {
-    return { error: 'Сводка суток не загрузилась — похоже, связь' };
+    return { error: 'Сводка не загрузилась — похоже, связь' };
   }
 }
 
-export default function DaySummaryStrip() {
-  const [data, setData] = useState<DaySummary | null>(null);
-  const [error, setError] = useState<string | null>(null);
+/** `refreshToken` меняет кнопка «Обновить» в шапке обзора: числа читаются заново. */
+export default function DaySummaryStrip({ days = 1, refreshToken = 0 }: { days?: SummaryDays; refreshToken?: number }) {
+  const [reload, setReload] = useState(0);
+  // Ответ хранится вместе с тем, на что он ответил: число прежнего периода под новой
+  // подписью не показывается ни на миг.
+  const wanted = `${days}:${refreshToken}:${reload}`;
+  const [answer, setAnswer] = useState<{ for: string; data?: DaySummary; error?: string } | null>(null);
 
-  const apply = (r: { data: DaySummary } | { error: string }) => {
-    if ('data' in r) setData(r.data);
-    else setError(r.error);
-  };
   useEffect(() => {
     let alive = true;
-    fetchSummary().then((r) => { if (alive) apply(r); });
+    fetchSummary(days).then((r) => { if (alive) setAnswer({ for: wanted, ...r }); });
     return () => { alive = false; };
-  }, []);
-  const load = () => {
-    setError(null);
-    setData(null);
-    fetchSummary().then(apply);
-  };
+  }, [days, wanted]);
+
+  const current = answer?.for === wanted ? answer : null;
+  const data = current?.data;
+  const error = current?.error;
+  const title = days === 1 ? 'За сутки' : `За ${days} дней`;
+  const load = () => setReload((n) => n + 1);
 
   if (error) {
     return (
-      <section aria-label="За сутки" className="flex items-start gap-2 p-3 rounded-lg border border-[var(--border)] bg-[var(--bg-card)]">
+      <section aria-label={title} className="flex items-start gap-2 p-3 rounded-lg border border-[var(--border)] bg-[var(--bg-card)]">
         <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--warning)' }} />
-        <p className="text-xs text-[var(--text-secondary)]">{error}</p>
+        <p className="flex-1 text-xs text-[var(--text-secondary)]">{error}</p>
+        <button type="button" onClick={load} className="text-xs font-medium text-[var(--accent)]">Повторить</button>
       </section>
     );
   }
-  if (!data) return <div className="ds-skeleton h-24 rounded-lg" aria-label="За сутки: загрузка" />;
+  if (!data) return <div className="ds-skeleton h-24 rounded-lg" aria-label={`${title}: загрузка`} />;
 
+  const callers = (who: string, n: number) => (days === 1 ? `разных ${who} ${n}` : `${who} по дням ${n}`);
   const tiles: Tile[] = [
     {
       key: 'people', label: 'Люди', href: '/hub/admin/traffic', Icon: Users, metric: data.people,
@@ -138,14 +159,14 @@ export default function DaySummaryStrip() {
       key: 'mcp', label: 'MCP', href: '/hub/admin/mcp', Icon: Plug, metric: data.mcp,
       value: (m) => {
         const x = m as Extract<DaySummary['mcp'], { ok: true }>;
-        return { today: x.today.calls, yesterday: x.yesterday.calls, sub: `вызовов · разных вызывающих ${x.today.callers}` };
+        return { today: x.today.calls, yesterday: x.yesterday.calls, sub: `вызовов · ${callers('вызывающих', x.today.callers)}` };
       },
     },
     {
       key: 'a2a', label: 'A2A', href: '/hub/admin/a2a', Icon: Network, metric: data.a2a,
       value: (m) => {
         const x = m as Extract<DaySummary['a2a'], { ok: true }>;
-        return { today: x.today.requests, yesterday: x.yesterday.requests, sub: `обращений · разных агентов ${x.today.callers}` };
+        return { today: x.today.requests, yesterday: x.yesterday.requests, sub: `обращений · ${callers('агентов', x.today.callers)}` };
       },
     },
     {
@@ -158,7 +179,7 @@ export default function DaySummaryStrip() {
         const yesterday = surfaceLine(x.yesterday.by_surface);
         return {
           today: x.today.answers, yesterday: x.yesterday.answers,
-          sub: [today || 'ответов', yesterday ? `вчера: ${yesterday}` : ''].filter(Boolean).join('\n'),
+          sub: [today || 'ответов', yesterday && previousLine(data, 'kuzmich', 0).comparable ? `${days === 1 ? 'вчера' : 'раньше'}: ${yesterday}` : ''].filter(Boolean).join('\n'),
         };
       },
     },
@@ -190,17 +211,19 @@ export default function DaySummaryStrip() {
   ];
 
   return (
-    <section aria-label="За сутки" className="space-y-2">
+    <section aria-label={title} className="space-y-2">
       <div className="flex items-baseline justify-between gap-2">
-        <h2 className="text-sm font-semibold text-[var(--text-primary)]">За сутки по Камчатке</h2>
+        <h2 className="text-sm font-semibold text-[var(--text-primary)]">{title} по Камчатке</h2>
         <button type="button" onClick={load} className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-secondary)]">обновить</button>
       </div>
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
-        {tiles.map((t) => <TileView key={t.key} t={t} />)}
+        {tiles.map((t) => <TileView key={t.key} t={t} data={data} />)}
       </div>
       <p className="text-[10px] text-[var(--text-muted)]">
-        Сегодня — с полуночи по Камчатке до этой минуты. Люди — разные посетители без ботов и ваших заходов; кто
-        заходил и до, и после полудня, считается дважды (суточный отпечаток). MCP и A2A — без ваших вызовов и проверок,
+        {days === 1
+          ? 'Сегодня — с полуночи по Камчатке до этой минуты. Люди — разные посетители без ботов и ваших заходов; кто заходил и до, и после полудня, считается дважды (суточный отпечаток).'
+          : `Последние ${days} дней вместе с сегодняшним, до этой минуты; прошлые ${days} дней — те, что перед ними. Люди — посетители без ботов и ваших заходов, сложенные по дням: кто заходил в разные дни, считается в каждый из них. Так же считаются вызывающие и агенты.`}{' '}
+        MCP и A2A — без ваших вызовов и проверок,
         A2A без чтения визитки. Кузьмич — ответы на всех входах, ваши разговоры с ним в числе. Заявки — брони туров и
         записанные заявки остальных видов, без ваших и тестовых. Черновики — заявки, собранные ИИ-агентом: сколько
         человек открыл, отправил и сколько истекло без отправки. Собранных бывает больше, чем отправленных и
