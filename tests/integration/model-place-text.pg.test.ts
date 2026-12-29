@@ -46,6 +46,7 @@ const MIGRATION_1617 = readFileSync(join(process.cwd(), 'migrations/1617_cherems
 const MIGRATION_1618 = readFileSync(join(process.cwd(), 'migrations/1618_esso_tupikin_zamok_one_card.sql'), 'utf-8');
 const MIGRATION_1619 = readFileSync(join(process.cwd(), 'migrations/1619_umbrella_park_nine_routes.sql'), 'utf-8');
 const MIGRATION_1621 = readFileSync(join(process.cwd(), 'migrations/1621_park_routes_sinegore_dajki.sql'), 'utf-8');
+const MIGRATION_1623 = readFileSync(join(process.cwd(), 'migrations/1623_five_volcano_routes_no_easy.sql'), 'utf-8');
 const MIGRATION_1620 = readFileSync(join(process.cwd(), 'migrations/1620_passport_mchs_flag_three_routes.sql'), 'utf-8');
 
 withPg('модель не пишет тексты мест (слово владельца 22.10)', () => {
@@ -872,6 +873,63 @@ withPg('модель не пишет тексты мест (слово влад�
       await put({ pdf: () => `${PDF}drugoy.pdf`, phone: null, note: null });
       await pool.query(MIGRATION_1620);
       expect((await state())['vulkan-gorelyy-3d0e808c']).toMatchObject({ flag: false, phone: null });
+    });
+
+    it('1623: «лёгкий» снят с пяти маршрутов к вулканам, и пересчёт его не возвращает; иная оценка остаётся', async () => {
+      const FIVE = ['kaldera-vulkana-uzon', 'vulkan-karymskiy', 'vulkan-mutnovskiy-874283be', 'vulkan-ploskij-tolbachik-2', 'vulkan-tolbachik-marshrut'];
+      const OTHER = 'sosednij-legkij';
+      const slugs = [...FIVE, OTHER];
+      const clean = () => pool.query('DELETE FROM kamchatka_routes WHERE slug = ANY($1::text[])', [slugs]);
+      const seed = async (over: Record<string, [string | null, string | null, string | null]> = {}) => {
+        await clean();
+        for (const slug of slugs) {
+          const id = await route(slug, `Маршрут ${slug}`, null);
+          const [level, source, meta] = over[slug] ?? ['easy', 'computed_v1', null];
+          await pool.query(
+            `UPDATE kamchatka_routes SET difficulty = $2, difficulty_source = $3, distance_km = 0.6, elevation_gain_m = 9,
+                    metadata = jsonb_strip_nulls(jsonb_build_object('difficulty', $4::text)) WHERE id::text = $1`,
+            [id, level, source, meta]);
+        }
+      };
+      const state = async () => Object.fromEntries((await pool.query<{ slug: string; level: string | null; source: string | null; stamp: string }>(
+        `SELECT slug, COALESCE(difficulty, metadata->>'difficulty') AS level, difficulty_source AS source, updated_at::text AS stamp
+           FROM kamchatka_routes WHERE slug = ANY($1::text[])`, [slugs])).rows.map((r) => [r.slug, r]));
+
+      // У Толбачика «лёгкий» — без источника и в metadata: снимается и там.
+      await seed({ 'vulkan-tolbachik-marshrut': [null, null, 'Лёгкий'] });
+      await pool.query(MIGRATION_1623);
+      const after = await state();
+      for (const slug of FIVE) expect(after[slug]).toMatchObject({ slug, level: null, source: 'owner-decision' });
+      expect(after[OTHER]).toMatchObject({ level: 'easy', source: 'computed_v1' });
+      await pool.query(MIGRATION_1623);
+      expect(await state()).toEqual(after);
+
+      // Пересчёт полей заполняет пустое, но решение «не указывать» не трогает.
+      await pool.query('UPDATE kamchatka_routes SET difficulty = NULL, difficulty_source = NULL WHERE slug = $1', [OTHER]);
+      const secret = process.env.CRON_SECRET;
+      process.env.CRON_SECRET = 'test-cron-secret';
+      try {
+        const { POST } = await import('@/app/api/cron/route-fields-backfill/route');
+        const { NextRequest } = await import('next/server');
+        const res = await POST(new NextRequest('http://localhost/api/cron/route-fields-backfill', {
+          method: 'POST', headers: { authorization: 'Bearer test-cron-secret', 'content-type': 'application/json' },
+          body: JSON.stringify({ step: 'difficulty', dry_run: false, limit: 200 }),
+        }));
+        expect(res.status).toBe(200);
+      } finally {
+        if (secret === undefined) delete process.env.CRON_SECRET; else process.env.CRON_SECRET = secret;
+      }
+      const refilled = await state();
+      expect(refilled[OTHER]).toMatchObject({ level: 'easy', source: 'computed_v1' });
+      for (const slug of FIVE) expect(refilled[slug]).toMatchObject({ slug, level: null });
+
+      // Записанное человеком или паспортом миграция не снимает.
+      await seed({ 'vulkan-karymskiy': ['hard', null, null], 'vulkan-mutnovskiy-874283be': ['easy', 'passport', null] });
+      await pool.query(MIGRATION_1623);
+      const kept = await state();
+      expect(kept['vulkan-karymskiy']).toMatchObject({ level: 'hard', source: null });
+      expect(kept['vulkan-mutnovskiy-874283be']).toMatchObject({ level: 'easy', source: 'passport' });
+      await clean();
     });
 
     it('1621: два маршрута из списка парка получают карточки по паспорту; занятый адрес или имя не трогаются', async () => {

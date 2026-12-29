@@ -10,6 +10,8 @@
  *   difficulty — по шкале lib/routes/difficulty-scale из набора и дистанции;
  *                только когда известны ОБА числа; след difficulty_source =
  *                'computed_v1' (миграция 895) отличает счёт от слова оператора.
+ *                Пустая сложность с источником 'owner-decision' — решение
+ *                владельца «не указывать» (1623), счёт её не заполняет.
  *   activity   — детерминированный словарь по началу имени; целевое значение
  *                обязано УЖЕ существовать в activity_type БД — новых слов
  *                номенклатуре бэкфилл не выдумывает.
@@ -39,7 +41,8 @@ const DISTANCE_WHERE =
 
 const DIFFICULTY_WHERE =
   `${LIVE} AND COALESCE(difficulty, '') = ''` +
-  ` AND elevation_gain_m IS NOT NULL AND distance_km IS NOT NULL`;
+  ` AND elevation_gain_m IS NOT NULL AND distance_km IS NOT NULL` +
+  ` AND difficulty_source IS DISTINCT FROM 'owner-decision'`;
 
 const ACTIVITY_WHERE = `${LIVE} AND COALESCE(activity_type, '') = ''`;
 
@@ -174,7 +177,8 @@ export async function POST(request: NextRequest) {
           `UPDATE kamchatka_routes r
            SET difficulty = p.level, difficulty_source = 'computed_v1', updated_at = NOW()
            FROM (SELECT UNNEST($1::text[]) AS rid, UNNEST($2::text[]) AS level) p
-           WHERE r.id::text = p.rid AND COALESCE(r.difficulty, '') = ''`,
+           WHERE r.id::text = p.rid AND COALESCE(r.difficulty, '') = ''
+             AND r.difficulty_source IS DISTINCT FROM 'owner-decision'`,
           [plan.map(p => p.id), plan.map(p => p.level)],
         );
       }
