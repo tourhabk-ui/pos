@@ -940,3 +940,101 @@ describe('задача в GitHub по партнёру', () => {
     expect(i.key).toBe('name:Лагуна');
   });
 });
+
+// Отчёт 29.12: сайт «Лагуны» стал показывать время по Гринвичу. Строки — как их
+// отдаёт fullPageText с её страницы: подпись, день недели, дата, время, конец.
+describe('сбились часы сайта (29.12, laguna-expedition.ru)', () => {
+  const MONTH = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+  const WEEK = ['Воскресенье', 'Понедельник', 'Вторник', 'Среда', 'Четверг', 'Пятница', 'Суббота'];
+  const dateLine = (d: Date, comma = ',') =>
+    `${String(d.getUTCDate()).padStart(2, '0')} ${MONTH[d.getUTCMonth()]} ${d.getUTCFullYear()}${comma}`;
+  const departure = (at: number, price: string) => {
+    const s = new Date(at);
+    const e = new Date(at + 6 * 3_600_000);
+    return ['Начало тура', `${WEEK[s.getUTCDay()]},`, dateLine(s), `в ${s.toISOString().slice(11, 16)}`,
+      'Окончание тура', `${WEEK[e.getUTCDay()]},`, dateLine(e, ''), price, 'Забронировать', 'Осталось 8 мест'];
+  };
+  /** Страница тура: выезды каждый день с `from`, показанные со сдвигом часов. */
+  const pageText = (o: { from?: string; days?: number; shift?: number; price?: string; extra?: string[]; skip?: string[] } = {}) => {
+    const first = Date.parse(`${o.from ?? '2026-12-30T09:00'}:00Z`);
+    const starts = Array.from({ length: o.days ?? 40 }, (_, i) => first + i * 86_400_000)
+      .filter((at) => !(o.skip ?? []).includes(new Date(at).toISOString().slice(0, 10)))
+      .concat((o.extra ?? []).map((x) => Date.parse(`${x}:00Z`)));
+    return ['Тур', 'Ближайшие даты', 'Акция до 31 декабря 2026',
+      ...starts.sort((a, b) => a - b).flatMap((at) => departure(at + (o.shift ?? 0) * 3_600_000, o.price ?? 'от 9 000 руб.')),
+      'Описание'].join('\n');
+  };
+  const TODAY = '2026-12-29';
+  const laguna = (n: number) => ({ url: `https://laguna-expedition.ru/tours/${n}`, partnerId: 'p-lag', partnerName: 'Лагуна Экспедиция', tours: [`Тур ${n}`] });
+
+  it('все выезды на 12 часов раньше — одно известие о часах, строк календаря в разнице нет', () => {
+    expect(meaningfulDiff(pageText(), pageText({ shift: -12 }), TODAY)).toEqual({ removed: [], added: [], clock: { hours: -12, departures: 40 } });
+    expect(meaningfulDiff(pageText({ shift: -12 }), pageText(), TODAY)?.clock?.hours).toBe(12);
+    expect(meaningfulDiff(pageText(), pageText({ shift: -9 }), TODAY)?.clock?.hours).toBe(-9);
+  });
+
+  it('вместе с часами сменились цена, снятый и новый выезд — они названы', () => {
+    const d = meaningfulDiff(
+      pageText({ extra: ['2027-03-01T14:00'] }),
+      pageText({ shift: -12, price: 'от 9 500 руб.', skip: ['2027-01-10'], extra: ['2027-03-05T18:00'] }), TODAY);
+    expect(d?.clock).toEqual({ hours: -12, departures: 39 });
+    expect(d?.removed).toEqual(expect.arrayContaining(['выезд 10.01.2027 в 09:00', 'выезд 01.03.2027 в 14:00', 'от 9 000 руб.']));
+    expect(d?.added).toEqual(expect.arrayContaining(['выезд 05.03.2027 в 06:00', 'от 9 500 руб.']));
+    expect([...d!.removed, ...d!.added].some((l) => /^в \d|^\d\d [а-я]+ 20/.test(l))).toBe(false);
+  });
+
+  it('перенос всех выездов на час, на три и смена времени у половины — обычная правка, строки видны', () => {
+    for (const shift of [1, 3, -1]) {
+      const d = meaningfulDiff(pageText(), pageText({ shift }), TODAY);
+      expect(d?.clock, `${shift} ч`).toBeUndefined();
+      expect(d?.removed, `${shift} ч`).toContain('в 09:00');
+    }
+    const half = pageText({ days: 20 }).split('\n').slice(0, -1)
+      .concat(pageText({ from: '2027-01-19T21:00', days: 20 }).split('\n').slice(3)).join('\n');
+    expect(meaningfulDiff(pageText(), half, TODAY)?.clock).toBeUndefined();
+  });
+
+  it('три выезда — мало, чтобы судить о часах; снятая половина календаря сдвигом не прикрывается', () => {
+    expect(meaningfulDiff(pageText({ days: 3 }), pageText({ days: 3, shift: -12 }), TODAY)?.clock).toBeUndefined();
+    expect(meaningfulDiff(pageText(), pageText({ days: 20, shift: -12 }), TODAY)?.clock).toBeUndefined();
+  });
+
+  it('сегодняшний выезд ушёл с сайта сам — снятым не назван', () => {
+    const d = meaningfulDiff(pageText({ from: '2026-12-29T09:00' }), pageText({ from: '2026-12-30T09:00', days: 39, shift: -12 }), TODAY);
+    expect(d).toEqual({ removed: [], added: [], clock: { hours: -12, departures: 39 } });
+  });
+
+  const changed = (n: number, diff: PageReport['diff']): PageReport => ({ page: laguna(n), event: 'changed', diff });
+  const clock = { hours: -12, departures: 40 } as const;
+
+  it('владельцу — одна строка на партнёра, без «было/стало» и без просьбы править карточки', () => {
+    const [text, ...more] = ownerMessages([1, 2, 3].map((n) => changed(n, { removed: [], added: [], clock })));
+    expect(more).toEqual([]);
+    expect(text).toContain('выезды показаны ровно на 12 часов раньше прежнего');
+    expect(text).toContain('по Гринвичу');
+    expect(text).toContain('Страниц: 3 — тур «Тур 1», тур «Тур 2», тур «Тур 3»');
+    expect(text!.match(/Лагуна Экспедиция/g)).toHaveLength(1);
+    expect(text).not.toMatch(/было:|стало:|могли устареть/);
+  });
+
+  it('у одной из страниц сменилась и цена — её блок и просьба сверить остаются', () => {
+    const text = ownerMessages([
+      changed(1, { removed: [], added: [], clock }),
+      changed(2, { removed: ['от 9 000 руб.'], added: ['от 9 500 руб.'], clock }),
+    ]).join('\n');
+    expect(text).toContain('Страниц: 2');
+    expect(text).toContain('было: от 9 000 руб.\nстало: от 9 500 руб.');
+    expect(text).toContain('Наши карточки этих туров могли устареть');
+  });
+
+  it('задача: сверять просит только тур со сменой цены, о часах — сказать партнёру; часы вернулись — задачи нет', () => {
+    const [issue] = partnerIssues([
+      changed(1, { removed: [], added: [], clock }),
+      changed(2, { removed: ['от 9 000 руб.'], added: ['от 9 500 руб.'], clock }),
+    ], TODAY);
+    expect(issue!.body).toContain('**Сбилось время (страниц: 2):**');
+    expect(issue!.body).toContain('Сверить наши карточки: «Тур 2» —');
+    expect(issue!.body).toContain('Сказать партнёру, что на его сайте сбилось время выездов.');
+    expect(partnerIssues([changed(1, { removed: [], added: [], clock: { hours: 12, departures: 40 } })], TODAY)).toEqual([]);
+  });
+});

@@ -434,9 +434,9 @@ describe('реестр миграций с датами', () => {
   it('у миграций «с прошлыми датами» названные в файле даты — до лета 2027', async () => {
     const { readFileSync } = await import('node:fs');
     for (const file of Object.keys(MIGRATIONS_WITH_PAST_DATES)) {
-      const years = [...readFileSync(`migrations/${file}`, 'utf-8').matchAll(/'(\d{4})-\d{2}-\d{2}'|DATE '(\d{4})-/g)]
-        .map((x) => Number(x[1] ?? x[2]));
-      expect(years.filter((y) => y >= 2027), file).toEqual([]);
+      // Судится день, а не год: зимние даты 2027 года в летний счёт не идут (1626).
+      const days = [...readFileSync(`migrations/${file}`, 'utf-8').matchAll(/'(\d{4}-\d{2}-\d{2})/g)].map((x) => x[1]!);
+      expect(days.filter((d) => d >= summerWindow('2026-12-29').from), file).toEqual([]);
     }
   });
 });
