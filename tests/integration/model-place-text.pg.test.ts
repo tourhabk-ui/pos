@@ -51,6 +51,7 @@ const MIGRATION_1624 = readFileSync(join(process.cwd(), 'migrations/1624_uzon_ge
 const MIGRATION_1625 = readFileSync(join(process.cwd(), 'migrations/1625_karymskoe_lake_short_line.sql'), 'utf-8');
 const MIGRATION_1627 = readFileSync(join(process.cwd(), 'migrations/1627_foreign_lines_and_six_place_points.sql'), 'utf-8');
 const MIGRATION_1630 = readFileSync(join(process.cwd(), 'migrations/1630_five_route_texts_sourced.sql'), 'utf-8');
+const MIGRATION_1631 = readFileSync(join(process.cwd(), 'migrations/1631_route_texts_springs_lakes_islands.sql'), 'utf-8');
 const MIGRATION_1620 = readFileSync(join(process.cwd(), 'migrations/1620_passport_mchs_flag_three_routes.sql'), 'utf-8');
 
 withPg('модель не пишет тексты мест (слово владельца 22.10)', () => {
@@ -1065,6 +1066,49 @@ withPg('модель не пишет тексты мест (слово влад�
       expect(kept[BYSTR]).toMatchObject({ line: true, km: 0.5, lat: 56.0228042 });
       expect(kept['vulkan-karymskiy']).toMatchObject({ line: false, level: 'easy', meta: 'Лёгкий' });
       expect((await placeState())['sopka-nikolskaya']).toEqual([53.02, 158.64]);
+      await clean();
+    });
+
+    it('1631: тридцать описаний заменены текстом по камчатским источникам, текст человека и решение владельца остаются', async () => {
+      const { routeTextSource } = await import('@/lib/routes/description-source');
+      const rows = [...MIGRATION_1631.matchAll(/\('([a-z0-9-]+)',\s+\$t\$([\s\S]*?)\$t\$,\s+\$t\$([\s\S]*?)\$t\$/g)].map(([, slug, start, text]) => ({ slug, start, text }));
+      expect(rows).toHaveLength(30);
+      const slugs = rows.map((r) => r.slug);
+      const old = (r: { start: string }) => `${r.start} — общие слова без источника.`;
+      const clean = () => pool.query('DELETE FROM kamchatka_routes WHERE slug = ANY($1)', [slugs]);
+      const state = async () => Object.fromEntries((await pool.query(
+        `SELECT slug, description, description_withdrawn AS withdrawn, description_withdrawn_reason AS reason, updated_at
+           FROM kamchatka_routes WHERE slug = ANY($1)`, [slugs])).rows.map((r) => [r.slug, r]));
+      const journal = async (slug: string) => (await pool.query<{ by: string; chars: number; facts: unknown }>(
+        `SELECT dp.written_by AS by, dp.chars, dp.facts_given AS facts FROM description_provenance dp
+           JOIN kamchatka_routes r ON dp.entity_id::text = COALESCE(r.ark_id, r.id)::text WHERE r.slug = $1`, [slug])).rows;
+
+      await clean();
+      for (const r of rows) await route(r.slug, r.slug, old(r));
+      await pool.query(MIGRATION_1631);
+      const after = await state();
+      for (const r of rows) {
+        expect(after[r.slug], r.slug).toMatchObject({ description: r.text, withdrawn: old(r) });
+        expect(after[r.slug].reason, r.slug).toMatch(/миграция 1631$/);
+        const [w, ...rest] = await journal(r.slug);
+        expect(rest, r.slug).toEqual([]);
+        expect(routeTextSource(w, [...r.text].length), r.slug).toBe('sourced');
+      }
+      await pool.query(MIGRATION_1631);
+      expect(await state()).toEqual(after);
+      for (const slug of slugs) expect(await journal(slug), slug).toHaveLength(1);
+      await clean();
+
+      const [mine, owned] = rows;
+      await route(mine.slug, 'Свой', 'Свой текст.');
+      const id = await route(owned.slug, 'Решение', old(owned));
+      await pool.query(
+        `INSERT INTO description_provenance (entity_id, entity_kind, entity_title, written_by, facts_given, facts_count, chars)
+         VALUES ($1, 'route', 'Решение', 'owner-decision', '[]'::jsonb, 0, 80)`, [id]);
+      await pool.query(MIGRATION_1631);
+      const kept = await state();
+      expect(kept[mine.slug]).toMatchObject({ description: 'Свой текст.', withdrawn: null });
+      expect(kept[owned.slug]).toMatchObject({ description: old(owned), withdrawn: null });
       await clean();
     });
 
