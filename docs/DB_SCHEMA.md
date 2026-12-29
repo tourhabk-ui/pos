@@ -1,6 +1,6 @@
 # Схема базы данных Ведара
 
-> Снято 2026-12-29 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1633_route_texts_passports_volcanoes_parks.sql`.
+> Снято 2026-12-29 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1634_safety_ledger_prune.sql`.
 > Файл порождён `scripts/gen-db-schema.ts` (`npm run db:schema-doc`); править руками бессмысленно — следующий прогон перепишет.
 > Что здесь НЕ учтено: дрейф прода после baseline, не отражённый миграциями. Судья дрейфа — `GET /api/cron/schema-drift` на проде (`lib/db/schema-drift.ts`). Значений данных в файле нет — только имена и типы.
 
@@ -378,7 +378,7 @@ SOS пишет `sos_events` (`app/api/safety/sos`, §7). Внешние сигн
 
 `id uuid!=` `zone varchar` `lat float8` `lng float8` `created_at timestamptz!=`
 
-**safety_decision_events** · 14 кол. · PK id · prior_event_id → safety_decision_events.id · индексов 4 · триггеры: trg_safety_decision_events_append_only
+**safety_decision_events** · 14 кол. · PK id · prior_event_id → safety_decision_events.id · индексов 7 · триггеры: trg_safety_decision_events_append_only
 
 `id bigint!=` `entity_type varchar!=` `entity_id text` `event_type varchar!` `occurred_at timestamptz!=` `actor_type varchar!` `actor_id varchar` `source_url text` `source_published_at timestamptz` `payload_hash varchar` `prior_event_id bigint` `decision_reason text` `details jsonb!=` `created_at timestamptz!=`
 
