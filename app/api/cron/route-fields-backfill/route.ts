@@ -7,6 +7,7 @@
  *   distance   — длина записанной линии тем же вычислителем, что дистанция
  *                профиля (accumulateRelief.distanceM). Набросок прямыми
  *                (waypoints_synthetic) не меряется: прямые занижают путь.
+ *                Длина, которую решено не указывать (1624), не возвращается.
  *   difficulty — по шкале lib/routes/difficulty-scale из набора и дистанции;
  *                только когда известны ОБА числа; след difficulty_source =
  *                'computed_v1' (миграция 895) отличает счёт от слова оператора.
@@ -28,6 +29,7 @@ import { pool } from '@/lib/db-pool';
 import { extractTrackpoints } from '@/lib/routes/track';
 import { accumulateRelief } from '@/lib/routes/relief';
 import { computeDifficulty } from '@/lib/routes/difficulty-scale';
+import { distanceNotWithheldSql } from '@/lib/routes/distance-decision';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -37,7 +39,8 @@ const LIVE = `is_visible = true AND merged_into_id IS NULL`;
 
 const DISTANCE_WHERE =
   `${LIVE} AND distance_km IS NULL AND geometry IS NOT NULL` +
-  ` AND COALESCE(geometry->>'source', '') <> 'waypoints_synthetic'`;
+  ` AND COALESCE(geometry->>'source', '') <> 'waypoints_synthetic'` +
+  ` AND ${distanceNotWithheldSql()}`;
 
 const DIFFICULTY_WHERE =
   `${LIVE} AND COALESCE(difficulty, '') = ''` +

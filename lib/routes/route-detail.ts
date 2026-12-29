@@ -21,6 +21,7 @@ import { query } from '@/lib/database';
 import { pool } from '@/lib/db-pool';
 import { extractTrackpoints, decimateTrackWithScale } from '@/lib/routes/track';
 import { accumulateRelief } from '@/lib/routes/relief';
+import { lineNotWithheldSql } from '@/lib/routes/distance-decision';
 import { collapseOperationalAlerts } from '@/lib/routes/operational-alerts';
 import { buildRoutePassport } from '@/lib/routes/passport';
 import { MIN_ROUTE_WAYPOINTS } from '@/lib/routes/navigability';
@@ -392,6 +393,7 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
        -- или общий source_url — та же логика, что в GPX-экспорте
        SELECT geometry FROM kamchatka_routes k2
        WHERE k2.geometry IS NOT NULL
+         AND ${lineNotWithheldSql('ark.payload')}
          AND k2.id <> ark.id
          AND k2.id IS DISTINCT FROM kr.id
          AND (

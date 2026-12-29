@@ -8,6 +8,7 @@ import { query } from '@/lib/database';
 import { extractTrackpoints } from '@/lib/routes/track';
 import { stripTags } from '@/lib/html/text';
 import { gpxContentDisposition } from '@/lib/routes/gpx-filename';
+import { lineNotWithheldSql } from '@/lib/routes/distance-decision';
 
 export const dynamic = 'force-dynamic';
 
@@ -56,6 +57,7 @@ export async function GET(
          -- (backfill скрейпа) или общий source_url
          SELECT geometry FROM kamchatka_routes k2
          WHERE k2.geometry IS NOT NULL
+           AND ${lineNotWithheldSql('ark.payload')}
            AND k2.id <> ark.id
            AND (
              k2.metadata->>'place_ark_id' = ark.id::text

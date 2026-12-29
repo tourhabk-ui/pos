@@ -25,6 +25,7 @@ import { getCronSecret } from '@/lib/auth/cron';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
 import { pool } from '@/lib/db-pool';
 import { transaction } from '@/lib/database';
+import { distanceNotWithheldSql } from '@/lib/routes/distance-decision';
 import {
   trackLengthKm, nearestVertexKm, enrichVerdict, type Coord,
 } from '@/lib/routes/track-length';
@@ -95,6 +96,7 @@ export async function POST(request: NextRequest) {
        WHERE r.is_visible = true AND r.merged_into_id IS NULL
          AND r.geometry->>'type' = 'LineString'
          AND r.distance_km IS NULL
+         AND ${distanceNotWithheldSql('r')}
          -- Линии из четырёх вершин (синтетика 168) дооформить нельзя, а
          -- дистанцию им никто не запишет — без этого условия они висят в
          -- выборке вечно и съедают слоты в каждой партии.
