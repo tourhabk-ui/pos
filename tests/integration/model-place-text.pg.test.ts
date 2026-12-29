@@ -1069,10 +1069,12 @@ withPg('модель не пишет тексты мест (слово влад�
       await clean();
     });
 
-    it('1631: тридцать описаний заменены текстом по камчатским источникам, текст человека и решение владельца остаются', async () => {
+    it('1631: двадцать девять описаний заменены текстом по камчатским источникам, текст человека и решение владельца остаются', async () => {
       const { routeTextSource } = await import('@/lib/routes/description-source');
       const rows = [...MIGRATION_1631.matchAll(/\('([a-z0-9-]+)',\s+\$t\$([\s\S]*?)\$t\$,\s+\$t\$([\s\S]*?)\$t\$/g)].map(([, slug, start, text]) => ({ slug, start, text }));
-      expect(rows).toHaveLength(30);
+      expect(rows).toHaveLength(29);
+      // Битая буква в начале прежнего текста — и маршрут молча остался бы со старым описанием.
+      expect(MIGRATION_1631).not.toContain('\uFFFD');
       const slugs = rows.map((r) => r.slug);
       const old = (r: { start: string }) => `${r.start} — общие слова без источника.`;
       const clean = () => pool.query('DELETE FROM kamchatka_routes WHERE slug = ANY($1)', [slugs]);
