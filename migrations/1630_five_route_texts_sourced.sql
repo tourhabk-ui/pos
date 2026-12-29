@@ -123,6 +123,34 @@ UPDATE places
    AND access_info ~ 'каменист(ого|ому) пляж'
    AND access_info NOT LIKE '%осыпается%';
 
+-- SUP-маршрут вдоль сопки (1606, по паспорту) идёт под теми же скалами: та же фраза.
+WITH old AS (
+  SELECT kr.id, COALESCE(kr.ark_id, kr.id) AS entity_id, kr.title, LENGTH(kr.description) AS prev_chars
+    FROM kamchatka_routes kr
+   WHERE kr.slug = 'visitkamchatka-sup-nikolskaya' AND kr.merged_into_id IS NULL
+     AND starts_with(kr.description, 'Прогулка на сапбордах по Авачинской бухте вдоль Никольской сопки')
+     AND kr.description NOT LIKE '%осыпается%'
+     AND NOT EXISTS (
+       SELECT 1 FROM description_provenance dp
+        WHERE dp.entity_id::text IN (kr.id::text, kr.ark_id::text)
+          AND dp.written_by = 'owner-decision')
+),
+upd AS (
+  UPDATE kamchatka_routes kr
+     SET description = kr.description || E'\n\n' ||
+           'Склон над пляжем осыпается: под скалами не задерживайтесь.',
+         updated_at = NOW()
+    FROM old
+   WHERE kr.id::text = old.id::text
+  RETURNING old.entity_id, old.title, LENGTH(kr.description) AS chars, old.prev_chars
+)
+INSERT INTO description_provenance
+  (entity_id, entity_kind, entity_title, written_by, facts_given, facts_count, chars, previous_chars)
+SELECT upd.entity_id, 'route', upd.title, 'fact-correction',
+       '["https://visitkamchatka.ru/upload/route_passports/SUP-Nikolskaya.pdf", "https://minprir.kamgov.ru/document/file/download?id=55420"]'::jsonb,
+       2, upd.chars, upd.prev_chars
+  FROM upd;
+
 -- Исход называется вслух.
 DO $$
 DECLARE
