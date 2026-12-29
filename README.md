@@ -211,10 +211,10 @@ curl -s https://vedarai.ru/api/mcp -H "$H" -H "$A" \
 | Страниц | 370 |
 | API routes | 1012 |
 | UI компонентов | 468 |
-| lib-модулей | 2103 |
+| lib-модулей | 2104 |
 | SQL миграций | 1068 (последняя `1621`) |
-| Юнит-тестов | 40977 в 3350 файлах |
-| GitHub Actions | 207 workflow |
+| Юнит-тестов | 40992 в 3351 файлах |
+| GitHub Actions | 208 workflow |
 <!-- STATS:END -->
 
 <!-- CATALOG:START -->
