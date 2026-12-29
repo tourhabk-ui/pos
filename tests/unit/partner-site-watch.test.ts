@@ -990,28 +990,21 @@ describe('сбились часы сайта (29.12, laguna-expedition.ru)', () 
     expect([...d!.removed, ...d!.added].some((l) => /^в \d|^\d\d [а-я]+ 20/.test(l))).toBe(false);
   });
 
-  it('выезд остался на прежнем времени или новый встал на место прежнего — назван, часами не прикрыт', () => {
-    const prev = pageText({ extra: ['2027-03-01T14:00'] });
+  it('время стоит и до сдвига, и после — отчёт говорит только это, не выдавая догадку за факт', () => {
     // Показанное 01.03 в 14:00 при сдвиге −12 — это выезд 02.03 в 02:00.
-    const stayed = meaningfulDiff(prev, pageText({ shift: -12, extra: ['2027-03-02T02:00'] }), TODAY);
-    expect(stayed).toEqual({
-      removed: [], added: ['выезд 01.03.2027 в 14:00 — остался на прежнем времени, хотя остальные сдвинулись'], clock: { hours: -12, departures: 40 },
-    });
-    const reused = meaningfulDiff(prev, pageText({ shift: -12, extra: ['2027-03-01T14:00', '2027-03-02T02:00'] }), TODAY);
-    expect(reused).toEqual({ removed: [], added: ['выезд 01.03.2027 в 14:00'], clock: { hours: -12, departures: 41 } });
-  });
-
-  it('из двух выездов через 12 часов остался один — отчёт не выдаёт догадку, какой ушёл', () => {
-    const two = pageText({ extra: ['2027-03-01T14:00', '2027-03-02T02:00'] });
-    // Показано одно «01.03 в 14:00»: либо первый не сдвинулся, либо второй сдвинулся на его место.
-    expect(meaningfulDiff(two, pageText({ shift: -12, extra: ['2027-03-02T02:00'] }), TODAY)).toEqual({
-      removed: ['выезд 01.03.2027 в 14:00 или выезд 02.03.2027 в 02:00 — на странице остался один из двух'], added: [], clock: { hours: -12, departures: 40 },
-    });
-  });
-
-  it('сегодняшний выезд остался на прежнем времени — новым не назван', () => {
-    const d = meaningfulDiff(pageText({ extra: ['2026-12-29T14:00'] }), pageText({ shift: -12, extra: ['2026-12-30T02:00'] }), TODAY);
-    expect(d).toEqual({ removed: [], added: [], clock: { hours: -12, departures: 40 } });
+    const same = (day: string) => `выезд ${day} в 14:00 — стоит на странице и до сдвига часов, и после: сверьте календарь`;
+    const report = (before: string[], after: string[]) => meaningfulDiff(pageText({ extra: before }), pageText({ shift: -12, extra: after }), TODAY);
+    const cases: Array<[string, string[], string[], string]> = [
+      ['выезд не сдвинулся', ['2027-03-01T14:00'], ['2027-03-02T02:00'], '01.03.2027'],
+      ['новый встал на место прежнего', ['2027-03-01T14:00'], ['2027-03-01T14:00', '2027-03-02T02:00'], '01.03.2027'],
+      ['из двух через 12 часов остался один', ['2027-03-01T14:00', '2027-03-02T02:00'], ['2027-03-02T02:00'], '01.03.2027'],
+      ['сегодняшний не сдвинулся', ['2026-12-29T14:00'], ['2026-12-30T02:00'], '29.12.2026'],
+    ];
+    for (const [name, before, after, day] of cases) {
+      const d = report(before, after);
+      expect(d?.clock?.hours, name).toBe(-12);
+      expect({ removed: d?.removed, added: d?.added }, name).toEqual({ removed: [], added: [same(day)] });
+    }
   });
 
   it('перенос всех выездов на час, на три и смена времени у половины — обычная правка, строки видны', () => {
