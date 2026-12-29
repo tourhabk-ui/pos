@@ -9,11 +9,12 @@
  * стояла заглушка «Это X в Камчатском крае. Место, которое стоит
  * посмотреть.»; три пары «статья — подборка» с одним заголовком.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FISH_SPECIES } from '@/lib/fish-species';
 import { fishMetaDescription } from '@/lib/seo/fish-description';
+import { defaultOgImages } from '@/lib/seo/og-image';
 import { stripFillerLead } from '@/lib/text/filler-lead';
 
 const ROOT = process.cwd();
@@ -92,10 +93,23 @@ describe('описание укладывается в выдачу', () => {
 });
 
 describe('подборка не делит заголовок со статьёй', () => {
-  it('у подборки хвост «— подборка», превью есть и без обложки', () => {
+  it('у подборки хвост «— подборка»', () => {
     const src = code('app/collections/[slug]/page.tsx');
     expect(src).toMatch(/fitTitle\(col\.title, \[' — подборка'\]\)/);
-    expect(src).toMatch(/images: col\.cover_image \? \[col\.cover_image\] : defaultOgImages\(\)/);
+  });
+
+  it('превью: обложка — лёгким снимком, без обложки — картинка по умолчанию', async () => {
+    const { generateMetadata } = await import('@/app/collections/[slug]/page');
+    const images = async (cover_image: string | null) => {
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json({ collection: { title: 'Проба', description: 'Текст.', cover_image } })));
+      return (await generateMetadata({ params: Promise.resolve({ slug: 'proba-3012' }) })).openGraph?.images;
+    };
+    try {
+      expect(await images('/api/images/s3/photos/a/x.jpg')).toEqual(['/api/images/s3/photos/a/x.jpg.og.jpg']);
+      expect(await images(null)).toEqual(defaultOgImages());
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
