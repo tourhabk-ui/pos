@@ -1064,4 +1064,45 @@ withPg('карточка без своей линии не берёт чужую
     await add('linked-track', null, { lat: 57, meta: { place_ark_id: linked } });
     expect(await seen(linked)).toEqual({ card: 57, gpx: 57 });
   });
+
+  it('1636: чужая линия четырёх маршрутов снята, хозяин линии и исправленное человеком остаются', async () => {
+    const { readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const sql = readFileSync(join(process.cwd(), 'migrations', '1636_four_foreign_route_lines.sql'), 'utf8');
+    const FOREIGN: Array<[string, string, number[], number[], number]> = [
+      ['paratunka', 'mutnovskaya-geoes-marshrut', [158.234111, 52.945369], [158.201138, 52.540342], 59],
+      ['kamchatka-na-dalnih-beregah', 'mys-kekurnyj-marshrut', [158.647385, 53.013286], [158.554945, 52.414304], 68.6],
+      ['ozero-nachikinskoe-16202bef', 'bolshie-bannye-termalnye-istochniki-marshrut', [157.794528, 53.020411], [157.837282, 52.861921], 28.1],
+      ['ozero-prilivnoe-khalaktyrskiy-plyazh', 'dembelskij-kamen-marshrut', [158.714187741, 53.015783634], [158.697084635, 53.01015328], 11.3],
+    ];
+    const set = (slug: string, a: number[], b: number[], km: number) => pool.query(
+      `UPDATE kamchatka_routes SET geometry = $2::jsonb, distance_km = $3, elevation_gain_m = 335, metadata = '{"track":[[1,2]]}'::jsonb WHERE slug = $1`,
+      [slug, JSON.stringify({ type: 'LineString', source: 'external', coordinates: [a, b] }), km]);
+    const state = async () => Object.fromEntries((await pool.query<{ slug: string }>(
+      `SELECT slug, geometry IS NOT NULL AS line, metadata ? 'track' AS copy, distance_km::float8 AS km, elevation_gain_m AS gain, updated_at::text AS stamp
+         FROM kamchatka_routes WHERE slug = ANY($1)`, [FOREIGN.flatMap(([f, o]) => [f, o])])).rows.map((r) => [r.slug, r]));
+    const ids: Record<string, string> = {};
+    for (const [slug, owner, a, b, km] of FOREIGN) {
+      ids[slug] = await add(slug, null); await add(owner, null);
+      await set(slug, a, b, km); await set(owner, a, b, km);
+    }
+    await pool.query(sql);
+    const after = await state();
+    for (const [slug, owner, , , km] of FOREIGN) {
+      expect(after[slug], slug).toMatchObject({ line: false, copy: false, gain: null, km: km === 11.3 ? 11.3 : null });
+      expect(after[owner], owner).toMatchObject({ line: true, gain: 335, km });
+      expect(await seen(ids[slug]!), slug).toEqual({ card: null, gpx: null });
+    }
+    await pool.query(sql);
+    expect(await state()).toEqual(after);
+
+    // Свою, другую линию и длину с пометкой миграция не трогает.
+    await set('paratunka', [158.234111, 52.945369], [158.25, 52.96], 3);
+    await set('kamchatka-na-dalnih-beregah', [158.647385, 53.013286], [158.554945, 52.414304], 68.6);
+    await pool.query(`UPDATE kamchatka_routes SET distance_note = 'в одну сторону' WHERE slug = 'kamchatka-na-dalnih-beregah'`);
+    await pool.query(sql);
+    const own = await state();
+    expect(own['paratunka']).toMatchObject({ line: true, km: 3 });
+    expect(own['kamchatka-na-dalnih-beregah']).toMatchObject({ line: false, km: 68.6 });
+  });
 });
