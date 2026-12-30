@@ -192,7 +192,6 @@ export const LANDING_CROSS_LINKS: Readonly<Record<string, { href: string; label:
   '/places/vulkan-avachinskij': { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан: высота, сложность, сезон' },
   '/places/kordon-avachinskij': { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан: как добраться, разрешения и туры' },
   '/routes/voshozhdenie-na-avachinskij-vulkan': { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан: гид, цены 2027, снаряжение и МЧС' },
-  '/routes/odnodnevnyj-pohod-k-avachinskomu-vulkanu': { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан: дорога по Сухой речке и туры' },
   '/weather/avachinsky': { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан: маршрут 15 км туда и обратно, сезон, снаряжение и туры' },
   '/catalog/tours/zaporozhets-avacha-voskhozhdenie': { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Гид по восхождению на Авачинский вулкан: высота, дорога, снаряжение и МЧС' },
   '/routes/vulkan-mutnovskiy-874283be': { href: '/places/vulkan-mutnovskij', label: 'Вулкан Мутновский: открыт ли маршрут, высота, как доехать' },
