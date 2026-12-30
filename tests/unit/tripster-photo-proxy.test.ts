@@ -66,7 +66,17 @@ describe('GET /api/images/tripster', () => {
     const res = await GET(new Request('https://vedarai.ru/api/images/tripster?url=https://resize.tripster.ru/x.png'));
     const body = Buffer.from(await res.arrayBuffer());
     expect(res.headers.get('content-type')).toBe('image/webp');
-    expect(res.headers.get('etag')).toBe('"a1"');
+    const tag = res.headers.get('etag')!;
+    // Метка своя: по метке CDN браузер держал бы старый тяжёлый снимок (ревью #4858).
+    expect(tag).not.toBe('"a1"');
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(null, { status: 304, headers: { etag: '"a1"' } }));
+    const ask = (inm: string) => GET(new Request('https://vedarai.ru/api/images/tripster?url=https://resize.tripster.ru/x.png', { headers: { 'if-none-match': inm, 'if-modified-since': 'Tue, 01 Dec 2026 00:00:00 GMT' } }));
+    const sent = () => (spy.mock.calls.at(-1)![1] as RequestInit).headers;
+    const same = await ask(tag);
+    expect([same.status, same.headers.get('etag')]).toEqual([304, tag]);
+    expect(sent()).toEqual({ 'If-None-Match': '"a1"' });
+    await ask('"a1"');
+    expect(sent()).toEqual({});
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
     expect(body.length).toBeLessThanOrEqual(PHOTO_MAX_BYTES[320]);
     expect((await sharp(body).metadata()).width).toBe(320);
@@ -90,7 +100,7 @@ describe('GET /api/images/tripster', () => {
     expect(res.headers.get('content-type')).toBe('image/webp');
     expect(res.headers.get('x-content-type-options')).toBe('nosniff');
     expect(res.headers.get('cache-control')).toContain('max-age=86400');
-    expect(res.headers.get('etag')).toBe('"abc"');
+    expect(res.headers.get('etag')).toBeNull(); // копия не вышла — исходник без метки
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(fetchSpy.mock.calls[0]?.[0]).toBe(target);
     expect((fetchSpy.mock.calls[0]?.[1] as RequestInit | undefined)?.redirect).toBe('manual');
