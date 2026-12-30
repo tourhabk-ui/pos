@@ -56,6 +56,7 @@ const MIGRATION_1633 = readFileSync(join(process.cwd(), 'migrations/1633_route_t
 const MIGRATION_1635 = readFileSync(join(process.cwd(), 'migrations/1635_last_route_texts_sourced_or_withdrawn.sql'), 'utf-8');
 const MIGRATION_1639 = readFileSync(join(process.cwd(), 'migrations/1639_route_places_out_of_reach.sql'), 'utf-8');
 const MIGRATION_1641 = readFileSync(join(process.cwd(), 'migrations/1641_route_twins_one_card.sql'), 'utf-8');
+const MIGRATION_1643 = readFileSync(join(process.cwd(), 'migrations/1643_routes_named_by_path_drankinskie_point.sql'), 'utf-8');
 const MIGRATION_1637 = readFileSync(join(process.cwd(), 'migrations/1637_route_lines_not_to_goal.sql'), 'utf-8');
 const MIGRATION_1620 = readFileSync(join(process.cwd(), 'migrations/1620_passport_mchs_flag_three_routes.sql'), 'utf-8');
 
@@ -1296,6 +1297,81 @@ withPg('модель не пишет тексты мест (слово влад�
       expect(kept[pairs[0]!.twin].seen).toBe(true);
       expect(kept[WINTER].line).toBe(true);
       expect(kept[SUMMER].description).toBe('Написал человек.');
+      await clean();
+    });
+
+    it('1643: Дранкинские источники на своём месте; карточки с названиями-лозунгами сведены, скрыты или названы по пути', async () => {
+      const { resolveMergedRoute } = await import('@/lib/routes/resolve-route-ref');
+      const { judgeRouteTitle } = await import('@/lib/routes/title-standard');
+      const pairs = [...MIGRATION_1643.matchAll(/^\s+\('([a-z0-9-]+)',\s+'([a-z0-9-]+)'\)/gm)].map(([, twin, keep]) => ({ twin: twin!, keep: keep! }));
+      const names = [...MIGRATION_1643.matchAll(/^\s+\('([a-z0-9-]+)',\s+'([А-Яа-яёЁ][^']*)',\s+'([^']+)'\)/gm)].map(([, slug, was, title]) => ({ slug: slug!, was: was!, title: title! }));
+      expect([pairs.length, names.length]).toEqual([11, 8]);
+      for (const n of names) expect(judgeRouteTitle(n.title), n.title).toEqual({ ok: true, violations: [] });
+      const hidden = ['kamchatka-marshrut', 'volshebnyj-mir-zimy', 'zdes-nachinaetsya-rossiya-marshrut', 'peshij-tur-po-kamchatke-marshrut'];
+      const DRANKA = 'drankinskie-termalnye-istochniki-marshrut';
+      const slugs = [...pairs.map((p) => p.twin), ...new Set(pairs.map((p) => p.keep)), ...names.map((n) => n.slug), ...hidden, DRANKA];
+      expect(new Set(slugs).size).toBe(slugs.length);
+      const SPRING = 'ba171170-b1ba-4c2a-9d06-efcf6a8534cd';
+      const VALLEY = '16430000-0000-4000-8000-000000000001';
+      const CAVES = '16430001-0000-4000-8000-000000000001';
+      const SNOW = '16430002-0000-4000-8000-000000000001';
+      const clean = async () => {
+        await pool.query('DELETE FROM route_waypoints WHERE route_id::text IN (SELECT id::text FROM kamchatka_routes WHERE slug = ANY($1))', [slugs]);
+        await pool.query('DELETE FROM kamchatka_routes WHERE slug = ANY($1)', [slugs]);
+        await pool.query('DELETE FROM places WHERE id::text = ANY($1)', [[SPRING, VALLEY, CAVES, SNOW]]);
+      };
+      const place = (id: string, name: string, lat: number, lng: number) => pool.query(
+        `INSERT INTO places (id, ark_id, name, slug, lat, lng, is_visible, location_type)
+         VALUES ($1::uuid, gen_random_uuid(), $2::text, 'mesto-1643-' || left($1::text, 8), $3, $4, TRUE, 'hot_spring')`, [id, name, lat, lng]);
+      const state = async () => ({
+        routes: Object.fromEntries((await pool.query(
+          'SELECT slug, title, is_visible AS seen, updated_at::text AS stamp FROM kamchatka_routes WHERE slug = ANY($1)', [slugs])).rows.map((r) => [r.slug, r])),
+        spring: (await pool.query('SELECT lat::float8 AS lat, lng::float8 AS lng FROM places WHERE id::text = $1', [SPRING])).rows[0],
+        links: (await pool.query(
+          `SELECT kr.slug, rw.place_id::text AS place, rw.link_kind AS kind FROM route_waypoints rw JOIN kamchatka_routes kr ON kr.id::text = rw.route_id::text
+            WHERE kr.slug = ANY($1) AND kr.is_visible ORDER BY kr.slug`, [slugs])).rows,
+      });
+
+      await clean();
+      const was = new Map(names.map((n) => [n.slug, n.was]));
+      for (const slug of slugs) await route(slug, was.get(slug) ?? `Маршрут ${slug}`, null);
+      await place(SPRING, 'Дранкинские термальные источники', 56.9169, 162.0553);
+      await place(VALLEY, 'Парящая долина', 54.325697, 159.968984);
+      await place(CAVES, 'Лавовые пещеры вулкана Горелый', 52.6, 158.05);
+      await place(SNOW, 'Снежная долина', 52.77, 158.2);
+      for (const [slug, id] of [['paryashchaya-dolina-2', VALLEY], ['lavovye-peshchery-vulkana-gorelyj-marshrut', CAVES], ['snezhnaya-dolina-2', SNOW]]) {
+        await pool.query(`INSERT INTO route_waypoints (route_id, place_id, position, link_kind)
+                          SELECT id, $2::uuid, 0, 'waypoint' FROM kamchatka_routes WHERE slug = $1`, [slug, id]);
+      }
+
+      await pool.query(MIGRATION_1643);
+      const after = await state();
+      for (const p of pairs) {
+        expect(after.routes[p.twin].seen, p.twin).toBe(false);
+        expect(after.routes[p.keep].seen, p.keep).toBe(true);
+        expect(await resolveMergedRoute(p.twin)).toBe(p.keep);
+      }
+      for (const slug of hidden) expect(after.routes[slug].seen, slug).toBe(false);
+      for (const n of names) expect(after.routes[n.slug]).toMatchObject({ title: n.title, seen: true });
+      expect(after.spring).toEqual({ lat: 58.8621, lng: 161.7447 });
+      expect(after.links).toEqual([
+        { slug: DRANKA, place: SPRING, kind: 'waypoint' },
+        { slug: 'progulka-po-lesu-snezhnaya-dolina', place: SNOW, kind: 'waypoint' },
+        { slug: 'verhne-semyachikskie-termalnye-istochniki-marshrut', place: VALLEY, kind: 'waypoint' },
+        { slug: 'visitkamchatka-pescher-gor', place: CAVES, kind: 'waypoint' },
+      ]);
+      await pool.query(MIGRATION_1643);
+      expect(await state()).toEqual(after);
+
+      // Правка человека остаётся: своя координата, своё имя, написанный текст.
+      await pool.query('UPDATE places SET lat = 58.9, lng = 161.7 WHERE id::text = $1', [SPRING]);
+      await pool.query(`UPDATE kamchatka_routes SET title = 'Имя от человека' WHERE slug = $1`, [names[0]!.slug]);
+      await pool.query(`UPDATE kamchatka_routes SET description = 'Написал человек.', is_visible = TRUE WHERE slug = $1`, [hidden[0]]);
+      await pool.query(MIGRATION_1643);
+      const kept = await state();
+      expect(kept.spring).toEqual({ lat: 58.9, lng: 161.7 });
+      expect(kept.routes[names[0]!.slug].title).toBe('Имя от человека');
+      expect(kept.routes[hidden[0]!].seen).toBe(true);
       await clean();
     });
 
