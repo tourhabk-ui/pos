@@ -93,6 +93,7 @@ export const PLACE_SKIP_LINK_CLASS =
 const FLAT_HEADER_SPACER = 'calc(env(safe-area-inset-top, 0px) + 52px)';
 const OfflineGPSBanner      = dynamic(() => import('@/components/shared/OfflineGPSBanner'),      { ssr: false });
 const PlaceDescription      = dynamic(() => import('@/components/places/PlaceDescription'));
+const PlaceRouteTextBlock   = dynamic(() => import('@/components/places/PlaceRouteTextBlock'));
 const PlaceIndigenous       = dynamic(() => import('@/components/places/PlaceIndigenous'),       { ssr: false });
 const PlaceTours            = dynamic(() => import('@/components/places/PlaceTours'));
 // Режим территории и правила — в серверном HTML (v2.1, Сыщик): текст внутри свёрнутого <details>.
@@ -422,7 +423,8 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
     access: accessSentences,
   }) : null;
   const accessText = (factLead?.access ?? accessSentences).join(' ');
-  const showWithdrawnNote = Boolean(place.descriptionWithdrawn) && !hasText && !landingHeading;
+  const routeText = !hasText ? place.routeText ?? null : null;
+  const showWithdrawnNote = Boolean(place.descriptionWithdrawn) && !hasText && !routeText && !landingHeading;
 
   // Блок 4: маршруты через место, в окрестностях, туры и соседние места.
   // Род связи (§4.1): «через место» — только размеченные точкой пути;
@@ -667,11 +669,13 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
             descriptionSource={place.descriptionSource}
             byModel={place.descriptionByModel}
             impression={place.descriptionImpression}
+            materials={place.descriptionMaterials}
             placeId={place.id}
           />
           {factLead?.lead && (
             <p className="text-[15px] leading-relaxed text-[var(--text-primary)] break-words" data-place-fact-lead>{factLead.lead}</p>
           )}
+          {routeText && <PlaceRouteTextBlock route={routeText} />}
           {accessText && (
             <p className="text-[15px] leading-relaxed text-[var(--text-secondary)] break-words" data-place-access><PlaceLinkedText text={accessText} /></p>
           )}

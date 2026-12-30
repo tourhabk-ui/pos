@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import type { DescriptionSource } from '@/lib/text/description-source';
+import type { TextMaterial } from '@/lib/text/text-materials';
 import { descriptionLead } from '@/lib/places/description-lead';
 
 interface Props {
@@ -14,10 +15,12 @@ interface Props {
   byModel?: boolean;
   /** Описание написано голосом впечатления, и источника у него нет (lib/places/description-voice). */
   impression?: boolean;
+  /** Чьи материалы под текстом — ссылками. */
+  materials?: readonly TextMaterial[];
   placeId: string;
 }
 
-export default function PlaceDescription({ essence, description, descriptionSource, byModel, impression, placeId }: Props) {
+export default function PlaceDescription({ essence, description, descriptionSource, byModel, impression, materials = [], placeId }: Props) {
   const [expanded, setExpanded] = useState(false);
 
   // На первом экране нужен первый абзац, а не шесть строк за «Сейчас»
@@ -68,7 +71,7 @@ export default function PlaceDescription({ essence, description, descriptionSour
           {expanded ? 'Свернуть' : 'Читать полностью'}
         </button>
       )}
-      {(byModel || impression || descriptionSource) && (
+      {(byModel || impression || descriptionSource || materials.length > 0) && (
         <div className="space-y-1">
 
           {/* Источник ТЕКСТА — под самим текстом, а не в подвале карточки
@@ -92,6 +95,20 @@ export default function PlaceDescription({ essence, description, descriptionSour
           {impression && (
             <p className="text-xs text-[var(--text-muted)] pt-1" style={{ maxWidth: '68ch' }}>
               Описание написано как впечатление, а не по наблюдению: его подробности не сверены с источниками.
+            </p>
+          )}
+
+          {materials.length > 0 && (
+            <p className="text-xs text-[var(--text-muted)] pt-1" style={{ maxWidth: '68ch' }} data-place-materials>
+              По материалам:{' '}
+              {materials.map((m, i) => (
+                <span key={m.url}>
+                  {i > 0 && ', '}
+                  <a href={m.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 transition-colors hover:text-[var(--ocean)]">
+                    {m.label}
+                  </a>
+                </span>
+              ))}
             </p>
           )}
 

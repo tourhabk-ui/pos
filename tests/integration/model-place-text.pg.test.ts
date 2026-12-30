@@ -57,6 +57,7 @@ const MIGRATION_1635 = readFileSync(join(process.cwd(), 'migrations/1635_last_ro
 const MIGRATION_1639 = readFileSync(join(process.cwd(), 'migrations/1639_route_places_out_of_reach.sql'), 'utf-8');
 const MIGRATION_1641 = readFileSync(join(process.cwd(), 'migrations/1641_route_twins_one_card.sql'), 'utf-8');
 const MIGRATION_1643 = readFileSync(join(process.cwd(), 'migrations/1643_routes_named_by_path_drankinskie_point.sql'), 'utf-8');
+const MIGRATION_1646 = readFileSync(join(process.cwd(), 'migrations/1646_place_texts_kamchatka_sources_2.sql'), 'utf-8');
 const MIGRATION_1645 = readFileSync(join(process.cwd(), 'migrations/1645_place_texts_kamchatka_sources.sql'), 'utf-8');
 const MIGRATION_1637 = readFileSync(join(process.cwd(), 'migrations/1637_route_lines_not_to_goal.sql'), 'utf-8');
 const MIGRATION_1620 = readFileSync(join(process.cwd(), 'migrations/1620_passport_mchs_flag_three_routes.sql'), 'utf-8');
@@ -99,7 +100,22 @@ withPg('модель не пишет тексты мест (слово влад�
     );
   }
 
-  describe('очередь Editor', () => {
+  /** Тексты мест из миграции — и правила к ним: без впечатлений, цен и показаний к лечению, источник назван. */
+async function placeTextsOf(sql: string, count: number): Promise<{ slug: string; txt: string; src: string[] }[]> {
+  const { descriptionVoice } = await import('@/lib/places/description-voice');
+  const texts = [...sql.matchAll(/^  \('([a-z0-9-]+)',\n\s+'((?:[^']|'')*)',\n\s+'((?:[^']|'')*)'::jsonb\)/gm)]
+    .map(([, slug, txt, src]) => ({ slug: slug!, txt: txt!, src: JSON.parse(src!) as string[] }));
+  expect(new Set(texts.map((t) => t.slug)).size).toBe(count);
+  expect(texts).toHaveLength(count);
+  for (const t of texts) {
+    expect(descriptionVoice(t.txt).voice, t.slug).toBe('plain');
+    expect(t.txt, t.slug).not.toMatch(/₽|рублей|Показания|лечит|целебн|\[\d+\]|\*\*/);
+    expect(t.src[0], t.slug).toMatch(/^https:\/\/(www\.(topkam|kamchatsky-krai)|visitkamchatka)\.ru\//);
+  }
+  return texts;
+}
+
+describe('очередь Editor', () => {
     let placeArk = '';
     let routeArk = '';
 
@@ -1302,17 +1318,8 @@ withPg('модель не пишет тексты мест (слово влад�
     });
 
     it('1645: места без описания получают текст с источником; свой текст и решение владельца остаются; карточка маршрута берёт текст места из своего имени', async () => {
-      const { descriptionVoice } = await import('@/lib/places/description-voice');
       const { loadRouteDetail } = await import('@/lib/routes/route-detail');
-      const texts = [...MIGRATION_1645.matchAll(/^  \('([a-z0-9-]+)',\n\s+'((?:[^']|'')*)',\n\s+'((?:[^']|'')*)'::jsonb\)/gm)]
-        .map(([, slug, txt, src]) => ({ slug: slug!, txt: txt!, src: JSON.parse(src!) as string[] }));
-      expect(texts).toHaveLength(52);
-      expect(new Set(texts.map((t) => t.slug)).size).toBe(52);
-      for (const t of texts) {
-        expect(descriptionVoice(t.txt).voice, t.slug).toBe('plain');
-        expect(t.txt, t.slug).not.toMatch(/₽|рублей|Показания|лечит|целебн|\[\d+\]|\*\*/);
-        expect(t.src[0], t.slug).toMatch(/^https:\/\/www\.(topkam|kamchatsky-krai)\.ru\//);
-      }
+      const texts = await placeTextsOf(MIGRATION_1645, 52);
 
       const SLUGS = ['opala', 'uzon', 'kozelskij', 'konradi'];
       await pool.query('DELETE FROM places WHERE slug = ANY($1)', [SLUGS]);
@@ -1356,6 +1363,74 @@ withPg('модель не пишет тексты мест (слово влад�
       expect(await card('Вулкан Опала', 'Описание самого маршрута по паспорту.', 'waypoint')).toBeNull();
       expect(await card('Вулкан Опала, соседняя тропа', null, 'waypoint')).toBeNull();
       expect(await card('Вулкан Опала', null, 'nearby')).toBeNull();
+    });
+
+    it('1646: ещё десять мест; пустое получает текст и строку «По материалам», своё остаётся', async () => {
+      const { loadPlaceDetail } = await import('@/lib/places/place-detail');
+      const texts = await placeTextsOf(MIGRATION_1646, 10);
+      const OWN = 'Свой текст об озере Высоком, который написал человек для карточки места.';
+      await pool.query('DELETE FROM places WHERE slug = ANY($1)', [texts.map((t) => t.slug)]);
+      for (const t of texts) {
+        await pool.query(
+          `INSERT INTO places (id, ark_id, name, slug, lat, lng, location_type, description, is_visible)
+           VALUES ('p1646-' || $1::text, gen_random_uuid(), $1::text, $1::text, 53, 158, 'cape', $2, TRUE)`, [t.slug, t.slug === 'ozero-vysokoe' ? OWN : null]);
+      }
+      const read = async () => Object.fromEntries((await pool.query<{ slug: string; d: string | null }>(
+        'SELECT slug, description AS d FROM places WHERE slug = ANY($1)', [texts.map((t) => t.slug)])).rows.map((r) => [r.slug, r.d]));
+      const want = Object.fromEntries(texts.map((t) => [t.slug, t.slug === 'ozero-vysokoe' ? OWN : t.txt]));
+      for (let run = 0; run < 2; run += 1) {
+        await pool.query(MIGRATION_1646);
+        expect(await read()).toEqual(want);
+      }
+      const { rows: [cape] } = await pool.query<{ ark: string }>(`SELECT ark_id::text AS ark FROM places WHERE slug = 'mys-mayachnyj'`);
+      const card = (await loadPlaceDetail(cape.ark, { countView: false })).body as { data: { descriptionMaterials: { url: string }[] } };
+      expect(card.data.descriptionMaterials.map((m) => m.url)).toEqual(texts.find((t) => t.slug === 'mys-mayachnyj')!.src);
+    });
+
+    it('карточка места без описания берёт текст маршрута своего имени — только с записанным источником (30.12)', async () => {
+      const { loadPlaceRouteText } = await import('@/lib/places/route-text');
+      const { loadPlaceDetail } = await import('@/lib/places/place-detail');
+      const TEXT = 'Мыс Пробный стоит у входа в бухту.\nСвязи здесь нет, воду берут с собой.';
+      const LINK = 'https://visitkamchatka.ru/x.pdf';
+      const made = async (n: number, opts: { by?: string; facts?: string[]; chars?: number; kind?: string; title?: string; own?: string }) => {
+        const pk = `prt-${n}`;
+        await pool.query('DELETE FROM places WHERE id = $1', [pk]);
+        const { rows: [place] } = await pool.query<{ ark: string }>(
+          `INSERT INTO places (id, ark_id, name, slug, lat, lng, location_type, description, is_visible)
+           VALUES ($1::text, gen_random_uuid(), 'Мыс Пробный', $1::text, 52.8, 158.7, 'cape', $2, TRUE) RETURNING ark_id::text AS ark`, [pk, opts.own ?? null]);
+        const { rows: [route] } = await pool.query<{ id: string }>(
+          `INSERT INTO kamchatka_routes (category, title, slug, is_visible, description) VALUES ('trekking', $1::text, $2::text, TRUE, $3) RETURNING id::text`,
+          [opts.title ?? 'Мыс Пробный', `prt-route-${n}`, TEXT]);
+        await pool.query(`INSERT INTO route_waypoints (route_id, place_id, position, link_kind) VALUES ($1::uuid, $2, 0, $3)`, [route.id, pk, opts.kind ?? 'waypoint']);
+        if (opts.by) {
+          await pool.query(
+            `INSERT INTO description_provenance (entity_id, entity_kind, written_by, facts_given, chars) VALUES ($1::uuid, 'route', $2, $3::jsonb, $4)`,
+            [route.id, opts.by, JSON.stringify(opts.facts ?? [LINK]), opts.chars ?? TEXT.length]);
+        }
+        return { ark: place.ark, read: () => loadPlaceRouteText(pk, { name: 'Мыс Пробный', locationType: 'cape' }) };
+      };
+      const cardOf = async (ark: string) => {
+        const res = await loadPlaceDetail(ark, { countView: false });
+        return (res.body as { data: { routeText: unknown; descriptionMaterials: unknown } }).data;
+      };
+      const good = await made(1, { by: 'fact-correction' });
+      const want = { title: 'Мыс Пробный', href: '/routes/prt-route-1', paragraphs: TEXT.split('\n') };
+      expect(await good.read()).toEqual(want);
+      expect(await cardOf(good.ark)).toMatchObject({ routeText: want, descriptionMaterials: [] });
+
+      const OWN = 'Своё описание мыса с источником, оно и показывается.';
+      const own = await made(2, { by: 'fact-correction', own: OWN });
+      await pool.query(`INSERT INTO description_provenance (entity_id, entity_kind, written_by, facts_given, chars) VALUES ($1::uuid, 'place', 'fact-correction', $2::jsonb, $3)`,
+        [own.ark, JSON.stringify([LINK]), OWN.length]);
+      expect(await cardOf(own.ark)).toMatchObject({ routeText: null, descriptionMaterials: [{ url: LINK }] });
+
+      for (const [n, opts] of [
+        [3, { by: 'editor-ai' }], [4, {}], [5, { by: 'fact-correction', facts: ['со слов'] }],
+        [6, { by: 'fact-correction', chars: 5 }], [7, { by: 'fact-correction', kind: 'nearby' }], [8, { by: 'fact-correction', title: 'Бухта Пробная' }],
+      ] as const) {
+        const m = await made(n, { ...opts, facts: 'facts' in opts ? [...opts.facts] : undefined });
+        expect(await m.read(), JSON.stringify(opts)).toBeNull();
+      }
     });
 
     it('1643: Дранкинские источники на своём месте; карточки с названиями-лозунгами сведены, скрыты или названы по пути', async () => {
