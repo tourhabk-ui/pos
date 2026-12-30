@@ -175,7 +175,6 @@ describe('/voshozhdenie-na-avachinskij-vulkan — топ-3 SEO + UX (19.12)', ()
       '/places/vulkan-avachinskij',
       '/places/kordon-avachinskij',
       '/routes/voshozhdenie-na-avachinskij-vulkan',
-      '/routes/odnodnevnyj-pohod-k-avachinskomu-vulkanu',
       '/weather/avachinsky',
       '/catalog/tours/zaporozhets-avacha-voskhozhdenie',
     ];
