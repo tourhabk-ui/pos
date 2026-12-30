@@ -20,7 +20,7 @@
  *      (validateTextPost: длина 30–2000, не больше четырёх хэштегов и эмодзи,
  *      заглушки, живость ссылок). Не прошла — отказ словами, ничего не
  *      записано, прежний вопрос чата снят.
- *   3. Вопрос — ровно то, что уйдёт в Telegram, и «Да, опубликовать» /
+ *   3. Вопрос — ровно то, что уйдёт в канал, и «Да, опубликовать» /
  *      «Не надо». Телефон или почта в тексте — предупреждение: канал
  *      открытый. До «Да» ничего не уходит, вопрос живёт 15 минут, новый
  *      вопрос в чате снимает прежний.
@@ -39,7 +39,7 @@
  */
 
 import { pool } from '@/lib/db-pool';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { escHtml } from '@/lib/notifications/channel-style';
 import { hasPII } from '@/lib/security/pii-redact';
 import type { AdminPostResult, ChannelMark } from '@/lib/notifications/telegram-channel';
@@ -60,6 +60,8 @@ function logFail(check: string, err: unknown): void {
 export const ADMIN_POST_TEXT = {
   how: 'Напишите «пост» и с новой строки текст — покажу, как он выйдет в канале, и спрошу «Да». Ничего не опубликовано.',
   noChannel: 'Канал Telegram не настроен на сервере — публиковать некуда. Ничего не опубликовано.',
+  noMaxChannel: 'Каналы Telegram закрыты, а канал в MAX не настроен на сервере — публиковать некуда. Ничего не опубликовано.',
+  telegramClosed: 'Каналы Telegram закрыты с 1 января 2027 года.',
   cancelled: 'Хорошо, пост не публикую.',
   retireFailed: 'Прежний вопрос снять не смог — его кнопку «Да» не нажимайте.',
   pd: 'Внимание: в тексте телефон или почта. Канал открытый — их увидят все. Публикуйте, только если это не контакт туриста.',
@@ -141,14 +143,18 @@ async function insertQuestion(adminUserId: string, chatId: number, html: string)
   }
 }
 
-function previewText(telegramHtml: string, warnings: readonly string[], pd: boolean, toMax: boolean): string {
+function previewText(
+  html: string, warnings: readonly string[], pd: boolean, to: { telegramClosed: boolean; max: boolean },
+): string {
   const lines = [
     'Так выйдет в канале:',
     '',
-    telegramHtml,
+    html,
     '',
     '———',
-    toMax
+    to.telegramClosed
+      ? `Куда: канал Ведара в MAX. ${ADMIN_POST_TEXT.telegramClosed}`
+      : to.max
       ? 'Куда: канал Ведара в Telegram и в MAX.'
       : 'Куда: канал Ведара в Telegram. Канал в MAX не настроен на сервере — туда не уйдёт.',
   ];
@@ -176,7 +182,9 @@ export async function handleAdminPostText(opts: {
   if (!body) return answerRetiring(adminUserId, chatId, ADMIN_POST_TEXT.how);
   const channel = await import('@/lib/notifications/telegram-channel');
   const targets = channel.adminPostChannels();
-  if (!targets.telegram) return answerRetiring(adminUserId, chatId, ADMIN_POST_TEXT.noChannel);
+  if (targets.telegramClosed ? !targets.max : !targets.telegram) {
+    return answerRetiring(adminUserId, chatId, targets.telegramClosed ? ADMIN_POST_TEXT.noMaxChannel : ADMIN_POST_TEXT.noChannel);
+  }
 
   // Текст человека — как написан: экранируются только знаки разметки.
   const html = escHtml(body);
@@ -189,9 +197,11 @@ export async function handleAdminPostText(opts: {
   const id = await insertQuestion(adminUserId, chatId, html);
   if (!id) return reply(ADMIN_ACTION_TEXT.notSaved);
   // Превью — telegram-версия; в MAX уйдёт тот же текст, где корень канала
-  // Telegram заменён корнем канала MAX (crossLinkedTexts).
+  // Telegram заменён корнем канала MAX (crossLinkedTexts). Каналы Telegram
+  // закрыты — показываем то, что уйдёт в MAX.
+  const texts = channel.crossLinkedTexts(html);
   return reply(
-    previewText(channel.crossLinkedTexts(html).telegram, check.warnings, hasPII(body), targets.max),
+    previewText(targets.telegramClosed ? texts.max : texts.telegram, check.warnings, hasPII(body), targets),
     [[
       { text: 'Да, опубликовать', payload: adminAnswerPayload(true, id), intent: 'positive' },
       { text: 'Не надо', payload: adminAnswerPayload(false, id) },
@@ -205,15 +215,17 @@ export async function handleAdminPostText(opts: {
 type StoredOutcome =
   | { kind: 'post_done'; telegram: ChannelMark; max: ChannelMark }
   | { kind: 'post_refused'; reason: 'check'; detail: string }
-  | { kind: 'post_refused'; reason: 'not_configured' }
-  | { kind: 'post_refused'; reason: 'failed'; telegram: string; max: string }
+  | { kind: 'post_refused'; reason: 'not_configured'; telegramClosed?: true }
+  | { kind: 'post_refused'; reason: 'failed'; telegram: string; max: string; telegramClosed?: true }
   | { kind: 'post_refused'; reason: 'error' };
 
 function markOf(v: unknown): ChannelMark | null {
   if (!v || typeof v !== 'object') return null;
   const o = v as Record<string, unknown>;
   if (o.ok === true) return { ok: true };
-  if (o.ok === false && typeof o.error === 'string') return { ok: false, error: o.error };
+  if (o.ok === false && typeof o.error === 'string') {
+    return { ok: false, error: o.error, ...(o.closed === true ? { closed: true as const } : {}) };
+  }
   return null;
 }
 
@@ -227,19 +239,21 @@ function readStored(v: unknown): StoredOutcome | null {
   }
   if (o.kind !== 'post_refused') return null;
   if (o.reason === 'check' && typeof o.detail === 'string') return { kind: 'post_refused', reason: 'check', detail: o.detail };
-  if (o.reason === 'not_configured') return { kind: 'post_refused', reason: 'not_configured' };
+  const closed = o.telegramClosed === true ? { telegramClosed: true as const } : {};
+  if (o.reason === 'not_configured') return { kind: 'post_refused', reason: 'not_configured', ...closed };
   if (o.reason === 'failed' && typeof o.telegram === 'string' && typeof o.max === 'string') {
-    return { kind: 'post_refused', reason: 'failed', telegram: o.telegram, max: o.max };
+    return { kind: 'post_refused', reason: 'failed', telegram: o.telegram, max: o.max, ...closed };
   }
   if (o.reason === 'error') return { kind: 'post_refused', reason: 'error' };
   return null;
 }
 
-function storedFrom(r: AdminPostResult): StoredOutcome {
-  if (r.kind === 'not_configured') return { kind: 'post_refused', reason: 'not_configured' };
+function storedFrom(r: AdminPostResult, telegramClosed: boolean): StoredOutcome {
+  const closed = telegramClosed ? { telegramClosed: true as const } : {};
+  if (r.kind === 'not_configured') return { kind: 'post_refused', reason: 'not_configured', ...closed };
   if (r.kind === 'refused') return { kind: 'post_refused', reason: 'check', detail: r.reason };
   if (r.telegram.ok || r.max.ok) return { kind: 'post_done', telegram: r.telegram, max: r.max };
-  return { kind: 'post_refused', reason: 'failed', telegram: r.telegram.error, max: r.max.error };
+  return { kind: 'post_refused', reason: 'failed', telegram: r.telegram.error, max: r.max.error, ...closed };
 }
 
 function adminPostOutcomeText(o: StoredOutcome): string {
@@ -247,11 +261,15 @@ function adminPostOutcomeText(o: StoredOutcome): string {
     const { telegram: tg, max } = o;
     if (tg.ok && max.ok) return 'Опубликовано в канале Ведара в Telegram и в MAX.';
     if (tg.ok && !max.ok) return `Опубликовано в Telegram. В MAX не ушло: ${escapeHtml(max.error)} — выложите там сами.`;
+    if (!tg.ok && tg.closed && max.ok) return `Опубликовано в канале Ведара в MAX. ${ADMIN_POST_TEXT.telegramClosed}`;
     if (!tg.ok && max.ok) return `Опубликовано в MAX. В Telegram не ушло: ${escapeHtml(tg.error)} — выложите там сами.`;
   }
   if (o.kind === 'post_refused') {
     if (o.reason === 'check') return `Не опубликовано: ${escapeHtml(o.detail)}. Исправьте текст и пришлите «пост» снова.`;
-    if (o.reason === 'not_configured') return ADMIN_POST_TEXT.noChannel;
+    if (o.reason === 'not_configured') return o.telegramClosed ? ADMIN_POST_TEXT.noMaxChannel : ADMIN_POST_TEXT.noChannel;
+    if (o.reason === 'failed' && o.telegramClosed) {
+      return `Не опубликовано: в MAX не ушло (${escapeLine(o.max)}). ${ADMIN_POST_TEXT.telegramClosed} Пришлите «пост» снова чуть позже.`;
+    }
     if (o.reason === 'failed') {
       return `Не опубликовано ни в Telegram (${escapeHtml(o.telegram)}), ни в MAX (${escapeHtml(o.max)}). `
         + 'Пришлите «пост» снова чуть позже.';
@@ -334,8 +352,9 @@ export async function answerPost(adminUserId: string, chatId: number, actionId: 
     stored = { kind: 'post_refused', reason: 'error' };
   } else {
     try {
-      const { postAdminText } = await import('@/lib/notifications/telegram-channel');
-      stored = storedFrom(await postAdminText(html));
+      const { postAdminText, adminPostChannels } = await import('@/lib/notifications/telegram-channel');
+      const { telegramClosed } = adminPostChannels();
+      stored = storedFrom(await postAdminText(html), telegramClosed);
     } catch (err) {
       // Отказ мог случиться и после отправки — «не знаю», а не «не ушло».
       logFail('публикация поста администратора', err);
