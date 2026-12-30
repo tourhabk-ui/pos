@@ -40,6 +40,61 @@ describe('стили для Chrome младше 88', () => {
     expect(css).toMatch(/@media \(min-width: 640px\) \{.*padding-top: 75%/);
   });
 
+  it('отступы строк flex: класс называет число, раскладка одна, новый браузер их не видит', async () => {
+    const css = await build('@tailwind utilities;', 'flex gap-2 gap-1.5 sm:gap-3 gap-x-4');
+    const guard = '@supports (not (inset: 0)) and (not (appearance: none))';
+    expect(css).toContain(`${guard} { .gap-2 > * { --gx: 0.5rem; --gy: 0.5rem } }`);
+    expect(css).toContain('.gap-1\\.5 > * { --gx: 0.375rem; --gy: 0.375rem }');
+    expect(css).toContain('.gap-x-4 > * { --gx: 1rem }');
+    expect(css).toMatch(/@media \(min-width: 640px\) \{ \.sm\\:gap-3 \{ gap: 0\.75rem \} @supports [^{]*\{ \.sm\\:gap-3 > \*/);
+    // Раскладка — один раз и раньше чисел: иначе ноль по умолчанию перебил бы их.
+    expect(css.match(/--gx: 0px/g)).toHaveLength(1);
+    expect(css.indexOf('--gx: 0px')).toBeLessThan(css.indexOf('--gx: 0.5rem'));
+    // Ни один отступ не стоит вне условия.
+    const outside = postcss.parse(css);
+    outside.walkAtRules('supports', (a) => { a.remove(); });
+    expect(outside.toString()).not.toMatch(/margin|--g[xy]/);
+  });
+
+  it('раскладка: сетка не тронута, значок с текстом отодвинут, столбик получает отступ снизу', async () => {
+    const css = await build('@tailwind utilities;', 'gap-2');
+    const sheet = postcss.parse(css);
+    const margins: Record<string, string[]> = {};
+    sheet.walkDecls(/^margin-/, (d) => { const r = d.parent as postcss.Rule; for (const s of r.selectors) (margins[s] ??= []).push(`${d.prop}:${d.value}`); });
+    const all = Object.keys(margins);
+    expect(all.length).toBeGreaterThan(0);
+    for (const s of all) expect(s).toContain(':not([class*="grid"])');
+    const one = (part: string) => margins[all.find((s) => s.includes(part))!];
+    expect(one('> svg:only-child:not(.lucide-arrow-right)')).toEqual(['margin-right:var(--gx)']);
+    expect(one('> svg.lucide-chevron-right:only-child')).toEqual(['margin-left:var(--gx)']);
+    expect(one('.flex-col > :not(:last-child)')).toEqual(['margin-bottom:var(--gy)']);
+  });
+
+  it('направление меняется на любой ширине, и раскладка меняется там же', async () => {
+    const sheet = postcss.parse(await build('@tailwind utilities;', 'gap-2 lg:flex-row sm:flex-col max-lg:flex-col sm:flex-row-reverse'));
+    const seen: Record<string, string> = {};
+    sheet.walkRules(/^\[class\*="gap-"\].*flex-(?:row|col)[^ ]* > :not\(:last-child\)/, (r) => {
+      const media = r.parent?.parent as postcss.AtRule;
+      if (media.type !== 'atrule' || r.selector.includes('.flex-wrap')) return;
+      const name = /\.((?:max-)?(?:sm|lg)\\:flex-(?:row-reverse|row|col))/.exec(r.selector)![1]!.replace('\\', '');
+      seen[`${name} ${media.params}`] = r.nodes.map(String).join(';').replace(/\s/g, '');
+    });
+    expect(seen).toEqual({
+      'lg:flex-row (min-width: 1024px)': 'margin-right:var(--gx);margin-bottom:0',
+      'sm:flex-col (min-width: 640px)': 'margin-right:0;margin-bottom:var(--gy)',
+      'max-lg:flex-col not all and (min-width: 1024px)': 'margin-right:0;margin-bottom:var(--gy)',
+      'sm:flex-row-reverse (min-width: 640px)': 'margin-right:0;margin-bottom:0;margin-left:var(--gx)',
+    });
+  });
+
+  it('своё правило с flex и gap: строка — справа, столбик — снизу, сетка — ничего', async () => {
+    const row = await build('.a{display:flex;gap:4px 10px}');
+    expect(row).toMatch(/\.a > :not\(:last-child\)[^{]*\{ ?margin-right: ?10px/);
+    expect(row).not.toContain('margin-bottom');
+    expect(await build('.b{display:flex;flex-direction:column;gap:6px}')).toMatch(/\{ ?margin-bottom: ?6px/);
+    expect(await build('.c{display:grid;gap:6px}.d{display:flex;gap:0}')).not.toContain('@supports');
+  });
+
   it('auto и псевдоэлементы не трогаются', async () => {
     expect(await build('.a{aspect-ratio:auto}.b::before{aspect-ratio:1}')).not.toContain('@supports');
   });
