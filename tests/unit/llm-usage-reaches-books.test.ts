@@ -1121,7 +1121,7 @@ describe('учёт прогона руки: отправка и исходы', (
     expect(res.out.join('\n')).toMatch(/::warning::.*расходятся/);
   });
 
-  const refused = (code: string) => Object.assign(new TypeError('fetch failed'), { cause: { code } });
+  const refused = (code: string, more: object = {}) => Object.assign(new TypeError('fetch failed'), { cause: { code, ...more } });
   const sendWith = async (steps: Array<Error | Response>) => {
     const fetchImpl = vi.fn(async () => { const s = steps.shift()!; if (s instanceof Error) throw s; return s; });
     const res = await runHandsUsage({
@@ -1132,8 +1132,16 @@ describe('учёт прогона руки: отправка и исходы', (
   };
 
   it('соединение не открылось — отправка повторяется, расход доходит', async () => {
-    const r = await sendWith([refused('UND_ERR_CONNECT_TIMEOUT'), refused('ECONNREFUSED'), okResponse({ written: 2, unknown_cost: 0, cost_usd_known: 0.39 })]);
+    const r = await sendWith([refused('UND_ERR_CONNECT_TIMEOUT'), refused('ECONNREFUSED', { syscall: 'connect' }), okResponse({ written: 2, unknown_cost: 0, cost_usd_known: 0.39 })]);
     expect(r).toMatchObject({ exitCode: 0, calls: 3 });
+  });
+
+  it.each([
+    ['таймаут соединения', refused('ETIMEDOUT', { syscall: 'connect' })],
+    ['отказ по каждому из адресов', refused('ETIMEDOUT', { errors: [{ syscall: 'connect' }, { syscall: 'connect' }] })],
+    ['имя не нашлось', refused('EAI_AGAIN', { syscall: 'getaddrinfo' })],
+  ])('%s — тоже повторяется', async (_name, err) => {
+    expect(await sendWith([err, okResponse({ written: 2, unknown_cost: 0, cost_usd_known: 0.39 })])).toMatchObject({ exitCode: 0, calls: 2 });
   });
 
   it('не открылось ни разу — ошибка с кодом причины и числом попыток', async () => {
@@ -1142,8 +1150,8 @@ describe('учёт прогона руки: отправка и исходы', (
     expect(r.out).toMatch(/::error::.*не отправлен.*UND_ERR_CONNECT_TIMEOUT.*попыток: 3/);
   });
 
-  it.each(['UND_ERR_SOCKET', 'ECONNRESET'])('обрыв после отправки (%s) не повторяется: расход мог уже записаться', async (code) => {
-    expect(await sendWith([refused(code)])).toMatchObject({ exitCode: 1, calls: 1 });
+  it.each(['UND_ERR_SOCKET', 'ECONNRESET', 'ETIMEDOUT'])('обрыв после отправки (%s) не повторяется: расход мог уже записаться', async (code) => {
+    expect(await sendWith([refused(code, { syscall: 'read' })])).toMatchObject({ exitCode: 1, calls: 1 });
   });
 
   it('прод записал не всё (207) — ошибка, а не успех', async () => {
