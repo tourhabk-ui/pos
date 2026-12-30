@@ -2360,6 +2360,28 @@ withPg('витрина туров: снятый тур не в плане и н�
         ]);
       });
 
+      it('Узон (1647): туры с высадкой в кальдере — на карточке; повтор и скрытое место ничего не добавляют', async () => {
+        const sql1647 = readFileSync(join(process.cwd(), 'migrations', '1647_uzon_tours_in_program.sql'), 'utf8');
+        await pool.query(
+          `INSERT INTO places (id, ark_id, name, slug, lat, lng, is_visible, location_type)
+           VALUES ('uzon', gen_random_uuid(), 'Узон', 'uzon', 54.512, 159.917, FALSE, 'volcano')`,
+        );
+        try {
+          await pool.query(sql1647);
+          expect((await pool.query(`SELECT 1 FROM operator_tour_places WHERE place_id = 'uzon'`)).rowCount).toBe(0);
+          await pool.query(`UPDATE places SET is_visible = TRUE WHERE id = 'uzon'`);
+          await pool.query(sql1647);
+          await pool.query(sql1647);
+          expect(await slugsAt('uzon')).toEqual([
+            'mestechko-dolina-geyzerov', 'volcanoesland-dolina-geyzerov-kaldera-uzon',
+            'volcanoesland-kurilskoe-ozero-dolina-geyzerov-gorelyy-avacha',
+          ]);
+        } finally {
+          await pool.query(`DELETE FROM operator_tour_places WHERE place_id = 'uzon'`);
+          await pool.query(`DELETE FROM places WHERE id = 'uzon'`);
+        }
+      });
+
       it('снятый тур на карточку места по программе не попадает', async () => {
         await pool.query(`UPDATE operator_tours SET is_published = FALSE WHERE slug = 'zaporozhets-verblyud-plyazh'`);
         try {
