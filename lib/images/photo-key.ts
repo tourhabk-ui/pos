@@ -34,7 +34,8 @@ export function photoPath(key: string): string {
   return `/api/images/s3/${key}`;
 }
 
-export type S3WebpWidth = 320 | 640 | 1280;
+/** 960 — телефону с плотным экраном: 1280 ему на 40% тяжелее, а разницы не видно (30.12). */
+export type S3WebpWidth = 320 | 640 | 960 | 1280;
 
 /** Копия снимка: WebP по ширине экрана или `og` — JPEG для превью ссылки. */
 export type S3PhotoCut = S3WebpWidth | 'og';
@@ -52,8 +53,8 @@ export interface S3WebpVariant {
  *  - снимки из форм загрузки — `UPLOAD_KEY` ниже.
  * Всё остальное (видео .mp4, пакеты карты, чужие префиксы, `..`, заглавные) — null.
  */
-const S3_TOUR_WEBP = /^(images\/tours\/[a-z0-9][a-z0-9_.-]*)\.(?:(320|640|1280)\.webp|og\.jpg)$/;
-const S3_POSTER_WEBP = /^(videos?\/[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_.-]*\.poster)\.(320|640|1280)\.webp$/;
+const S3_TOUR_WEBP = /^(images\/tours\/[a-z0-9][a-z0-9_.-]*)\.(?:(320|640|960|1280)\.webp|og\.jpg)$/;
+const S3_POSTER_WEBP = /^(videos?\/[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_.-]*\.poster)\.(320|640|960|1280)\.webp$/;
 
 /**
  * Снимки из форм загрузки (30.12, слово владельца «фото все должны быть
@@ -65,12 +66,12 @@ const S3_POSTER_WEBP = /^(videos?\/[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_.-]*\.po
  */
 const UPLOAD_KEY =
   /^(?:photos(?:\/[a-z0-9_-]+)*|images\/(?:hero|activities|bento|gallery)|uploads|reviews|(?:tours|partners|places|user-photos)\/[A-Za-z0-9-]+)\/[A-Za-z0-9_][A-Za-z0-9_.-]*\.(?:jpe?g|png|webp)$/;
-const UPLOAD_WEBP = /^(.+)\.(?:(320|640|1280)\.webp|og\.jpg)$/;
+const UPLOAD_WEBP = /^(.+)\.(?:(320|640|960|1280)\.webp|og\.jpg)$/;
 
 /** Копия из строки адреса (`?w=640`, `?w=og`); иное — null. */
 export function photoCutOf(value: string | null): S3PhotoCut | null {
   if (value === 'og') return 'og';
-  return value === '320' || value === '640' || value === '1280' ? (Number(value) as S3WebpWidth) : null;
+  return value === '320' || value === '640' || value === '960' || value === '1280' ? (Number(value) as S3WebpWidth) : null;
 }
 
 export function isUploadPhotoKey(key: string): boolean {
@@ -100,7 +101,7 @@ function cutOf(width: string | undefined): S3PhotoCut {
 
 /** Готовая копия в хранилище (`photos/a/x.1280.webp`): её ширина; иное — null. */
 export function premadeWidthOf(key: string): S3WebpWidth | null {
-  const match = /^photos\/.+\.(320|640|1280)\.webp$/.exec(key);
+  const match = /^photos\/.+\.(320|640|960|1280)\.webp$/.exec(key);
   return match ? (Number(match[1]) as S3WebpWidth) : null;
 }
 

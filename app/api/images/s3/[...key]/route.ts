@@ -13,8 +13,8 @@ const CACHE = 'public, max-age=86400, stale-while-revalidate=604800';
 
 /**
  * GET /api/images/s3/photos/<…>.jpg — снимок из хранилища по ключу.
- * GET /api/images/s3/images/tours/<…>.(320|640|1280).webp — WebP-превью оригинала тура из S3.
- * GET /api/images/s3/videos/<…>.poster.(320|640|1280).webp — WebP-обложка видео из S3.
+ * GET /api/images/s3/images/tours/<…>.(320|640|960|1280).webp — WebP-превью оригинала тура из S3.
+ * GET /api/images/s3/videos/<…>.poster.(320|640|960|1280).webp — WebP-обложка видео из S3.
  *
  * GET …/<снимок>.og.jpg — JPEG для превью ссылки.
  * Готовая копия `photos/….1280.webp` тяжелее предела — пережимается на лету (30.12).
