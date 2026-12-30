@@ -101,24 +101,37 @@ describe('кнопка Кузьмича', () => {
     expect(asked('?sessionId=')).toBe(1);
   });
 
-  it.each([
-    ['ещё без этого вопроса', []],
-    ['уже с этим вопросом', [{ role: 'user', content: 'Что взять с собой?' }, { role: 'assistant', content: 'Новый ответ' }]],
-  ])('вопрос задан раньше, чем пришла история (%s), — она встаёт перед ним, повтора нет', async (_name, saved) => {
+  it('вопрос ждёт историю: она встаёт перед ним, прежний такой же вопрос цел, повтора нет', async () => {
     let give: (v: unknown) => void = () => undefined;
+    const posts = () => fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === 'POST').length;
     fetchMock.mockImplementation((_u: string, init?: RequestInit) => init?.method === 'POST'
       ? Promise.resolve({ json: async () => ({ data: { answer: 'Новый ответ' } }) })
       : new Promise((ok) => { give = ok; }));
     const { container } = render(page());
     fireEvent.click(screen.getByRole('button'));
     fireEvent.click(await screen.findByRole('button', { name: 'Что взять с собой?' }));
+    await act(async () => { await Promise.resolve(); });
+    expect(posts()).toBe(0);
+    await act(async () => {
+      give({ json: async () => ({ data: { messages: [{ role: 'user', content: 'Что взять с собой?' }, { role: 'assistant', content: 'Прежний ответ' }] } }) });
+    });
     await screen.findByText('Новый ответ');
-    await act(async () => { give({ json: async () => ({ data: { messages: [{ role: 'user', content: 'Старый вопрос' }, ...saved] } }) }); });
     const text = container.textContent ?? '';
-    expect(text.split('Новый ответ')).toHaveLength(2);
-    expect(text.split('Что взять с собой?')).toHaveLength(2);
-    expect(text).toContain('Новый ответ');
-    expect(text.indexOf('Старый вопрос')).toBeGreaterThan(-1);
-    expect(text.indexOf('Старый вопрос')).toBeLessThan(text.indexOf('Новый ответ'));
+    expect(text).toMatch(/Что взять с собой\?Прежний ответЧто взять с собой\?Новый ответ/);
+    expect(posts()).toBe(1);
+  });
+
+  it('история не пришла за 4 секунды — вопрос всё равно уходит', async () => {
+    fetchMock.mockImplementation((_u: string, init?: RequestInit) => init?.method === 'POST'
+      ? Promise.resolve({ json: async () => ({ data: { answer: 'Новый ответ' } }) })
+      : new Promise((_ok, no) => { init?.signal?.addEventListener('abort', () => no(new DOMException('aborted', 'AbortError'))); }));
+    vi.useFakeTimers();
+    try {
+      render(page());
+      fireEvent.click(screen.getByRole('button'));
+      fireEvent.click(screen.getByRole('button', { name: 'Что взять с собой?' }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(4_100); });
+      expect(screen.getByText('Новый ответ')).toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
   });
 });

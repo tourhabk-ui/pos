@@ -83,6 +83,9 @@ const PAGE_GREETINGS: Record<string, string> = {
   home:     '',
 };
 
+/** Дольше историю не ждём: вопрос важнее. */
+const HISTORY_TIMEOUT_MS = 4_000;
+
 export interface PageContext {
   type: 'route' | 'category' | 'home' | 'map' | 'place';
   title?: string;
@@ -106,6 +109,8 @@ export function AssistantButton({ pageContext }: { pageContext?: PageContext }) 
 
   /** История читается один раз — при первом открытии чата. */
   const startedRef = useRef(false);
+  /** Вопрос уходит после истории: иначе сервер вернул бы его в ней же, и он встал бы дважды. */
+  const historyRef = useRef<Promise<void>>(Promise.resolve());
 
   // Инициализация — при первом открытии (localStorage + восстановление истории).
   // Раньше она шла по `pageContext`, а страницы передают его новым объектом: на
@@ -130,23 +135,19 @@ export function AssistantButton({ pageContext }: { pageContext?: PageContext }) 
       try { localStorage.setItem(STORAGE_KEY, sid); } catch { /* хранилища нет */ }
     }
     // Начинаем fetch истории ТУТ, параллельно с setSessionId (не ждём)
-    fetch(`/api/ai/chat?sessionId=${encodeURIComponent(sid)}`)
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), HISTORY_TIMEOUT_MS);
+    historyRef.current = fetch(`/api/ai/chat?sessionId=${encodeURIComponent(sid)}`, { signal: ctrl.signal })
       .then(r => r.json())
       .then((data: { data?: { messages?: Message[]; limitReached?: boolean; remainingFree?: number | null }; messages?: Message[] }) => {
         const prev = data.data?.messages ?? data.messages ?? [];
         if (data.data?.limitReached) setLimitReached(true);
         if (data.data?.remainingFree != null) setRemainingFree(data.data.remainingFree);
         // Прежний разговор встаёт на место приветствия; спрошенное за это время остаётся после него.
-        if (prev.length > 0) setMessages((now) => {
-          const fresh = now.slice(1);
-          // Сервер мог успеть записать этот же вопрос: тогда он уже в хвосте истории.
-          const tail = Math.max(0, prev.length - fresh.length);
-          const same = fresh.length === 0 ? -1
-            : prev.findIndex((m, i) => i >= tail && m.role === 'user' && m.content === fresh[0].content);
-          return [...(same < 0 ? prev : prev.slice(0, same)), ...fresh];
-        });
+        if (prev.length > 0) setMessages((now) => [...prev, ...now.slice(1)]);
       })
-      .catch(() => { /* истории нет — остаётся приветствие */ });
+      .catch(() => { /* истории нет — остаётся приветствие */ })
+      .finally(() => clearTimeout(timer));
 
     // Устанавливаем sessionId (не блокирует fetch)
     setSessionId(sid);
@@ -173,6 +174,7 @@ export function AssistantButton({ pageContext }: { pageContext?: PageContext }) 
     setLoading(true);
 
     try {
+      await historyRef.current;
       const res = await fetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
