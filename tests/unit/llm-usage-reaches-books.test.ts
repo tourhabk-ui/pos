@@ -1121,6 +1121,31 @@ describe('учёт прогона руки: отправка и исходы', (
     expect(res.out.join('\n')).toMatch(/::warning::.*расходятся/);
   });
 
+  const refused = (code: string) => Object.assign(new TypeError('fetch failed'), { cause: { code } });
+  const sendWith = async (steps: Array<Error | Response>) => {
+    const fetchImpl = vi.fn(async () => { const s = steps.shift()!; if (s instanceof Error) throw s; return s; });
+    const res = await runHandsUsage({
+      env: { AGENT_ID: 'claude', CRON_SECRET: 's', EXECUTION_FILE: FIXTURE },
+      fetchImpl: fetchImpl as unknown as typeof fetch, retryDelaysMs: [0, 0],
+    });
+    return { exitCode: res.exitCode, out: res.out.join('\n'), calls: fetchImpl.mock.calls.length };
+  };
+
+  it('соединение не открылось — отправка повторяется, расход доходит', async () => {
+    const r = await sendWith([refused('UND_ERR_CONNECT_TIMEOUT'), refused('ECONNREFUSED'), okResponse({ written: 2, unknown_cost: 0, cost_usd_known: 0.39 })]);
+    expect(r).toMatchObject({ exitCode: 0, calls: 3 });
+  });
+
+  it('не открылось ни разу — ошибка с кодом причины и числом попыток', async () => {
+    const r = await sendWith([1, 2, 3].map(() => refused('UND_ERR_CONNECT_TIMEOUT')));
+    expect(r).toMatchObject({ exitCode: 1, calls: 3 });
+    expect(r.out).toMatch(/::error::.*не отправлен.*UND_ERR_CONNECT_TIMEOUT.*попыток: 3/);
+  });
+
+  it.each(['UND_ERR_SOCKET', 'ECONNRESET'])('обрыв после отправки (%s) не повторяется: расход мог уже записаться', async (code) => {
+    expect(await sendWith([refused(code)])).toMatchObject({ exitCode: 1, calls: 1 });
+  });
+
   it('прод записал не всё (207) — ошибка, а не успех', async () => {
     const fetchImpl = (async () => okResponse({ ok: false, written: 1, failed: 1 }, 207)) as unknown as typeof fetch;
     const res = await runHandsUsage({ env: { AGENT_ID: 'claude', CRON_SECRET: 's', EXECUTION_FILE: FIXTURE }, fetchImpl });
