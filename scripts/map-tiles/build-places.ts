@@ -32,6 +32,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { uploadToS3, isS3Configured } from '@/lib/storage/s3';
+import { requestExport } from '@/lib/map/export-request';
 import { packCacheControl } from '@/lib/map/pack-cache-policy';
 import {
   placesKey, BUILT_PACK_REGIONS, BUILT_GRID_CELLS, OVERVIEW_BUILT, PLACES_LAYER_VERSION,
@@ -57,10 +58,12 @@ export function placesTargets(): PackRegionId[] {
 
 async function fetchRegion(region: PackRegionId, secret: string): Promise<Fetched> {
   const url = `${BASE}${ENDPOINT}?region=${encodeURIComponent(region)}`;
-  const res = await fetch(url, { headers: { authorization: `Bearer ${secret}` } });
-  const body = Buffer.from(await res.arrayBuffer());
-  if (res.status !== 200) {
-    throw new Error(`${region}: HTTP ${res.status} — ${body.toString('utf-8').slice(0, 200)}`);
+  const { status, body } = await requestExport(async () => {
+    const res = await fetch(url, { headers: { authorization: `Bearer ${secret}` } });
+    return { status: res.status, body: Buffer.from(await res.arrayBuffer()) };
+  }, { onRetry: (reason, ms) => console.log(`  ${region}: ${reason}, повтор через ${ms / 1000} с`) });
+  if (status !== 200) {
+    throw new Error(`${region}: HTTP ${status} — ${body.toString('utf-8').slice(0, 200)}`);
   }
   let parsed: { type?: unknown; features?: unknown };
   try {
