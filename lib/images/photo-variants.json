@@ -68,7 +68,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/fishingkam/_-min.jpg",
@@ -91,35 +92,40 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/fishingkam/2025-01-09_113932-mi.png",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/fishingkam/2025-01-09_114326-mi.png",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/fishingkam/2025-01-09_114531_1.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/fishingkam/2025-01-09_114821_1.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/fishingkam/2025-01-27_142444.jpg",
@@ -134,21 +140,24 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/fishingkam/2025-01-27_142551_1.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/fishingkam/2025-01-27_142551.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/fishingkam/2025-01-27_142653.jpg",
@@ -163,14 +172,16 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/fishingkam/2025-01-27_142818_1.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/fishingkam/2025-02-10_151416.jpg",
@@ -216,70 +227,80 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/fishingkam/2026-08-23_autumn-2.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/fishingkam/2026-08-23_autumn-3.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/fishingkam/2026-08-23_autumn-4.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/fishingkam/catch-01.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/fishingkam/catch-02.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/fishingkam/catch-03.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/fishingkam/catch-04.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/fishingkam/catch-05.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/fishingkam/catch-06.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/fishingkam/image_6-min_1.png",
@@ -395,7 +416,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/koryaksky/poluostrov-govena.jpg",
@@ -471,154 +493,176 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/kutha/kutha-02.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/kutha/kutha-03.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/kutha/kutha-04.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/kutha/kutha-05.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/kutha/kutha-06.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/kutha/kutha-07.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/kutha/kutha-08.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/kutha/kutha-09.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/kutha/kutha-10.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/kutha/kutha-11.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/kutha/kutha-12.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/kutha/kutha-13.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/kutha/kutha-14.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/kutha/kutha-15.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/kutha/kutha-16.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/kutha/kutha-17.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/kutha/kutha-18.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/kutha/kutha-19.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/kutha/kutha-20.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/kutha/kutha-21.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/kutha/kutha-22.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/chasovaya-progulka-1.jpg",
@@ -626,7 +670,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/chasovaya-progulka-2.jpg",
@@ -634,7 +679,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/chasovaya-progulka-cover.jpg",
@@ -642,7 +688,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/dachnye-goryachie-istochniki-na-vezdekhode-sever-truck-1.jpg",
@@ -657,21 +704,24 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/dachnye-goryachie-istochniki-na-vezdekhode-sever-truck-3.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/dachnye-goryachie-istochniki-na-vezdekhode-sever-truck-4.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/dachnye-goryachie-istochniki-na-vezdekhode-sever-truck-5.jpg",
@@ -730,7 +780,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/k-domashnim-vulkanam-na-vezdekhode-sever-truck-1.jpg",
@@ -818,7 +869,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/kamchatka-letnij-ekspress-3.jpg",
@@ -826,7 +878,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/kamchatka-letnij-ekspress-4.jpg",
@@ -857,21 +910,24 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/kamchatka-na-maksimum-letnij-marshrut-2.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/kamchatka-na-maksimum-letnij-marshrut-3.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/kamchatka-na-maksimum-letnij-marshrut-4.jpg",
@@ -886,7 +942,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/kamchatka-na-maksimum-letnij-marshrut-cover.jpg",
@@ -926,7 +983,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/kamchatka-na-maksimum-osennij-marshrut-5.jpg",
@@ -934,7 +992,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/kamchatka-na-maksimum-osennij-marshrut-cover.jpg",
@@ -958,14 +1017,16 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/kamchatka-na-maksimum-zimnij-marshrut-3.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/kamchatka-na-maksimum-zimnij-marshrut-4.jpg",
@@ -989,7 +1050,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/kamchatka-termalnyj-marshrut-cover.jpg",
@@ -1005,28 +1067,32 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/kanon-opasnyj-2.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/kanon-opasnyj-3.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/kanon-opasnyj-4.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/kanon-opasnyj-5.jpg",
@@ -1042,7 +1108,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/kanon-opasnyj-dachnye-istochniki-na-vezdekhode-sever-truck-1.jpg",
@@ -1092,14 +1159,16 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/karymshinskie-termalnye-istochniki-3.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/karymshinskie-termalnye-istochniki-4.jpg",
@@ -1138,14 +1207,16 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/khalaktyrskij-plyazh-4.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/konnaya-progulka-cover.jpg",
@@ -1160,7 +1231,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/krabovoe-safari-v-avachinskoj-bukhte-cover.jpg",
@@ -1174,7 +1246,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/malkinskie-dikie-goryachie-mineralnye-istochniki-2.jpg",
@@ -1182,7 +1255,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/malkinskie-dikie-goryachie-mineralnye-istochniki-3.jpg",
@@ -1190,21 +1264,24 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/malkinskie-dikie-goryachie-mineralnye-istochniki-4.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/malkinskie-dikie-goryachie-mineralnye-istochniki-5.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/malkinskie-dikie-goryachie-mineralnye-istochniki-cover.jpg",
@@ -1212,35 +1289,40 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/mys-mayachnyj-1.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/mys-mayachnyj-2.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/mys-mayachnyj-3.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/mys-mayachnyj-cover.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/mys-mayachnyj-khalaktyrskij-plyazh-1.jpg",
@@ -1295,14 +1377,16 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/na-kraj-sveta-mys-mayachnyj-2.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/na-kraj-sveta-mys-mayachnyj-3.jpg",
@@ -1310,14 +1394,16 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/na-kraj-sveta-mys-mayachnyj-4.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/na-kraj-sveta-mys-mayachnyj-5.jpg",
@@ -1325,7 +1411,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/na-kraj-sveta-mys-mayachnyj-cover.jpg",
@@ -1349,7 +1436,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/novogodnie-vulkany-kamchatki-sanatorij-zhemchuzhina-kamchatki-2.jpg",
@@ -1357,7 +1445,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/novogodnie-vulkany-kamchatki-sanatorij-zhemchuzhina-kamchatki-3.jpg",
@@ -1365,7 +1454,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/novogodnie-vulkany-kamchatki-sanatorij-zhemchuzhina-kamchatki-cover.jpg",
@@ -1380,7 +1470,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/novyj-god-na-kamchatke-2.jpg",
@@ -1428,7 +1519,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/obljot-avachinskoj-bukhty-i-avachinskogo-vulkana-timonovskie-istochniki-2.jpg",
@@ -1436,7 +1528,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/obljot-avachinskoj-bukhty-i-avachinskogo-vulkana-timonovskie-istochniki-3.jpg",
@@ -1444,7 +1537,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/obljot-avachinskoj-bukhty-i-avachinskogo-vulkana-timonovskie-istochniki-4.jpg",
@@ -1492,35 +1586,40 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/okhotskoe-more-1.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/okhotskoe-more-2.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/okhotskoe-more-3.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/okhotskoe-more-4.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/okhotskoe-more-cover-clean.jpg",
@@ -1560,7 +1659,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/pervyj-rassvet-cover.jpg",
@@ -1590,7 +1690,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/pitomnik-ezdovykh-sobak-snezhnye-psy-4.jpg",
@@ -1653,7 +1754,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/siti-tur-tuda-gde-vstaet-solntse-2.jpg",
@@ -1677,7 +1779,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/siti-tur-tuda-gde-vstaet-solntse-cover.jpg",
@@ -1709,7 +1812,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/v-gosti-k-evrazhkam-na-avachinskij-pereval-4.jpg",
@@ -1717,14 +1821,16 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/v-gosti-k-evrazhkam-na-avachinskij-pereval-cover.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/vodopad-snezhnyj-bars-vilyuchinskij-pereval-1.jpg",
@@ -1797,14 +1903,16 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/vulkany-kamchatki-4-dnya-novogodnie-prazdniki-3.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-expedition/vulkany-kamchatki-4-dnya-novogodnie-prazdniki-4.jpg",
@@ -1868,14 +1976,16 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-prokat/laguna-sever-truck.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-prokat/laguna-sever-trucks-row.jpg",
@@ -1897,14 +2007,16 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-prokat/laguna-tank300-lava.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/laguna-prokat/laguna-tank300-row.jpg",
@@ -1919,14 +2031,16 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/lavovaya-pad/gusakova-kamennyj-ustup.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/avachinskiy-pereval-01.jpg",
@@ -1949,21 +2063,24 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/avachinskiy-pereval-04.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/avachinskiy-pereval-05.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/buhta-russkaya-01.jpg",
@@ -1985,7 +2102,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/buhta-russkaya-04.jpg",
@@ -1999,7 +2117,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/dachnye-istochniki-01.jpg",
@@ -2013,28 +2132,32 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/dachnye-istochniki-03.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/dachnye-istochniki-04.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/dachnye-istochniki-05.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/dolina-geyzerov-01.jpg",
@@ -2165,35 +2288,40 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/mys-mayachnyy-02.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/mys-mayachnyy-03.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/mys-mayachnyy-04.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/mys-mayachnyy-05.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/oblet-koryakskiy-avachinskiy-01.jpg",
@@ -2285,14 +2413,16 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/ostrov-starichkov-03.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/ostrov-starichkov-04.jpg",
@@ -2322,28 +2452,32 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/snegohod-avachinskiy-pereval-01.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/snegohod-avachinskiy-pereval-02.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/snegohod-mys-mayachnyy-01.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/tolbachik-standard-01.jpg",
@@ -2357,7 +2491,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/tolbachik-standard-05.jpg",
@@ -2372,35 +2507,40 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/vachkazhets-02.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/vachkazhets-03.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/vachkazhets-04.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/vachkazhets-05.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/vertolet-tolbachik-02.jpg",
@@ -2437,21 +2577,24 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/vulkan-gorelyy-03.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/vulkan-gorelyy-04.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/mestechko/vulkan-gorelyy-05.jpg",
@@ -2692,7 +2835,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/partners/kamchatintour/thermal.jpg",
@@ -2722,7 +2866,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/places/kekur-chyortov-palets-owner-closeup.jpg",
@@ -2809,7 +2954,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/shatun/shatun-09.jpg",
@@ -2832,35 +2978,40 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/shatun/shatun-12.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/shatun/shatun-13.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/shatun/shatun-14.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/shatun/shatun-15.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/shatun/shatun-16.jpg",
@@ -2939,7 +3090,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/starichkov/ostrov-s-morya.jpg",
@@ -2978,14 +3130,16 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/tours/bystraya-rafting/04-shore-lunch.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/tours/bystraya-rafting/05-char-catch.jpg",
@@ -3000,7 +3154,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/tours/bystraya-rafting/07-bear-river.jpg",
@@ -3014,14 +3169,16 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/tours/bystraya-rafting/09-caviar.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/tours/bystraya-rafting/10-camp-lunch-1.jpg",
@@ -3578,7 +3735,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/zaporozhets/gorely-animal-on-rock.jpg",
@@ -3586,7 +3744,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/zaporozhets/gorely-blue-lake-snow.jpg",
@@ -3610,7 +3769,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/zaporozhets/gorely-crater-depth.jpg",
@@ -3618,7 +3778,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/zaporozhets/gorely-crater-lake.jpg",
@@ -3634,7 +3795,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/zaporozhets/gorely-crater-summer.jpg",
@@ -3666,7 +3828,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/zaporozhets/gorely-ice-lake-vertical.jpg",
@@ -3674,7 +3837,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/zaporozhets/gorely-lava-cave.jpg",
@@ -3690,7 +3854,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/zaporozhets/kurilskoe-bear-shore.jpg",
@@ -3698,7 +3863,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/zaporozhets/kurilskoe-bear-stones.jpg",
@@ -3706,7 +3872,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/zaporozhets/kurilskoe-bears-river.jpg",
@@ -3722,7 +3889,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/zaporozhets/kutkhiny-baty.jpg",
@@ -3730,7 +3898,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/zaporozhets/mutnovsky-tundra.jpg",
@@ -3738,7 +3907,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/zaporozhets/okhotsk-coast-jeep.jpg",
@@ -3746,7 +3916,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/zaporozhets/opasny-canyon-waterfall.jpg",
@@ -3754,7 +3925,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/zaporozhets/opasny-canyon.jpg",
@@ -3786,7 +3958,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/zaporozhets/tolbachik-lava-jeep.jpg",
@@ -3802,7 +3975,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/zaporozhets/tolbachik-river-crossing.jpg",
@@ -3834,14 +4008,16 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/zaporozhets/zelenovskie-ozerki-basseyny.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/zaporozhets/zelenovskie-ozerki-ozero-letom.jpg",
@@ -3855,7 +4031,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/zheltukhin/zheltukhin-01.jpg",
@@ -3877,7 +4054,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/api/images/s3/photos/zheltukhin/zheltukhin-04.jpg",
@@ -3885,7 +4063,8 @@
       320,
       640,
       1280
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/images/_1ed9f28f-5844-4994-b7b6-263c2fc93ca8.jpeg",
@@ -3973,7 +4152,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/images/bento/laguna.jpg",
@@ -3995,7 +4175,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/images/bg/dark-1920.jpg",
@@ -4010,14 +4191,16 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/images/bg/light-832.jpg",
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/images/categories/morskie.jpg",
@@ -4031,7 +4214,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/images/categories/termy.jpg",
@@ -4199,7 +4383,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/images/hero/vulkan-osenyu.jpg",
@@ -4215,7 +4400,8 @@
     "widths": [
       320,
       640
-    ]
+    ],
+    "tall": true
   },
   {
     "src": "/images/marketplace/avachinsky_climb.jpg",

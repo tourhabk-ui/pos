@@ -18,9 +18,14 @@
 import manifest from './photo-variants.json';
 import { isGatedPhotoKey, isUploadPhotoKey, type S3WebpWidth } from './photo-key';
 
-const VARIANTS = new Map<string, number[]>(
-  (manifest as Array<{ src: string; widths: number[] }>).map((e) => [e.src, e.widths]),
-);
+const ENTRIES = manifest as Array<{ src: string; widths: number[]; tall?: true }>;
+const VARIANTS = new Map<string, number[]>(ENTRIES.map((e) => [e.src, e.widths]));
+const TALL = new Set<string>(ENTRIES.filter((e) => e.tall).map((e) => e.src));
+
+/** Кадр стоймя (ширина меньше 0,9 высоты). Снимка нет в манифесте — форма неизвестна, false. */
+export function isTallPhoto(src: string): boolean {
+  return TALL.has(src);
+}
 
 const S3_TOUR_SOURCE = /^https:\/\/s3\.twcstorage\.ru\/[a-z0-9-]+\/(images\/tours\/[a-z0-9][a-z0-9_.-]*)\.jpg$/;
 const S3_POSTER_SOURCE = /^https:\/\/s3\.twcstorage\.ru\/[a-z0-9-]+\/(videos?\/[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_.-]*\.poster)\.jpg$/;

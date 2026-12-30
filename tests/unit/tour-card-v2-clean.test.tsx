@@ -51,6 +51,24 @@ const TOUR = {
 
 const first = () => screen.getByTestId('tour-first-screen');
 
+describe('вес героя', () => {
+  /** Копия, которую возьмёт телефон 390 px с плотностью 3: первая не уже нужного. */
+  const phoneCopy = (src: string) => {
+    render(<TourDetailClient tour={{ ...TOUR, tour_image: src, photos: [src] }} reviews={[]} />);
+    const img = within(screen.getByTestId('tour-hero')).getByAltText(TOUR.title) as HTMLImageElement;
+    const width = /^\(max-width: 530px\) (\d+)px/.exec(img.sizes);
+    const need = (width ? Number(width[1]) : 390 * 0.8) * 3;
+    return img.srcset.split(', ').map((c) => parseInt(c.split(' ')[1]!, 10)).find((w) => w >= need);
+  };
+
+  it('кадр стоймя вписан по высоте — телефону хватает копии 640; кадр лёжа берёт 960', () => {
+    const own = '/api/images/s3/photos/laguna-expedition';
+    expect(phoneCopy(`${own}/chasovaya-progulka-cover.jpg`)).toBe(640);
+    cleanup();
+    expect(phoneCopy(`${own}/konnaya-progulka-cover.jpg`)).toBe(960);
+  });
+});
+
 describe('фото: во всю ширину, текста поверх нет', () => {
   it('контейнер фото рядом с первым экраном, а не вокруг названия; плашки «Обстановка в крае» нет', () => {
     render(<TourDetailClient tour={TOUR} reviews={[]} />);

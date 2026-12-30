@@ -37,7 +37,7 @@ import { photoSrc, photoSrcSet } from '@/lib/images/variant';
  *
  * Рисуется внутри позиционированного родителя (кнопка героя `absolute inset-0`).
  */
-export function HeroPhoto({ src, alt, objectPosition, filter, onError, priority = true, fitMobile = 'cover', fitDesktop = 'contain' }: {
+export function HeroPhoto({ src, alt, objectPosition, filter, onError, priority = true, fitMobile = 'cover', fitDesktop = 'contain', sizes }: {
   src: string;
   alt: string;
   /** Точка кадрирования: у туров 50% 30% — «чтоб голову не обрезал» (23.08). */
@@ -58,6 +58,8 @@ export function HeroPhoto({ src, alt, objectPosition, filter, onError, priority 
    * (Bugbot к #4321): ей нужен cover.
    */
   fitDesktop?: 'cover' | 'contain';
+  /** Ширина кадра на экране, если страница знает её точнее, чем «вся колонка». */
+  sizes?: string;
 }) {
   const sharpSrc = photoSrc(src, 1280);
   const srcSet = photoSrcSet(src);
@@ -90,7 +92,7 @@ export function HeroPhoto({ src, alt, objectPosition, filter, onError, priority 
         <img
           src={sharpSrc}
           alt={alt}
-          sizes={`${phoneSizes}(min-width: 1152px) 1152px, 100vw`}
+          sizes={sizes ?? `${phoneSizes}(min-width: 1152px) 1152px, 100vw`}
           {...(srcSet ? { srcSet } : {})}
           className={`absolute inset-0 h-full w-full ${fitClass}`}
           style={{ objectPosition, filter }}
