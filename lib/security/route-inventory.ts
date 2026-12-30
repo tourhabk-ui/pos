@@ -87,10 +87,6 @@ const SIGNATURE_SIGNALS = [
   'createHmac', 'validateCloudPaymentsSignature', 'processCloudPaymentsWebhook',
   'verifySignature', 'checkSignature', 'verifyWebhook',
   'timingSafeEqual', 'timingSafeCompare',
-  // Общий секрет в заголовке — тоже проверка вызывающего. Заведён 07.09
-  // вместе с разбором /api/sales/campaign/*: там сверялся CRON_SECRET
-  // оператором `!==`, то есть и связывал несвязанное, и подбирался по времени.
-  'verifyCampaignSecret',
   // Подпись initData мини-приложения MAX и Telegram (lib/miniapp/init-data:
   // HMAC токена бота, сравнение timingSafeEqual) — роуты /api/miniapp/* (07.12).
   'verifyInitData',
