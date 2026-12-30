@@ -47,8 +47,6 @@ const ROOT = process.cwd();
  */
 const UNCHECKED_CALLERS: readonly string[] = [
   'app/api/agents/rescue-consult/route.ts',
-  'app/api/ai/judge-rag/route.ts',
-  'app/api/ai/route.ts',
   'app/api/operator/tours/auto-fill-ai/route.ts',
   'app/api/telegram/admin/route.ts',
   'lib/import/passport-enrich-runner.ts',

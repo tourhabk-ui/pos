@@ -142,7 +142,9 @@ export const UNDECLARED_TABLES = [
   // tour_images вычеркнута 11.09 (#1803) следом: её спрашивал единственный
   // роут /api/operator/tours, удалённый вместе с семью такими же — он падал
   // на ней («relation \"tour_images\" does not exist») и не имел потребителя.
-  'agents',
+  //
+  // agents вычеркнута 30.12: её спрашивали только роуты, которые не вызывал
+  // ни один экран; они удалены (#4871).
 ] as const;
 
 export type UndeclaredTable = (typeof UNDECLARED_TABLES)[number];

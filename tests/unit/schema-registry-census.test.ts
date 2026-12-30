@@ -66,21 +66,22 @@ beforeEach(() => {
 });
 
 describe('перепись реестра схемы: исходы не сливаются', () => {
-  it('живая, пустая и отсутствующая таблицы получают РАЗНЫЕ состояния', async () => {
-    const [alive, empty] = UNDECLARED_TABLES;
+  // Список сокращается: 30.12 в нём осталось две таблицы, и три состояния в
+  // одном ответе уже не помещаются — живая и пустая идут по очереди, рядом с
+  // отсутствующей.
+  it.each([
+    ['живая', '1', 'present_with_rows'],
+    ['пустая', '0', 'present_empty'],
+  ] as const)('%s и отсутствующая таблицы получают РАЗНЫЕ состояния', async (_name, anyRow, expected) => {
+    const [found, missing] = UNDECLARED_TABLES;
     query.mockImplementation(async (sql: string) => {
       if (sql.includes('current_user')) return { rows: [{ db_user: 'app', schema: 'public' }] };
       if (sql.includes('query_to_xml')) {
-        return {
-          rows: withCanary([
-            { table_name: alive, any_row: '1' },
-            { table_name: empty, any_row: '0' },
-          ]),
-        };
+        return { rows: withCanary([{ table_name: found, any_row: anyRow }]) };
       }
       return {
         rows: [
-          { table_name: alive, column_name: 'id', data_type: 'uuid', is_nullable: 'NO' },
+          { table_name: found, column_name: 'id', data_type: 'uuid', is_nullable: 'NO' },
         ],
       };
     });
@@ -88,21 +89,20 @@ describe('перепись реестра схемы: исходы не слив
     const body = await callRoute();
     const state = (t: string) => body.tables.find((r) => r.table === t)?.state;
 
-    expect(state(alive)).toBe('present_with_rows');
-    expect(state(empty)).toBe('present_empty');
+    expect(state(found)).toBe(expected);
     // Всё, чего не вернул information_schema, на проде отсутствует — это факт,
     // а не догадка: спрашивали разом про весь список одним запросом.
-    expect(state(UNDECLARED_TABLES[2])).toBe('absent');
+    expect(state(missing)).toBe('absent');
 
     expect(body.counts.total).toBe(UNDECLARED_TABLES.length);
-    expect(body.counts.present_with_rows).toBe(1);
-    expect(body.counts.present_empty).toBe(1);
-    expect(body.counts.absent).toBe(UNDECLARED_TABLES.length - 2);
+    expect(body.counts.present_with_rows).toBe(expected === 'present_with_rows' ? 1 : 0);
+    expect(body.counts.present_empty).toBe(expected === 'present_empty' ? 1 : 0);
+    expect(body.counts.absent).toBe(UNDECLARED_TABLES.length - 1);
     expect(body.counts.unknown).toBe(0);
 
     // Колонки нужны как материал для захвата DDL — без них ответ бесполезен
     // именно там, где пункт закрывается миграцией.
-    expect(body.tables.find((r) => r.table === alive)?.columns).toEqual([
+    expect(body.tables.find((r) => r.table === found)?.columns).toEqual([
       { name: 'id', type: 'uuid', nullable: false },
     ]);
   });
