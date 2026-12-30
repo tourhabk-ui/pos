@@ -29,9 +29,9 @@ const KIND_OF_TYPE: Readonly<Record<string, string>> = {
 /** Слова, которые место не различают. */
 const NEUTRAL = new Set(['термальные', 'горячие', 'минеральные', 'восхождение', 'поход', 'маршрут', 'на', 'к', 'до']);
 
-/** Имя без уточнения в скобках. */
+/** Имя без уточнения в скобках и без знаков препинания. */
 const plainName = (name: string): string =>
-  name.toLowerCase().replace(/ё/g, 'е').replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+  name.toLowerCase().replace(/ё/g, 'е').replace(/\([^)]*\)/g, ' ').replace(/[^\p{L}\p{N}-]+/gu, ' ').trim();
 
 function nameParts(name: string): { kinds: Set<string>; own: string } {
   const words = plainName(name).match(/[а-яa-z0-9]+/g) ?? [];
