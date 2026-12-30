@@ -91,6 +91,15 @@ describe('блок на карточке', () => {
     expect(both[0]!.indexOf(PASSPORT_BROKEN_WORDS)).toBeGreaterThan(both[0]!.indexOf('зимой'));
     expect(both[1]).toContain('Паспорт маршрута и GPS-трек — на сайте парка');
     expect(approvedRouteLines({ kind: 'linked', variants: [winter] })[1]).toMatch(/^GPS-трек — на сайте парка/);
+    expect(both[0]).not.toContain('ещё один паспорт');
+  });
+  it('один паспорт открывается, другой нет — сказано «ещё один», рабочая ссылка на месте (ревью #4857)', async () => {
+    query.mockResolvedValueOnce({ rows: [row({ season: 'winter', passportUrls: ['https://www.vulcanikamchatki.ru/images/2024/pasporta_zima_2025/pasport_7.pdf', 'https://www.vulcanikamchatki.ru/files/p2.pdf'] })] });
+    const c = await approvedRouteCaseFor('r6', 'nalychevo', 'Налычево');
+    const html = renderToStaticMarkup(<ParkApprovedRoute approved={c} />);
+    expect(html).toContain('href="https://www.vulcanikamchatki.ru/files/p2.pdf"');
+    expect(html).toContain(`ещё один ${PASSPORT_BROKEN_WORDS}`);
+    expect(approvedRouteLines(c)[0]).toContain(`ещё один ${PASSPORT_BROKEN_WORDS}`);
   });
   it('не нашли — так и сказано; нет случая — блока нет', () => {
     const html = renderToStaticMarkup(<ParkApprovedRoute approved={{ kind: 'not_listed', parkName: 'Природный парк «Налычево»', sourceUrl: APPROVED_ROUTES_SOURCE }} />);

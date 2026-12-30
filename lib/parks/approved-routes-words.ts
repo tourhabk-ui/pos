@@ -75,7 +75,7 @@ export function approvedRouteLines(c: ApprovedRouteCase | null): string[] {
   const lines: string[] = [];
   for (const vs of byTitle.values()) {
     const v0 = vs[0]!;
-    lines.push(`Утверждённый маршрут парка (${v0.parkName}): «${v0.title}» — ${vs.map((v) => `${variantWords(v)}, ${variantStatusWords(v)}${v.passportBroken ? `, ${PASSPORT_BROKEN_WORDS}` : ''}`).join('; ')}.`);
+    lines.push(`Утверждённый маршрут парка (${v0.parkName}): «${v0.title}» — ${vs.map((v) => `${variantWords(v)}, ${variantStatusWords(v)}${v.passportBroken ? `, ${passportBrokenWords(v)}` : ''}`).join('; ')}.`);
   }
   const first = c.variants[0]!;
   // Все паспорта записи не открываются — не обещать их на сайте парка (ревью #4857).
@@ -91,3 +91,7 @@ export function approvedRouteLines(c: ApprovedRouteCase | null): string[] {
  */
 export const PASSPORT_BROKEN_FOLDER = '/images/2024/pasporta_zima_2025/';
 export const PASSPORT_BROKEN_WORDS = 'паспорт на сайте парка не открывается (проверено 30 декабря 2026)';
+/** Рядом есть открывающийся паспорт («Вокруг Вершинской») — не говорить, что нет ни одного (ревью #4857). */
+export function passportBrokenWords(v: Pick<ApprovedVariant, 'passportUrls'>): string {
+  return v.passportUrls.length > 0 ? `ещё один ${PASSPORT_BROKEN_WORDS}` : PASSPORT_BROKEN_WORDS;
+}
