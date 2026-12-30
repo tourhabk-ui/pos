@@ -101,7 +101,10 @@ describe('кнопка Кузьмича', () => {
     expect(asked('?sessionId=')).toBe(1);
   });
 
-  it('вопрос задан раньше, чем пришла история, — история встаёт перед ним', async () => {
+  it.each([
+    ['ещё без этого вопроса', []],
+    ['уже с этим вопросом', [{ role: 'user', content: 'Что взять с собой?' }, { role: 'assistant', content: 'Новый ответ' }]],
+  ])('вопрос задан раньше, чем пришла история (%s), — она встаёт перед ним, повтора нет', async (_name, saved) => {
     let give: (v: unknown) => void = () => undefined;
     fetchMock.mockImplementation((_u: string, init?: RequestInit) => init?.method === 'POST'
       ? Promise.resolve({ json: async () => ({ data: { answer: 'Новый ответ' } }) })
@@ -110,8 +113,10 @@ describe('кнопка Кузьмича', () => {
     fireEvent.click(screen.getByRole('button'));
     fireEvent.click(await screen.findByRole('button', { name: 'Что взять с собой?' }));
     await screen.findByText('Новый ответ');
-    await act(async () => { give({ json: async () => ({ data: { messages: [{ role: 'user', content: 'Старый вопрос' }] } }) }); });
+    await act(async () => { give({ json: async () => ({ data: { messages: [{ role: 'user', content: 'Старый вопрос' }, ...saved] } }) }); });
     const text = container.textContent ?? '';
+    expect(text.split('Новый ответ')).toHaveLength(2);
+    expect(text.split('Что взять с собой?')).toHaveLength(2);
     expect(text).toContain('Новый ответ');
     expect(text.indexOf('Старый вопрос')).toBeGreaterThan(-1);
     expect(text.indexOf('Старый вопрос')).toBeLessThan(text.indexOf('Новый ответ'));

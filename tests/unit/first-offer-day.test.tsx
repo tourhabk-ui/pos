@@ -56,11 +56,18 @@ describe('первый предлагаемый день', () => {
     ['2026-12-31T07:00:00Z', '2027-01'],
   ])('страница /calendar в %s открывается на месяце %s', async (at, month) => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date(at) });
-    const fetchMock = vi.fn(async (_url: string) => ({ ok: true, json: async () => ({ success: true, data: [], activities: [] }) }));
+    const fetchMock = vi.fn(async (_url: string) => ({ ok: true, json: async () => ({ success: true, days: [], activities: [] }) }));
     vi.stubGlobal('fetch', fetchMock);
     const { default: CalendarClient } = await import('@/app/calendar/_CalendarClient');
     render(createElement(CalendarClient));
     await waitFor(() => expect(fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith('/api/availability?')).at(0)).toContain(`month=${month}`));
+    // Назад от первого предлагаемого месяца не листается, предложенный день открыт, прошлый — нет.
+    const button = (name: RegExp | string) => [...document.querySelectorAll('button')].find((b) => typeof name === 'string'
+      ? b.textContent?.trim().startsWith(name) && /^\d+/.test(b.textContent.trim()) : name.test(b.getAttribute('aria-label') ?? ''))!;
+    await waitFor(() => expect(button('15')).toBeTruthy());
+    expect(button(/^Предыдущий месяц/).disabled).toBe(true);
+    expect(button(month === '2026-12' ? '31' : '1').disabled).toBe(false);
+    if (month === '2026-12') expect(button('30').disabled).toBe(true);
     cleanup();
     vi.unstubAllGlobals();
   });

@@ -137,7 +137,14 @@ export function AssistantButton({ pageContext }: { pageContext?: PageContext }) 
         if (data.data?.limitReached) setLimitReached(true);
         if (data.data?.remainingFree != null) setRemainingFree(data.data.remainingFree);
         // Прежний разговор встаёт на место приветствия; спрошенное за это время остаётся после него.
-        if (prev.length > 0) setMessages((now) => [...prev, ...now.slice(1)]);
+        if (prev.length > 0) setMessages((now) => {
+          const fresh = now.slice(1);
+          // Сервер мог успеть записать этот же вопрос: тогда он уже в хвосте истории.
+          const tail = Math.max(0, prev.length - fresh.length);
+          const same = fresh.length === 0 ? -1
+            : prev.findIndex((m, i) => i >= tail && m.role === 'user' && m.content === fresh[0].content);
+          return [...(same < 0 ? prev : prev.slice(0, same)), ...fresh];
+        });
       })
       .catch(() => { /* истории нет — остаётся приветствие */ });
 
