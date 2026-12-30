@@ -247,21 +247,25 @@ function fmtUsd(usd) {
   return usd === null ? 'не названа' : `$${usd.toFixed(4)}`;
 }
 
-/**
- * Отказы, при которых соединения не было и запрос до прода не дошёл. Повтор
- * безопасен только для них: обрыв после отправки мог записать расход, и второй
- * запрос посчитал бы его дважды. Повод — 30.12: раннер не открыл соединение, а
- * сайт работал, и расход ревью в книги не попал.
- */
-const NOT_CONNECTED = new Set(['UND_ERR_CONNECT_TIMEOUT', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH']);
+/** Имя не нашлось или соединение не открылось за срок — до адреса не дошли. */
+const NOT_CONNECTED = new Set(['UND_ERR_CONNECT_TIMEOUT', 'ENOTFOUND', 'EAI_AGAIN']);
 
 /**
- * Код причины у `fetch failed`: сам текст причины не называет.
+ * Причина `fetch failed`: её код и ответ, было ли соединение вообще. Повтор
+ * безопасен, только если соединения не было: обрыв после отправки мог записать
+ * расход, и второй запрос посчитал бы его дважды. Поэтому код сам по себе не
+ * решает (`ETIMEDOUT` бывает и у открытого соединения) — решает шаг `connect`;
+ * у сайта с несколькими адресами Node складывает отказы в `errors`.
+ * Повод — 30.12: раннер не открыл соединение, а сайт работал.
  * @param {unknown} e
  */
-function causeCode(e) {
-  const c = /** @type {{ cause?: { code?: unknown } } | null} */ (e)?.cause?.code;
-  return typeof c === 'string' ? c : '';
+function refusal(e) {
+  const c = /** @type {{ cause?: { code?: unknown, syscall?: unknown, errors?: Array<{ syscall?: unknown }> } } | null} */ (e)?.cause;
+  const code = typeof c?.code === 'string' ? c.code : '';
+  const attempts = Array.isArray(c?.errors) ? c.errors : [];
+  const notConnected = NOT_CONNECTED.has(code) || c?.syscall === 'connect'
+    || (attempts.length > 0 && attempts.every((x) => x?.syscall === 'connect'));
+  return { code, notConnected };
 }
 
 /**
@@ -368,8 +372,8 @@ export async function runHandsUsage({ env, fetchImpl = globalThis.fetch, timeout
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (e) {
-      const code = causeCode(e);
-      if (NOT_CONNECTED.has(code) && attempt < retryDelaysMs.length) {
+      const { code, notConnected } = refusal(e);
+      if (notConnected && attempt < retryDelaysMs.length) {
         await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
         continue;
       }
