@@ -19,7 +19,7 @@ import { decodeHtmlEntities } from '@/lib/html/entities';
 import { stripTags } from '@/lib/html/text';
 import { appendSafetyEvent, hashPayload } from '@/lib/safety/ledger';
 import { BAN_AUDIENCE, BAN_VERB } from '@/lib/services/safety/tourist-ban';
-import { isMarineHeadline } from '@/lib/safety/marine-alert';
+import { isMarineHazardOver, isMarineHeadline } from '@/lib/safety/marine-alert';
 import { datedWarningHours, DATED_WARNING_TYPES, namedDayEnded, untilWarningMatch } from '@/lib/safety/dated-warning';
 import { warningSystemTest, warningTestHours } from '@/lib/safety/warning-system-test';
 import { isPastForecast, isWarningEnded } from '@/lib/safety/resolution-notice';
@@ -3056,8 +3056,11 @@ export function isServiceStatistics(text: string): boolean {
   return !forward;
 }
 
-/** Прогноз морского явления: ожидается, прогнозируется, возможно. */
-const SEA_FORECAST_RE = /прогнозируе|ожидае|сохранит|продолжит|усилит|возможн(?:о|ы|а|ен)(?![а-яё])|предупрежда/;
+/** Прогноз морского явления: ожидается, прогнозируется, возможно. «Не ожидается» и «невозможно» — не прогноз. */
+const SEA_FORECAST_RE = /(?<!(?:^|[^а-яё])не\s+)(?<![а-яё])(?:прогнозируе|ожидае|сохранит|продолжит|усилит|возможн(?:о|ы|а|ен)(?![а-яё])|предупрежда)/;
+
+/** Волнение моря, названное не в начале поста: «ветер 15–20 м/с, опасное волнение моря». */
+const SEA_WAVES_RE = /(?:опасн|сильн|штормов)[а-яё]*\s+волнени[а-яё]*\s+мор/;
 
 /**
  * Гидрометеорологическое предупреждение: циклон, ливень, метель, гололёд.
@@ -3075,7 +3078,7 @@ const SEA_FORECAST_RE = /прогнозируе|ожидае|сохранит|п
 export function isHydrometWarning(text: string): boolean {
   const lower = text.toLowerCase();
   const phenomenon =
-    /циклон|ливн|очень сильн|сильн[а-яё]*\s+(дожд|снег|метел|осадк)|шквал|метел|гололёд|гололед|гололедиц|снегопад|налипани[ея] (мокрого )?снега|штормово[а-яё]* предупрежд|неблагоприятн[а-яё]* (метео|погодн)|(опасн|сильн|штормов)[а-яё]*\s+волнени[а-яё]*\s+мор/.test(lower);
+    /циклон|ливн|очень сильн|сильн[а-яё]*\s+(дожд|снег|метел|осадк)|шквал|метел|гололёд|гололед|гололедиц|снегопад|налипани[ея] (мокрого )?снега|штормово[а-яё]* предупрежд|неблагоприятн[а-яё]* (метео|погодн)/.test(lower);
   if (!phenomenon) return false;
   const forecast = /прогнозирует|ожидает|приближает|сохранит|продолжит|усилит|объявлен|предупрежда/.test(lower);
   return forecast || addressesTouristsWithBan(lower);
@@ -3240,8 +3243,11 @@ export function classifyMchsItem(
   // Предупреждение о море (#4859): начало поста называет морское явление, и это
   // прогноз, а не рассказ о прошедшем.
   const marineHead = title || description.slice(0, 200);
-  const marineWarning = isMarineHeadline(marineHead)
+  const marineOver = isMarineHazardOver(marineHead);
+  const marineWarning = !marineOver && isMarineHeadline(marineHead)
     && (/предупрежден/i.test(marineHead) || SEA_FORECAST_RE.test(text));
+  const seaWavesAhead = !marineOver && !isMarineHazardOver(text)
+    && SEA_WAVES_RE.test(text) && SEA_FORECAST_RE.test(text);
   const parkClosure = detectParkClosure(cased);
   // Сводка об открытии (решение владельца 06.11) — только когда закрытия в
   // тексте нет: смешанное решается в пользу закрытия. Заголовок — отдельным
@@ -3348,7 +3354,7 @@ export function classifyMchsItem(
     // паводком на пять суток.
   } else if (/(?<!противо)павод(ок|к)|половодь|подтоплен|уровн[а-яё]*\s+вод[ыа]|реках.*ожидается|разлив[а-яё]*\s+(?:на\s+)?(?:рек|р\.)|гидрологическ[а-яё]*\s+явлени/i.test(text)) {
     alert_type = 'flood'; severity = 1; expires_hours = 120;
-  } else if (isHydrometWarning(text)) {
+  } else if (isHydrometWarning(text) || seaWavesAhead) {
     // Погодное окно короткое по своей природе: МЧС даёт предупреждение на
     // ночь или на сутки и переиздаёт его, если явление затянулось. Держать
     // такое трое суток — значит показывать туристу вчерашний циклон.
