@@ -175,6 +175,7 @@ export const DEVICE_STORAGE: readonly DeviceStorageEntry[] = [
   { file: 'lib/safety/new-alerts.ts', personal: 'none', holds: 'ключи уже показанных тревог' },
   { file: 'contexts/CartContext.tsx', personal: 'none', holds: 'туры в корзине' },
   { file: 'contexts/ThemeContext.tsx', personal: 'none', holds: 'тема оформления' },
+  { file: 'lib/webmcp/page-tools.ts', personal: 'none', holds: 'описания инструментов Ведара для ИИ-агента в браузере, на час во вкладке; о человеке ничего' },
 ];
 
 /**

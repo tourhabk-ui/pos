@@ -187,8 +187,9 @@ function storedList(storage: ListStorage | null, now: number): unknown[] | null 
 function storeList(storage: ListStorage | null, tools: McpListedTool[], now: number): void {
   try {
     storage?.setItem(WEBMCP_LIST_KEY, JSON.stringify({ at: now, tools }));
-  } catch {
-    // Хранилище закрыто или полно: на следующей странице список придёт с сервера, как сейчас.
+  } catch (err) {
+    // Хранилище закрыто или полно: на следующей странице список снова придёт с сервера.
+    console.error('[webmcp] список инструментов не сохранён во вкладке:', err instanceof Error ? err.name : 'неизвестная ошибка');
   }
 }
 
