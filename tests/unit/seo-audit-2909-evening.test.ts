@@ -287,15 +287,6 @@ describe('публичный блог читает из общей памяти 
   // agent_knowledge хранит и оценки ответов Кузьмича — outcome_kuz_<chatId>_<n>
   // с текстом туриста. Страница поста искала по одному slug и отдавала их
   // анонимно (152-ФЗ). Проверено на PostgreSQL: без условия строка находится.
-  it('правило одно и не пропускает оценки ответов', () => {
-    const scope = code('lib/blog/digest-scope.ts');
-    expect(scope).toMatch(/type = 'digest'/);
-    expect(scope).toMatch(/slug LIKE 'digest\/%'/);
-    expect(scope).not.toMatch(/proposals\/%/);
-    expect(scope).not.toMatch(/'decision'/);
-    expect(scope).not.toMatch(/outcome/);
-  });
-
   // 25.12 /blog объединён с /articles (слово владельца «вариант 2»):
   // публичных страниц блога больше нет, поэтому agent_knowledge наружу не
   // отдаёт ни одна страница сайта. Утечка outcome_kuz_<chatId>_<n> (152-ФЗ)

@@ -43,7 +43,7 @@ import { emailService } from '@/lib/notifications/email-service';
 import type { AuthRole } from '@/lib/auth';
 import { releaseSlotsForCancelledBooking } from '@/lib/payments/slot-counter';
 import { recordRefundDue } from '@/lib/payments/record-refund-due';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, safeSubject } from '@/lib/text/escape-html';
 import { recordSourceEventQuietly, statusChangeTitle } from '@/lib/crm/events';
 
 // Тело необязательно; если есть — причина отмены строкой разумной длины.
@@ -221,7 +221,7 @@ export async function POST(
       try {
         await emailService.sendEmail({
           to: userEmail,
-          subject: `Заявка отменена: ${booking.tour.title}`,
+          subject: safeSubject(`Заявка отменена: ${booking.tour.title}`),
           html: `
             <h2>Ваша заявка отменена</h2>
             <p><strong>Тур:</strong> ${escapeHtml(booking.tour.title)}</p>

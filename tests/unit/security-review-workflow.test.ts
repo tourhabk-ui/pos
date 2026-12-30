@@ -811,7 +811,7 @@ describe('платное ревью — только где ошибка сто�
       'trending', 'trip', 'webmcp', 'wishlist', 'fish-species.ts', 'planner-constants.ts',
     ],
     'тексты, страницы, переводы, оформление': [
-      'articles', 'blog', 'calendar', 'chronicle', 'currency', 'dates', 'docs', 'fish', 'help', 'history', 'html', 'http', 'hub', 'i18n', 'landings', 'layout',
+      'articles', 'calendar', 'chronicle', 'currency', 'dates', 'docs', 'fish', 'help', 'history', 'html', 'http', 'hub', 'i18n', 'landings', 'layout',
       'partner-sites', 'seo', 'facts', 'text', 'ui', 'utils', 'zh', 'mchs-top16.ts', 'share.ts', 'text-links.ts', 'theme.ts',
     ],
     'снимки и видео': ['images', 'media'],

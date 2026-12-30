@@ -173,7 +173,6 @@ export const DEVICE_STORAGE: readonly DeviceStorageEntry[] = [
   { file: 'lib/hub/plaque-dismiss.ts', personal: 'none', holds: 'плашка кабинета скрыта' },
   { file: 'lib/routes/catalog-return.ts', personal: 'none', holds: 'адрес каталога и прокрутка для возврата' },
   { file: 'lib/safety/new-alerts.ts', personal: 'none', holds: 'ключи уже показанных тревог' },
-  { file: 'contexts/AdventureModeContext.tsx', personal: 'none', holds: 'режим экрана' },
   { file: 'contexts/CartContext.tsx', personal: 'none', holds: 'туры в корзине' },
   { file: 'contexts/ThemeContext.tsx', personal: 'none', holds: 'тема оформления' },
 ];

@@ -168,7 +168,6 @@ const KNOWN_EMPTY_CATCHES: Record<string, number> = {
   'lib/agents/scout-digest.ts': 1,
   'lib/agents/scout-innovator.ts': 1,
   'lib/agents/sdk/sdk-runner.ts': 1,
-  'lib/agents/tools/board-executor-tools.ts': 1,
   'lib/agents/watchdog.ts': 1,
   'lib/ai/fetchAsMarkdown.ts': 1,
   'lib/ai/image-tagger.ts': 1,

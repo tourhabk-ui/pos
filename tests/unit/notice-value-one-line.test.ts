@@ -194,7 +194,6 @@ it('в lib/notifications нет экранирования, которое пр�
   const REASON: Record<string, string> = {
     'ai-channel-footer.ts': 'адрес ссылки в подвале поста канала',
     'channel-style.ts': 'пост канала: абзацы — часть текста',
-    'email-service.ts': 'письмо в HTML: перенос строки там — пробел',
     'place-post.ts': 'пост канала о месте: значения из каталога',
     'telegram-channel.ts': 'escText: пост канала в несколько абзацев; заявки и брони — esc, они выше',
     'telegram-html.ts': 'разбор готовой разметки, а не подстановка значений',

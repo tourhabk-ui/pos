@@ -51,7 +51,6 @@
   "exclude": [
     "node_modules",
     ".next",
-    "_archive",
     "__tests__",
     "tests",
     "test",

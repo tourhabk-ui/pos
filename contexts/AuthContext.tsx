@@ -180,7 +180,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // magic-link вход (ссылка из Telegram-бота) не пишет localStorage,
       // и раньше такой юзер был невидим для всех потребителей useAuth
       // (Protected выкидывал залогиненного на /auth/login). Запрос без
-      // Authorization — сервер читает cookie (паттерн MobileAuthContext).
+      // Authorization — сервер читает cookie.
       await loadUserFromCookie();
     } catch (error) {
     } finally {
