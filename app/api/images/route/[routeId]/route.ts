@@ -71,7 +71,7 @@ async function answer(req: NextRequest, { params }: Props): Promise<Response> {
   const { routeId } = await params;
   const cacheLong = req.nextUrl.searchParams.has('v') ? CACHE_VERSIONED : CACHE_DAY;
   const forCard = req.nextUrl.searchParams.get('size') === 'card';
-  // `?w=320|640|1280` — копия по ширине экрана, `?w=og` — превью ссылки (30.12); карточке без готовой копии — 640.
+  // `?w=320|640|960|1280` — копия по ширине экрана, `?w=og` — превью ссылки (30.12); карточке без готовой копии — 640.
   const width = photoCutOf(req.nextUrl.searchParams.get('w')) ?? (forCard ? 640 : null);
 
   if (!/^[0-9a-f-]{36}$/.test(routeId)) {

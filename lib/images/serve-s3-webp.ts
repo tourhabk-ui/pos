@@ -60,6 +60,7 @@ async function writeCached(filePath: string, buf: Buffer): Promise<void> {
 export const PHOTO_MAX_BYTES: Readonly<Record<S3PhotoCut, number>> = {
   320: 45 * 1024,
   640: 130 * 1024,
+  960: 220 * 1024,
   1280: 320 * 1024,
   og: 280 * 1024,
 };
@@ -76,8 +77,8 @@ async function cutPhoto(input: Uint8Array, cut: S3PhotoCut): Promise<Buffer> {
   let out: Buffer | null = null;
   for (const [step, [scale, quality]] of LADDER[cut === 'og' ? 'og' : 'webp'].entries()) {
     const box = Math.round(side * scale);
-    // Кадр стоймя шириной 1280 — вдвое больше точек, чем лёжа: тяжёлому режется и высота.
-    const height = cut === 'og' || (cut === 1280 && step > 0) ? box : undefined;
+    // Широкая копия кадра стоймя — вдвое больше точек, чем лёжа: тяжёлому режется и высота.
+    const height = cut === 'og' || ((cut === 960 || cut === 1280) && step > 0) ? box : undefined;
     const img = sharp(input, { failOn: 'truncated' })
       .rotate()
       .resize(box, height, { fit: 'inside', withoutEnlargement: true });

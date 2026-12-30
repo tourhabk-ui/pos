@@ -5,8 +5,8 @@
  * `photos/` заранее нарезанные варианты перечислены в манифесте
  * (`scripts/optimize-images.mjs`). Для прямых оригиналов туров и видео-обложек
  * в `s3.twcstorage.ru` (`images/tours/<name>.jpg`, `videos/<dir>/<name>.poster.jpg`)
- * сервер нарезает и кэширует WebP 320/640/1280 на лету через
- * `/api/images/s3/….(320|640|1280).webp` (одобрение владельца 19.12).
+ * сервер нарезает и кэширует WebP 320/640/960/1280 на лету через
+ * `/api/images/s3/….(320|640|960|1280).webp` (одобрение владельца 19.12).
  *
  * Так же — снимки из форм загрузки и снимки мест (30.12, слово владельца «фото
  * все должны быть адаптированы»).
@@ -16,7 +16,7 @@
  */
 
 import manifest from './photo-variants.json';
-import { isGatedPhotoKey, isUploadPhotoKey } from './photo-key';
+import { isGatedPhotoKey, isUploadPhotoKey, type S3WebpWidth } from './photo-key';
 
 const VARIANTS = new Map<string, number[]>(
   (manifest as Array<{ src: string; widths: number[] }>).map((e) => [e.src, e.widths]),
@@ -29,7 +29,7 @@ const S3_ANY_KEY = /^https:\/\/s3\.twcstorage\.ru\/[a-z0-9-]+\/(.+)$/;
 const OWN_PHOTO = /^\/api\/images\/s3\/(photos\/.+)$/;
 /** Снимок места: адрес по id, ширину называет `w` (карточка `size=card` уже уменьшена). */
 const PLACE_PHOTO = /^\/api\/images\/(?:route\/[0-9a-f-]{36}|place-gallery\/[0-9a-f-]{36}\/\d+)(?:\?v=[\w.-]+)?$/;
-const S3_WEBP_WIDTHS: readonly (320 | 640 | 1280)[] = [320, 640, 1280];
+const S3_WEBP_WIDTHS: readonly S3WebpWidth[] = [320, 640, 960, 1280];
 
 /** Исходник бывает и WebP (снимок в хранилище, 26.12): `x.webp` → `x.640.webp`. */
 function variantPath(src: string, width: number): string {

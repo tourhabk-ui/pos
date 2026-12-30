@@ -29,6 +29,7 @@ describe('photoSrc / photoSrcSet для прямых S3-оригиналов т�
     expect(photoSrcSet(tourUrl)).toBe(
       '/api/images/s3/images/tours/tour_575164d543dd.320.webp 320w, ' +
       '/api/images/s3/images/tours/tour_575164d543dd.640.webp 640w, ' +
+      '/api/images/s3/images/tours/tour_575164d543dd.960.webp 960w, ' +
       '/api/images/s3/images/tours/tour_575164d543dd.1280.webp 1280w',
     );
 

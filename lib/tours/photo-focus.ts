@@ -88,7 +88,7 @@ export function photoFocusKey(src: string | null | undefined): string | null {
   if (!path) return null;
   path = path.replace(/^https?:\/\/[^/]+/i, '').replace(/[?#].*$/, '');
   path = path.replace(/^\/api\/images\/s3\/photos\//, '').replace(/^\/images\//, '').replace(/^\//, '');
-  path = path.replace(/\.(320|640|1280)\.webp$/i, '').replace(/\.(jpe?g|png|webp)$/i, '');
+  path = path.replace(/\.(320|640|960|1280)\.webp$/i, '').replace(/\.(jpe?g|png|webp)$/i, '');
   return path || null;
 }
 

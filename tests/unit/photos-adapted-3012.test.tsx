@@ -13,6 +13,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import sharp from 'sharp';
 import { photoSrc, photoSrcSet } from '@/lib/images/variant';
 import { s3WebpVariantOf } from '@/lib/images/photo-key';
+import { HeroPhoto } from '@/components/media/HeroPhoto';
 import { OperatorGallery } from '@/components/operator/OperatorGallery';
 
 const BUCKET = '6e853f7f-a464-4845-bec6-d3f0a4caf6d5';
@@ -61,6 +62,15 @@ describe('у каждого рода снимка есть адрес копии
     expect(photoSrc(`/api/images/place-gallery/${ARK}/2`, 640)).toBe(`/api/images/place-gallery/${ARK}/2?w=640`);
     expect(photoSrcSet(`/api/images/route/${ARK}`)).toContain('?w=320 320w');
   });
+
+  it('герой телефона: есть копия 960 — ширина занижена до неё, нет — честная', () => {
+    const sizesOf = (src: string) => {
+      const html = renderToStaticMarkup(createElement(HeroPhoto, { src, alt: '', objectPosition: '50% 50%' }));
+      return [/srcset="[^"]* 960w/i.test(html), html.includes('sizes="(max-width: 640px) 80vw, (min-width: 1152px)')];
+    };
+    expect(sizesOf(`/api/images/route/${ARK}?v=17`)).toEqual([true, true]);
+    expect(sizesOf('/images/shatun/shatun-01.jpg')).toEqual([false, false]);
+  });
 });
 
 async function bigJpeg(): Promise<Buffer> {
@@ -71,7 +81,7 @@ describe('раздача', () => {
   it.each([
     ['route', () => import('@/app/api/images/route/[routeId]/route'), { routeId: ARK }],
     ['place-gallery', () => import('@/app/api/images/place-gallery/[arkId]/[position]/route'), { arkId: ARK, position: '2' }],
-  ])('%s?w=640 отдаёт WebP 640 px, без w — оригинал', async (name, load, params) => {
+  ])('%s?w=640 и ?w=960 отдают WebP своей ширины, без w — оригинал', async (name, load, params) => {
     vi.stubEnv('S3_BUCKET', BUCKET);
     vi.stubEnv('S3_ENDPOINT', 'https://s3.twcstorage.ru');
     const jpeg = await bigJpeg();
@@ -82,9 +92,11 @@ describe('раздача', () => {
     const { GET } = await load() as { GET: (r: unknown, c: unknown) => Promise<Response> };
     const ask = (q: string) => GET(new NextRequest(`https://vedarai.ru/api/images/x${q}`), { params: Promise.resolve(params) });
 
-    const small = await ask('?w=640');
-    expect(small.headers.get('content-type')).toBe('image/webp');
-    expect((await sharp(Buffer.from(await small.arrayBuffer())).metadata()).width).toBe(640);
+    for (const width of [640, 960]) {
+      const small = await ask(`?w=${width}`);
+      expect(small.headers.get('content-type')).toBe('image/webp');
+      expect((await sharp(Buffer.from(await small.arrayBuffer())).metadata()).width).toBe(width);
+    }
 
     const full = await ask('');
     expect(full.headers.get('content-type')).toBe('image/jpeg');

@@ -61,6 +61,10 @@ export function HeroPhoto({ src, alt, objectPosition, filter, onError, priority 
 }) {
   const sharpSrc = photoSrc(src, 1280);
   const srcSet = photoSrcSet(src);
+  // Телефону с плотностью 3 хватает копии 960: 80vw вместо 100vw — это 2,5 точки
+  // на пиксель вместо 3,3. Нет такой копии (готовая нарезка) — ширина честная,
+  // иначе экран с плотностью 2,6 получил бы 640 и мыло.
+  const phoneSizes = srcSet?.includes(' 960w') ? '(max-width: 640px) 80vw, ' : '';
   // contain-blur на телефоне ведёт себя как contain: кадр вписан целиком.
   const fitClass = fitMobile === 'contain' || fitMobile === 'contain-blur'
     ? (fitDesktop === 'cover' ? 'object-contain lg:object-cover' : 'object-contain')
@@ -81,11 +85,11 @@ export function HeroPhoto({ src, alt, objectPosition, filter, onError, priority 
         className={`absolute inset-y-0 left-1/2 -translate-x-1/2 w-full max-w-6xl z-[1] lg:inset-y-auto lg:top-1/2 lg:h-full lg:max-h-[32rem] lg:-translate-y-1/2${frameMask}`}
       >
         {/* next/image при unoptimized не строит srcset — обычный img,
-            чтобы браузер брал 320/640/1280 по sizes, а не тянул один адрес. */}
+            чтобы браузер брал копию по sizes, а не тянул один адрес. */}
         <img
           src={sharpSrc}
           alt={alt}
-          sizes="(min-width: 1152px) 1152px, 100vw"
+          sizes={`${phoneSizes}(min-width: 1152px) 1152px, 100vw`}
           {...(srcSet ? { srcSet } : {})}
           className={`absolute inset-0 h-full w-full ${fitClass}`}
           style={{ objectPosition, filter }}

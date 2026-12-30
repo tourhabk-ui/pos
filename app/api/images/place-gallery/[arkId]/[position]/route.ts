@@ -92,7 +92,7 @@ async function answer(req: NextRequest, { params }: Props): Promise<Response> {
   const { arkId, position } = await params;
   const { searchParams } = new URL(req.url);
   const forCard = searchParams.get('size') === 'card';
-  // `?w=320|640|1280` — копия по ширине экрана, `?w=og` — превью ссылки (30.12).
+  // `?w=320|640|960|1280` — копия по ширине экрана, `?w=og` — превью ссылки (30.12).
   const width = photoCutOf(searchParams.get('w'));
 
   if (!/^[0-9a-f-]{36}$/.test(arkId)) {
