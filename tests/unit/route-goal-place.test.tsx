@@ -1,0 +1,59 @@
+/**
+ * Карточка маршрута без описания показывает текст места из своего имени (30.12).
+ * Чужое место за цель не выдаётся: совпасть должны все собственные слова и род.
+ */
+import { afterEach, describe, expect, it } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import { goalPlaceText, titleNamesPlace } from '@/lib/routes/goal-place';
+import RouteGoalPlace from '@/components/routes/RouteGoalPlace';
+
+afterEach(cleanup);
+
+describe('имя маршрута называет место', () => {
+  it.each([
+    ['Вулкан Опала', 'Опала'],
+    ['Оксинские термальные источники', 'Оксинские источники'],
+    ['Эссовские (Уксичанские) термальные источники', 'Эссовские горячие источники'],
+    ['Вулкан Крестовский (Плоский Ближний)', 'Крестовский'],
+    ['Восхождение на вулкан Козельский', 'Козельский'],
+    ['Корякский вулкан', 'Корякская сопка'],
+  ])('%s — %s', (title, place) => expect(titleNamesPlace(title, place)).toBe(true));
+
+  it.each([
+    ['Бухта Вилючинская', 'Вилючинский водопад'],
+    ['Большие Банные источники', 'Малые Банные источники'],
+    ['Авачинский — Аагские нарзаны', 'Аагские нарзаны'],
+    ['Гора Копыто — Долина Великанов (кольцо)', 'Долина великанов'],
+    ['Горячие источники', 'Термальные источники'],
+  ])('%s — не %s', (title, place) => expect(titleNamesPlace(title, place)).toBe(false));
+});
+
+describe('имя места без рода: решает его тип', () => {
+  it('«Асача» — вулкан, и бухте Асача его текст не достаётся', () => {
+    expect(titleNamesPlace('Вулкан Асача', 'Асача', 'volcano')).toBe(true);
+    expect(titleNamesPlace('Бухта Асача', 'Асача', 'volcano')).toBe(false);
+    expect(titleNamesPlace('Бухта Асача', 'Асача', 'bay')).toBe(true);
+  });
+});
+
+describe('текст о месте', () => {
+  const TEXT = 'Кизимен — действующий вулкан.\nПодходить к выходам газа опасно.';
+  const p = (over = {}) => ({ name: 'Кизимен', slug: 'kizimen', linkKind: 'unknown' as const, locationType: 'volcano', description: TEXT, ...over });
+
+  it('нет текста, адреса или однозначной цели — нет и блока', () => {
+    expect(goalPlaceText('Вулкан Кизимен', [p()])?.paragraphs).toHaveLength(2);
+    expect(goalPlaceText('Вулкан Кизимен', [p({ description: null })])).toBeNull();
+    expect(goalPlaceText('Вулкан Кизимен', [p({ slug: null })])).toBeNull();
+    expect(goalPlaceText('Вулкан Кизимен', [p({ linkKind: 'nearby' })])).toBeNull();
+    expect(goalPlaceText('Вулкан Кизимен', [p(), p({ slug: 'kizimen-2' })])).toBeNull();
+  });
+
+  it('на карточке — под именем места, целиком и со ссылкой', () => {
+    const long = `${'Вода выходит у подножия и собирается в ручей. '.repeat(12)}\nГаз скапливается в ямах, это опасно.`;
+    const { container } = render(<RouteGoalPlace place={goalPlaceText('Вулкан Кизимен', [p({ description: long })])!} />);
+    expect(screen.getByRole('heading', { level: 2 }).textContent).toBe('О месте: Кизимен');
+    expect(screen.getByRole('link', { name: 'Карточка места' }).getAttribute('href')).toBe('/places/kizimen');
+    expect(screen.getByText(/Газ скапливается в ямах/).closest('details')).toBeNull();
+    expect(container.querySelector('details')).toBeNull();
+  });
+});
