@@ -1,4 +1,4 @@
--- 1640: двадцать двойников маршрутов сведены с главными карточками; у «К видовке
+-- 1641: двадцать двойников маршрутов сведены с главными карточками; у «К видовке
 -- на сопке Острая» и у зимнего Дыгерен-Оленгендэ снята линия, которая ведёт не
 -- туда; летний Дыгерен-Оленгендэ заполнен по своему паспорту.
 --
@@ -42,8 +42,8 @@
 
 BEGIN;
 
-CREATE TEMP TABLE _twins_1640 (twin text PRIMARY KEY, keep text NOT NULL) ON COMMIT DROP;
-INSERT INTO _twins_1640 VALUES
+CREATE TEMP TABLE _twins_1641 (twin text PRIMARY KEY, keep text NOT NULL) ON COMMIT DROP;
+INSERT INTO _twins_1641 VALUES
   ('nochnoe-voshozhdenie-na-avachinskij-vulkan-marshrut', 'voshozhdenie-na-avachinskij-vulkan'),
   ('odnodnevnyj-pohod-k-avachinskomu-vulkanu',            'voshozhdenie-na-avachinskij-vulkan'),
   ('avachinskij-vulkan-put-na-vershinu-marshrut',         'voshozhdenie-na-avachinskij-vulkan'),
@@ -65,15 +65,15 @@ INSERT INTO _twins_1640 VALUES
   ('buhta-nikolskij-rejd-o-beringa',                      'dyuny-buhty-nikolskij-rejd-o-beringa'),
   ('vodopad-fata-nevesty-marshrut',                       'vodopad-gornyj-massiv-vachkazhets-marshrut');
 
-CREATE TEMP TABLE _pairs_1640 ON COMMIT DROP AS
+CREATE TEMP TABLE _pairs_1641 ON COMMIT DROP AS
 SELECT h.id AS twin_id, l.id AS keep_id
-  FROM _twins_1640 v
+  FROM _twins_1641 v
   JOIN kamchatka_routes h ON h.slug = v.twin AND h.merged_into_id IS NULL
   JOIN kamchatka_routes l ON l.slug = v.keep AND l.merged_into_id IS NULL AND l.is_visible = TRUE;
 
 UPDATE operator_tours t
    SET route_id = p.keep_id
-  FROM _pairs_1640 p
+  FROM _pairs_1641 p
  WHERE t.route_id::text = p.twin_id::text;
 
 UPDATE kamchatka_routes h
@@ -81,7 +81,7 @@ UPDATE kamchatka_routes h
        merged_into_id = p.keep_id::text,
        merged_at = NOW(),
        updated_at = NOW()
-  FROM _pairs_1640 p
+  FROM _pairs_1641 p
  WHERE h.id::text = p.twin_id::text;
 
 UPDATE route_waypoints rw
@@ -93,13 +93,13 @@ UPDATE route_waypoints rw
    AND pl.slug = 'koryakskaya-sopka' AND pl.merged_into_id IS NULL
    AND rw.link_kind = 'nearby';
 
-CREATE TEMP TABLE _lines_1640 (
+CREATE TEMP TABLE _lines_1641 (
   slug text PRIMARY KEY,
   lng1 numeric NOT NULL, lat1 numeric NOT NULL,
   lng2 numeric NOT NULL, lat2 numeric NOT NULL,
   line_km numeric            -- длина, посчитанная по этой линии; NULL — длина не от неё
 ) ON COMMIT DROP;
-INSERT INTO _lines_1640 VALUES
+INSERT INTO _lines_1641 VALUES
   ('idealnyj-vyhodnoj',              158.382253647, 53.18919333, 158.132936954, 53.157167716, 19.6),
   ('visitkamchatka-volcano-dygeren', 158.716511,    55.924151,   158.797044,    55.828594,    NULL);
 
@@ -119,7 +119,7 @@ UPDATE kamchatka_routes kr
                                  'geometry', kr.metadata->'geometry', 'track', kr.metadata->'track')))
                           ELSE '{}'::jsonb END,
        updated_at = NOW()
-  FROM _lines_1640 l
+  FROM _lines_1641 l
  WHERE kr.slug = l.slug
    AND kr.merged_into_id IS NULL
    AND kr.geometry->>'type' = 'LineString'
@@ -181,27 +181,27 @@ DECLARE
   v_left text;
 BEGIN
   SELECT string_agg(v.twin, ', ' ORDER BY v.twin) INTO v_left
-    FROM _twins_1640 v
+    FROM _twins_1641 v
    WHERE NOT EXISTS (
      SELECT 1 FROM kamchatka_routes h JOIN kamchatka_routes l ON l.id::text = h.merged_into_id::text
       WHERE h.slug = v.twin AND h.is_visible = FALSE AND l.slug = v.keep);
   IF v_left IS NULL THEN
-    RAISE NOTICE '[1640] все двойники сведены с главными карточками';
+    RAISE NOTICE '[1641] все двойники сведены с главными карточками';
   ELSE
-    RAISE WARNING '[1640] не сведены (нет записи либо главная скрыта или слита): %', v_left;
+    RAISE WARNING '[1641] не сведены (нет записи либо главная скрыта или слита): %', v_left;
   END IF;
   SELECT string_agg(l.slug, ', ' ORDER BY l.slug) INTO v_left
-    FROM _lines_1640 l
+    FROM _lines_1641 l
    WHERE NOT EXISTS (
      SELECT 1 FROM kamchatka_routes kr
       WHERE kr.slug = l.slug AND kr.merged_into_id IS NULL AND kr.geometry IS NULL);
   IF v_left IS NOT NULL THEN
-    RAISE WARNING '[1640] линия не снята (нет записи или линия уже другая): %', v_left;
+    RAISE WARNING '[1641] линия не снята (нет записи или линия уже другая): %', v_left;
   END IF;
   IF NOT EXISTS (SELECT 1 FROM kamchatka_routes
                   WHERE slug = 'gora-dygeren-olengende-marshrut' AND merged_into_id IS NULL
                     AND distance_km = 21 AND official_passport_url LIKE '%10_pasport_ppb_esso%' AND btrim(description) <> '') THEN
-    RAISE WARNING '[1640] летний Дыгерен-Оленгендэ не заполнен: нет записи либо поля уже другие';
+    RAISE WARNING '[1641] летний Дыгерен-Оленгендэ не заполнен: нет записи либо поля уже другие';
   END IF;
 END $$;
 

@@ -55,7 +55,7 @@ const MIGRATION_1631 = readFileSync(join(process.cwd(), 'migrations/1631_route_t
 const MIGRATION_1633 = readFileSync(join(process.cwd(), 'migrations/1633_route_texts_passports_volcanoes_parks.sql'), 'utf-8');
 const MIGRATION_1635 = readFileSync(join(process.cwd(), 'migrations/1635_last_route_texts_sourced_or_withdrawn.sql'), 'utf-8');
 const MIGRATION_1639 = readFileSync(join(process.cwd(), 'migrations/1639_route_places_out_of_reach.sql'), 'utf-8');
-const MIGRATION_1640 = readFileSync(join(process.cwd(), 'migrations/1640_route_twins_one_card.sql'), 'utf-8');
+const MIGRATION_1641 = readFileSync(join(process.cwd(), 'migrations/1641_route_twins_one_card.sql'), 'utf-8');
 const MIGRATION_1637 = readFileSync(join(process.cwd(), 'migrations/1637_route_lines_not_to_goal.sql'), 'utf-8');
 const MIGRATION_1620 = readFileSync(join(process.cwd(), 'migrations/1620_passport_mchs_flag_three_routes.sql'), 'utf-8');
 
@@ -1225,17 +1225,17 @@ withPg('модель не пишет тексты мест (слово влад�
       await clean();
     });
 
-    it('1640: двойники сведены с главными карточками, чужие линии сняты, летний Дыгерен заполнен по паспорту', async () => {
+    it('1641: двойники сведены с главными карточками, чужие линии сняты, летний Дыгерен заполнен по паспорту', async () => {
       const { resolveMergedRoute } = await import('@/lib/routes/resolve-route-ref');
-      const pairs = [...MIGRATION_1640.matchAll(/^\s+\('([a-z0-9-]+)',\s+'([a-z0-9-]+)'\)/gm)].map(([, twin, keep]) => ({ twin: twin!, keep: keep! }));
+      const pairs = [...MIGRATION_1641.matchAll(/^\s+\('([a-z0-9-]+)',\s+'([a-z0-9-]+)'\)/gm)].map(([, twin, keep]) => ({ twin: twin!, keep: keep! }));
       expect(pairs).toHaveLength(20);
       const keeps = [...new Set(pairs.map((p) => p.keep))];
       const [OSTRAYA, WINTER, SUMMER] = ['idealnyj-vyhodnoj', 'visitkamchatka-volcano-dygeren', 'gora-dygeren-olengende-marshrut'] as const;
       const slugs = [...pairs.map((p) => p.twin), ...keeps, OSTRAYA, WINTER, SUMMER];
       expect(new Set(slugs).size).toBe(slugs.length);
-      const PEAK = '16400000-0000-4000-8000-000000000001';
+      const PEAK = '16410000-0000-4000-8000-000000000001';
       const partner = (await pool.query<{ id: string }>(
-        `INSERT INTO partners (name, category, contact) VALUES ('Компания 1640', 'operator', '{}'::jsonb) RETURNING id::text`)).rows[0]!.id;
+        `INSERT INTO partners (name, category, contact) VALUES ('Компания 1641', 'operator', '{}'::jsonb) RETURNING id::text`)).rows[0]!.id;
       const clean = async () => {
         await pool.query('DELETE FROM operator_tours WHERE operator_id::text = $1', [partner]);
         await pool.query('DELETE FROM route_waypoints WHERE route_id::text IN (SELECT id::text FROM kamchatka_routes WHERE slug = ANY($1))', [slugs]);
@@ -1258,14 +1258,14 @@ withPg('модель не пишет тексты мест (слово влад�
       await pool.query(`INSERT INTO route_waypoints (route_id, place_id, position, link_kind)
                         SELECT id, $1::uuid, 1, 'nearby' FROM kamchatka_routes WHERE slug = 'vulkan-koryakskiy'`, [PEAK]);
       await pool.query(`INSERT INTO operator_tours (operator_id, title, base_price, route_id)
-                        SELECT $1::uuid, 'Тур 1640', 5000, id FROM kamchatka_routes WHERE slug = $2`, [partner, pairs[0]!.twin]);
+                        SELECT $1::uuid, 'Тур 1641', 5000, id FROM kamchatka_routes WHERE slug = $2`, [partner, pairs[0]!.twin]);
       await setLine(OSTRAYA, [158.382253647, 53.18919333], [158.132936954, 53.157167716], 19.6, null);
       await pool.query('UPDATE kamchatka_routes SET lat = 53.1628029, lng = 158.2102919 WHERE slug = $1', [OSTRAYA]);
       const dyger = [[158.71651061810553, 55.92415066435933], [158.79704704508185, 55.828594118356705]] as const;
       await setLine(WINTER, [...dyger[0]], [...dyger[1]], 17, 'в одну сторону');
       await setLine(SUMMER, [...dyger[0]], [...dyger[1]], 22.77, null);
 
-      await pool.query(MIGRATION_1640);
+      await pool.query(MIGRATION_1641);
       const after = await state();
       for (const p of pairs) {
         expect(after[p.twin].seen, p.twin).toBe(false);
@@ -1283,7 +1283,7 @@ withPg('модель не пишет тексты мест (слово влад�
         season: 'лето - осень; июнь - сентябрь', meta_season: 'лето - осень; июнь - сентябрь',
       });
       expect(after[SUMMER].description).toMatch(/^Двухдневный пеший маршрут из Эссо/);
-      await pool.query(MIGRATION_1640);
+      await pool.query(MIGRATION_1641);
       expect(await state()).toEqual(after);
 
       // Главная карточка скрыта человеком — двойник не прячется; другая линия и написанный текст остаются.
@@ -1291,7 +1291,7 @@ withPg('модель не пишет тексты мест (слово влад�
       await pool.query('UPDATE kamchatka_routes SET is_visible = TRUE, merged_into_id = NULL WHERE slug = $1', [pairs[0]!.twin]);
       await setLine(WINTER, [...dyger[0]], [158.7, 55.9], 17, 'в одну сторону');
       await pool.query(`UPDATE kamchatka_routes SET description = 'Написал человек.' WHERE slug = $1`, [SUMMER]);
-      await pool.query(MIGRATION_1640);
+      await pool.query(MIGRATION_1641);
       const kept = await state();
       expect(kept[pairs[0]!.twin].seen).toBe(true);
       expect(kept[WINTER].line).toBe(true);
