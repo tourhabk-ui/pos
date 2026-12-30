@@ -12,6 +12,7 @@
  */
 import { occupiedOnDaySql } from '@/lib/bookings/occupancy';
 import { pool } from '@/lib/db-pool';
+import { KAMCHATKA_TODAY_SQL } from '@/lib/dates/kamchatka-today-sql';
 import { tourOpenByLinkSql } from '@/lib/tours/public-visibility';
 import { logText } from '@/lib/log/log-text';
 
@@ -44,10 +45,10 @@ export const TOUR_SLOTS_DATES_SQL = `
     ${occupiedOnDaySql({ booking: 'ob', day: 'ta.date', tourId: 'ta.operator_tour_id' })}
   ) occ
   WHERE ta.operator_tour_id = $1
-    AND ta.date >= CURRENT_DATE
+    AND ta.date >= ${KAMCHATKA_TODAY_SQL}
     AND ta.is_cancelled = false
     AND ta.deleted_at IS NULL
-    AND ta.date <= CURRENT_DATE + INTERVAL '1 year'
+    AND ta.date <= ${KAMCHATKA_TODAY_SQL} + INTERVAL '1 year'
     AND GREATEST(0, LEAST(ta.available_slots, COALESCE(ot.max_participants, ta.available_slots)) - occ.taken) > 0
   ORDER BY ta.date ASC
   -- Было LIMIT 30 — ровно 30 ДАТ, а не 30 дней. Календарь строит по этому
@@ -73,10 +74,10 @@ export const VEDAR_OPEN_DATES_SQL = `
   ) occ
   WHERE ta.operator_tour_id = ANY($1::bigint[])
     AND ta.slots_origin = 'platform_capacity'
-    AND ta.date >= CURRENT_DATE
+    AND ta.date >= ${KAMCHATKA_TODAY_SQL}
     AND ta.is_cancelled = false
     AND ta.deleted_at IS NULL
-    AND ta.date <= CURRENT_DATE + INTERVAL '1 year'
+    AND ta.date <= ${KAMCHATKA_TODAY_SQL} + INTERVAL '1 year'
     AND GREATEST(0, LEAST(ta.available_slots, COALESCE(ot.max_participants, ta.available_slots)) - occ.taken) > 0
   ORDER BY ta.operator_tour_id, ta.date`;
 

@@ -9,6 +9,7 @@
  */
 
 import { pool } from '@/lib/db-pool';
+import { KAMCHATKA_TODAY_SQL } from '@/lib/dates/kamchatka-today-sql';
 import type { AgentContext } from '../context-hub';
 import { findRoutePreflightSafety } from '@/lib/services/routes/route-preflight-safety';
 
@@ -129,7 +130,7 @@ export class GuideAgency {
          JOIN operator_tours t ON t.id = b.operator_tour_id
          WHERE t.operator_id = $1
            AND b.booking_status = 'confirmed'
-           AND b.booking_date >= CURRENT_DATE
+           AND b.booking_date >= ${KAMCHATKA_TODAY_SQL}
            AND b.deleted_at IS NULL
            AND t.deleted_at IS NULL
          ORDER BY b.booking_date
@@ -173,7 +174,7 @@ export class GuideAgency {
          JOIN operator_tours t ON t.id = b.operator_tour_id
          WHERE t.operator_id = $1
            AND b.booking_status = 'confirmed'
-           AND b.booking_date >= CURRENT_DATE
+           AND b.booking_date >= ${KAMCHATKA_TODAY_SQL}
            AND b.deleted_at IS NULL
            AND t.deleted_at IS NULL`,
         [operatorId]

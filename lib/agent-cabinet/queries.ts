@@ -6,6 +6,7 @@
  * Продажа агента — бронь оператора с agent_user_id = агент (миграция 1022).
  * Деньги агента здесь НЕ считаются — только в lib/payments/agent-commission.ts.
  */
+import { KAMCHATKA_TODAY_SQL } from '@/lib/dates/kamchatka-today-sql';
 
 /**
  * Период применяется к ДАТЕ БРОНИ (ob.created_at), а клиенты за период —
@@ -44,8 +45,8 @@ export const DASHBOARD_SQL = {
      WHERE ob.agent_user_id = $1::uuid
        AND ob.deleted_at IS NULL
        AND NOT (ob.booking_status = ANY($2::text[]))
-       AND ob.booking_date >= CURRENT_DATE
-       AND ob.booking_date <= CURRENT_DATE + 7
+       AND ob.booking_date >= ${KAMCHATKA_TODAY_SQL}
+       AND ob.booking_date <= ${KAMCHATKA_TODAY_SQL} + 7
      ORDER BY ob.booking_date ASC
      LIMIT 10`,
 } as const;

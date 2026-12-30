@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/database';
+import { KAMCHATKA_TODAY_SQL } from '@/lib/dates/kamchatka-today-sql';
 import { ApiResponse } from '@/types';
 import { OperatorDashboardData, OperatorMetrics, OperatorBooking, ChartDataPoint } from '@/types/operator';
 import { requireOperatorTeam } from '@/lib/operators/team-access';
@@ -240,7 +241,7 @@ export async function GET(request: NextRequest) {
       LEFT JOIN v_tour_daily_occupancy occ
         ON occ.operator_tour_id = a.operator_tour_id AND occ.date = a.date
       WHERE t.operator_id = $1
-        AND a.date >= CURRENT_DATE
+        AND a.date >= ${KAMCHATKA_TODAY_SQL}
         AND a.is_cancelled = FALSE
         AND a.deleted_at IS NULL
       ORDER BY a.date ASC

@@ -1,6 +1,7 @@
 import { occupiedOnDaySql } from '@/lib/bookings/occupancy';
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/database';
+import { KAMCHATKA_TODAY_SQL } from '@/lib/dates/kamchatka-today-sql';
 import { tourOpenByLinkSql } from '@/lib/tours/public-visibility';
 import { ApiResponse } from '@/types';
 import { TourCheckRow, AvailabilityDateRow } from '@/lib/types/db-rows';
@@ -131,7 +132,7 @@ export async function GET(
         $4::integer as max_capacity,
         ($4::integer - occ.taken) as spots_left,
         CASE
-          WHEN ds.date < CURRENT_DATE THEN 'past'
+          WHEN ds.date < ${KAMCHATKA_TODAY_SQL} THEN 'past'
           WHEN occ.taken >= $4::integer THEN 'full'
           ELSE 'available'
         END as status
