@@ -35,6 +35,11 @@ describe('записан ли источник текста', () => {
   it('адрес внутри фразы — без скобки и точки, повтор считается один раз', () => {
     expect(linksInFacts([`по паспорту (${PDF}).`, PDF])).toEqual([PDF]);
     expect(linksInFacts(null)).toEqual([]);
+    // Скобка внутри адреса — его часть: без неё ссылка ведёт на несуществующую страницу Википедии.
+    const WIKI = 'https://ru.wikipedia.org/wiki/Горелый_(вулкан)';
+    const LAKE = 'https://ru.wikipedia.org/wiki/Нерпичье_(озеро,_Камчатский_край)';
+    expect(linksInFacts([WIKI, LAKE])).toEqual([WIKI, LAKE]);
+    expect(linksInFacts([`Википедия (${WIKI}), паспорт (${PDF}); «Озеро» — ${LAKE}.`])).toEqual([WIKI, PDF, LAKE]);
   });
 });
 
