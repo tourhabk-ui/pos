@@ -12,10 +12,10 @@ vi.mock('next/navigation', () => ({ usePathname: () => path.current }));
 
 import { showSiteFooter, OWN_FOOTER_PATHS } from '@/lib/navigation/site-footer-paths';
 import { SiteFooter } from '@/components/layout/SiteFooter';
+import { Footer } from '@/components/layout/Footer';
 import { REQUISITES } from '@/lib/legal/requisites';
 
 const ROOT = process.cwd();
-const CHANNEL = { href: 'https://example.org/kanal', label: 'Канал пробы' };
 
 describe('где подвал', () => {
   it('контентные страницы — да; приложения, кабинеты и страницы со своим подвалом — нет', () => {
@@ -30,16 +30,16 @@ describe('где подвал', () => {
 
   it('серверный рендер: ссылки подвала есть в HTML без JS', () => {
     path.current = '/prepare';
-    const html = renderToString(<SiteFooter newsChannel={CHANNEL} />);
+    const html = renderToString(<SiteFooter><Footer /></SiteFooter>);
     expect(html).toContain('<footer');
     expect(html).toMatch(/href="\/mcp"/);
     path.current = '/map';
-    expect(renderToString(<SiteFooter newsChannel={CHANNEL} />)).toBe('');
+    expect(renderToString(<SiteFooter><Footer /></SiteFooter>)).toBe('');
   });
 
   it('подвал называет номер в реестре операторов ПД', () => {
     path.current = '/prepare';
-    const html = renderToString(<SiteFooter newsChannel={CHANNEL} />);
+    const html = renderToString(<SiteFooter><Footer /></SiteFooter>);
     expect(html).toMatch(/рег\. №/);
     expect(html).toContain(REQUISITES.pdRegistryNumber);
     expect(html).toMatch(/в реестре Роскомнадзора/);
@@ -48,8 +48,8 @@ describe('где подвал', () => {
   it('корневой layout ставит подвал; страницы со своим <Footer /> — ровно OWN_FOOTER_PATHS', () => {
     const layout = readFileSync(join(ROOT, 'app/layout.tsx'), 'utf-8');
     expect(layout).toMatch(/import \{ SiteFooter \} from '@\/components\/layout\/SiteFooter'/);
-    // Каркас ставит подвал через SiteFooter: прямой <Footer /> в layout тянул на каждую
-    // страницу код главной (30.12). Кто ещё ставит <Footer /> сам — только главная и каталог (OWN_FOOTER_PATHS);
+    expect(/<SiteFooter><Footer(?: newsChannel=\{newsChannel\})? \/><\/SiteFooter>/.test(layout), 'подвал в layout — внутри SiteFooter').toBe(true);
+    // Кто ещё ставит <Footer /> сам — только главная и каталог (OWN_FOOTER_PATHS);
     // любой другой дал бы второй подвал поверх общего.
     const users: string[] = [];
     const walk = (d: string) => {
@@ -64,7 +64,7 @@ describe('где подвал', () => {
     };
     walk(join(ROOT, 'app'));
     walk(join(ROOT, 'components'));
-    expect(users.sort()).toEqual(['app/catalog/(list)/page.tsx', 'app/catalog/tours/[id]/_TourDetailClient.tsx', 'app/page.tsx', 'app/planner/page.tsx', 'components/layout/SiteFooter.tsx', 'components/marketplace/CatalogFooter.tsx'].sort());
+    expect(users.sort()).toEqual(['app/catalog/(list)/page.tsx', 'app/catalog/tours/[id]/_TourDetailClient.tsx', 'app/layout.tsx', 'app/page.tsx', 'app/planner/page.tsx', 'components/marketplace/CatalogFooter.tsx'].sort());
     // /planner (22.11): подвал ставит экран входа сам, полноэкранный планер — без подвала.
     expect([...OWN_FOOTER_PATHS].sort()).toEqual(['/', '/catalog', '/catalog/tours/[id]', '/planner'].sort());
   });

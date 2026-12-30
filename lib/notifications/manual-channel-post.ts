@@ -21,11 +21,11 @@ import {
   telegramVisibleLength,
 } from '@/lib/notifications/telegram-html';
 import { MAX_TEXT_LIMIT } from '@/lib/max/split-text';
-import { tgPostPhoto, tgPostMediaGroup, tgPostVideo, maxChannelPost } from '@/lib/notifications/telegram-channel';
+import { adminPostChannels, tgPostPhoto, tgPostMediaGroup, tgPostVideo, maxChannelPost } from '@/lib/notifications/telegram-channel';
 import { recordOwnChannelPosts } from '@/lib/notifications/own-channel-posts';
 import type { TgSentMessage } from '@/lib/notifications/tg-sent-messages';
 import { adaptNewsChannelLinks } from '@/lib/seo/news-channel';
-import { telegramChannelsDisabled } from '@/lib/notifications/telegram-channels-guard';
+import { telegramChannelsDisabled, TELEGRAM_CHANNELS_OFF_REASON } from '@/lib/notifications/telegram-channels-guard';
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://vedarai.ru';
 
@@ -196,6 +196,13 @@ export async function publishManualChannelPost(
   const channelId = resolveChannelId(post.channel);
   if (!channelId) {
     return { ok: false, error: `Канал ${post.channel} не настроен (env отсутствует)` };
+  }
+
+  // Каналы Telegram закрыты, а в MAX этот пост не идёт (видео или ИИ-канал без
+  // toMax, либо канал MAX не настроен): отправлять некуда, и «ok» был бы неправдой.
+  if (telegramChannelsDisabled()) {
+    const why = post.video || !(post.toMax || post.channel === 'travel') ? '' : adminPostChannels().max ? null : '; канал MAX не настроен';
+    if (why !== null) return { ok: false, error: `Не отправлено никуда: ${TELEGRAM_CHANNELS_OFF_REASON}${why}` };
   }
 
   const textHash = manualPostTextHash(post.text, post.photos, post.video);

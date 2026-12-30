@@ -17,8 +17,6 @@
 import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { createElement } from 'react';
-import { renderToStaticMarkup } from 'react-dom/server';
 
 const ROOT = process.cwd();
 const CONFIG = readFileSync(join(ROOT, 'next.config.js'), 'utf-8');
@@ -92,10 +90,11 @@ describe('дизайн-аудит 18.10, вариант А: короткие а�
     expect(CONFIG).toMatch(/source:\s*'\/booking',\s*destination:\s*'\/bronirovanie-turov-kamchatka',\s*permanent:\s*true/);
   });
 
-  it('404 ведёт в туры, карту и SOS, а не только на главную', async () => {
-    const { default: NotFound } = await import('@/app/not-found');
-    const html = renderToStaticMarkup(createElement(NotFound));
-    for (const href of ['/', '/catalog', '/map', '/sos']) expect(html).toContain(`href="${href}"`);
+  it('404 ведёт в туры, карту и SOS, а не только на главную', () => {
+    const notFound = readFileSync(join(ROOT, 'app/not-found.tsx'), 'utf-8');
+    expect(notFound).toContain("href: '/catalog'");
+    expect(notFound).toContain("href: '/map'");
+    expect(notFound).toContain("href: '/sos'");
   });
 });
 

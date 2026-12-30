@@ -129,7 +129,7 @@ describe('гид по Камчатке — блок', () => {
     expect(articles).toContain('variant="index"');
     expect(when).toContain(imp);
     expect(when).toContain('variant="index"');
-    expect(footer).toContain("from '@/components/landings/GuideCompactNav'");
+    expect(footer).toContain(imp);
   });
 });
 

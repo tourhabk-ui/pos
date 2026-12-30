@@ -6,7 +6,7 @@
  * catalogQueryRobotsMeta.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { ReactElement } from 'react';
+import { Suspense, type ReactElement } from 'react';
 
 const queryMock = vi.fn();
 vi.mock('@/lib/routes/catalog-query', () => ({
@@ -24,6 +24,19 @@ function findByProp(node: unknown, prop: string): Record<string, unknown> | null
   for (const c of arr) {
     const found = findByProp(c, prop);
     if (found) return found;
+  }
+  return null;
+}
+
+/** Список внутри <Suspense> уходит в конец ответа: до него человек видит подвал (30.12, CLS 1–3 на /places). */
+function insideSuspense(node: unknown, prop: string, inside = false): boolean | null {
+  if (!node || typeof node !== 'object') return null;
+  const el = node as ReactElement & { props?: Record<string, unknown> };
+  if (el.props && prop in el.props) return inside;
+  const children = el.props?.children;
+  for (const c of Array.isArray(children) ? children : [children]) {
+    const found = insideSuspense(c, prop, inside || el.type === Suspense);
+    if (found !== null) return found;
   }
   return null;
 }
@@ -61,6 +74,11 @@ describe('/places SSR page', () => {
     const jsonld = htmls.join(' ');
     expect(jsonld).toContain('/places/p1');
     expect(jsonld).not.toContain('/routes/p1');
+  });
+
+  it('список мест — в самой странице, а не за границей ожидания', async () => {
+    queryMock.mockResolvedValue({ items: [], meta: { total: 0, pages: 1, withToursCount: 0 } });
+    expect(insideSuspense(await PlacesPage({ searchParams: Promise.resolve({}) }), 'allPlaces')).toBe(false);
   });
 
   it('пустой каталог: клиент получает пустой список без ошибки', async () => {

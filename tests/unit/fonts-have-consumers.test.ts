@@ -22,9 +22,9 @@ const LAYOUT = readFileSync(join(ROOT, 'app/layout.tsx'), 'utf-8');
 
 const GLOBALS = readFileSync(join(ROOT, 'app/globals.css'), 'utf-8');
 
-/** Переменные шрифтов из globals.css: имя и первое семейство Fontsource (перед ним может стоять знак «₽»). */
+/** Переменные шрифтов из globals.css: имя и первое семейство Fontsource. */
 function fontVars(css: string): Array<{ name: string; family: string }> {
-  return [...css.matchAll(/(--font-[\w-]+):\s*(?:'Inter Ruble',\s*)?'([^']+) Variable'/g)].map((m) => ({ name: m[1], family: m[2] }));
+  return [...css.matchAll(/(--font-[\w-]+):\s*'([^']+) Variable'/g)].map((m) => ({ name: m[1], family: m[2] }));
 }
 
 /** «Playfair Display» → @fontsource-variable/playfair-display. */
@@ -54,7 +54,7 @@ describe('шрифты сайта', () => {
   });
 
   it('у каждой переменной шрифта есть читатель', () => {
-    const consumers = CONSUMERS.replace(/(--font-[\w-]+):\s*(?:'Inter Ruble',\s*)?'[^']+ Variable'/g, '');
+    const consumers = CONSUMERS.replace(/(--font-[\w-]+):\s*'[^']+ Variable'/g, '');
     const dead = vars.map((v) => v.name).filter((v) => !consumers.includes(`var(${v}`));
     expect(dead).toEqual([]);
   });
@@ -70,5 +70,22 @@ describe('шрифты сайта', () => {
 
   it('снятых семейств нет', () => {
     expect(LAYOUT).not.toMatch(/\bUnbounded\b|\bManrope\b/);
+  });
+});
+
+/**
+ * Знак рубля (30.12): в пакете он лежит в latin-ext на 85 КБ, и страница с
+ * ценой качала их ради одного знака. Свой файл обязан быть маленьким, стоять
+ * после пакета (при пересечении диапазонов браузер берёт последнее правило) и
+ * закрывать только U+20BD.
+ */
+describe('знак рубля не тянет latin-ext', () => {
+  it('файл на один знак подключён после пакета Inter', () => {
+    const css = readFileSync(join(ROOT, 'app/fonts/ruble.css'), 'utf-8').replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(css.match(/unicode-range:[^;]+/g)).toEqual(['unicode-range: U+20BD']);
+    expect(css).toContain("font-family: 'Inter Variable'");
+    const file = /url\(\.\/([^)]+)\)/.exec(css)?.[1] ?? '';
+    expect(readFileSync(join(ROOT, 'app/fonts', file)).length).toBeLessThan(4096);
+    expect(LAYOUT.indexOf("import './fonts/ruble.css'")).toBeGreaterThan(LAYOUT.indexOf("import '@fontsource-variable/inter/wght.css'"));
   });
 });

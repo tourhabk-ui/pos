@@ -61,6 +61,8 @@ const TEXT =
   + 'Канал в MAX для тех, кто там: https://max.ru/id4101147649_biz';
 
 beforeEach(() => {
+  // Каналы Telegram закрыты с 01.01.2027 по Камчатке (telegram-channels-guard): отправку судим датой до срока.
+  vi.setSystemTime(new Date('2026-12-20T00:00:00Z'));
   tgDuplicate = false;
   maxSent.length = 0;
   reposted.length = 0;

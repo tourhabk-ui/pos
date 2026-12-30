@@ -1,20 +1,16 @@
+// @vitest-environment node
 /**
  * Лишний вес в браузерном коде (30.12).
  *
- * Перепись живого сайта нашла две цепочки. Карточка тура подключала подвал, тот —
- * реестр посадочных, и на каждой странице тура ехали тексты всех посадочных:
- * 933 КБ. А подвал каркаса и подвал главной делили одни клиентские части: Next
- * сводит записи layout и страницы «/» в одну, побеждает «/», и 366 страниц из 370
- * грузили код главной. Третья: ради имён и сезонов рыб карточки тура и маршрута
- * везли полные разборы видов — 109 КБ (лёгкая часть — lib/fish/species-index).
+ * Карточки тура и маршрута ради имён и сезонов рыб везли полные разборы видов
+ * (109 КБ), карточка места ради одного заголовка — поисковые тексты всех мест,
+ * карточка маршрута и календарь — форму брони, которая нужна после нажатия.
+ * Тексты посадочных держит соседний сторож, код главной — шаг CI
+ * scripts/check-foreign-chunks.mjs.
  */
 import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
-import { renderToStaticMarkup } from 'react-dom/server';
-import { FEATURED_GUIDE_LINKS } from '@/lib/landings/guide-links';
-import { featuredGuideLandings, guideAnchor } from '@/lib/landings/landings';
-import { Footer } from '@/components/layout/Footer';
 
 const ROOT = process.cwd();
 const src = new Map<string, string>();
@@ -30,92 +26,50 @@ function files(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-/** Импорты файла: путь к нашему файлу или имя пакета. Импорты одних типов стираются. */
+/** Наши файлы, подключённые обычным импортом. Импорты одних типов стираются, `import()` грузится по нажатию. */
 function importsOf(file: string): string[] {
   const out: string[] = [];
   for (const m of read(file).matchAll(/^\s*(?:import|export)\s+(?!type\b)(?:([^'"]*?)\sfrom\s+)?['"]([^'"]+)['"]/gm)) {
     const names = /^\s*\{([^}]*)\}\s*$/.exec(m[1] ?? '')?.[1];
     if (names?.split(',').map((x) => x.trim()).filter(Boolean).every((x) => x.startsWith('type '))) continue;
     const spec = m[2]!;
-    if (!/^(@\/|\.)/.test(spec)) { out.push(spec); continue; }
+    if (!/^(@\/|\.)/.test(spec)) continue;
     const base = spec.startsWith('@/') ? join(ROOT, spec.slice(2)) : resolve(dirname(file), spec);
-    const hit = [base, `${base}.ts`, `${base}.tsx`, join(base, 'index.ts'), join(base, 'index.tsx')]
+    const hit = [`${base}.ts`, `${base}.tsx`, base, join(base, 'index.ts'), join(base, 'index.tsx')]
       .find((c) => existsSync(c) && statSync(c).isFile());
-    if (hit) out.push(hit);
+    if (hit && /\.tsx?$/.test(hit)) out.push(hit);
   }
   return out;
 }
 
-/** Клиентские части, на которые ссылается серверный файл: наши файлы с «use client», Link и иконки. */
-function clientParts(entry: string): Set<string> {
-  const parts = new Set<string>(); const seen = new Set<string>(); const queue = [join(ROOT, entry)];
-  while (queue.length) {
-    const f = queue.pop()!;
-    if (seen.has(f)) continue;
-    seen.add(f);
-    for (const n of importsOf(f)) {
-      if (!n.startsWith(ROOT)) { if (/^(next\/link|next\/image|lucide-react)$/.test(n)) parts.add(n); }
-      else if (!/\.tsx?$/.test(n)) continue;
-      else if (isClient(n)) parts.add(relative(ROOT, n));
-      else queue.push(n);
-    }
-  }
-  return parts;
+/** Всё, до чего доходит импорт от этих файлов: файл → кто его подключил. */
+function reach(starts: string[]): Map<string, string | null> {
+  const from = new Map<string, string | null>(starts.map((f) => [f, null]));
+  for (const f of from.keys()) for (const n of importsOf(f)) if (!from.has(n)) from.set(n, f);
+  return from;
 }
 
 describe('браузеру не едет лишнее', () => {
-  it('тексты посадочных, разборы рыб и поисковые тексты мест недостижимы из файлов с «use client»', () => {
+  it('разборы видов рыб и поисковые тексты мест недостижимы из файлов с «use client»', () => {
     const clients = ['app', 'components', 'lib', 'hooks'].flatMap((d) => files(d)).filter(isClient);
     expect(clients.length).toBeGreaterThan(50);
-    const from = new Map<string, string | null>(clients.map((c) => [c, null]));
-    const queue = [...clients]; const bad: string[] = [];
-    for (let i = 0; i < queue.length; i++) {
-      const f = queue[i]!;
-      if (/^lib\/(landings\/texts|fish-species\.ts$|seo\/place-search-meta)/.test(relative(ROOT, f))) {
-        const chain: string[] = [];
-        for (let x: string | null = f; x; x = from.get(x) ?? null) chain.unshift(relative(ROOT, x));
-        bad.push(chain.join(' → '));
-      }
-      for (const n of importsOf(f)) if (n.startsWith(ROOT) && /\.tsx?$/.test(n) && !from.has(n)) { from.set(n, f); queue.push(n); }
+    const from = reach(clients);
+    expect([...from.keys()].map((f) => relative(ROOT, f))).toContain('lib/fish/species-index.ts');
+    const bad: string[] = [];
+    for (const heavy of ['lib/fish-species.ts', 'lib/seo/place-search-meta.ts']) {
+      expect(existsSync(join(ROOT, heavy)), heavy).toBe(true);
+      const chain: string[] = [];
+      for (let x: string | null = join(ROOT, heavy); x && from.has(x); x = from.get(x) ?? null) chain.unshift(relative(ROOT, x));
+      if (chain.length) bad.push(chain.join(' → '));
     }
     expect(bad).toEqual([]);
   });
 
   it('форма брони на карточке маршрута и в календаре — только по нажатию', () => {
-    const reach = (start: string) => {
-      const seen = new Set([join(ROOT, start)]);
-      for (const f of seen) for (const n of importsOf(f)) if (n.startsWith(ROOT) && /\.tsx?$/.test(n)) seen.add(n);
-      return new Set([...seen].map((f) => relative(ROOT, f)));
-    };
     for (const page of ['app/routes/[id]/_RouteDetailClient.tsx', 'app/calendar/_CalendarClient.tsx']) {
-      const files = reach(page);
-      expect(files, page).toContain('components/booking/TourPaymentModal.tsx');
-      expect(files, page).not.toContain('components/marketplace/BookingFormClient.tsx');
+      const got = [...reach([join(ROOT, page)]).keys()].map((f) => relative(ROOT, f));
+      expect(got, page).toContain('components/booking/TourPaymentModal.tsx');
+      expect(got, page).not.toContain('components/marketplace/BookingFormClient.tsx');
     }
-  });
-
-  // Каркас и экран 404 вшиты в каждую страницу; Next записывает их части в одну группу с «/».
-  it('у каркаса сайта и экрана 404 нет клиентских частей, общих с главной', () => {
-    const layout = new Set([...clientParts('app/layout.tsx'), ...clientParts('app/not-found.tsx')]);
-    const home = clientParts('app/page.tsx');
-    expect(layout).toContain('components/shared/NotFoundLinks.tsx');
-    expect(layout).toContain('components/layout/SiteFooter.tsx');
-    expect(home.size).toBeGreaterThan(5);
-    expect([...layout].filter((p) => home.has(p))).toEqual([]);
-  });
-
-  it('список ссылок подвала совпадает с посадочными: адрес, порядок, подпись', () => {
-    expect(FEATURED_GUIDE_LINKS).toEqual(featuredGuideLandings().map((l) => ({ path: l.path, label: guideAnchor(l) })));
-    const html = renderToStaticMarkup(<Footer />);
-    for (const l of FEATURED_GUIDE_LINKS) expect(html).toContain(`href="${l.path}"`);
-  });
-
-  it('знак рубля — своим лёгким семейством, раньше Inter', () => {
-    const globals = readFileSync(join(ROOT, 'app/globals.css'), 'utf-8');
-    const stack = /--font-outfit:\s*([^;]+);/.exec(globals)?.[1]?.split(',').map((x) => x.trim().replace(/'/g, '')) ?? [];
-    expect(stack.slice(0, 2)).toEqual(['Inter Ruble', 'Inter Variable']);
-    expect(importsOf(join(ROOT, 'app/layout.tsx')).map((x) => relative(ROOT, x))).toContain('app/fonts/inter-ruble.css');
-    expect(readFileSync(join(ROOT, 'app/fonts/inter-ruble.css'), 'utf-8')).toMatch(/font-family: 'Inter Ruble'[\s\S]*unicode-range: U\+20BD;/);
-    expect(statSync(join(ROOT, 'app/fonts/inter-ruble-wght-normal.woff2')).size).toBeLessThan(3000);
   });
 });

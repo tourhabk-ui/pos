@@ -7,7 +7,6 @@
  * сохраняли входящие ссылки. «Читайте также» берёт полный реестр.
  */
 import Link from 'next/link';
-import { GuideCompactNav } from '@/components/landings/GuideCompactNav';
 import {
   featuredGuideLandings,
   guideAnchor,
@@ -19,10 +18,30 @@ import {
 const LINK = 'text-sm text-[var(--text-secondary)] hover:text-[var(--accent)] transition-colors';
 
 export function KamchatkaGuide({ variant, omitPaths, hideHeading = false }: { variant: 'full' | 'compact' | 'index'; omitPaths?: readonly string[]; hideHeading?: boolean }) {
-  if (variant === 'compact') return <GuideCompactNav omitPaths={omitPaths} hideHeading={hideHeading} />;
   const base = variant === 'index' ? guideLandings() : featuredGuideLandings();
   const omit = new Set(omitPaths ?? []);
   const items = omit.size === 0 ? base : base.filter((l) => !omit.has(l.path));
+  if (variant === 'compact') {
+    return (
+      <nav aria-label="Гид по Камчатке" data-kamchatka-guide="compact">
+        {!hideHeading && (
+          <p className="text-xs font-semibold uppercase tracking-widest text-[var(--text-muted)] mb-3">
+            Гид по Камчатке
+          </p>
+        )}
+        <ul className="flex flex-wrap gap-x-3 gap-y-1.5">
+          {items.map((l) => (
+            <li key={l.path}>
+              <Link href={l.path} className={LINK}>
+                {guideAnchor(l)}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </nav>
+    );
+  }
+
   return (
     <nav
       className="border-t border-[var(--border)] pt-10"

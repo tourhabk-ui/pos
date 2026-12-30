@@ -15,7 +15,6 @@
  * lib/landings/tours.ts на запросе.
  */
 import type { LandingTopic } from '@/lib/seo/query-landings';
-import { FEATURED_GUIDE_LINKS } from '@/lib/landings/guide-links';
 import { LANDING_TEXTS, type LandingText } from '@/lib/landings/texts';
 import { LANDING_TEXTS_BATCH2 } from '@/lib/landings/texts-batch2';
 import { LANDING_TEXTS_BATCH3 } from '@/lib/landings/texts-batch3';
@@ -247,7 +246,30 @@ export function guideLandings(): Landing[] {
  * самостоятельно, дети, Новый год, горнолыжные базы, что посмотреть,
  * вулканы, медведи, рыбалка, Паратунка. Месячные страницы сюда не входят.
  */
-export const FEATURED_GUIDE_PATHS: readonly string[] = FEATURED_GUIDE_LINKS.map((l) => l.path);
+export const FEATURED_GUIDE_PATHS = [
+  '/kogda-ehat-na-kamchatku',
+  '/kak-dobratsya-na-kamchatku',
+  '/kamchatka-samostoyatelno',
+  '/kamchatka-s-detmi',
+  '/novyj-god-na-kamchatke',
+  '/gornolyzhnye-bazy-kamchatki',
+  '/stoit-li-ekhat-na-kamchatku',
+  '/skolko-dnej-nuzhno-na-kamchatku',
+  '/chto-posmotret-na-kamchatke',
+  '/chto-vzyat-s-soboj-na-kamchatku',
+  '/gde-ostanovitsya-na-kamchatke',
+  '/medvedi-kamchatki',
+  '/voshozhdeniya-na-vulkany-kamchatki',
+  '/dolina-gejzerov-ekskursiya',
+  '/rybalka-na-kamchatke-tury',
+  '/places/paratunskaya-zona-otdyha',
+  '/morskie-progulki-kamchatka',
+  '/pogoda-na-kamchatke-po-mesyacam',
+  '/serfing-na-kamchatke',
+  '/petropavlovsk-za-den',
+  '/svyaz-i-internet-na-kamchatke',
+  '/splav-na-kamchatke',
+] as const;
 
 export function featuredGuideLandings(): Landing[] {
   const byPath = new Map(guideLandings().map((l) => [l.path, l]));

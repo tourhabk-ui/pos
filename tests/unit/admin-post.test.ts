@@ -51,6 +51,8 @@ describe('postAdminText — единственный путь канала, ис
   const tg: Array<{ chat_id: string; text: string }> = [];
 
   beforeEach(() => {
+    // Каналы Telegram закрыты с 01.01.2027 по Камчатке (telegram-channels-guard): отправку судим датой до срока.
+    vi.setSystemTime(new Date('2026-12-20T00:00:00Z'));
     tg.length = 0;
     m.query.mockReset().mockResolvedValue({ rows: [] });
     m.maxFetch.mockReset().mockImplementation(async () => new Response(JSON.stringify({ message: { body: { mid: 'x' } } })));
@@ -82,6 +84,18 @@ describe('postAdminText — единственный путь канала, ис
     expect(tg).toEqual([expect.objectContaining({ chat_id: '-1001', text: GOOD })]);
     expect(m.maxFetch).toHaveBeenCalledTimes(1);
     expect(JSON.parse(String((m.maxFetch.mock.calls[0][1] as RequestInit).body))).toMatchObject({ text: GOOD });
+  });
+
+  it('каналы Telegram закрыты — это не «ушло»: MAX получил, Telegram назван закрытым; без MAX публиковать некуда', async () => {
+    vi.setSystemTime(new Date('2026-12-31T12:00:00Z'));
+    vi.stubEnv('TELEGRAM_CHANNEL_ID', '');
+    expect(await postAdminText(GOOD)).toEqual({
+      kind: 'sent', telegram: { ok: false, closed: true, error: expect.stringContaining('остановлены') }, max: { ok: true },
+    });
+    expect(tg).toHaveLength(0);
+    expect(m.maxFetch).toHaveBeenCalledTimes(1);
+    vi.stubEnv('MAX_CHANNEL_ID', '');
+    expect(await postAdminText(GOOD)).toEqual({ kind: 'not_configured' });
   });
 
   it('MAX отказал — отказ назван, Telegram ушёл', async () => {
