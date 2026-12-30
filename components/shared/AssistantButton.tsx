@@ -532,7 +532,7 @@ export function AssistantButton({ pageContext }: { pageContext?: PageContext }) 
               width: '10px', height: '10px',
             }}>
               <span className="animate-ping" style={{
-                position: 'absolute', inset: 0,
+                position: 'absolute', top: 0, right: 0, bottom: 0, left: 0,
                 borderRadius: '50%', background: 'var(--success)', opacity: 0.75,
               }} />
               <span style={{

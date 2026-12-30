@@ -13,6 +13,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { readFileSync, existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
+import sharp from 'sharp';
 
 // Заголовок каталога собирает generateMetadata (год — из свободных дат,
 // 11.11), поэтому он судится вызовом, а не строкой исходника. База — пустая:
@@ -167,11 +168,16 @@ describe('главная, каталог и рыбалка называют сп
     expect(await catalogTitle()).toMatch(/^Туры на Камчатку /);
   });
 
-  it('/hub/fishing: H1 — про туры («Рыбалка на Камчатке» — H1 /fish, #4589), у ссылки есть картинка', () => {
+  it('/hub/fishing: H1 — про туры («Рыбалка на Камчатке» — H1 /fish, #4589), у ссылки есть картинка', async () => {
     expect(code('app/hub/fishing/_FishingPageClient.tsx')).toMatch(/<h1[^>]*>\s*Рыболовные туры на Камчатке\s*<\/h1>/);
-    const page = code('app/hub/fishing/page.tsx');
-    expect(page).toMatch(/openGraph:[\s\S]*?images: \[\{ url: '\/images\/activities\/fishing\.jpg'/);
-    expect(read('public/images/activities/fishing.jpg').length).toBeGreaterThan(10_000);
+    const { generateMetadata } = await import('@/app/hub/fishing/page');
+    const meta = await generateMetadata();
+    const [image] = meta.openGraph?.images as Array<{ url: string; width: number; height: number }>;
+    expect(meta.twitter?.images).toEqual([image!.url]);
+    const file = await sharp(join(process.cwd(), 'public', image!.url)).toBuffer({ resolveWithObject: true });
+    expect([file.info.width, file.info.height]).toEqual([image!.width, image!.height]);
+    // Легче предела картинок для ссылок (30.12): было 353 КБ.
+    expect(readFileSync(join(process.cwd(), 'public', image!.url)).length).toBeLessThanOrEqual(280 * 1024);
   });
 });
 
