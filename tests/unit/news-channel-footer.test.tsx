@@ -83,7 +83,15 @@ describe('серверный каркас передаёт канал, посч�
     expect(layout).toContain("import { newsChannelForRequest } from '@/lib/seo/news-channel'");
     expect(layout).toContain("import { ORGANIZATION_PROFILES, ORGANIZATION_SAME_AS } from '@/lib/seo/organization-profiles'");
     expect(layout).toMatch(/const newsChannel = newsChannelForRequest\(requestHeaders\)/);
-    expect(layout).toMatch(/Footer newsChannel=\{newsChannel\} \/><\/SiteFooter>/);
+  });
+
+  it('подвал каркаса рисуется сам и ведёт в переданный канал; без канала не соберётся (проп обязателен)', async () => {
+    vi.doMock('next/navigation', () => ({ usePathname: () => '/articles' }));
+    const { SiteFooter } = await import('@/components/layout/SiteFooter');
+    const { container } = render(<SiteFooter newsChannel={{ href: 'https://example.org/kanal', label: 'Канал пробы' }} />);
+    expect(container.querySelector('a[href="https://example.org/kanal"]')?.textContent).toContain('Канал пробы');
+    expect(container.querySelector('footer')).not.toBeNull();
+    vi.doUnmock('next/navigation');
   });
 
   it('главная: канал из headers() — в подвал десктоп-дерева', () => {

@@ -9,6 +9,8 @@ import { Metadata, Viewport } from 'next';
 import '@fontsource-variable/playfair-display/wght.css';
 import '@fontsource-variable/playfair-display/wght-italic.css';
 import '@fontsource-variable/inter/wght.css';
+// После Inter: знак «₽» — своим файлом в 1 КБ вместо 85 КБ latin-ext (30.12).
+import './fonts/inter-ruble.css';
 import '@fontsource-variable/jetbrains-mono/wght.css';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { PUBLIC_NAP, REQUISITES } from '@/lib/legal/requisites';
@@ -145,7 +147,6 @@ import { GlobalSearchModal } from '@/components/search/GlobalSearchModal'
 import { LastPositionTracker } from '@/components/tracking/LastPositionTracker'
 import { ReferralCapture } from '@/components/shared/ReferralCapture'
 import { WebMcpTools } from '@/components/shared/WebMcpTools'
-import { Footer } from '@/components/layout/Footer'
 import { SiteFooter } from '@/components/layout/SiteFooter'
 import { newsChannelForRequest } from '@/lib/seo/news-channel'
 import { webmcpOriginTrialToken } from '@/lib/webmcp/origin-trial'
@@ -213,7 +214,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           {/* Подвал — в серверном HTML на всех страницах сайта (Сыщик 21.11);
               исключения — lib/navigation/site-footer-paths. На домене партнёра
               меню Ведара не ставится (§0). */}
-          {!onPartnerSite && <SiteFooter><Footer newsChannel={newsChannel} /></SiteFooter>}
+          {!onPartnerSite && <SiteFooter newsChannel={newsChannel} />}
           <GlobalSearchModal />
           <LastPositionTracker />
           {/* Приглашение приземляется на любую страницу, не только на главную. */}

@@ -1,0 +1,15 @@
+/*
+ * Один знак «₽» (U+20BD) из Inter Variable. У Fontsource он лежит в наборе
+ * latin-ext, и каждая страница с ценой качала ради него 85 КБ. Здесь — тот же
+ * контур, вырезанный из того же файла: 1,2 КБ (pyftsubset, --unicodes=U+20BD).
+ * Правило стоит после пакета Inter: при пересечении диапазонов браузер берёт
+ * объявленное позже. Лицензия — SIL OFL 1.1, как у Inter.
+ */
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('./inter-ruble-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+20BD;
+}
