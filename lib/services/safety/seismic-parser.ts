@@ -19,6 +19,7 @@ import { decodeHtmlEntities } from '@/lib/html/entities';
 import { stripTags } from '@/lib/html/text';
 import { appendSafetyEvent, hashPayload } from '@/lib/safety/ledger';
 import { BAN_AUDIENCE, BAN_VERB } from '@/lib/services/safety/tourist-ban';
+import { isMarineHeadline, isMarineWarningLifted, withoutDeniedMarine } from '@/lib/safety/marine-alert';
 import { datedWarningHours, DATED_WARNING_TYPES, namedDayEnded, untilWarningMatch } from '@/lib/safety/dated-warning';
 import { warningSystemTest, warningTestHours } from '@/lib/safety/warning-system-test';
 import { isPastForecast, isWarningEnded } from '@/lib/safety/resolution-notice';
@@ -3055,6 +3056,12 @@ export function isServiceStatistics(text: string): boolean {
   return !forward;
 }
 
+/** Прогноз морского явления: ожидается, возможно, объявлено. «Не ожидается» и «невозможно» — не прогноз. */
+const SEA_FORECAST_RE = /(?<!(?:^|[^а-яё])не\s+)(?<![а-яё])(?:прогнозируе|ожидае|сохран(?:ит|ят|яет|яют)|продолж(?:ит|ат|ает|ают)|усил(?:ит|ят|ива)|действует|возможн(?:о|ы|а|ен)(?![а-яё])|предупрежда|приближае|объявлен)/i;
+
+/** Волнение моря, названное не в начале поста: «ветер 15–20 м/с, опасное волнение моря». */
+const SEA_WAVES_RE = /(?:опасн|сильн|штормов)[а-яё]*\s+волнени[а-яё]*\s+мор/i;
+
 /**
  * Гидрометеорологическое предупреждение: циклон, ливень, метель, гололёд.
  *
@@ -3233,6 +3240,21 @@ export function classifyMchsItem(
   // (isStormSurgeNotTsunami, 19.11): у него своя ветка ниже.
   const stormSurge = isStormSurgeNotTsunami(title || description.slice(0, 200), text);
   const tsunami = stormSurge ? null : tsunamiStatus(text);
+  // Предупреждение о море (#4859): начало поста называет морское явление, и это
+  // прогноз, а не рассказ о прошедшем.
+  const marineHead = withoutDeniedMarine(title || description.slice(0, 200));
+  // Заголовок — отдельным предложением: склеенный с текстом, он отдал бы ему свои слова.
+  const marineSource = title ? `${title}. ${description}` : description;
+  const marineText = withoutDeniedMarine(marineSource);
+  const marineAhead = !isMarineWarningLifted(title || description.slice(0, 200), marineSource)
+    && (/предупрежден/i.test(marineHead) || SEA_FORECAST_RE.test(marineText) || addressesTouristsWithBan(text));
+  const marineWarning = marineAhead && isMarineHeadline(marineHead);
+  // Волнение, названное не первым, — предупреждение, если оно стоит в заголовке
+  // или прогноз дан в том же предложении, и только когда другого вида у поста
+  // нет (ветка ниже — последняя).
+  const seaWavesAhead = marineAhead
+    && ((title !== '' && SEA_WAVES_RE.test(marineHead))
+      || sentencesOf(marineText).some((part) => SEA_WAVES_RE.test(part) && SEA_FORECAST_RE.test(part)));
   const parkClosure = detectParkClosure(cased);
   // Сводка об открытии (решение владельца 06.11) — только когда закрытия в
   // тексте нет: смешанное решается в пользу закрытия. Заголовок — отдельным
@@ -3317,6 +3339,11 @@ export function classifyMchsItem(
     // actionable-типы, и `info` в белый список не входит. То есть штормовое
     // предупреждение классифицировалось, сохранялось и не показывалось никому.
     alert_type = 'weather'; severity = 2; expires_hours = 24;
+  } else if (marineWarning) {
+    // Море — до паводка (#4859): волна заливает низкий берег, и слово
+    // «подтопление» в таком предупреждении — о побережье, а не о реке. Уровень
+    // и срок — как у нагона: 1 и до конца названного дня (dated-warning).
+    alert_type = 'weather'; severity = 1; expires_hours = 24;
     // Основы слов, а не словарные формы. МЧС пишет «возможны подтоплениЯ
     // дорог» и «ожидается паводОК», а список ловил ровно одну форму каждого
     // слова: памятка владельца 10.08 про подтопление дворов не подошла ни под
@@ -3420,6 +3447,9 @@ export function classifyMchsItem(
     alert_type = 'landslide';
     severity = 1;
     expires_hours = 72;
+  } else if (seaWavesAhead) {
+    // Опасное волнение моря, названное не в начале поста (#4859).
+    alert_type = 'weather'; severity = 1; expires_hours = 24;
   } else if (parkReopening) {
     // Открытие парка (06.11) — не тревога, а улика для прохода приёма
     // applyParkReopenings: тот снимает открытые парки с более раннего
