@@ -3243,11 +3243,18 @@ export function classifyMchsItem(
   // Предупреждение о море (#4859): начало поста называет морское явление, и это
   // прогноз, а не рассказ о прошедшем.
   const marineHead = withoutDeniedMarine(title || description.slice(0, 200));
-  const marineText = withoutDeniedMarine(text);
-  const marineAhead = !isMarineWarningLifted(title || description.slice(0, 200), text)
+  // Заголовок — отдельным предложением: склеенный с текстом, он отдал бы ему свои слова.
+  const marineSource = title ? `${title}. ${description}` : description;
+  const marineText = withoutDeniedMarine(marineSource);
+  const marineAhead = !isMarineWarningLifted(title || description.slice(0, 200), marineSource)
     && (/предупрежден/.test(marineHead) || SEA_FORECAST_RE.test(marineText) || addressesTouristsWithBan(text));
   const marineWarning = marineAhead && isMarineHeadline(marineHead);
-  const seaWavesAhead = marineAhead && SEA_WAVES_RE.test(marineText);
+  // Волнение, названное не первым, — предупреждение, если оно стоит в заголовке
+  // или прогноз дан в том же предложении, и только когда другого вида у поста
+  // нет (ветка ниже — последняя).
+  const seaWavesAhead = marineAhead
+    && ((title !== '' && SEA_WAVES_RE.test(marineHead))
+      || marineText.split(/[.!?\n]/).some((part) => SEA_WAVES_RE.test(part) && SEA_FORECAST_RE.test(part)));
   const parkClosure = detectParkClosure(cased);
   // Сводка об открытии (решение владельца 06.11) — только когда закрытия в
   // тексте нет: смешанное решается в пользу закрытия. Заголовок — отдельным
@@ -3354,7 +3361,7 @@ export function classifyMchsItem(
     // паводком на пять суток.
   } else if (/(?<!противо)павод(ок|к)|половодь|подтоплен|уровн[а-яё]*\s+вод[ыа]|реках.*ожидается|разлив[а-яё]*\s+(?:на\s+)?(?:рек|р\.)|гидрологическ[а-яё]*\s+явлени/i.test(text)) {
     alert_type = 'flood'; severity = 1; expires_hours = 120;
-  } else if (isHydrometWarning(text) || seaWavesAhead) {
+  } else if (isHydrometWarning(text)) {
     // Погодное окно короткое по своей природе: МЧС даёт предупреждение на
     // ночь или на сутки и переиздаёт его, если явление затянулось. Держать
     // такое трое суток — значит показывать туристу вчерашний циклон.
@@ -3440,6 +3447,9 @@ export function classifyMchsItem(
     alert_type = 'landslide';
     severity = 1;
     expires_hours = 72;
+  } else if (seaWavesAhead) {
+    // Опасное волнение моря, названное не в начале поста (#4859).
+    alert_type = 'weather'; severity = 1; expires_hours = 24;
   } else if (parkReopening) {
     // Открытие парка (06.11) — не тревога, а улика для прохода приёма
     // applyParkReopenings: тот снимает открытые парки с более раннего

@@ -130,12 +130,12 @@ const MARINE_DENIED = new RegExp(
 );
 
 /** «Ослабления волнения моря не ожидается» — отрицается конец опасности, а не она сама. */
-const HAZARD_EASING = /ослаб|улучш|сниж|уменьш|стих|прекращ|спад/;
+const HAZARD_EASING = /(?<![а-яё])(?:ослаб|улучш|сниж|уменьш|стихн|стихан|прекращ|спад)/;
 
 /** Текст без слов о том, чего на море НЕ ждут: «опасное волнение моря не ожидается». */
 export function withoutDeniedMarine(text: string): string {
   return text.toLowerCase().replace(MARINE_DENIED, (match: string, offset: number, whole: string) =>
-    HAZARD_EASING.test(whole.slice(Math.max(0, offset - 30), offset) + match) ? match : ' ');
+    HAZARD_EASING.test((whole.slice(Math.max(0, offset - 30), offset).split(/[.,;!?\n]/).pop() ?? '') + match) ? match : ' ');
 }
 
 /**
@@ -155,12 +155,14 @@ const MARINE_WARNING_LIFTED = new RegExp(
   `|^\\s*${LIFTED_VERB}${LIFTED_FILLER}{0,60}предупреждени[а-яё]*${LIFTED_FILLER}{0,60}(?:\\.|$)`,
 );
 
-/** Предупреждение снято не везде или заменено новым. */
-const STILL_IN_FORCE = /сохраня|оста[её]тся|продолж|действует|кроме|исключени|частичн/;
+/** Предупреждение снято не везде: об этом говорит предложение о нём самом или о море, а не о ветре на дорогах. */
+const STILL_IN_FORCE = /сохраня|оста[её]тся|продолж|(?<!не\s)действует|кроме(?!\s+того)|исключени|частичн/;
+const ABOUT_THE_WARNING = /предупрежден|волнени|побереж|акватор/;
 
 export function isMarineWarningLifted(head: string, text: string): boolean {
   const h = head.toLowerCase();
-  return MARINE_TITLE.test(h) && MARINE_WARNING_LIFTED.test(h) && !STILL_IN_FORCE.test(text.toLowerCase());
+  if (!MARINE_TITLE.test(h) || !MARINE_WARNING_LIFTED.test(h)) return false;
+  return !text.toLowerCase().split(/[.!?\n]/).some((part) => ABOUT_THE_WARNING.test(part) && STILL_IN_FORCE.test(part));
 }
 
 /** Тревога `ea` морская. Шаблоны в долларовых кавычках: обратная косая доходит до сервера как есть. */
