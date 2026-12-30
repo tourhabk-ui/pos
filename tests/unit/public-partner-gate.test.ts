@@ -43,6 +43,8 @@ import { join, relative } from 'node:path';
 import { publicPartnerSql, testPartnerIdSql, testPartnerTourSql } from '@/lib/partners/test-profile';
 import { publicGuideWhere } from '@/lib/guides/visibility';
 import { routeMarketplaceSql } from '@/lib/routes/marketplace-view';
+import { publicTourSql } from '@/lib/tours/public-visibility';
+import { routeCardToursSql } from '@/lib/routes/route-tour-price-sql';
 
 const ROOT = process.cwd();
 
@@ -587,8 +589,17 @@ describe('v_route_marketplace читается только через обёр�
   });
 
   it('читатели представления зовут обёртку', () => {
-    for (const file of ['lib/routes/route-detail.ts', 'lib/routes/route-tour-price-sql.ts', 'app/api/operators/[slug]/routes/route.ts']) {
+    for (const file of ['lib/routes/route-tour-price-sql.ts', 'app/api/operators/[slug]/routes/route.ts']) {
       expect(code(readFileSync(join(ROOT, file), 'utf-8')), file).toMatch(/routeMarketplaceSql\(/);
     }
+  });
+
+  // 30.12: карточка маршрута берёт туры общим набором со списком, а не вьюхой
+  // напрямую; обе связи набора стоят за шлюзом витрины.
+  it('набор туров карточки маршрута: вьюха — через обёртку, вторая связь — через шлюз тура', () => {
+    const sql = routeCardToursSql('$1');
+    expect(sql).toContain(routeMarketplaceSql('v'));
+    expect(sql).toContain(publicTourSql('ot'));
+    expect(code(readFileSync(join(ROOT, 'lib/routes/route-detail.ts'), 'utf-8'))).toMatch(/FROM \$\{routeCardToursSql\(/);
   });
 });

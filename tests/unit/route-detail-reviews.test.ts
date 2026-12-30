@@ -153,7 +153,7 @@ describe('GET /api/routes/[id] — туры по маршруту знают п�
     const json = await (await GET(req(), ctx)).json();
     const offersSql = String(queryMock.mock.calls.find(([sql]) => String(sql).includes('FROM v_route_marketplace'))![0]);
     expect(offersSql).toContain('ot.group_size_unlimited');
-    expect(offersSql).toMatch(/JOIN operator_tours ot ON ot\.id = v\.tour_id/);
+    expect(offersSql).toMatch(/JOIN operator_tours ot ON ot\.id::text = rt\.tour_id/);
     // Порядок предложений — правило 1в с жребием дня (lib/tours/offer-order):
     // у туров без даты он меняется раз в сутки, поэтому признак сверяется по
     // номеру тура, а не по месту в списке.

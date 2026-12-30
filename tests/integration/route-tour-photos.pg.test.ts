@@ -145,6 +145,27 @@ withPg('снимки туров на маршрутах и фотолента а
     expect(rows).toEqual([]);
   });
 
+  // 30.12: в каталоге «от N ₽» стояло у 31 маршрута, а их карточки открывались
+  // без единого тура — карточка читала одну старую привязку из двух.
+  it('карточка маршрута показывает те же туры, что считает каталог; тур к месту пути назван так', async () => {
+    const { loadRouteDetail } = await import('@/lib/routes/route-detail');
+    const { queryCatalog, CatalogQuerySchema } = await import('@/lib/routes/catalog-query');
+    type Offer = { tourId: number; tourSlug: string | null; viaPlace: string | null };
+    const offersOf = async (id: string) => {
+      const r = (await loadRouteDetail(id, { explain: false, countView: false })) as unknown as { data?: { offers: Offer[] }; offers?: Offer[] };
+      return (r.data ?? r).offers!;
+    };
+    const { items } = await queryCatalog(CatalogQuerySchema.parse({ kind: 'route', limit: '2000' }));
+    const offers = await offersOf(ROUTE);
+    expect(offers.length).toBeGreaterThan(1);
+    expect(new Set(offers.map((o) => o.tourId)).size).toBe(offers.length);
+    expect(items.find((i) => i.id === ROUTE)?.tourCount).toBe(offers.length);
+    expect(offers.find((o) => o.tourSlug === 'test-rtp-nocredit-route')?.viaPlace).toBeNull();
+    expect(offers.filter((o) => o.viaPlace === PEAK.name).length).toBe(offers.length - 1);
+    // Связь «рядом» тура маршруту не даёт — ни там, ни там.
+    expect(await offersOf(ROUTE_NEARBY_ONLY)).toEqual([]);
+  });
+
   it('карточки списка: тот же снимок одним запросом', async () => {
     const { loadRouteCardTourPhotos } = await import('@/lib/routes/tour-photos');
     const res = await loadRouteCardTourPhotos([ROUTE, ROUTE_NEARBY_ONLY], { feedEnabled: true });
