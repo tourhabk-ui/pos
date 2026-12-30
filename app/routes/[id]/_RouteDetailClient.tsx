@@ -63,6 +63,8 @@ import { checkedAtWords, type TrailFacilities } from '@/lib/routes/trail-facilit
 import { AssistantButton } from '@/components/shared/AssistantButton';
 import { MarkerType, type MapMarker } from '@/components/shared/leaflet-types';
 import RouteDescription from '@/components/routes/RouteDescription';
+import RouteGoalPlace from '@/components/routes/RouteGoalPlace';
+import type { GoalPlaceText } from '@/lib/routes/goal-place';
 import { HazardBadgeStrip } from '@/components/shared/HazardBadgeStrip';
 
 import SafetyWarnings from '@/components/safety/SafetyWarnings';
@@ -245,6 +247,8 @@ export interface RouteDetail {
   title: string; description: string;
   /** Описание снято до переписи по источникам (миграция 1261) и не переписано. */
   descriptionWithdrawn?: boolean;
+  /** Описания нет, а место из имени маршрута описано. */
+  goalPlace?: GoalPlaceText | null;
   lat: number | null; lng: number | null;
   sourceUrl: string | null; sourceName: string | null;
   season: string | null; difficulty: string | null;
@@ -1277,6 +1281,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                 fromPassport={Boolean(route.officialPassportUrl || route.pdfUrl)}
               />
             )}
+            {descParagraphs.length === 0 && route.goalPlace && <RouteGoalPlace place={route.goalPlace} />}
 
             {/*
               Точки маршрута.

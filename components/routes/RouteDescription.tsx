@@ -1,7 +1,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { parseTextChunks } from '@/components/shared/DescriptionWithFishLinks';
-import { splitDescription, splitUrls } from '@/lib/routes/description-view';
+import { SUMMARY_MAX_CHARS, splitDescription, splitUrls } from '@/lib/routes/description-view';
 
 /**
  * Описание маршрута для телефона (13.12, замечания Эскиза к /routes/[slug]):
@@ -58,12 +58,14 @@ function Paragraph({ text }: { text: string }) {
   );
 }
 
-export default function RouteDescription({ paragraphs, fromPassport = false }: {
+export default function RouteDescription({ paragraphs, fromPassport = false, summaryMax = SUMMARY_MAX_CHARS }: {
   paragraphs: readonly string[];
   /** У маршрута есть паспорт (PDF): остаток — «Полное описание из паспорта». */
   fromPassport?: boolean;
+  /** Сколько знаков видно до раскрытия. */
+  summaryMax?: number;
 }) {
-  const { summary, rest } = splitDescription(paragraphs);
+  const { summary, rest } = splitDescription(paragraphs, summaryMax);
   if (summary.length === 0) return null;
   return (
     <section className="min-w-0 [overflow-wrap:anywhere]" data-testid="route-description">

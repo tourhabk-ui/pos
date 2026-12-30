@@ -78,11 +78,12 @@ describe('карточка тура рисует строку «ещё N пре�
 });
 
 describe('новостной канал подвала карточки — с сервера (слово владельца 28.11)', () => {
-  it('карточка кладёт в подвал канал, пришедший пропом', () => {
-    const channel = { href: 'https://max.ru/id4101147649_biz', label: 'Канал в MAX' };
-    render(<TourDetailClient tour={TOUR as never} reviews={[]} newsChannel={channel} />);
-    expect(footerProps.length).toBeGreaterThan(0);
-    for (const p of footerProps) expect((p as { newsChannel?: unknown }).newsChannel).toBe(channel);
+  it('карточка ставит подвал, который собрал сервер, после основного содержимого', () => {
+    const { container } = render(<TourDetailClient tour={TOUR as never} reviews={[]} footer={<footer>Подвал</footer>} />);
+    const footer = screen.getByText('Подвал');
+    expect(container.querySelector('main')!.compareDocumentPosition(footer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Своего подвала карточка не рисует: он принёс бы в браузер тексты посадочных.
+    expect(footerProps).toHaveLength(0);
   });
 
   it('страница кладёт в подвал канал MAX при любых заголовках запроса', async () => {
@@ -102,7 +103,7 @@ describe('новостной канал подвала карточки — с �
       const { default: Page } = await import('@/app/catalog/tours/[id]/page');
       render(await Page({ params: Promise.resolve({ id: '62' }) }));
       cleanup();
-      return (Card.mock.calls[0] as unknown as [{ newsChannel: unknown }])[0].newsChannel;
+      return (Card.mock.calls[0] as unknown as [{ footer: React.ReactElement<{ newsChannel: unknown }> }])[0].footer.props.newsChannel;
     };
     lang.v = 'ru-RU';
     expect(await props()).toEqual({ href: 'https://max.ru/join/hEuIPbUbyUw2jjR-VuYOtlvCowXTeakuI_pX-5_1koU', label: 'Канал в MAX' });

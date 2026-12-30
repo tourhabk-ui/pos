@@ -37,6 +37,7 @@ import { lineOwnership, APPROACH_TAIL_KM } from '@/lib/routes/line-ownership';
 import { trailFacilitiesFor } from '@/lib/routes/trail-facilities';
 import { trackEvidence } from '@/lib/routes/track-evidence';
 import { asLinkKind, isPathPoint } from '@/lib/routes/link-kind';
+import { goalPlaceText } from '@/lib/routes/goal-place';
 import type { CoordSource } from '@/lib/places/coord-source';
 import { detectTravelMode } from '@/lib/routes/travel-mode';
 import { shownPhotoSql } from '@/lib/images/origin';
@@ -102,6 +103,11 @@ const ROUTE_WAYPOINTS_SQL = `
             to_jsonb(rw)->>'link_kind' AS link_kind,
        p.ark_id AS place_id, p.slug AS place_slug, p.name AS place_name, p.location_type,
        p.lat AS place_lat, p.lng AS place_lng, p.coord_source,
+       -- Перевод ГВП живёт только с подписью источника, она — на карточке места.
+       CASE WHEN NOT EXISTS (SELECT 1 FROM place_description_drafts gvp
+                              WHERE gvp.place_id = p.id AND gvp.source = 'gvp' AND gvp.status = 'approved'
+                                AND gvp.translated_text = p.description)
+            THEN p.description END AS place_description,
        sp.altitude_m, sp.hazard_types, sp.profile_source
      FROM route_waypoints rw
      JOIN places p ON p.id = rw.place_id
@@ -565,6 +571,17 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
       // Снято (1261) и не переписано: переписанное ложится в description, и
       // тогда объяснять нечего.
       descriptionWithdrawn: r.description_withdrawn === true && !stripFillerLead(r.description as string | null).trim(),
+      /** Описания маршрута нет — текст о месте из его имени (lib/routes/goal-place). */
+      goalPlace: stripFillerLead(r.description as string | null).trim() ? null : goalPlaceText(
+        r.title as string,
+        waypointRows.map((w) => ({
+          name: w.place_name as string,
+          slug: (w.place_slug as string | null) ?? null,
+          linkKind: asLinkKind(w.link_kind as string | null),
+          locationType: (w.location_type as string | null) ?? null,
+          description: w.place_description as string | null | undefined,
+        })),
+      ),
       lat:         r.lat != null ? parseFloat(r.lat as string) : null,
       lng:         r.lng != null ? parseFloat(r.lng as string) : null,
       sourceUrl:   publicSourceUrl(r.source_url as string | null, r.source_name as string | null),
