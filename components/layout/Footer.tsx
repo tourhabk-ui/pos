@@ -10,6 +10,7 @@ import { ORGANIZATION_PROFILES } from '@/lib/seo/organization-profiles';
 // Не KamchatkaGuide: тот тянет тексты всех посадочных, а подвал живёт и в
 // браузерном коде (lib/landings/guide-links).
 import { GuideCompactNav } from '@/components/landings/GuideCompactNav';
+import { kamchatkaTodayIso } from '@/lib/booking/date-param';
 import { FEATURED_GUIDE_LINKS } from '@/lib/landings/guide-links';
 import { FooterGroupsSync } from '@/components/layout/FooterGroupsSync';
 import { PUBLIC_NAP, REQUISITES } from '@/lib/legal/requisites';
@@ -164,8 +165,11 @@ export function Footer({
         {/* Bottom bar */}
         <div className="mt-6 pt-6 border-t border-[var(--border)] flex flex-col sm:flex-row items-center justify-between gap-3">
           <div className="text-xs text-[var(--text-muted)] text-center sm:text-left">
-            <p>
-              © {new Date().getFullYear()} ООО «ПОС-СЕРВИС» (ИНН 4101147649). Все права защищены.
+            {/* Год — по Камчатке: у сервера и телефона свои часовые пояса, а подвал
+                дорисовывается в браузере. suppressHydrationWarning — для страницы,
+                собранной до полуночи, а открытой после (ревью #4879). */}
+            <p suppressHydrationWarning>
+              © {kamchatkaTodayIso().slice(0, 4)} ООО «ПОС-СЕРВИС» (ИНН 4101147649). Все права защищены.
             </p>
             <p>
               Оператор ПД, рег. № {REQUISITES.pdRegistryNumber} в реестре Роскомнадзора
