@@ -90,6 +90,32 @@ withPg('каталог маршрутов: порядок, сортировки,
     }
   });
 
+  it('каталог не собирает search_text без нужды, а туры маршрута берёт по индексу (1644)', async () => {
+    const { routeToursKeySql } = await import('@/lib/routes/route-tour-price-sql');
+    const c = await pool.connect();
+    try {
+      await c.query('BEGIN');
+      await c.query('SET LOCAL enable_seqscan = off');
+      const planOf = async (sql: string) =>
+        (await c.query<{ 'QUERY PLAN': string }>(`EXPLAIN (VERBOSE) ${sql}`)).rows.map((r) => r['QUERY PLAN']).join('\n');
+
+      // Обе половины: разбор описания не должен считаться, когда просят один номер.
+      const ids = await planOf('SELECT id FROM agent_route_knowledge');
+      expect(ids).toContain('kamchatka_routes');
+      expect(ids).toContain('places');
+      expect(ids).not.toContain('to_tsvector');
+
+      // Мало назвать индекс: с `OR` база проходит его целиком. Нужен отбор по номеру.
+      const tours = await planOf(
+        `SELECT 1 FROM (SELECT id AS route_id FROM _agent_route_knowledge_legacy) v
+          WHERE ${routeToursKeySql('v', "'00000000-0000-4000-8000-000000000001'::uuid")}`);
+      expect(tours).toMatch(/idx_agent_route_knowledge_legacy_id[\s\S]*Index Cond: \([^\n]*\bid = ANY/);
+    } finally {
+      await c.query('ROLLBACK');
+      c.release();
+    }
+  });
+
   it('JIT выключен у роли в этой базе (1642), и диагностика каталога это называет', async () => {
     const jitOfNewConnection = async () => {
       const c = new Client({ connectionString: process.env.DATABASE_URL });
