@@ -31,6 +31,8 @@ function capture(url: string, body: unknown): Sent {
 }
 
 beforeEach(() => {
+  // Каналы Telegram закрыты с 01.01.2027 по Камчатке (telegram-channels-guard): отправку судим датой до срока.
+  vi.setSystemTime(new Date('2026-12-20T00:00:00Z'));
   sent = [];
   m.query.mockReset().mockResolvedValue({ rows: [], rowCount: 0 });
   m.maxFetch.mockReset().mockImplementation(async (_u: unknown, init?: { body?: unknown }) => {

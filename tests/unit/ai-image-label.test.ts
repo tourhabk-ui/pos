@@ -126,6 +126,8 @@ const TEXT =
   + 'подъём занимает около шести часов. Регистрация в МЧС обязательна до выхода.';
 
 beforeEach(() => {
+  // Каналы Telegram закрыты с 01.01.2027 по Камчатке (telegram-channels-guard): отправку судим датой до срока.
+  vi.setSystemTime(new Date('2026-12-20T00:00:00Z'));
   maxSent.length = 0;
   reposted.length = 0;
   repostRefuse = null;

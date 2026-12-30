@@ -51,6 +51,8 @@ describe('postAdminText — единственный путь канала, ис
   const tg: Array<{ chat_id: string; text: string }> = [];
 
   beforeEach(() => {
+    // Каналы Telegram закрыты с 01.01.2027 по Камчатке (telegram-channels-guard): отправку судим датой до срока.
+    vi.setSystemTime(new Date('2026-12-20T00:00:00Z'));
     tg.length = 0;
     m.query.mockReset().mockResolvedValue({ rows: [] });
     m.maxFetch.mockReset().mockImplementation(async () => new Response(JSON.stringify({ message: { body: { mid: 'x' } } })));
