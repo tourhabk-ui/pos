@@ -15,6 +15,7 @@
  *     хранимого рейтинга нет).
  */
 
+import { leadReleasedSql } from '@/lib/leads/contact-verify';
 import { pool } from '@/lib/db-pool';
 import { LEAD_WAITING_STATUSES } from '@/lib/leads/owner-lead-words';
 import {
@@ -29,7 +30,7 @@ function sqlState(err: unknown): string {
 const WAITING = `(${LEAD_WAITING_STATUSES.map((s) => `'${s}'`).join(', ')})`;
 
 const REQUESTS_SQL = `
-  SELECT l.created_at,
+  SELECT COALESCE(l.contact_verified_at, l.created_at) AS created_at,
          pa.answered_at,
          (pa.answered_at IS NULL AND lm.first_at IS NULL
            AND l.status IN ${WAITING}
@@ -47,9 +48,9 @@ const REQUESTS_SQL = `
       SELECT min(m.created_at) AS first_at FROM request_messages m
        WHERE m.lead_id = l.id AND m.author = 'owner'
     ) lm
-   WHERE l.operator_id = $1::uuid AND l.is_self = FALSE
+   WHERE l.operator_id = $1::uuid AND l.is_self = FALSE AND ${leadReleasedSql('l')}
      AND l.source_data->>'kind' = 'charter'
-     AND l.created_at >= NOW() - make_interval(days => $2::int)`;
+     AND COALESCE(l.contact_verified_at, l.created_at) >= NOW() - make_interval(days => $2::int)`;
 
 const RIDES_SQL = `
   SELECT
@@ -59,7 +60,7 @@ const RIDES_SQL = `
       SELECT a.details->>'outcome' AS outcome
         FROM lead_activity_log a
         JOIN leads l ON l.id = a.lead_id
-       WHERE l.operator_id = $1::uuid AND l.source_data->>'kind' = 'charter'
+       WHERE l.operator_id = $1::uuid AND ${leadReleasedSql('l')} AND l.source_data->>'kind' = 'charter'
          AND a.action = 'ride_outcome'
          AND a.created_at >= NOW() - make_interval(days => $2::int)
     ) o`;
@@ -68,7 +69,7 @@ const RIDES_SQL = `
 const RIDES_AWAITING_SQL = `
   SELECT count(*)::int AS awaiting
     FROM leads l
-   WHERE l.operator_id = $1::uuid AND l.is_self = FALSE
+   WHERE l.operator_id = $1::uuid AND l.is_self = FALSE AND ${leadReleasedSql('l')}
      AND l.source_data->>'kind' = 'charter'
      AND EXISTS (SELECT 1 FROM lead_activity_log a
                   WHERE a.lead_id = l.id AND a.action = 'partner_answered' AND a.details->>'answer' = 'take')

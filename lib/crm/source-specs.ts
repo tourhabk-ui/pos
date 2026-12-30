@@ -9,6 +9,8 @@
  * возможностей «пишет в базу» от писателя клиентов (`lib/crm/contacts`).
  * Копия условия в переписи разошлась с заделом в первый же день (#2337).
  */
+import { leadReleasedSql } from '@/lib/leads/contact-verify';
+
 export const SOURCE_KINDS = [
   'operator_booking',
   'accommodation_booking',
@@ -147,7 +149,9 @@ const SOURCE_SPECS: Readonly<Record<SourceKind, SourceSpec>> = {
              s.phone, s.email,
              s.pd_consent_at, s.pd_consent_ip, s.pd_consent_source, s.pd_consent_version,
              s.created_at AS occurred_at`,
-    eligible: `s.operator_id IS NOT NULL AND s.is_self = FALSE`,
+    // Контакт не подтверждён (1551) — заявку видит только администратор, и
+    // клиентом партнёра человек становится при выдаче (releaseVerifiedLead).
+    eligible: `s.operator_id IS NOT NULL AND s.is_self = FALSE AND ${leadReleasedSql('s')}`,
   },
   // Клиент агента ключуется по users.id агента — партнёр берётся тем же
   // правилом, что у профиля (самый ранний при задвоении).

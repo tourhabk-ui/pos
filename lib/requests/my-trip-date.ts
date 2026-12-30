@@ -43,6 +43,7 @@ import { logText } from '@/lib/log/log-text';
 import { escapeLine } from '@/lib/text/escape-html';
 import { getPublicBaseUrl } from '@/lib/config';
 import { signPayload } from '@/lib/chat-cabinet/signed-payload';
+import { leadReleasedSql } from '@/lib/leads/contact-verify';
 import { LEAD_WAITING_STATUSES } from '@/lib/leads/owner-lead-words';
 import { loadFreeDates, type FreeDate } from '@/lib/tours/nearest-free-date';
 import {
@@ -74,9 +75,16 @@ const WAITING_SQL = `(${LEAD_WAITING_STATUSES.map((s) => `'${s}'`).join(', ')})`
  * мест» оставалась только просьба тому, кто уже отказал. Ответ кнопкой
  * считается только того, кто сейчас адресат: после передачи большой группы
  * ответ прежнего о заявке ничего не говорит.
+ *
+ * Статус заявки с неподтверждённым контактом (1551) — не ответ адресата: он её
+ * не видел, а статус поставил менеджер или разбор. Там ответом считается только
+ * сделанное им самим — до 30.12 партнёр видел и такие.
  */
 export const ANSWERED_SQL = `(
-  l.status NOT IN ${WAITING_SQL}
+  (l.status NOT IN ${WAITING_SQL} AND (${leadReleasedSql('l')}
+    OR EXISTS (SELECT 1 FROM crm_events ev_a
+                WHERE ev_a.source_kind = 'lead' AND ev_a.source_id = l.id::text
+                  AND ev_a.partner_id = l.operator_id AND ev_a.actor_kind = 'partner_user')))
   OR EXISTS (SELECT 1 FROM operator_bookings ob_a WHERE ob_a.lead_id = l.id AND ob_a.deleted_at IS NULL)
   OR EXISTS (SELECT 1 FROM partner_incoming_answers pa_a
               WHERE pa_a.subject_kind = 'lead' AND pa_a.subject_id = l.id::text
@@ -407,9 +415,10 @@ export function operatorDateText(
 
 /** Оператору — лично, в его MAX или Telegram: общий путь с «Отменить заявку» (lib/requests/notify-request-operator). */
 function notifyOperator(
-  operatorId: string, leadId: string, text: (withButtons: boolean) => string, answer = false,
+  operatorId: string, leadId: string, text: (withButtons: boolean) => string,
+  opts: { answer?: boolean; knowsLead?: boolean } = {},
 ): Promise<OperatorNotice> {
-  return notifyRequestOperator({ operatorId, leadId, text, answer, log: { tag: 'my-trip-date', about: 'о дате' } });
+  return notifyRequestOperator({ operatorId, leadId, text, ...opts, log: { tag: 'my-trip-date', about: 'о дате' } });
 }
 
 /** Чем кончилась попытка сменить дату — одно на каждую дверь; слова — у двери. */
@@ -505,7 +514,7 @@ export async function changeLeadDateByClient(args: {
     }
     if (logId !== null) {
       const changedFacts = factsOf(u);
-      const notice = await notifyOperator(u.lead.operator_id, leadId, (b) => operatorDateText('changed', changedFacts, b), true);
+      const notice = await notifyOperator(u.lead.operator_id, leadId, (b) => operatorDateText('changed', changedFacts, b), { answer: true });
       try {
         await pool.query(MY_TRIP_DATE_DELIVERY_SQL, [logId, notice]);
       } catch (err) {
@@ -536,7 +545,7 @@ export async function changeLeadDateByClient(args: {
   }
   if (logId === null) return { kind: 'limit' };
   const requested = operatorDateText('request', factsOf(u));
-  const notice = await notifyOperator(u.lead.operator_id, leadId, () => requested);
+  const notice = await notifyOperator(u.lead.operator_id, leadId, () => requested, { knowsLead: true });
   try {
     await pool.query(MY_TRIP_DATE_DELIVERY_SQL, [logId, notice]);
   } catch (err) {
@@ -568,7 +577,9 @@ function dateReply(o: DateOutcome, leadId: string): ChatReply {
     case 'changedElsewhere':
       return reply('Дату по заявке только что изменили в другом окне — ничего не изменено. Откройте «Изменить дату» заново.');
     case 'changed': {
-      const told = operatorTold(o.told) ? 'Оператору ушло сообщение о переносе.' : `${NOT_TOLD}, уже с новой датой.`;
+      const told = operatorTold(o.told) ? 'Оператору ушло сообщение о переносе.'
+        : o.told === 'held' ? 'Оператор увидит заявку уже с новой датой, когда ваш контакт будет подтверждён.'
+          : `${NOT_TOLD}, уже с новой датой.`;
       return reply(`Дата в заявке изменена: тур «${escapeLine(o.title)}», теперь ${ruDate(o.date)}. ${told} Заявку по-прежнему подтверждает оператор.`);
     }
     case 'requested':

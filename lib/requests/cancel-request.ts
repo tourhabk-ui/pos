@@ -47,6 +47,7 @@ import { escapeLine } from '@/lib/text/escape-html';
 import { recordSourceEventQuietly, statusChangeTitle } from '@/lib/crm/events';
 import { ANSWERED_SQL } from '@/lib/requests/my-trip-date';
 import { MY_TRIP_CLOSED_BOOKING } from '@/lib/requests/my-trip-ask';
+import { leadReleasedSql } from '@/lib/leads/contact-verify';
 import { notifyRequestOperator, operatorTold, type OperatorNotice } from '@/lib/requests/notify-request-operator';
 import { LEAD_CLIENT_CANCELLED } from '@/lib/types/statuses';
 import type { LinkChannel } from '@/lib/requests/chat-links';
@@ -62,6 +63,8 @@ export interface CancelLeadRow {
   status: string | null;
   /** Адресат заявки; null — большая группа передана другим или заявка у менеджера. */
   operator_id: string | null;
+  /** Адресат назван, но заявка ему не выдана: контакт не подтверждён (1551). */
+  held?: boolean;
   date: string | null;
   participants: number | null;
   tour_title: string | null;
@@ -91,9 +94,17 @@ export const CANCEL_REQUEST_PENDING_MINUTES = 2;
  */
 const CANCEL_REQUEST_PENDING_SQL = `(INTERVAL '1 minute' * ${CANCEL_REQUEST_PENDING_MINUTES})`;
 
+/**
+ * Адресат, который о заявке знает: она ему выдана (контакт подтверждён, 1551)
+ * или он уже ответил сам (статус от менеджера — не ответ). До 30.12 партнёр видел и неподтверждённые, и отвечал по
+ * ним — такая отмена идёт просьбой, как у любой отвеченной.
+ */
+const KNOWING_OPERATOR_SQL = `CASE WHEN ${leadReleasedSql('l')} OR ${ANSWERED_SQL} THEN l.operator_id::text END`;
+
 /** Колонки заявки для отмены — одни на каждую дверь; псевдоним лида — `l`. */
 export const CANCEL_LEAD_COLUMNS_SQL = `
-  l.id::text AS id, l.status, l.operator_id::text AS operator_id,
+  l.id::text AS id, l.status, ${KNOWING_OPERATOR_SQL} AS operator_id,
+  (l.operator_id IS NOT NULL AND NOT ${leadReleasedSql('l')}) AS held,
   l.source_data->>'date' AS date,
   CASE WHEN l.source_data->>'participants' ~ '^[0-9]{1,3}$' THEN (l.source_data->>'participants')::int END AS participants,
   ot.title AS tour_title,
@@ -125,7 +136,9 @@ export const CANCEL_LEAD_JOINS_SQL = `
  */
 export const CANCEL_NOW_SQL = `
   WITH prev AS (
-    SELECT l.id, l.status, l.operator_id FROM leads l WHERE l.id = $1::uuid FOR UPDATE
+    SELECT l.id, l.status, ${KNOWING_OPERATOR_SQL} AS operator_id,
+           (l.operator_id IS NOT NULL AND NOT ${leadReleasedSql('l')}) AS held
+      FROM leads l WHERE l.id = $1::uuid FOR UPDATE
   ), u AS (
     UPDATE leads l
        SET status = '${LEAD_CLIENT_CANCELLED}', updated_at = NOW()
@@ -134,14 +147,15 @@ export const CANCEL_NOW_SQL = `
        AND l.status NOT IN ('${LEAD_CLIENT_CANCELLED}', 'lost', 'converted')
        AND NOT EXISTS (SELECT 1 FROM operator_bookings ob_c WHERE ob_c.lead_id = l.id AND ob_c.deleted_at IS NULL)
        AND (l.operator_id IS NULL OR NOT ${ANSWERED_SQL})
-    RETURNING l.id, prev.status AS prev_status, prev.operator_id
+    RETURNING l.id, prev.status AS prev_status, prev.operator_id, prev.held
   )
   INSERT INTO lead_activity_log (lead_id, actor, action, details)
   SELECT u.id, 'tourist', 'client_cancelled', jsonb_build_object('channel', $2::text, 'from', u.prev_status)
     FROM u
   RETURNING id::text AS log_id,
             (SELECT prev_status FROM u) AS prev_status,
-            (SELECT operator_id::text FROM u) AS operator_id`;
+            (SELECT operator_id FROM u) AS operator_id,
+            (SELECT held FROM u) AS held`;
 
 /**
  * Просьба адресату отменить — запись журнала, одна на заявку (индекс 1427).
@@ -278,10 +292,14 @@ export function operatorCancelText(kind: 'cancelled' | 'request', f: CancelFacts
 
 /** Менеджеру без ПД: адресат об отмене или просьбе не узнал — или адресата у заявки нет. */
 export function managerCancelText(
-  kind: 'cancelled' | 'request', leadId: string, f: CancelFacts, why: 'no_addressee' | 'not_told', agent = false,
+  kind: 'cancelled' | 'request', leadId: string, f: CancelFacts, why: 'no_addressee' | 'not_told' | 'held', agent = false,
 ): string {
   const what = kind === 'cancelled' ? 'Клиент отменил заявку' : 'Клиент просит отменить заявку';
-  const tail = why === 'no_addressee'
+  const tail = why === 'held'
+    ? kind === 'cancelled'
+      ? 'Контакт клиента не был подтверждён, оператор этой заявки не видел: сообщать ему не нужно.'
+      : 'Контакт клиента не был подтверждён, оператор этой заявки не видел, но по ней стоит отметка «Договорились»: заявка действует. Закройте её сами.'
+    : why === 'no_addressee'
     ? kind === 'cancelled'
       ? 'У заявки нет адресата (передана другим операторам или была у вас): дальше её никому не передаём. Если кто-то из операторов уже взялся — предупредите его.'
       : 'У заявки нет адресата, но по ней записана бронь или отметка «Договорились»: заявка и бронь действуют. Закройте их сами или передайте просьбу тому, кто договаривался.'
@@ -300,7 +318,7 @@ export function managerCancelText(
 export type ManagerNotice = 'told' | 'failed' | 'not_needed';
 
 async function tellManager(
-  kind: 'cancelled' | 'request', leadId: string, f: CancelFacts, why: 'no_addressee' | 'not_told', agent: boolean,
+  kind: 'cancelled' | 'request', leadId: string, f: CancelFacts, why: 'no_addressee' | 'not_told' | 'held', agent: boolean,
 ): Promise<Exclude<ManagerNotice, 'not_needed'>> {
   try {
     const { sendPdAlert } = await import('@/lib/notifications/pd-alert');
@@ -318,6 +336,9 @@ async function tellManager(
     return 'failed';
   }
 }
+
+/** Что вернула отмена сразу; `held` — адресат был, но заявку ему ещё не выдали. */
+interface CancelNowRow { log_id: string; prev_status: string | null; operator_id: string | null; held?: boolean }
 
 export type CancelOutcome =
   /** Отменена сразу. `told` — узнал ли адресат; `manager` — строка менеджеру, когда адресата нет или он не узнал. */
@@ -358,9 +379,9 @@ export async function cancelLeadByClient(args: {
     const facts = factsOf(lead);
 
     if (cancelMode(lead) === 'now') {
-      let row: { log_id: string; prev_status: string | null; operator_id: string | null } | undefined;
+      let row: CancelNowRow | undefined;
       try {
-        ({ rows: [row] } = await pool.query<{ log_id: string; prev_status: string | null; operator_id: string | null }>(
+        ({ rows: [row] } = await pool.query<CancelNowRow>(
           CANCEL_NOW_SQL, [lead.id, args.channel],
         ));
       } catch (err) {
@@ -381,7 +402,7 @@ export async function cancelLeadByClient(args: {
             log: { tag: 'cancel-request', about: 'об отмене' },
           });
         const manager: ManagerNotice = told === 'no_addressee' || !operatorTold(told)
-          ? await tellManager('cancelled', lead.id, facts, told === 'no_addressee' ? 'no_addressee' : 'not_told', agent)
+          ? await tellManager('cancelled', lead.id, facts, told !== 'no_addressee' ? 'not_told' : row.held ? 'held' : 'no_addressee', agent)
           : 'not_needed';
         await recordDelivery(row.log_id, told, manager);
         return { kind: 'cancelled', told, manager };
@@ -404,12 +425,12 @@ export async function cancelLeadByClient(args: {
           ? 'no_addressee'
           : await notifyRequestOperator({
             operatorId: lead.operator_id, leadId: lead.id,
-            text: () => operatorCancelText('request', facts, agent),
+            text: () => operatorCancelText('request', facts, agent), knowsLead: true,
             log: { tag: 'cancel-request', about: 'о просьбе отменить' },
           });
         const manager: ManagerNotice = told !== 'no_addressee' && operatorTold(told)
           ? 'not_needed'
-          : await tellManager('request', lead.id, facts, told === 'no_addressee' ? 'no_addressee' : 'not_told', agent);
+          : await tellManager('request', lead.id, facts, told !== 'no_addressee' ? 'not_told' : lead.held ? 'held' : 'no_addressee', agent);
         if (manager === 'failed') {
           // Не узнал никто: просьбы как бы не было — так и записано, и человеку сказано это.
           await recordDelivery(logId, told, manager, CANCEL_REQUEST_UNDELIVERED_SQL);

@@ -25,6 +25,7 @@
 import type { SourceKind } from '@/lib/crm/contacts';
 import type { InboxKind } from '@/lib/crm/inbox-kinds';
 import { LEAD_WAITING_STATUSES } from '@/lib/leads/owner-lead-words';
+import { leadReleasedSql } from '@/lib/leads/contact-verify';
 import { leadPeopleSql } from '@/lib/leads/lead-people';
 
 const RESPONSE_ACTORS = `('partner_user', 'kuzmich', 'mcp')`;
@@ -78,14 +79,15 @@ export const INBOX_SQL: Readonly<Record<InboxKind, string>> = {
      WHERE r.operator_id = $1
        AND (r.status = 'pending' OR r.created_at >= $2)`,
 
-  // Только заявки, отданные этому оператору, и не его собственные пробы.
+  // Только заявки, отданные этому оператору, и не его собственные пробы. Контакт
+  // не подтверждён (1551) — ещё не отдана; пришла она ему в день подтверждения.
   // Ответ в переписке с клиентом (1350) — тоже ответ: заявка, на которую
   // партнёр уже написал клиенту, не висит «ждёт ответа», даже если статус ещё
   // не переведён. Первое сообщение партнёра идёт и в медиану. Число людей —
   // только записанное дверью (lib/leads/lead-people): `group_size` не пишет
   // никто, и «1 чел» у каждой заявки было выдумкой (§4.0).
   lead: `
-    SELECT l.id::text AS item_id, l.created_at, COALESCE(NULLIF(btrim(l.route_title), ''), 'Подбор тура') AS title,
+    SELECT l.id::text AS item_id, COALESCE(l.contact_verified_at, l.created_at) AS created_at, COALESCE(NULLIF(btrim(l.route_title), ''), 'Подбор тура') AS title,
            l.desired_dates AS item_date, ${leadPeopleSql('l')} AS people,
            (l.status IN ${LEAD_WAITING_SQL} AND lm.first_at IS NULL) AS waiting,
            LEAST(${firstResponse('lead', 'l.id::text')}, lm.first_at) AS responded_at,
@@ -96,8 +98,8 @@ export const INBOX_SQL: Readonly<Record<InboxKind, string>> = {
          WHERE m.lead_id = l.id AND m.author = 'owner'
       ) lm
       ${contactJoin('lead', 'l.id::text')}
-     WHERE l.operator_id = $1 AND l.is_self = FALSE
-       AND ((l.status IN ${LEAD_WAITING_SQL} AND lm.first_at IS NULL) OR l.created_at >= $2)`,
+     WHERE l.operator_id = $1 AND l.is_self = FALSE AND ${leadReleasedSql('l')}
+       AND ((l.status IN ${LEAD_WAITING_SQL} AND lm.first_at IS NULL) OR COALESCE(l.contact_verified_at, l.created_at) >= $2)`,
 
   accommodation_booking: `
     SELECT ab.id::text AS item_id, ab.created_at, a.name AS title, ab.check_in_date::text AS item_date,
@@ -159,7 +161,7 @@ export const INBOX_SQL: Readonly<Record<InboxKind, string>> = {
   // прогонит его через redactPII на экране чата (TOURIST_TEXT_KINDS).
   charter_request: `
     SELECT x.* FROM (
-      SELECT l.id::text AS item_id, l.created_at,
+      SELECT l.id::text AS item_id, COALESCE(l.contact_verified_at, l.created_at) AS created_at,
              COALESCE(NULLIF(btrim(l.source_data->>'destination'), ''), NULLIF(btrim(l.route_title), ''), 'Машина под заказ') AS title,
              NULLIF(btrim(l.source_data->>'date_from'), '') AS item_date,
              CASE WHEN l.source_data->>'passengers' ~ '^[0-9]{1,4}$' THEN (l.source_data->>'passengers')::int END AS people,
@@ -183,7 +185,7 @@ export const INBOX_SQL: Readonly<Record<InboxKind, string>> = {
            WHERE a.lead_id = l.id AND a.action = 'partner_answered'
         ) pa
         ${contactJoin('lead', 'l.id::text')}
-       WHERE l.operator_id = $1 AND l.is_self = FALSE
+       WHERE l.operator_id = $1 AND l.is_self = FALSE AND ${leadReleasedSql('l')}
          AND l.source_data->>'kind' = 'charter'
     ) x
      WHERE x.waiting OR x.created_at >= $2`,
@@ -219,7 +221,7 @@ export const INBOX_SQL: Readonly<Record<InboxKind, string>> = {
            WHERE a.lead_id = l.id AND a.action = 'ride_outcome'
         ) ro
         ${contactJoin('lead', 'l.id::text')}
-       WHERE l.operator_id = $1 AND l.is_self = FALSE
+       WHERE l.operator_id = $1 AND l.is_self = FALSE AND ${leadReleasedSql('l')}
          AND l.source_data->>'kind' = 'charter'
          AND d.last_day IS NOT NULL
          AND EXISTS (SELECT 1 FROM lead_activity_log t

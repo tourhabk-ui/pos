@@ -7,6 +7,7 @@
  * Telegram (pd-guard). Период — по камчатскому времени (UTC+12, без
  * перехода), неделя — пн–вс.
  */
+import { LEAD_RELEASED_SQL } from '@/lib/leads/contact-verify';
 import { oneLine } from '@/lib/security/one-line';
 import { pool } from '@/lib/db-pool';
 
@@ -53,7 +54,8 @@ export const REPORT_SQL = `
 
 export const LEADS_SQL = `
   SELECT COUNT(*)::int AS n FROM leads
-   WHERE operator_id = $1 AND is_self = FALSE AND created_at >= $2::timestamptz AND created_at < $3::timestamptz`;
+   WHERE operator_id = $1 AND is_self = FALSE AND ${LEAD_RELEASED_SQL}
+     AND COALESCE(contact_verified_at, created_at) >= $2::timestamptz AND COALESCE(contact_verified_at, created_at) < $3::timestamptz`;
 
 export function foldRows(rows: readonly Row[], basis: Row['basis']): BookingCounts {
   const out: BookingCounts = { total: 0, byStatus: {}, paidRub: 0, perTour: [] };

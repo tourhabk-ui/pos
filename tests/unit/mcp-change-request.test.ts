@@ -175,8 +175,11 @@ describe('право: чей ключ меняет заявку', () => {
       expect(sql).toMatch(/JOIN leads l ON l\.id = k\.lead_id/);
     }
     // Перенос требует адресата, отмена — нет (большую группу без адресата отменить можно).
-    expect(CHANGE_DATE_LEAD_SQL).toMatch(/l\.operator_id IS NOT NULL/);
-    expect(CHANGE_CANCEL_LEAD_SQL).not.toMatch(/l\.operator_id IS NOT NULL/);
+    // Судится отбор заявки, а не колонки: среди них есть «адресат назван, но заявка не выдана».
+    const filter = (sql: string) => sql.slice(sql.lastIndexOf('WHERE k.key_hash'));
+    expect(filter(CHANGE_CANCEL_LEAD_SQL)).toMatch(/l\.is_self = FALSE/);
+    expect(filter(CHANGE_DATE_LEAD_SQL)).toMatch(/l\.operator_id IS NOT NULL/);
+    expect(filter(CHANGE_CANCEL_LEAD_SQL)).not.toMatch(/l\.operator_id IS NOT NULL/);
   });
 
   it('в базу уходит hash ключа, а не ключ', async () => {

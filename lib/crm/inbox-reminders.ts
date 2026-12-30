@@ -23,6 +23,7 @@
  *    `crm_inbox_reminders`; отказ доставки строки не пишет и повторяется.
  *    Не прочитался вид — он назван в отчёте, остальные идут своим ходом.
  */
+import { leadReleasedSql } from '@/lib/leads/contact-verify';
 import { pool } from '@/lib/db-pool';
 import { ROLE_HUB } from '@/lib/auth/role-routes';
 import { escapeLine } from '@/lib/text/escape-html';
@@ -120,11 +121,11 @@ export const INBOX_REMIND_SQL: Readonly<Record<InboxRemindKind, string>> = {
       FROM leads l
       JOIN partners p ON p.id = l.operator_id
       ${contactJoin('lead', 'l.operator_id', 'l.id::text')}
-     WHERE l.is_self = FALSE AND l.source_data->>'kind' = 'charter'
+     WHERE l.is_self = FALSE AND ${leadReleasedSql('l')} AND l.source_data->>'kind' = 'charter'
        AND l.status IN (${LEAD_WAITING_STATUSES.map((s) => `'${s}'`).join(', ')})
        AND NOT EXISTS (SELECT 1 FROM lead_activity_log a WHERE a.lead_id = l.id AND a.action = 'partner_answered')
        AND NOT EXISTS (SELECT 1 FROM request_messages m WHERE m.lead_id = l.id AND m.author = 'owner')
-       AND ${waitedWindow('l.created_at')}
+       AND ${waitedWindow('COALESCE(l.contact_verified_at, l.created_at)')}
        AND ${notReminded('l.operator_id', 'charter_request', 'l.id::text')}`,
 
   // «Поездка состоялась?» (#2862 этап B): вопрос «создан» в полночь по
@@ -146,7 +147,7 @@ export const INBOX_REMIND_SQL: Readonly<Record<InboxRemindKind, string>> = {
                ) AS last_day
       ) d
       ${contactJoin('lead', 'l.operator_id', 'l.id::text')}
-     WHERE l.is_self = FALSE AND l.source_data->>'kind' = 'charter' AND d.last_day IS NOT NULL
+     WHERE l.is_self = FALSE AND ${leadReleasedSql('l')} AND l.source_data->>'kind' = 'charter' AND d.last_day IS NOT NULL
        AND EXISTS (SELECT 1 FROM lead_activity_log t
                     WHERE t.lead_id = l.id AND t.action = 'partner_answered' AND t.details->>'answer' = 'take')
        AND NOT EXISTS (SELECT 1 FROM lead_activity_log a WHERE a.lead_id = l.id AND a.action = 'ride_outcome')

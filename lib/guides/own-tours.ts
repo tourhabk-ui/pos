@@ -18,6 +18,7 @@
 import { query } from '@/lib/database';
 import { KAMCHATKA_TODAY_SQL } from '@/lib/dates/kamchatka-today-sql';
 import { LEAD_WAITING_STATUSES } from '@/lib/leads/owner-lead-words';
+import { leadReleasedSql } from '@/lib/leads/contact-verify';
 import { leadPeopleSql } from '@/lib/leads/lead-people';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { publishBlockersSql } from '@/lib/guides/own-tour-publish';
@@ -223,7 +224,7 @@ export async function loadOwnLeads(partnerId: string): Promise<OwnLead[]> {
                WHERE b.lead_id = l.id AND b.deleted_at IS NULL AND bt.operator_id = $1::uuid
             ), '[]'::json) AS bookings
        FROM leads l
-      WHERE l.operator_id = $1::uuid AND l.is_self = FALSE
+      WHERE l.operator_id = $1::uuid AND l.is_self = FALSE AND ${leadReleasedSql('l')}
       ORDER BY (l.status = ANY($2::text[])) DESC, l.created_at DESC
       LIMIT 100`,
     [partnerId, [...LEAD_WAITING_STATUSES]],

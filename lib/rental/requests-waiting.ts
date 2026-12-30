@@ -7,6 +7,7 @@
  * «ничего не ждёт» и «отвечать здесь не нужно», хотя менеджер ждал его
  * ответа на заявку (проверка каналов 25.10).
  */
+import { leadReleasedSql } from '@/lib/leads/contact-verify';
 import { pool } from '@/lib/db-pool';
 
 interface Queryable {
@@ -16,7 +17,7 @@ interface Queryable {
 export const RENTAL_REQUESTS_WAITING_SQL = `
   SELECT count(*)::int AS n
     FROM leads l
-   WHERE l.operator_id = $1::uuid
+   WHERE l.operator_id = $1::uuid AND ${leadReleasedSql('l')}
      AND l.source_data->>'kind' = 'car_rental'
      AND (l.source_data->>'company_id' IS NULL OR l.source_data->>'company_id' = $1::text)
      AND NOT EXISTS (

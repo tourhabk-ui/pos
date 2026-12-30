@@ -2030,7 +2030,7 @@ withPg('переписка по заявке на настоящем PostgreSQL'
       await pool.query(`UPDATE leads SET status = 'contacted' WHERE id = $1`, [L6.id]);
       expect((await readRow(L6.id)).answered).toBe(true);
       expect((await pool.query(core.CANCEL_NOW_SQL, [L6.id, 'max'])).rows).toEqual([
-        { log_id: expect.stringMatching(/^\d+$/), prev_status: 'contacted', operator_id: null },
+        { log_id: expect.stringMatching(/^\d+$/), prev_status: 'contacted', operator_id: null, held: false },
       ]);
       expect(await journal(L6.id)).toEqual([
         { actor: 'tourist', action: 'client_cancelled', details: { channel: 'max', from: 'contacted' } },

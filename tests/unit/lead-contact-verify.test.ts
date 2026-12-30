@@ -7,6 +7,8 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import ts from 'typescript';
+import { repoCodeFiles } from '../helpers/repo-code';
 import {
   LEAD_RELEASED_SQL,
   LEAD_VERIFY_START_PREFIX,
@@ -73,6 +75,70 @@ describe('условие «отпущена адресатам»', () => {
     expect(silent).toContain("kamchatkaWorkingTimeSql('COALESCE(leads.contact_verified_at, leads.created_at)', 'NOW()')");
     const where = scope.slice(scope.indexOf('const FOLLOWUP_LEADS_WHERE'), scope.indexOf('export const legacyAtManagerSql'));
     expect(where).toContain('AND ${LEAD_RELEASED_SQL}');
+  });
+});
+
+/**
+ * Перепись читателей: запрос к заявкам с адресатом обязан ответить, что он
+ * делает с неподтверждённой. Повод — 30.12: условие стояло у списка заявок, а
+ * «Входящие», клиенты и кабинет гида показывали её партнёру сразу. Поведение
+ * держит сцена `tests/integration/lead-contact-verify.pg.test.ts`.
+ */
+const READS_UNRELEASED: Readonly<Record<string, string>> = {
+  'lib/analytics/widget-census.ts': 'перепись администратора, только числа',
+  'lib/leads/unowned-access-census.ts': 'перепись администратора, только числа',
+  'lib/manager-queue/queue.ts': 'очередь менеджера Ведара',
+  'lib/max/admin-actions.ts': 'чат администратора',
+  'lib/mcp/change-request.ts': 'сам клиент по ключу; партнёру пишет notifyRequestOperator',
+  'lib/mcp/request-status.ts': 'сам клиент по ключу',
+  'lib/requests/answer-notice.ts': 'сообщение клиенту после ответа партнёра',
+  'lib/requests/chat-answer.ts': 'кнопка ответа: приходит партнёру только с выданной заявкой',
+  'lib/requests/my-trip-date.ts': 'сам клиент; партнёру пишет notifyRequestOperator',
+  'lib/rental/request-answer-store.ts': 'сообщение клиенту после записанного ответа; сам ответ — только по выданной',
+  'lib/transfers/carrier-reviews.ts': 'менеджер Ведара и отзыв после поездки',
+};
+
+/** Каждая строка запроса файла отдельно: условие в одном запросе не оправдывает соседний. */
+function sqlTexts(src: string): string[] {
+  const out: string[] = [];
+  const walk = (n: ts.Node): void => {
+    if (ts.isTemplateExpression(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isStringLiteral(n)) {
+      out.push(n.getText());
+      return;
+    }
+    ts.forEachChild(n, walk);
+  };
+  walk(ts.createSourceFile('f.ts', src, ts.ScriptTarget.Latest, true));
+  return out;
+}
+
+/** Запрос читает заявки по адресату: через псевдоним заявок (любой) или колонкой без псевдонима. */
+function byAddressee(q: string): boolean {
+  const aliases = [...q.matchAll(/\b(?:FROM|JOIN) leads(?:\s+AS)?(?:\s+([a-z_]\w*))?/g)].map((m) => m[1]).filter(Boolean);
+  if (!/\b(FROM|JOIN) leads\b/.test(q)) return false;
+  return /(?<![.\w])operator_id\s*=\s*(\$|ANY)/.test(q) || aliases.some((a) => new RegExp(`\\b${a}\\.operator_id`).test(q));
+}
+
+const unreleasedReaders = (src: string): string[] => sqlTexts(src)
+  .filter((q) => byAddressee(q) && !/leadReleasedSql\(|LEAD_RELEASED_SQL/.test(q));
+
+describe('читатели заявок с адресатом', () => {
+  it('каждый запрос спрашивает, отпущена ли заявка, — или файл назван с причиной', () => {
+    const silent = repoCodeFiles()
+      .filter((f) => /^(app|lib)\/.*\.tsx?$/.test(f))
+      .filter((f) => {
+        const src = readFileSync(join(process.cwd(), f), 'utf8');
+        // Область кабинета собирает leadScopeCond — условие выдачи внутри неё (lib/leads/ownership).
+        // Разбор дорогой: сначала — есть ли в файле запрос к заявкам вообще.
+        return /\b(FROM|JOIN) leads\b/.test(src) && !/leadScopeCond\(/.test(src) && unreleasedReaders(src).length > 0;
+      });
+    expect(silent.sort()).toEqual(Object.keys(READS_UNRELEASED).sort());
+  });
+
+  it('условие в соседнем запросе того же файла не оправдывает', () => {
+    const src = "const A = `SELECT 1 FROM leads l WHERE l.operator_id = $1 AND ${leadReleasedSql('l')}`; const B = `SELECT name FROM leads l WHERE l.operator_id = $1`;";
+    expect(unreleasedReaders(src)).toHaveLength(1);
+    expect(unreleasedReaders('const C = `SELECT name FROM leads AS x WHERE x.operator_id = $1`;')).toHaveLength(1);
   });
 });
 

@@ -13,17 +13,25 @@
  * У гида кнопки «Связался / …» — только в MAX. Текст зовёт к кнопкам, только
  * когда они под ним есть (`text(withButtons)`).
  *
- * Исходов четыре, и «не дошло» не равно «некуда»: вызывающий говорит клиенту
+ * Исходов пять, и «не дошло» не равно «некуда»: вызывающий говорит клиенту
  * правду и решает, звать ли менеджера.
  */
 import { getPublicBaseUrl } from '@/lib/config';
+import { pool } from '@/lib/db-pool';
+import { LEAD_RELEASED_SQL } from '@/lib/leads/contact-verify';
 import { logText } from '@/lib/log/log-text';
 
-/** Исход сообщения оператору: дошло в MAX / заглушкой в Telegram / некуда / адрес не прочитался. */
-export type OperatorNotice = 'max' | 'telegram' | 'none' | 'unknown';
+/**
+ * Исход сообщения оператору: дошло в MAX / заглушкой в Telegram / некуда / адрес
+ * не прочитался / заявка ему ещё не выдана — контакт клиента не подтверждён (1551).
+ */
+export type OperatorNotice = 'max' | 'telegram' | 'none' | 'unknown' | 'held';
 
 /** Дошло ли сообщение до адресата хоть одним каналом. */
 export const operatorTold = (n: OperatorNotice): boolean => n === 'max' || n === 'telegram';
+
+/** Выдана ли заявка адресату: контакт подтверждён либо подтверждения не требовал (1551). */
+export const REQUEST_RELEASED_SQL = `SELECT ${LEAD_RELEASED_SQL} AS released FROM leads WHERE id = $1::uuid`;
 
 export async function notifyRequestOperator(args: {
   operatorId: string;
@@ -31,10 +39,23 @@ export async function notifyRequestOperator(args: {
   text: (withButtons: boolean) => string;
   /** Под сообщением — кнопки ответа по заявке. */
   answer?: boolean;
+  /** Адресат уже ответил по заявке: он её знает, выдача не спрашивается. */
+  knowsLead?: boolean;
   /** Метка для лога: модуль и о чём сообщение («my-trip-date», «о дате»). */
   log: { tag: string; about: string };
 }): Promise<OperatorNotice> {
   const { operatorId, leadId, text, log } = args;
+  // Контакт не подтверждён (1551): партнёр этой заявки не видел — «отменена»
+  // или «дата другая» пришли бы ему о незнакомой. Увидит её, когда отпустят.
+  if (!args.knowsLead) {
+    try {
+      const { rows } = await pool.query<{ released: boolean }>(REQUEST_RELEASED_SQL, [leadId]);
+      if (rows[0]?.released === false) return 'held';
+    } catch (err) {
+      console.error(`[${log.tag}] выдана ли заявка ${leadId} адресату, не прочиталось — ${log.about} не сообщено:`, logText(err instanceof Error ? err.message : err, 160));
+      return 'unknown';
+    }
+  }
   const { reachForPartner } = await import('@/lib/partners/reach');
   const reach = await reachForPartner(operatorId);
   if (reach === null) {

@@ -46,6 +46,7 @@ import {
   CANCEL_NOW_SQL, CANCEL_REQUEST_SQL, CANCEL_DELIVERY_SQL, CANCEL_REQUEST_UNDELIVERED_SQL, CANCEL_REQUEST_RELEASE_SQL,
   cancelBlock, cancelMode, priorCancelRequest, operatorCancelText, managerCancelText, type CancelRequestMark,
 } from '@/lib/requests/cancel-request';
+import { REQUEST_RELEASED_SQL } from '@/lib/requests/notify-request-operator';
 import { myTripButtons, type MyTrip } from '@/lib/requests/my-trip';
 import { CALLBACK_MAX_BYTES, isWritePayload, signPayload, unwrapPress } from '@/lib/chat-cabinet/signed-payload';
 import { pressActionOf } from '@/lib/max/verified-press';
@@ -107,6 +108,7 @@ beforeEach(() => {
       return { rows: world.request ? [{ log_id: world.request }] : [] };
     }
     if (sql === CANCEL_DELIVERY_SQL || sql === CANCEL_REQUEST_UNDELIVERED_SQL || sql === CANCEL_REQUEST_RELEASE_SQL) return { rows: [] };
+    if (sql === REQUEST_RELEASED_SQL) return { rows: [{ released: true }] };
     throw new Error(`неожиданный запрос: ${sql.slice(0, 60)}`);
   });
 });
