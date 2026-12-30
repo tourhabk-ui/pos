@@ -92,7 +92,7 @@ export const GVP_CONFIRMED_PAIRS: readonly GvpConfirmedPair[] = [
   { placeId: '44be8f5a-809d-47aa-bfa9-858e65cdfe77', placeName: 'Вулкан Кроноцкий (Кроноцкая сопка)', volcanoNumber: 300200, gvpName: 'Kronotsky', distanceKm: 0.2, confidence: 'exact' },
   { placeId: 'dea62fd1-4317-431e-9b6a-da1fb6e4fea9', placeName: 'Вулкан Карымская сопка', volcanoNumber: 300130, gvpName: 'Karymsky', distanceKm: 0.2, confidence: 'exact' },
   { placeId: 'a8bef8cd-f162-48f4-9814-bf7cc0f35629', placeName: 'Дзензур', volcanoNumber: 300110, gvpName: 'Dzenzursky', distanceKm: 0.3, confidence: 'exact' },
-  { placeId: '90382b16-f857-4948-842e-32a792a42cf0', placeName: 'вулкан Фусса', volcanoNumber: 290340, gvpName: 'Fuss Peak', distanceKm: 0.3, confidence: 'exact' },
+  { placeId: '90382b16-f857-4948-842e-32a792a42cf0', placeName: 'Вулкан Фусса', volcanoNumber: 290340, gvpName: 'Fuss Peak', distanceKm: 0.3, confidence: 'exact' },
   { placeId: '14f062f3-665b-4311-a99f-035480e3dce5', placeName: 'Шишейка', volcanoNumber: 300511, gvpName: 'Shisheika', distanceKm: 0.3, confidence: 'exact' },
   { placeId: 'dec9e9ec-dbe2-46d0-aed3-6d9797af2b52', placeName: 'Камень', volcanoNumber: 300251, gvpName: 'Kamen', distanceKm: 0.3, confidence: 'exact' },
   { placeId: 'f2260dcf-a94b-4532-abb0-8ba55a1c5781', placeName: 'Вулкан Тауншиц', volcanoNumber: 300160, gvpName: 'Taunshits', distanceKm: 0.4, confidence: 'exact' },
