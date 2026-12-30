@@ -125,7 +125,6 @@ describe('6а. ILIKE во всех инструментах агента (ауд
     'lib/kuzmich/weather-tool.ts',
     'lib/kuzmich/tour-availability-tool.ts',
     'lib/kuzmich/accommodation-search.ts',
-    'lib/agents/sdk/tourist-tools.ts',
   ];
   it.each(TOOLS)('%s: шаблон «содержит» только через containsPattern', (f) => {
     const src = read(f);

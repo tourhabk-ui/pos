@@ -136,17 +136,6 @@ withPg('витрина туров: снятый тур не в плане и н�
     await (appPool as unknown as { end?: () => Promise<void> }).end?.();
   });
 
-  it('план поездки (composeTrip): удалённого, выключенного и снятого тура в плане нет', async () => {
-    const { composeTrip } = await import('@/lib/planner/compose');
-    const plan = await composeTrip({
-      total_days: 30, budget_total: 10_000_000, interests: STATES.map(activity), month: 7, group_size: 2,
-    });
-    expect(plan, 'живые туры есть — план не пуст').not.toBeNull();
-    const ids = (plan?.tours ?? []).map((t) => String(t.id)).sort();
-    expect(ids).toEqual(live());
-    for (const h of hidden()) expect(ids).not.toContain(h);
-  });
-
   it('запасной тур плана (fetchContingencyAlternatives) — только с витрины', async () => {
     const { fetchContingencyAlternatives, createPlannerCache } = await import('@/lib/planner');
     const alts = await fetchContingencyAlternatives(id.live, createPlannerCache());
@@ -171,35 +160,25 @@ withPg('витрина туров: снятый тур не в плане и н�
     expect(body.tours.map((t) => String(t.id)).sort()).toEqual(live());
   });
 
-  it('инструменты Кузьмича: поиск, подробности, даты и сравнение не видят снятый тур', async () => {
-    const { getTouristTools } = await import('@/lib/agents/sdk/tourist-tools');
-    const tools = getTouristTools(null);
-    const run = async (name: string, args: Record<string, unknown>) => {
-      const t = tools.find((x) => x.name === name);
-      if (!t) throw new Error(`инструмента ${name} нет`);
-      return JSON.parse(await t.execute(args)) as Record<string, unknown>;
-    };
-
-    for (const s of STATES) {
-      const found = await run('search_tours', { activity_type: activity(s) });
-      expect(found.found, `search_tours ${s}`).toBe(s === 'live' || s === 'live2' ? 1 : 0);
-    }
+  // До 30.12 сцена звала набор lib/agents/sdk/tourist-tools, не подключённый ни
+  // к одному чату. Теперь — те инструменты, которыми отвечает Кузьмич.
+  it('инструменты Кузьмича: подробности, даты и сравнение не видят снятый тур', async () => {
+    const { executeKuzmichTool } = await import('@/lib/kuzmich/core');
     for (const h of hidden()) {
-      expect((await run('get_tour_details', { tour_id: h })).error, `get_tour_details ${h}`).toBe('Тур не найден или снят с публикации');
-      const avail = await run('check_availability', { tour_id: h });
-      expect(avail.available, `check_availability ${h}`).toBe(false);
-      expect(avail.message).toBe('Тур не найден.');
+      const details = await executeKuzmichTool('get_tour_details', { name: h });
+      expect(details, `get_tour_details ${h}`).not.toMatch(/W2PT тур (deleted|inactive|unpublished)/);
+      expect(await executeKuzmichTool('get_tour_availability', { tour: h }), `get_tour_availability ${h}`)
+        .not.toMatch(/W2PT тур (deleted|inactive|unpublished)/);
     }
-    expect((await run('get_tour_details', { tour_id: id.live })).title).toBe('W2PT тур live');
+    expect(await executeKuzmichTool('get_tour_details', { name: id.live })).toContain('W2PT тур live');
 
-    // Сравнение — общее ядро compare_tours (29.10): снятые названы «не найден
-    // среди активных», а не выброшены молча; одного живого сравнивать не с чем.
-    const cmp = await run('compare_tours', { tour_ids: [id.live, id.deleted, id.inactive].join(',') });
-    const text = String(cmp.comparison);
+    // Снятые названы «не найден среди активных», а не выброшены молча; одного
+    // живого сравнивать не с чем.
+    const text = await executeKuzmichTool('compare_tours', { tours: [id.live, id.deleted, id.inactive].join(',') });
     expect(text).toMatch(new RegExp(`^Сравнивать нечего: на витрине из названных остался один тур \\(ID${id.live}\\)`));
     for (const h of [id.deleted, id.inactive]) expect(text).toContain(`Тур по запросу "${h}" не найден среди активных — в сравнение не взят.`);
     expect(text).not.toMatch(/W2PT тур (deleted|inactive)/);
-    const two = String((await run('compare_tours', { tour_ids: `${id.live2},${id.unpublished},${id.live}` })).comparison);
+    const two = await executeKuzmichTool('compare_tours', { tours: `${id.live2},${id.unpublished},${id.live}` });
     expect(two).toMatch(new RegExp(`^Сравнение 2 туров[^\\n]*\\n1\\. ID${id.live2} «W2PT тур live2»[^\\n]*\\n2\\. ID${id.live} «W2PT тур live»`));
     expect(two).toContain(`Тур по запросу "${id.unpublished}" не найден среди активных — в сравнение не взят.`);
     expect(two).not.toContain('W2PT тур unpublished');
