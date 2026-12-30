@@ -1,5 +1,4 @@
 import type { Metadata } from 'next';
-import { Suspense } from 'react';
 import PlacesPageClient, { PLACES_PAGE_LIMIT } from './_PlacesPageClient';
 import {
   queryCatalogForPage,
@@ -234,19 +233,19 @@ export default async function PlacesPage({ searchParams }: PageProps) {
           dangerouslySetInnerHTML={{ __html: jsonLdHtml(itemListJsonLd) }}
         />
       )}
-      <Suspense>
-        <PlacesPageClient
-          allPlaces={allPlaces}
-          totalPlaces={totalPlaces}
-          withToursCount={withToursCount}
-          initialError={catalog === null}
-          initialState={initialState}
-          initialPage={page}
-          initialRouteFallback={withCardExcerpts(routeFallback)}
-          initialParks={await parksPromise}
-          initialCategories={await categoriesPromise}
-        />
-      </Suspense>
+      {/* Без <Suspense>: пустая граница уводит весь список в конец ответа, и первым
+          на экране появляется подвал (30.12, tests/unit/list-pages-not-streamed). */}
+      <PlacesPageClient
+        allPlaces={allPlaces}
+        totalPlaces={totalPlaces}
+        withToursCount={withToursCount}
+        initialError={catalog === null}
+        initialState={initialState}
+        initialPage={page}
+        initialRouteFallback={withCardExcerpts(routeFallback)}
+        initialParks={await parksPromise}
+        initialCategories={await categoriesPromise}
+      />
     </>
   );
 }
