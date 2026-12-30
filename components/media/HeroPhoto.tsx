@@ -63,8 +63,9 @@ export function HeroPhoto({ src, alt, objectPosition, filter, onError, priority 
   const srcSet = photoSrcSet(src);
   // Телефону с плотностью 3 хватает копии 960: 80vw вместо 100vw — это 2,5 точки
   // на пиксель вместо 3,3. Нет такой копии (готовая нарезка) — ширина честная,
-  // иначе экран с плотностью 2,6 получил бы 640 и мыло.
-  const phoneSizes = srcSet?.includes(' 960w') ? '(max-width: 640px) 80vw, ' : '';
+  // иначе экран с плотностью 2,6 получил бы 640 и мыло. Обычному экрану ширина
+  // тоже честная: 80vw узкого окна — это уже копия 320 (ревью #4896).
+  const phoneSizes = srcSet?.includes(' 960w') ? '(max-width: 640px) and (min-resolution: 2.1dppx) 80vw, ' : '';
   // contain-blur на телефоне ведёт себя как contain: кадр вписан целиком.
   const fitClass = fitMobile === 'contain' || fitMobile === 'contain-blur'
     ? (fitDesktop === 'cover' ? 'object-contain lg:object-cover' : 'object-contain')

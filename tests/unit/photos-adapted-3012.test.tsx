@@ -66,7 +66,7 @@ describe('у каждого рода снимка есть адрес копии
   it('герой телефона: есть копия 960 — ширина занижена до неё, нет — честная', () => {
     const sizesOf = (src: string) => {
       const html = renderToStaticMarkup(createElement(HeroPhoto, { src, alt: '', objectPosition: '50% 50%' }));
-      return [/srcset="[^"]* 960w/i.test(html), html.includes('sizes="(max-width: 640px) 80vw, (min-width: 1152px)')];
+      return [/srcset="[^"]* 960w/i.test(html), html.includes('sizes="(max-width: 640px) and (min-resolution: 2.1dppx) 80vw, (min-width: 1152px)')];
     };
     expect(sizesOf(`/api/images/route/${ARK}?v=17`)).toEqual([true, true]);
     expect(sizesOf('/images/shatun/shatun-01.jpg')).toEqual([false, false]);
