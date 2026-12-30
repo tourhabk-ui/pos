@@ -13,6 +13,7 @@
 import { createHash, randomBytes } from 'crypto';
 import { pool } from '@/lib/db-pool';
 import { maxBot, telegramBot } from '@/lib/partners/channel-link';
+import { linkContactQuietly } from '@/lib/crm/contacts';
 import { notifyPartnerNewLeadPersonally } from '@/lib/notifications/lead-notify';
 import { recordPartnerDelivery } from '@/lib/leads/delivery-outcome';
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
@@ -150,6 +151,8 @@ export async function releaseVerifiedLead(lead: ReleasedLead, channel: LeadVerif
     : `турист подтвердил контакт в ${channel === 'max' ? 'MAX' : 'Telegram'}`;
   let partnerLine = 'Заявка без адресата: теперь её видит очередь компаний.';
   if (lead.operator_id && !lead.is_self) {
+    // До подтверждения человек клиентом партнёра не был (lib/crm/source-specs).
+    await linkContactQuietly('lead', lead.id);
     const origin = leadOrigin({ source_url: lead.source_url, source_data: lead.source_data, pd_consent_source: lead.pd_consent_source }).label;
     const outcome = await notifyPartnerNewLeadPersonally({
       operatorId: lead.operator_id,

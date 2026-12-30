@@ -312,7 +312,9 @@ export function dateSaid(o: Exclude<DatePreview, { kind: 'failed' | 'datesFailed
         outcome: 'date_changed', changed: true, told: operatorTold(o.told) ? 'operator' : 'nobody',
         next: 'Заявку по-прежнему подтверждает оператор: состояние — get_request_status.',
         human: `Дата в заявке изменена: тур «${o.title}», было ${ruDate(o.from)}, теперь ${ruDate(o.date)}. `
-          + (operatorTold(o.told) ? 'Оператору ушло сообщение о переносе.' : 'Сообщить оператору сейчас не удалось — заявку он увидит в кабинете уже с новой датой.'),
+          + (operatorTold(o.told) ? 'Оператору ушло сообщение о переносе.'
+            : o.told === 'held' ? 'Оператор увидит заявку уже с новой датой, когда контакт человека будет подтверждён.'
+              : 'Сообщить оператору сейчас не удалось — заявку он увидит в кабинете уже с новой датой.'),
       };
     case 'requested':
       return operatorTold(o.told)

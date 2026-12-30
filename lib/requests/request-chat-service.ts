@@ -50,6 +50,7 @@ import { REQUEST_KEY_MIN_CHARS, REQUEST_KEY_MAX_CHARS } from '@/lib/mcp/request-
 import { STAY_REQUESTS_ADMIN_PATH } from '@/lib/stay/stay-request';
 import { roleMenuAsk } from '@/lib/roles/role-menu';
 import { isWatchTrigger, looksLikeWatchText } from '@/lib/kuzmich/watch-flow';
+import { leadReleasedSql } from '@/lib/leads/contact-verify';
 import { leadPeopleSql } from '@/lib/leads/lead-people';
 import {
   CHAT_TEXT, REASON_SUPERSEDED_NOTE, REQUEST_CHAT_GUEST_DAILY_LIMIT, REQUEST_CHAT_WAIT_MIN,
@@ -108,13 +109,14 @@ export const CHAT_STAY_SQL = `
  * (is_self, 1145) адресата для переписки нет: партнёр не переписывается сам с
  * собой, и проба его не будит. Число людей — только записанное
  * (`leadPeopleSql`): `group_size` не пишет никто, и «человек: 1» было бы
- * выдумкой (§4.0).
+ * выдумкой (§4.0). Контакт не подтверждён (1551) — адресата ещё нет: партнёр
+ * заявки не видел, и писать ему о ней рано.
  */
 export const CHAT_LEAD_SQL = `
   SELECT l.id::text AS id, COALESCE(NULLIF(btrim(l.route_title), ''), 'Заявка') AS title,
          l.desired_dates, ${leadPeopleSql('l')} AS people,
          l.name AS guest_name, l.guest_max_chat_id::text AS guest_max_chat_id,
-         CASE WHEN l.is_self THEN NULL ELSE l.operator_id::text END AS partner_id,
+         CASE WHEN l.is_self OR NOT ${leadReleasedSql('l')} THEN NULL ELSE l.operator_id::text END AS partner_id,
          p.name AS partner_name, p.category AS partner_category,
          p.max_chat_id::text AS owner_max_chat_id, p.telegram_chat_id::text AS owner_telegram_chat_id
     FROM leads l

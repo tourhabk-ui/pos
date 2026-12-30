@@ -217,4 +217,76 @@ withPg('подтверждение контакта заявки (1551)', () => 
     await pool.query(`UPDATE leads SET status = 'cancelled' WHERE id = $1`, [cancelled]);
     expect(await releaseLeadByAdmin(cancelled)).toBe('nothing');
   });
+
+  it('до подтверждения партнёр не видит заявку нигде: «Входящие», клиенты, гид, счётчики, переписка, отмена; после — видит везде', async () => {
+    const { createLeadDetailed } = await import('@/lib/leads/create');
+    const { INBOX_SQL } = await import('@/lib/crm/inbox-sql');
+    const { INBOX_REMIND_SQL } = await import('@/lib/crm/inbox-reminders');
+    const { listContacts } = await import('@/lib/crm/contact-queries');
+    const { UNLINKED_PAGE_SQL, cursorStart } = await import('@/lib/crm/source-specs');
+    const { loadOwnLeads } = await import('@/lib/guides/own-tours');
+    const { LEADS_SQL } = await import('@/lib/crm/report-period');
+    const { CHAT_LEAD_SQL } = await import('@/lib/requests/request-chat-service');
+    const { notifyRequestOperator } = await import('@/lib/requests/notify-request-operator');
+    const { loadOwnedRentalRequest } = await import('@/lib/rental/request-answer-store');
+    const { loadCabinetRequests } = await import('@/lib/rental/cabinet-read');
+    const { countRentalRequestsWaiting } = await import('@/lib/rental/requests-waiting');
+    const { loadCarrierSummary } = await import('@/lib/transfers/carrier-summary-store');
+    const { releaseLeadByAdmin } = await import('@/lib/leads/contact-verify-service');
+    const partner = (await pool.query(
+      `INSERT INTO partners (name, category, contact, is_verified, is_public, slug, max_chat_id)
+       VALUES ('Партнёр Б', 'transfer', '{}', TRUE, TRUE, 'op-verify-b', 7100002) RETURNING id::text AS id`)).rows[0].id as string;
+    const write = async (phone: string, source_data: Record<string, unknown>) => (await createLeadDetailed({
+      name: 'Скрытый Гость', phone, comment: 'проба', operator_id: partner, source_data, contact_verify: 'required', distinct: true,
+      pd_consent: { at: new Date(), ip: '203.0.113.6', source: 'tour-form', version: PD_CONSENT_VERSION } as never,
+    }))!.id;
+    const tour = await write('+79142220001', { source: 'tour_page' });
+    const charter = await write('+79142220002', { kind: 'charter', destination: 'Горелый', date_from: '2099-07-10' });
+    const rental = await write('+79142220003', { kind: 'car_rental', company_id: partner });
+    const all = [tour, charter, rental];
+
+    const ids = async (sql: string, vals: unknown[]) => (await pool.query(sql, vals)).rows.map((r: { item_id?: string; id?: string }) => r.item_id ?? r.id);
+    const since = new Date(Date.now() - 30 * 86_400_000);
+    const seen = async () => ({
+      inbox: (await ids(INBOX_SQL.lead, [partner, since])).filter((i: string) => all.includes(i)).length,
+      charterInbox: await ids(INBOX_SQL.charter_request, [partner, since]),
+      remind: (await ids(INBOX_REMIND_SQL.charter_request, [new Date(Date.now() + 3 * 3_600_000), 120, 24])).includes(charter),
+      clients: (await listContacts(partner, { q: '', limit: 50, offset: 0 } as never)).total,
+      own: (await loadOwnLeads(partner)).length,
+      period: (await pool.query(LEADS_SQL, [partner, since, new Date(Date.now() + 86_400_000)])).rows[0].n,
+      chat: (await pool.query(CHAT_LEAD_SQL, [tour])).rows[0].partner_id,
+      rentalCabinet: await loadCabinetRequests(partner).then((r) => (r.outcome === 'ok' ? r.rows.length : r.outcome)),
+      rentalWaiting: await countRentalRequestsWaiting(partner),
+      carrier: (await loadCarrierSummary(partner)).requests?.total,
+      answer: (await loadOwnedRentalRequest(partner, charter)).outcome,
+    });
+    expect(await seen()).toEqual({
+      inbox: 0, charterInbox: [], remind: false, clients: 0, own: 0, period: 0, chat: null,
+      rentalCabinet: 0, rentalWaiting: { outcome: 'ok', n: 0 }, carrier: 0, answer: 'missing',
+    });
+    // Записана трое суток назад, подтверждена сейчас — для напоминания это новая заявка.
+    await pool.query(`UPDATE leads SET created_at = NOW() - INTERVAL '3 days' WHERE id = ANY($1::uuid[])`, [all]);
+    // Суточная досклейка клиентов её тоже не берёт.
+    expect(await ids(UNLINKED_PAGE_SQL.lead, [cursorStart('lead'), 1000])).not.toContain(tour);
+    const { sendPdAlert } = await import('@/lib/notifications/pd-alert');
+    vi.mocked(sendPdAlert).mockClear();
+    const told = () => notifyRequestOperator({ operatorId: partner, leadId: tour, text: () => 'Заявка отменена', log: { tag: 'тест', about: 'об отмене' } });
+    expect(await told()).toBe('held');
+    expect(sendPdAlert).not.toHaveBeenCalled();
+    // Отмена до подтверждения: адресата ещё нет — оператору ничего не уходит, узнаёт менеджер.
+    const { cancelLeadByClient, CANCEL_LEAD_COLUMNS_SQL, CANCEL_LEAD_JOINS_SQL } = await import('@/lib/requests/cancel-request');
+    const dropped = await write('+79142220004', { source: 'tour_page' });
+    const readCancel = async () => (await pool.query(
+      `SELECT ${CANCEL_LEAD_COLUMNS_SQL} FROM leads l ${CANCEL_LEAD_JOINS_SQL} WHERE l.id = $1`, [dropped])).rows[0];
+    expect(await cancelLeadByClient({ lead: await readCancel(), channel: 'max', today: '2026-01-01', reread: readCancel }))
+      .toMatchObject({ kind: 'cancelled', told: 'no_addressee', manager: 'told' });
+    expect(vi.mocked(sendPdAlert).mock.calls.every(([a]) => !(a as { to?: unknown }).to)).toBe(true);
+
+    for (const id of all) expect(await releaseLeadByAdmin(id)).toBe('released');
+    expect(await seen()).toEqual({
+      inbox: 3, charterInbox: [charter], remind: true, clients: 3, own: 3, period: 3, chat: partner,
+      rentalCabinet: 1, rentalWaiting: { outcome: 'ok', n: 1 }, carrier: 1, answer: 'ok',
+    });
+    expect(await told()).toBe('max');
+  });
 });

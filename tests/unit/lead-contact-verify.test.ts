@@ -7,6 +7,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import { repoCodeFiles } from '../helpers/repo-code';
 import {
   LEAD_RELEASED_SQL,
   LEAD_VERIFY_START_PREFIX,
@@ -73,6 +74,41 @@ describe('условие «отпущена адресатам»', () => {
     expect(silent).toContain("kamchatkaWorkingTimeSql('COALESCE(leads.contact_verified_at, leads.created_at)', 'NOW()')");
     const where = scope.slice(scope.indexOf('const FOLLOWUP_LEADS_WHERE'), scope.indexOf('export const legacyAtManagerSql'));
     expect(where).toContain('AND ${LEAD_RELEASED_SQL}');
+  });
+});
+
+/**
+ * Перепись читателей: запрос к заявкам с адресатом обязан ответить, что он
+ * делает с неподтверждённой. Повод — 30.12: условие стояло у списка заявок, а
+ * «Входящие», клиенты и кабинет гида показывали её партнёру сразу. Поведение
+ * держит сцена `tests/integration/lead-contact-verify.pg.test.ts`.
+ */
+const READS_UNRELEASED: Readonly<Record<string, string>> = {
+  'lib/analytics/widget-census.ts': 'перепись администратора, только числа',
+  'lib/leads/unowned-access-census.ts': 'перепись администратора, только числа',
+  'lib/manager-queue/queue.ts': 'очередь менеджера Ведара',
+  'lib/max/admin-actions.ts': 'чат администратора',
+  'lib/max/admin-read.ts': 'чат администратора',
+  'lib/mcp/change-request.ts': 'сам клиент по ключу; партнёру пишет notifyRequestOperator',
+  'lib/mcp/request-status.ts': 'сам клиент по ключу',
+  'lib/requests/answer-notice.ts': 'сообщение клиенту после ответа партнёра',
+  'lib/requests/chat-answer.ts': 'кнопка ответа: приходит партнёру только с выданной заявкой',
+  'lib/requests/my-trip-date.ts': 'сам клиент; партнёру пишет notifyRequestOperator',
+  'lib/services/operators/lead-processor.service.ts': 'разбор по id; вход держит leadScopeCond',
+  'lib/transfers/carrier-reviews.ts': 'менеджер Ведара и отзыв после поездки',
+};
+
+describe('читатели заявок с адресатом', () => {
+  it('каждый спрашивает, отпущена ли заявка, — или назван с причиной', () => {
+    const silent = repoCodeFiles()
+      .filter((f) => /^(app|lib)\//.test(f))
+      .filter((f) => {
+        const src = readFileSync(join(process.cwd(), f), 'utf8');
+        return /\b(FROM|JOIN) leads\b/.test(src)
+          && /operator_id\s*=\s*(\$|ANY)|\bl\.operator_id/.test(src)
+          && !/leadReleasedSql\(|\$\{LEAD_RELEASED_SQL|leadScopeCond\(/.test(src);
+      });
+    expect(silent.sort()).toEqual(Object.keys(READS_UNRELEASED).sort());
   });
 });
 

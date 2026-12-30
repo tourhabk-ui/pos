@@ -29,6 +29,7 @@ vi.mock('@/lib/db-pool', () => ({ pool: { query: (sql: string, params?: unknown[
 vi.mock('@/lib/partners/reach', () => ({ reachForPartner: (...a: unknown[]) => h.reach(...a) }));
 vi.mock('@/lib/notifications/pd-alert', () => ({ sendPdAlert: (...a: unknown[]) => h.alert(...a) }));
 
+import { REQUEST_RELEASED_SQL } from '@/lib/requests/notify-request-operator';
 import {
   pressMyTripDate, operatorDateText, myTripDateMenuPayload, myTripDatePickPayload, parseMyTripDate, isMyTripDatePayload,
   MY_TRIP_DATE_LEAD_SQL, MY_TRIP_DATE_CHANGE_SQL, MY_TRIP_DATE_DELIVERY_SQL, MY_TRIP_DATE_REQUEST_LOG_SQL, MY_TRIP_DATE_DAILY_LIMIT,
@@ -67,6 +68,8 @@ interface World {
   changed: string | null | Error;
   /** Строка журнала просьбы; null — лимит за сутки выбран к моменту записи. */
   requested: string | null | Error;
+  /** Контакт клиента не подтверждён (1551) — `false`; не названо — заявка у оператора. */
+  released?: boolean;
 }
 let world: World;
 
@@ -100,6 +103,7 @@ beforeEach(() => {
       return { rows: world.requested ? [{ log_id: world.requested }] : [] };
     }
     if (sql === MY_TRIP_DATE_DELIVERY_SQL) return { rows: [] };
+    if (sql === REQUEST_RELEASED_SQL) return { rows: [{ released: world.released ?? true }] };
     throw new Error(`неожиданный запрос: ${sql.slice(0, 60)}`);
   });
 });
@@ -431,6 +435,15 @@ describe('выбор даты', () => {
     expect(r.text).toMatch(/Дата в заявке изменена/);
     expect(r.text).toMatch(/Сообщить оператору сейчас не удалось/);
     err.mockRestore();
+  });
+
+  it('контакт ещё не подтверждён — дата меняется, оператору ничего не уходит, и сказано, когда он увидит заявку', async () => {
+    world.released = false;
+    const r = await pick('2027-07-18');
+    expect(h.alert).not.toHaveBeenCalled();
+    expect(callsOf(MY_TRIP_DATE_DELIVERY_SQL)).toEqual([['501', 'held']]);
+    expect(r.text).toContain('Оператор увидит заявку уже с новой датой, когда ваш контакт будет подтверждён.');
+    expect(r.text).not.toMatch(/видит в кабинете/);
   });
 
   it('дату успели занять — ничего не изменено, кнопка открыть даты заново', async () => {

@@ -13,6 +13,7 @@
  * полнее, чем она есть. Канал — leads.source_channel (lib/leads/channel.ts).
  */
 
+import { LEAD_RELEASED_SQL } from '@/lib/leads/contact-verify';
 import { NextRequest, NextResponse } from 'next/server';
 import { pool } from '@/lib/db-pool';
 import { requireOperator } from '@/lib/auth/middleware';
@@ -53,7 +54,7 @@ export async function GET(request: NextRequest) {
                 COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '7 days')::text AS d7,
                 COUNT(*)::text AS d30
            FROM leads
-          WHERE operator_id = $1 AND created_at > NOW() - INTERVAL '30 days'
+          WHERE operator_id = $1 AND ${LEAD_RELEASED_SQL} AND created_at > NOW() - INTERVAL '30 days'
           GROUP BY source_channel ORDER BY COUNT(*) DESC`,
         [operatorId],
       ),
@@ -62,14 +63,14 @@ export async function GET(request: NextRequest) {
                 COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '7 days')::text AS d7,
                 COUNT(*)::text AS d30
            FROM leads
-          WHERE operator_id = $1 AND created_at > NOW() - INTERVAL '30 days'
+          WHERE operator_id = $1 AND ${LEAD_RELEASED_SQL} AND created_at > NOW() - INTERVAL '30 days'
           GROUP BY status ORDER BY COUNT(*) DESC`,
         [operatorId],
       ),
       pool.query<{ day: string; count: string }>(
         `SELECT to_char(created_at::date, 'YYYY-MM-DD') AS day, COUNT(*)::text AS count
            FROM leads
-          WHERE operator_id = $1 AND created_at > NOW() - INTERVAL '14 days'
+          WHERE operator_id = $1 AND ${LEAD_RELEASED_SQL} AND created_at > NOW() - INTERVAL '14 days'
           GROUP BY created_at::date ORDER BY created_at::date`,
         [operatorId],
       ),
@@ -77,7 +78,7 @@ export async function GET(request: NextRequest) {
       // отдельное число, чтобы кабинет мог показать «в пуле ещё N заявок».
       pool.query<{ d30: string }>(
         `SELECT COUNT(*)::text AS d30 FROM leads
-          WHERE operator_id IS NULL AND created_at > NOW() - INTERVAL '30 days'`,
+          WHERE operator_id IS NULL AND ${LEAD_RELEASED_SQL} AND created_at > NOW() - INTERVAL '30 days'`,
       ),
     ]);
 

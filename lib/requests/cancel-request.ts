@@ -47,6 +47,7 @@ import { escapeLine } from '@/lib/text/escape-html';
 import { recordSourceEventQuietly, statusChangeTitle } from '@/lib/crm/events';
 import { ANSWERED_SQL } from '@/lib/requests/my-trip-date';
 import { MY_TRIP_CLOSED_BOOKING } from '@/lib/requests/my-trip-ask';
+import { leadReleasedSql } from '@/lib/leads/contact-verify';
 import { notifyRequestOperator, operatorTold, type OperatorNotice } from '@/lib/requests/notify-request-operator';
 import { LEAD_CLIENT_CANCELLED } from '@/lib/types/statuses';
 import type { LinkChannel } from '@/lib/requests/chat-links';
@@ -91,9 +92,12 @@ export const CANCEL_REQUEST_PENDING_MINUTES = 2;
  */
 const CANCEL_REQUEST_PENDING_SQL = `(INTERVAL '1 minute' * ${CANCEL_REQUEST_PENDING_MINUTES})`;
 
-/** Колонки заявки для отмены — одни на каждую дверь; псевдоним лида — `l`. */
+/**
+ * Колонки заявки для отмены — одни на каждую дверь; псевдоним лида — `l`.
+ * Контакт не подтверждён (1551) — адресата ещё нет: он заявки не видел.
+ */
 export const CANCEL_LEAD_COLUMNS_SQL = `
-  l.id::text AS id, l.status, l.operator_id::text AS operator_id,
+  l.id::text AS id, l.status, CASE WHEN ${leadReleasedSql('l')} THEN l.operator_id::text END AS operator_id,
   l.source_data->>'date' AS date,
   CASE WHEN l.source_data->>'participants' ~ '^[0-9]{1,3}$' THEN (l.source_data->>'participants')::int END AS participants,
   ot.title AS tour_title,
@@ -125,7 +129,8 @@ export const CANCEL_LEAD_JOINS_SQL = `
  */
 export const CANCEL_NOW_SQL = `
   WITH prev AS (
-    SELECT l.id, l.status, l.operator_id FROM leads l WHERE l.id = $1::uuid FOR UPDATE
+    SELECT l.id, l.status, CASE WHEN ${leadReleasedSql('l')} THEN l.operator_id END AS operator_id
+      FROM leads l WHERE l.id = $1::uuid FOR UPDATE
   ), u AS (
     UPDATE leads l
        SET status = '${LEAD_CLIENT_CANCELLED}', updated_at = NOW()

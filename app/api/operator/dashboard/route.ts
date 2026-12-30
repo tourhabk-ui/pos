@@ -1,3 +1,4 @@
+import { leadReleasedSql } from '@/lib/leads/contact-verify';
 import { NextRequest, NextResponse } from 'next/server';
 import { query } from '@/lib/database';
 import { KAMCHATKA_TODAY_SQL } from '@/lib/dates/kamchatka-today-sql';
@@ -86,7 +87,7 @@ export async function GET(request: NextRequest) {
          COUNT(*) FILTER (WHERE l.created_at >= CURRENT_DATE - INTERVAL '7 days')   AS new_week,
          COUNT(*) FILTER (WHERE l.status = 'new')                                   AS unprocessed
        FROM leads l
-       WHERE l.operator_id = $1`,
+       WHERE l.operator_id = $1 AND ${leadReleasedSql('l')}`,
       [partnerId]
     );
     const lr = leadsResult.rows[0];

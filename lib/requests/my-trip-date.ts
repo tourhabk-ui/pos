@@ -568,7 +568,9 @@ function dateReply(o: DateOutcome, leadId: string): ChatReply {
     case 'changedElsewhere':
       return reply('Дату по заявке только что изменили в другом окне — ничего не изменено. Откройте «Изменить дату» заново.');
     case 'changed': {
-      const told = operatorTold(o.told) ? 'Оператору ушло сообщение о переносе.' : `${NOT_TOLD}, уже с новой датой.`;
+      const told = operatorTold(o.told) ? 'Оператору ушло сообщение о переносе.'
+        : o.told === 'held' ? 'Оператор увидит заявку уже с новой датой, когда ваш контакт будет подтверждён.'
+          : `${NOT_TOLD}, уже с новой датой.`;
       return reply(`Дата в заявке изменена: тур «${escapeLine(o.title)}», теперь ${ruDate(o.date)}. ${told} Заявку по-прежнему подтверждает оператор.`);
     }
     case 'requested':

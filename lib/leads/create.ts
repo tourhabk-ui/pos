@@ -344,7 +344,8 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
     return null;
   }
 
-  // Лид оператора — его клиент в CRM (#2325); отказ CRM заявку не роняет.
+  // Лид оператора — его клиент в CRM (#2325); отказ CRM заявку не роняет. С
+  // неподтверждённым контактом связи не будет: её заводит выдача (1551).
   if (leadId) await linkContactQuietly('lead', leadId);
 
   // Шаг воронки «заявка записана» (#3951) — только новой заявке: дубль выше

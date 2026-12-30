@@ -4,6 +4,7 @@
  * Отказ базы — отдельный исход, с SQLSTATE в логе, без персональных данных.
  */
 
+import { leadReleasedSql } from '@/lib/leads/contact-verify';
 import { pool } from '@/lib/db-pool';
 import { escapeLine } from '@/lib/text/escape-html';
 import { formatRub } from '@/lib/transfers/charter-format';
@@ -62,7 +63,7 @@ const REQUESTS_SQL = `SELECT l.id::text AS id,
              LIMIT 1
           ) AS answer
      FROM leads l
-    WHERE l.operator_id = $1::uuid
+    WHERE l.operator_id = $1::uuid AND ${leadReleasedSql('l')}
       AND l.source_data->>'kind' = 'car_rental'
       AND (l.source_data->>'company_id' IS NULL OR l.source_data->>'company_id' = $1::text)
     ORDER BY l.created_at DESC NULLS LAST, l.id DESC

@@ -15,6 +15,7 @@
  * её вызывающий (lib/requests/answer-notice) уже после фиксации.
  */
 
+import { LEAD_RELEASED_SQL } from '@/lib/leads/contact-verify';
 import type { PoolClient } from 'pg';
 import { pool } from '@/lib/db-pool';
 import { isLeadId, rentalSpanDays, type PartnerRequestKind, type RequestAnswer } from '@/lib/rental/request-answer';
@@ -56,7 +57,7 @@ export async function loadOwnedRentalRequest(partnerId: string, leadId: string):
     const { rows } = await pool.query<{ id: string; operator_id: string | null; source_data: unknown; is_self?: boolean | null }>(
       `SELECT id::text AS id, operator_id::text AS operator_id, source_data, COALESCE(is_self, FALSE) AS is_self
          FROM leads
-        WHERE id = $1::uuid`,
+        WHERE id = $1::uuid AND ${LEAD_RELEASED_SQL}`,
       [leadId],
     );
     const row = rows[0];
