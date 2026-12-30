@@ -90,6 +90,10 @@ export function leadVerifyLinks(token: string, maxBotLink: string, telegramBotUs
   };
 }
 
+/** Заявка записана, а ключ подтверждения не создался: оператору она не ушла, и человеку это сказано. */
+export const LEAD_VERIFY_NOT_ISSUED = 'Ссылка для подтверждения контакта не создалась, поэтому оператор заявку пока не видит — '
+  + 'она у администратора Ведара. Отправьте её ещё раз через минуту.';
+
 /** Исход подтверждения в боте. */
 export type LeadVerifyResult =
   | { ok: true; already: boolean }

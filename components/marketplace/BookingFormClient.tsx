@@ -30,6 +30,8 @@ import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadConta
 import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
 import { goToLeadLogin, hasLeadDraft, takeLeadDraft } from '@/lib/leads/lead-draft';
 import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
+import { useOptionalAuth } from '@/contexts/AuthContext';
+import { TourRequestSent, type TourRequestSentView } from '@/components/marketplace/TourRequestSent';
 import { bookingFormToken } from '@/lib/bookings/form-token-client';
 
 interface BookingFormProps {
@@ -153,6 +155,13 @@ const WEBMCP_FIELDS = ['participants_count', 'tourist_name', 'tourist_phone', 't
 
 export default function BookingFormClient({ tourId, basePrice, maxParticipants, groupSizeUnlimited = false, tourTitle, priceUnit, duration, initialDate, initialGuests, cancellationTerms, cancellationFacts, askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, datesAbove = false, vedarSeats = null }: BookingFormProps) {
   const router = useRouter();
+  // Гость отправляет короткую заявку (30.12): имя, телефон, дата по желанию —
+  // без входа и почты, контакт подтверждается после отправки
+  // (/api/leads/tour-request). Вошедший — бронь, как прежде. Нет провайдера
+  // входа вовсе — о человеке не известно ничего, форма прежняя.
+  const auth = useOptionalAuth();
+  const guest = auth !== undefined && !auth.user;
+  const [guestSent, setGuestSent] = useState<TourRequestSentView | null>(null);
   // Сколько человек принимает заявка: у тура с пределом — его предел, у тура
   // без предела — потолок одной заявки (lib/tours/group-size, #3487).
   const tourFree = maxParticipants === undefined;
@@ -398,9 +407,53 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
     ? { 'aria-invalid': true as const, 'aria-describedby': 'booking-error', style: { borderColor: 'var(--danger)' } }
     : {};
 
+  /** Короткая заявка гостя: согласие и телефон проверены, дата может быть пустой. */
+  const sendGuestRequest = async (phone: string) => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/leads/tour-request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tour_id: Number(tourId),
+          booking_date: formData.booking_date || null,
+          participants_count: participants,
+          tourist_name: formData.tourist_name,
+          tourist_phone: phone,
+          special_requests: appendDatesToSpecialRequests(formData.special_requests, activeDates, priceUnit) || undefined,
+          pd_consent: pdConsent,
+        }),
+      });
+      // Предел адреса или повтор одного текста (lib/leads/lead-session) — вход, введённое на месте.
+      if (res.status === 401) { goToLeadLogin('tour-booking', { ...formData }); return; }
+      const data = await res.json().catch(() => null) as { success?: unknown; error?: unknown; field?: unknown; data?: { message?: unknown; page?: unknown; verify?: unknown } } | null;
+      if (!res.ok || data?.success !== true) {
+        const raw = typeof data?.error === 'string' ? data.error : '';
+        const field = asFormField(data?.field);
+        setError({
+          message: /[А-Яа-яЁё]/.test(raw) ? raw : 'Не удалось отправить заявку. Попробуйте ещё раз.',
+          field, kind: field ? 'validation' : 'send',
+        });
+        return;
+      }
+      trackLeadSuccess('booking_form', tourId);
+      setGuestSent({
+        message: typeof data.data?.message === 'string' ? data.data.message : 'Заявка записана. Это не бронь: места не закреплены.',
+        page: typeof data.data?.page === 'string' ? data.data.page : null,
+        verify: parseLeadVerify(data.data),
+      });
+    } catch (err) {
+      console.error('[BookingForm] короткая заявка не отправлена', err);
+      setError({ message: 'Не удалось отправить заявку. Проверьте связь и попробуйте ещё раз.', field: null, kind: 'send' });
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.booking_date) {
+    if (!formData.booking_date && !guest) {
       setError({ message: 'Выберите дату заезда', field: 'booking_date', kind: 'validation' });
       return;
     }
@@ -420,7 +473,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
      * выдуманный номер. Четвёртую нормализацию заводить нельзя: в репозитории
      * их уже три, и одна из них обслуживает телефоны спасения.
      */
-    if (!formData.tourist_email.trim()) {
+    if (!guest && !formData.tourist_email.trim()) {
       setError({ message: GUEST_EMAIL_REQUIRED_MESSAGE, field: 'tourist_email', kind: 'validation' });
       return;
     }
@@ -429,6 +482,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
       setError({ message: 'Проверьте телефон: нужен номер из 10–15 цифр, например +7 900 000 00 00', field: 'tourist_phone', kind: 'validation' });
       return;
     }
+    if (guest) { await sendGuestRequest(phone); return; }
     setLoading(true);
     setError(null);
     // Поле, которое назвал сервер, — чтобы подсветить именно его.
@@ -579,6 +633,8 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
     }
   };
 
+  // Без даты не отправить только бронь; гостю дату согласует оператор.
+  const needsDate = !guest && !formData.booking_date;
   const maxOpts = formCeiling;
   // Подсказка о большой группе связана со счётчиком: скринридер читает её при
   // фокусе на нём, а не только при чтении страницы подряд. Отказ по полю
@@ -587,7 +643,10 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
   const participantsDescribedBy = [participantsHintId, invalid('participants_count') ? 'booking-error' : null]
     .filter((id): id is string => id !== null).join(' ') || undefined;
 
-  if (!plainBooking) {
+  if (guestSent) return <TourRequestSent sent={guestSent} tourTitle={tourTitle} />;
+
+  // Запрос мест держит место и требует входа: гостю сразу короткая заявка.
+  if (!plainBooking && !guest) {
     return (
       <div className="space-y-4">
         <div>
@@ -650,7 +709,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
       <div>
         <label htmlFor="booking-date" className="ds-label flex items-center gap-1.5 mb-1.5">
           <Calendar className="w-3.5 h-3.5" />
-          Дата заезда *
+          {guest ? 'Дата заезда — можно не выбирать' : 'Дата заезда *'}
         </label>
         {/* Дата из ?date= — в серверном HTML. Календарь TourDateField
             появляется только после JS; агент без JS (curl) видит значение
@@ -697,6 +756,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
           value={formData.booking_date}
           onChange={setDate}
           inputId="booking-date"
+          required={!guest}
           invalid={invalid('booking_date')}
           seasonWindow={seasonWindow}
           onCalendarState={setDateFieldState}
@@ -830,7 +890,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
             {...invalidProps('tourist_phone')}
           />
         </div>
-        <div>
+        {!guest && <div>
           {/* Почта обязательна (решение владельца 04.10, пересматривает 24.09):
               подтверждение оператора и ссылка на оплату доходят до гостя
               только письмом. Без неё подтверждённую заявку оплатить нечем. */}
@@ -857,7 +917,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
               ? 'Пришлём ссылку на заявку, а когда оператор подтвердит — на оплату.'
               : 'Пришлём ссылку на заявку и сообщим, когда оператор подтвердит.'}
           </p>
-        </div>
+        </div>}
       </div>
 
       <div>
@@ -983,8 +1043,8 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
         <LeadLoginHint />
         <SubmitButton
           phase={sentOk ? 'done' : loading ? 'sending' : 'idle'}
-          disabled={!formData.booking_date || !pdConsent}
-          aria-describedby={!formData.booking_date || !pdConsent ? 'booking-submit-hint' : undefined}
+          disabled={needsDate || !pdConsent}
+          aria-describedby={needsDate || !pdConsent ? 'booking-submit-hint' : undefined}
           className="ds-btn ds-btn-primary w-full whitespace-nowrap px-6 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200"
           idleLabel={<>Оставить заявку<ChevronRight className="w-4 h-4" aria-hidden="true" /></>}
           doneLabel="Заявка записана"
@@ -993,7 +1053,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
             «заполните форму» на два разных препятствия заставляет искать
             глазами, чего не хватает (урок #1780). Текст — основным цветом,
             предупреждает иконка: жёлтый текст на белом давал 2.5:1. */}
-        {!formData.booking_date ? (
+        {needsDate ? (
           <p id="booking-submit-hint" className="flex items-start gap-1.5 text-xs text-[var(--text-primary)]">
             <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-px text-[var(--warning)]" aria-hidden="true" />
             {datesAbove
@@ -1009,7 +1069,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
             <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-px text-[var(--warning)]" aria-hidden="true" />
             Отметьте согласие на обработку данных — без него мы не сможем связаться с вами.
           </p>
-        ) : (
+        ) : !guest && (
           <p className="text-xs text-[var(--text-secondary)]">
             После создания заявки откроется страница заявки с дальнейшими шагами. Оператор получит уведомление автоматически.
           </p>

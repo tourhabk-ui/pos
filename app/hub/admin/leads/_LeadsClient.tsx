@@ -274,6 +274,39 @@ function SourceDataBlock({ sd }: { sd: LeadSourceData }) {
   );
 }
 
+/**
+ * Передать заявку, контакт которой турист не подтвердил в боте (1653): у
+ * человека может не быть ни MAX, ни Telegram. Компания получит имя и телефон,
+ * поэтому сначала звонок, а кнопка говорит об этом словами.
+ */
+export function ReleaseLead({ leadId, onReleased }: { leadId: string; onReleased: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function release() {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/admin/leads/${leadId}/release`, { method: 'POST' });
+      const data = await res.json().catch(() => null) as { success?: boolean; error?: string } | null;
+      if (res.ok && data?.success) { onReleased(); return; }
+      setError(data?.error ?? 'Заявка не передана');
+    } catch {
+      setError('Нет связи — заявка не передана');
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="space-y-2 text-sm text-[var(--text-secondary)]">
+      <p>Компаниям заявка не уходит, пока турист не подтвердит контакт в MAX или Telegram. Позвоните ему — и передайте заявку сами.</p>
+      <button type="button" onClick={release} disabled={busy} className="ds-btn ds-btn-secondary disabled:opacity-50">
+        {busy ? 'Передаём…' : 'Созвонились — передать заявку'}
+      </button>
+      {error && <p role="alert" className="text-[var(--danger)]">{error}</p>}
+    </div>
+  );
+}
+
 function LeadCard({ lead, onUpdate, onDelete }: { lead: Lead; onUpdate: (id: string, patch: Partial<Lead>) => void; onDelete: (id: string) => void }) {
   const [open, setOpen]           = useState(false);
   const [notes, setNotes]         = useState(lead.notes ?? '');
@@ -402,9 +435,7 @@ function LeadCard({ lead, onUpdate, onDelete }: { lead: Lead; onUpdate: (id: str
           )}
 
           {lead.awaiting_contact === true && (
-            <p className="text-sm text-[var(--text-secondary)]">
-              Компаниям заявка не уходит, пока турист не подтвердит контакт в MAX или Telegram. Позвоните сами, если ответ нужен раньше.
-            </p>
+            <ReleaseLead leadId={lead.id} onReleased={() => onUpdate(lead.id, { awaiting_contact: false })} />
           )}
 
           {/* Source data */}

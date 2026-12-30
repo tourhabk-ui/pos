@@ -151,4 +151,70 @@ withPg('подтверждение контакта заявки (1551)', () => 
     found = (await pool.query(FOLLOWUP_LEADS_SQL, [...FOLLOWUP_LEADS_PARAMS])).rows.map((r: { id: string }) => r.id);
     expect(found).toContain(ids.u2);
   });
+
+  it('заявка гостя на тур без даты: записана оператору, ему не видна; администратор передаёт её один раз (1653)', async () => {
+    const { sendTourRequest } = await import('@/lib/requests/tour-request');
+    const { releaseLeadByAdmin } = await import('@/lib/leads/contact-verify-service');
+    const { guestTextNeedsLogin } = await import('@/lib/leads/lead-session');
+    const { leadScopeCond } = await import('@/lib/leads/ownership');
+    const tour = await pool.query(
+      `INSERT INTO operator_tours (operator_id, title, base_price, is_active, is_published)
+       VALUES ($1, 'Тур гостя', 5000, TRUE, TRUE) RETURNING id`, [partnerA],
+    );
+    const text = 'Нас двое, хотим спокойный темп и много фотографий';
+    const input = {
+      tourId: Number(tour.rows[0].id), participants: 2, name: 'Гость', phone: '+79141112233', comment: text,
+      consent: { at: new Date(), ip: '203.0.113.5', source: 'tour-form', version: PD_CONSENT_VERSION } as never,
+    };
+    const out = await sendTourRequest({ ...input, date: null });
+    expect(out).toMatchObject({ state: 'sent', created: true, operatorId: partnerA });
+    const id = (out as { leadId: string }).leadId;
+    // Второй гость с тем же телефоном получает свою заявку: ссылка первого живёт (ревью #4902).
+    const { issueLeadContactVerify } = await import('@/lib/leads/contact-verify-service');
+    const hashOf = async (lead: string) => (await pool.query('SELECT contact_verify_token_hash AS h FROM leads WHERE id = $1', [lead])).rows[0].h;
+    await issueLeadContactVerify(id);
+    const before = await hashOf(id);
+    const second = await sendTourRequest({ ...input, date: null });
+    expect(second).toMatchObject({ created: true });
+    await issueLeadContactVerify((second as { leadId: string }).leadId);
+    expect((second as { leadId: string }).leadId).not.toBe(id);
+    expect(await hashOf(id)).toBe(before);
+    // Подтверждённый мессенджером не сливается с неподтверждённой — и сливается со своей отпущенной.
+    const viaMax = await sendTourRequest({ ...input, date: null, verifiedVia: 'max' });
+    expect(viaMax).toMatchObject({ created: true });
+    expect(await sendTourRequest({ ...input, date: null, verifiedVia: 'max' })).toMatchObject({ leadId: (viaMax as { leadId: string }).leadId, created: false });
+    // То же — в общем создании заявки: неподтверждённая чужая не повтор, отпущенная своя — повтор.
+    const { createLeadDetailed } = await import('@/lib/leads/create');
+    const form = { name: 'Гость', phone: '+79141112255', comment: 'Хочу к вулкану', pd_consent: input.consent };
+    const open = await createLeadDetailed({ ...form, contact_verify: 'required', distinct: true });
+    const mine = await createLeadDetailed({ ...form, contact_verify: 'max' });
+    expect(mine).toMatchObject({ created: true });
+    expect(mine!.id).not.toBe(open!.id);
+    expect(await createLeadDetailed({ ...form, contact_verify: 'max' })).toMatchObject({ id: mine!.id, created: false });
+    // Календаря и сезона у тура нет — дата принимается, места подтвердит оператор.
+    const dated = await sendTourRequest({ ...input, date: '2099-07-10' });
+    expect(dated).toMatchObject({ state: 'sent', created: true });
+
+    // Тот же текст: свой телефон не в счёт, с двух других — вход.
+    expect(await guestTextNeedsLogin(text, '+79990000009')).toBe(false);
+    await sendTourRequest({ ...input, phone: '+79141112244', date: null });
+    expect(await guestTextNeedsLogin(text, '+79990000009')).toBe(true);
+    expect(await guestTextNeedsLogin(text, '+79141112244')).toBe(false);
+
+    const cond = leadScopeCond({ kind: 'owner', partnerId: partnerA, claimUnowned: true }, 1);
+    const seen = async () => (await pool.query(`SELECT id::text AS id FROM leads WHERE TRUE${cond.cond}`, cond.vals)).rows.map((r: { id: string }) => r.id);
+    expect(await seen()).not.toContain(id);
+    personal.mockClear();
+    expect(await releaseLeadByAdmin(id)).toBe('released');
+    expect(await releaseLeadByAdmin(id)).toBe('nothing');
+    expect(personal).toHaveBeenCalledTimes(1);
+    expect(personal).toHaveBeenCalledWith(expect.objectContaining({ operatorId: partnerA, leadId: id }));
+    expect(await seen()).toContain(id);
+    expect((await pool.query('SELECT contact_verified_via AS via FROM leads WHERE id = $1', [id])).rows[0].via).toBe('admin');
+
+    // Отменённую клиентом не воскрешаем.
+    const cancelled = (dated as { leadId: string }).leadId;
+    await pool.query(`UPDATE leads SET status = 'cancelled' WHERE id = $1`, [cancelled]);
+    expect(await releaseLeadByAdmin(cancelled)).toBe('nothing');
+  });
 });

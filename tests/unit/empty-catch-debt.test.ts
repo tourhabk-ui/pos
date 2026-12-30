@@ -363,7 +363,7 @@ describe('AI-конвейер лида называет свой отказ (POS
       notifyOperatorNewLead: vi.fn(async () => undefined),
     }));
     vi.doMock('@/lib/notifications/telegram', () => ({ telegramService: { sendMessage: vi.fn(async () => ({ success: true })) } }));
-    vi.doMock('@/lib/rate-limit', () => ({ createRateLimiter: () => ({ check: () => true }), getTrustedClientIp: () => '203.0.113.7' }));
+    vi.doMock('@/lib/rate-limit', () => ({ createRateLimiter: () => ({ check: () => true }), getTrustedClientIp: () => '203.0.113.7', getTrustedClientIpOrNull: () => '203.0.113.7' }));
     const processMock = vi.fn(async () => { throw processError; });
     vi.doMock('@/lib/services/operators/lead-processor.service', () => ({ leadProcessor: { process: processMock } }));
     vi.doMock('@/lib/leads/create', () => ({

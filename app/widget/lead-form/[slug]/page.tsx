@@ -137,9 +137,9 @@ export default function LeadFormPage() {
           pd_consent: true,
         }),
       });
-      // Без входа заявку не отправить (слово владельца 14.12). Виджет живёт в
-      // iframe на чужом сайте — вход и та же форма открываются на странице
-      // компании на Ведаре в новой вкладке.
+      // Вход просят только у рассылки и сверх суточного предела адреса
+      // (lib/leads/lead-session). Виджет живёт в iframe на чужом сайте — вход и
+      // та же форма открываются на странице компании на Ведаре в новой вкладке.
       if (res.status === 401) {
         window.open(leadLoginHref('/operators/' + encodeURIComponent(slug)), '_blank', 'noopener');
         setError(lang === 'ru' ? LEAD_LOGIN_TEXT : 'Please sign in on vedarai.ru (MAX, Telegram or email) to send the request: it has opened in a new tab.');
@@ -347,7 +347,7 @@ export default function LeadFormPage() {
           </p>
         )}
 
-        <LeadLoginHint href={leadLoginHref('/operators/' + encodeURIComponent(slug))} newTab />
+        <LeadLoginHint />
         <button
           type="submit"
           disabled={submitting || !name.trim() || !phone.trim() || !pdConsent}

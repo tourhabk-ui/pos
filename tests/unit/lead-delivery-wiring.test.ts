@@ -57,11 +57,12 @@ describe('POST /api/leads — производитель: итог личной 
     vi.doMock('@/lib/leads/delivery-outcome', () => ({ recordPartnerDelivery: recordMock, lastPartnerDeliveries: vi.fn() }));
     vi.doMock('@/lib/notifications/lead-notify', () => ({ notifyPartnerNewLeadPersonally: personalMock, notifyOperatorNewLead: vi.fn(async () => undefined) }));
     vi.doMock('@/lib/notifications/telegram', () => ({ telegramService: { sendMessage: vi.fn(async () => ({ success: true })) } }));
-    vi.doMock('@/lib/rate-limit', () => ({ createRateLimiter: () => ({ check: () => true }), getTrustedClientIp: () => '203.0.113.5' }));
+    vi.doMock('@/lib/rate-limit', () => ({ createRateLimiter: () => ({ check: () => true }), getTrustedClientIp: () => '203.0.113.5', getTrustedClientIpOrNull: () => '203.0.113.5' }));
     vi.doMock('@/lib/services/operators/lead-processor.service', () => ({ leadProcessor: { process: vi.fn(async () => { throw new Error('не в этом тесте'); }) } }));
+    const createMock = vi.fn(async (_lead: Record<string, unknown>) => ({ id: 'lead-1', created: true }));
     vi.doMock('@/lib/leads/create', () => ({
       createLead: vi.fn(async () => 'lead-1'),
-      createLeadDetailed: vi.fn(async () => ({ id: 'lead-1', created: true })),
+      createLeadDetailed: createMock,
     }));
     vi.doMock('@/lib/analytics/self-visit', () => ({ isSelfVisit: () => false }));
     vi.doMock('@/lib/mcp/handoff', () => ({ attachMcpAttribution: vi.fn(async () => null), MCP_ATTRIBUTION: { cookieName: 'mcp_h' } }));
@@ -79,6 +80,8 @@ describe('POST /api/leads — производитель: итог личной 
     }));
     expect(res.status).toBe(201);
     expect((await res.json()).verify).toEqual(verifyLinks);
+    // Гость: своя заявка, а не ключ чужой с тем же телефоном (ревью #4902).
+    expect(createMock.mock.calls[0]![0]).toMatchObject({ contact_verify: 'required', distinct: true });
     await new Promise((r) => setTimeout(r, 20));
     expect(personalMock).not.toHaveBeenCalled();
     expect(recordMock).not.toHaveBeenCalled();

@@ -25,6 +25,7 @@ import { isRealDate, kamchatkaToday } from '@/lib/seat-requests/core';
 import { tourOpenByLinkSql } from '@/lib/tours/public-visibility';
 import { isClosedByPlatform } from '@/lib/tours/date-closure';
 import { PLATFORM_CLOSED_LEAD_NOTE } from '@/lib/mcp/booking-closed-date';
+import { LEAD_VERIFY_NOT_ISSUED } from '@/lib/leads/contact-verify';
 import { createLeadDetailed, findRecentLeadByCommentPrefix } from '@/lib/leads/create';
 import type { PdConsentRecord } from '@/lib/legal/pd-consent';
 
@@ -118,7 +119,8 @@ export async function askOperatorAboutDate(input: DateQuestionInput, deps: DateQ
   if (closed !== true) return { state: 'not_platform_closed' };
 
   const prefix = tourRequestPrefix(tour.title, tour.id, input.date);
-  const existing = await (deps.findRecent ?? findRecentLeadByCommentPrefix)(input.phone, prefix);
+  // Повтор — только у подтверждённого мессенджером контакта (как у lib/requests/tour-request).
+  const existing = input.verifiedVia ? await (deps.findRecent ?? findRecentLeadByCommentPrefix)(input.phone, prefix, { releasedOnly: true }) : null;
   if (existing) {
     return { state: 'sent', leadId: existing, created: false, tourTitle: tour.title, operatorId: tour.operator_id, operatorName: tour.operator_name };
   }
@@ -142,6 +144,7 @@ export async function askOperatorAboutDate(input: DateQuestionInput, deps: DateQ
     // Контакт введён в форму брони — до подтверждения в боте заявка только у
     // администратора (1551, правило владельца 11.12, «да» 14.12).
     contact_verify: input.verifiedVia ?? 'required',
+    distinct: !input.verifiedVia,
   });
   if (!saved) return { state: 'failed' };
   return {
@@ -167,7 +170,10 @@ export function dateQuestionRefusal(o: DateQuestionOutcome): { status: number; e
 }
 
 /** Что сказать человеку после отправки: это вопрос, не бронь; где ответ — зависит от того, выдана ли страница заявки. */
-export function dateQuestionSentText(hasPage: boolean, awaitingContact = false): string {
+export function dateQuestionSentText(hasPage: boolean, awaitingContact = false, hasVerify = true): string {
+  if (awaitingContact && !hasVerify) {
+    return `Вопрос записан: ходит ли оператор в этот день. Это не бронь — места не закреплены. ${LEAD_VERIFY_NOT_ISSUED}`;
+  }
   // Контакт ещё не подтверждён (1551): оператор получит вопрос после подтверждения в боте.
   if (awaitingContact) {
     return 'Вопрос записан: ходит ли оператор в этот день. Это не бронь — места не закреплены. '

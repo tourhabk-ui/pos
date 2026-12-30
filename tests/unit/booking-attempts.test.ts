@@ -68,9 +68,10 @@ describe('перепись только читает и не врёт окном
 describe('список маршрутов брони соответствует коду', () => {
   it('маршрут формы на карточке тура в списке', () => {
     const form = readFileSync(join(process.cwd(), 'components/marketplace/BookingFormClient.tsx'), 'utf-8');
-    const used = form.match(/fetch\('(\/api\/[^']+)'/)?.[1];
-    expect(used, 'форма брони больше не шлёт на известный адрес').toBeTruthy();
-    expect(BOOKING_ROUTES as readonly string[]).toContain(used as string);
+    // Дверей у формы две — вошедшего и гостя; вопрос о дате бронью не считается.
+    const used = [...form.matchAll(/fetch\('(\/api\/[^']+)'/g)].map((m) => m[1]!).filter((u) => u !== '/api/leads/tour-date-question');
+    expect(used, 'форма брони больше не шлёт на известный адрес').toHaveLength(2);
+    expect(BOOKING_ROUTES as readonly string[]).toEqual(expect.arrayContaining(used));
   });
 
   it('каждый маршрут списка существует файлом', () => {

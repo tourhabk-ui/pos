@@ -339,7 +339,7 @@ export function CharterRequestForm({ carrierSlug, carrierName, destinations, ini
 
       {/* Неактивная — и выглядит неактивной: прежде она оставалась яркой, и
           нажатие без ответа читалось как «не работает». */}
-      <LeadLoginHint />
+      <LeadLoginHint door="login" />
       <SubmitButton
         phase={sentOk ? 'done' : submitting ? 'sending' : 'idle'}
         className="ds-btn ds-btn-primary w-full disabled:opacity-50 disabled:cursor-not-allowed"
