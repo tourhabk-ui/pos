@@ -10,7 +10,7 @@ import '@fontsource-variable/playfair-display/wght.css';
 import '@fontsource-variable/playfair-display/wght-italic.css';
 import '@fontsource-variable/inter/wght.css';
 import '@fontsource-variable/jetbrains-mono/wght.css';
-// Знак рубля — отдельно и последним: иначе цена на странице тянет 85 КБ latin-ext.
+// Знак рубля — отдельным семейством: иначе цена на странице тянет 85 КБ latin-ext.
 import './fonts/ruble.css';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { PUBLIC_NAP, REQUISITES } from '@/lib/legal/requisites';
