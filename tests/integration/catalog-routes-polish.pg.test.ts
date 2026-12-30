@@ -71,6 +71,24 @@ withPg('каталог маршрутов: порядок, сортировки,
     return { titles: items.map((i) => i.title), total: meta.total };
   }
 
+  it('строка маршрута по любому из двух номеров находится без чтения всей таблицы (1640)', async () => {
+    const c = await pool.connect();
+    try {
+      await c.query('BEGIN');
+      // Таблица сцены мала, и без запрета база читала бы её целиком при любом индексе.
+      await c.query('SET LOCAL enable_seqscan = off');
+      const plan = (await c.query<{ 'QUERY PLAN': string }>(
+        `EXPLAIN SELECT 1 FROM kamchatka_routes k WHERE k.id = $1::uuid OR k.ark_id = $1::uuid`,
+        ['00000000-0000-4000-8000-000000000001'],
+      )).rows.map((r) => r['QUERY PLAN']).join('\n');
+      expect(plan).not.toMatch(/Seq Scan/);
+      expect(plan).toContain('kamchatka_routes_pkey');
+    } finally {
+      await c.query('ROLLBACK');
+      c.release();
+    }
+  });
+
   it('статья «Долина гейзеров» (1579): история и правила, без среза цен; сезон — словами посадочной; повтор ничего не меняет', async () => {
     // Статьи заведены на проде загрузчиком: миграции их только правят. Строка своя, текст кладёт 1471.
     const migration = (f: string) => pool.query(readFileSync(join(process.cwd(), 'migrations', f), 'utf-8'));
