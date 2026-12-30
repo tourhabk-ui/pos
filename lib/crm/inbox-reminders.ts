@@ -147,7 +147,7 @@ export const INBOX_REMIND_SQL: Readonly<Record<InboxRemindKind, string>> = {
                ) AS last_day
       ) d
       ${contactJoin('lead', 'l.operator_id', 'l.id::text')}
-     WHERE l.is_self = FALSE AND l.source_data->>'kind' = 'charter' AND d.last_day IS NOT NULL
+     WHERE l.is_self = FALSE AND ${leadReleasedSql('l')} AND l.source_data->>'kind' = 'charter' AND d.last_day IS NOT NULL
        AND EXISTS (SELECT 1 FROM lead_activity_log t
                     WHERE t.lead_id = l.id AND t.action = 'partner_answered' AND t.details->>'answer' = 'take')
        AND NOT EXISTS (SELECT 1 FROM lead_activity_log a WHERE a.lead_id = l.id AND a.action = 'ride_outcome')

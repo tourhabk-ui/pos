@@ -420,7 +420,7 @@ export async function cancelLeadByClient(args: {
           ? 'no_addressee'
           : await notifyRequestOperator({
             operatorId: lead.operator_id, leadId: lead.id,
-            text: () => operatorCancelText('request', facts, agent),
+            text: () => operatorCancelText('request', facts, agent), knowsLead: true,
             log: { tag: 'cancel-request', about: 'о просьбе отменить' },
           });
         const manager: ManagerNotice = told !== 'no_addressee' && operatorTold(told)

@@ -407,9 +407,10 @@ export function operatorDateText(
 
 /** Оператору — лично, в его MAX или Telegram: общий путь с «Отменить заявку» (lib/requests/notify-request-operator). */
 function notifyOperator(
-  operatorId: string, leadId: string, text: (withButtons: boolean) => string, answer = false,
+  operatorId: string, leadId: string, text: (withButtons: boolean) => string,
+  opts: { answer?: boolean; knowsLead?: boolean } = {},
 ): Promise<OperatorNotice> {
-  return notifyRequestOperator({ operatorId, leadId, text, answer, log: { tag: 'my-trip-date', about: 'о дате' } });
+  return notifyRequestOperator({ operatorId, leadId, text, ...opts, log: { tag: 'my-trip-date', about: 'о дате' } });
 }
 
 /** Чем кончилась попытка сменить дату — одно на каждую дверь; слова — у двери. */
@@ -505,7 +506,7 @@ export async function changeLeadDateByClient(args: {
     }
     if (logId !== null) {
       const changedFacts = factsOf(u);
-      const notice = await notifyOperator(u.lead.operator_id, leadId, (b) => operatorDateText('changed', changedFacts, b), true);
+      const notice = await notifyOperator(u.lead.operator_id, leadId, (b) => operatorDateText('changed', changedFacts, b), { answer: true });
       try {
         await pool.query(MY_TRIP_DATE_DELIVERY_SQL, [logId, notice]);
       } catch (err) {
@@ -536,7 +537,7 @@ export async function changeLeadDateByClient(args: {
   }
   if (logId === null) return { kind: 'limit' };
   const requested = operatorDateText('request', factsOf(u));
-  const notice = await notifyOperator(u.lead.operator_id, leadId, () => requested);
+  const notice = await notifyOperator(u.lead.operator_id, leadId, () => requested, { knowsLead: true });
   try {
     await pool.query(MY_TRIP_DATE_DELIVERY_SQL, [logId, notice]);
   } catch (err) {

@@ -221,7 +221,7 @@ export const INBOX_SQL: Readonly<Record<InboxKind, string>> = {
            WHERE a.lead_id = l.id AND a.action = 'ride_outcome'
         ) ro
         ${contactJoin('lead', 'l.id::text')}
-       WHERE l.operator_id = $1 AND l.is_self = FALSE
+       WHERE l.operator_id = $1 AND l.is_self = FALSE AND ${leadReleasedSql('l')}
          AND l.source_data->>'kind' = 'charter'
          AND d.last_day IS NOT NULL
          AND EXISTS (SELECT 1 FROM lead_activity_log t

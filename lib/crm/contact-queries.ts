@@ -5,6 +5,7 @@
  * Каждый запрос скоупится `partner_id` вошедшего партнёра в самом SQL: чужой
  * контакт не находится, а не «находится и отсекается» кодом после.
  */
+import { leadReleasedSql } from '@/lib/leads/contact-verify';
 import { CONTACT_NAME_SQL } from '@/lib/crm/contact-name-sql';
 import { pool } from '@/lib/db-pool';
 import { normalizeEmail, normalizeName, normalizePhoneKey, type SourceKind } from '@/lib/crm/contacts';
@@ -177,11 +178,12 @@ export const SOURCE_SUMMARY_SQL: Readonly<Record<SourceKind, string>> = {
       LEFT JOIN partners op ON op.id = sb.ordered_by_partner_id
      WHERE sb.id = ANY($1::uuid[])`,
   // У лида желаемые даты — текстом, как их написал человек («вторая половина июля»).
+  // Контакт не подтверждён (1551) — о заявке не говорится ничего, даже если связь осталась.
   lead: `
     SELECT l.id::text AS id, l.route_title AS title, l.desired_dates AS date_from, NULL::text AS date_to,
            l.status, l.group_size::int AS people, l.name AS person_name
       FROM leads l
-     WHERE l.id = ANY($1::uuid[])`,
+     WHERE l.id = ANY($1::uuid[]) AND ${leadReleasedSql('l')}`,
   agent_client: `
     SELECT c.id::text AS id, c.company AS title, NULL::text AS date_from, NULL::text AS date_to,
            c.status, NULL::int AS people, c.name AS person_name

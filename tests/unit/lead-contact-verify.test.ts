@@ -7,6 +7,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import ts from 'typescript';
 import { repoCodeFiles } from '../helpers/repo-code';
 import {
   LEAD_RELEASED_SQL,
@@ -88,27 +89,56 @@ const READS_UNRELEASED: Readonly<Record<string, string>> = {
   'lib/leads/unowned-access-census.ts': 'перепись администратора, только числа',
   'lib/manager-queue/queue.ts': 'очередь менеджера Ведара',
   'lib/max/admin-actions.ts': 'чат администратора',
-  'lib/max/admin-read.ts': 'чат администратора',
   'lib/mcp/change-request.ts': 'сам клиент по ключу; партнёру пишет notifyRequestOperator',
   'lib/mcp/request-status.ts': 'сам клиент по ключу',
   'lib/requests/answer-notice.ts': 'сообщение клиенту после ответа партнёра',
   'lib/requests/chat-answer.ts': 'кнопка ответа: приходит партнёру только с выданной заявкой',
   'lib/requests/my-trip-date.ts': 'сам клиент; партнёру пишет notifyRequestOperator',
-  'lib/services/operators/lead-processor.service.ts': 'разбор по id; вход держит leadScopeCond',
+  'lib/rental/request-answer-store.ts': 'сообщение клиенту после записанного ответа; сам ответ — только по выданной',
   'lib/transfers/carrier-reviews.ts': 'менеджер Ведара и отзыв после поездки',
 };
 
+/** Каждая строка запроса файла отдельно: условие в одном запросе не оправдывает соседний. */
+function sqlTexts(src: string): string[] {
+  const out: string[] = [];
+  const walk = (n: ts.Node): void => {
+    if (ts.isTemplateExpression(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isStringLiteral(n)) {
+      out.push(n.getText());
+      return;
+    }
+    ts.forEachChild(n, walk);
+  };
+  walk(ts.createSourceFile('f.ts', src, ts.ScriptTarget.Latest, true));
+  return out;
+}
+
+/** Запрос читает заявки по адресату: через псевдоним заявок (любой) или колонкой без псевдонима. */
+function byAddressee(q: string): boolean {
+  const aliases = [...q.matchAll(/\b(?:FROM|JOIN) leads(?:\s+AS)?(?:\s+([a-z_]\w*))?/g)].map((m) => m[1]).filter(Boolean);
+  if (!/\b(FROM|JOIN) leads\b/.test(q)) return false;
+  return /(?<![.\w])operator_id\s*=\s*(\$|ANY)/.test(q) || aliases.some((a) => new RegExp(`\\b${a}\\.operator_id`).test(q));
+}
+
+const unreleasedReaders = (src: string): string[] => sqlTexts(src)
+  .filter((q) => byAddressee(q) && !/leadReleasedSql\(|LEAD_RELEASED_SQL/.test(q));
+
 describe('читатели заявок с адресатом', () => {
-  it('каждый спрашивает, отпущена ли заявка, — или назван с причиной', () => {
+  it('каждый запрос спрашивает, отпущена ли заявка, — или файл назван с причиной', () => {
     const silent = repoCodeFiles()
-      .filter((f) => /^(app|lib)\//.test(f))
+      .filter((f) => /^(app|lib)\/.*\.tsx?$/.test(f))
       .filter((f) => {
         const src = readFileSync(join(process.cwd(), f), 'utf8');
-        return /\b(FROM|JOIN) leads\b/.test(src)
-          && /operator_id\s*=\s*(\$|ANY)|\bl\.operator_id/.test(src)
-          && !/leadReleasedSql\(|\$\{LEAD_RELEASED_SQL|leadScopeCond\(/.test(src);
+        // Область кабинета собирает leadScopeCond — условие выдачи внутри неё (lib/leads/ownership).
+        // Разбор дорогой: сначала — есть ли в файле запрос к заявкам вообще.
+        return /\b(FROM|JOIN) leads\b/.test(src) && !/leadScopeCond\(/.test(src) && unreleasedReaders(src).length > 0;
       });
     expect(silent.sort()).toEqual(Object.keys(READS_UNRELEASED).sort());
+  });
+
+  it('условие в соседнем запросе того же файла не оправдывает', () => {
+    const src = "const A = `SELECT 1 FROM leads l WHERE l.operator_id = $1 AND ${leadReleasedSql('l')}`; const B = `SELECT name FROM leads l WHERE l.operator_id = $1`;";
+    expect(unreleasedReaders(src)).toHaveLength(1);
+    expect(unreleasedReaders('const C = `SELECT name FROM leads AS x WHERE x.operator_id = $1`;')).toHaveLength(1);
   });
 });
 

@@ -39,18 +39,22 @@ export async function notifyRequestOperator(args: {
   text: (withButtons: boolean) => string;
   /** Под сообщением — кнопки ответа по заявке. */
   answer?: boolean;
+  /** Адресат уже ответил по заявке: он её знает, выдача не спрашивается. */
+  knowsLead?: boolean;
   /** Метка для лога: модуль и о чём сообщение («my-trip-date», «о дате»). */
   log: { tag: string; about: string };
 }): Promise<OperatorNotice> {
   const { operatorId, leadId, text, log } = args;
   // Контакт не подтверждён (1551): партнёр этой заявки не видел — «отменена»
   // или «дата другая» пришли бы ему о незнакомой. Увидит её, когда отпустят.
-  try {
-    const { rows } = await pool.query<{ released: boolean }>(REQUEST_RELEASED_SQL, [leadId]);
-    if (rows[0]?.released === false) return 'held';
-  } catch (err) {
-    console.error(`[${log.tag}] выдана ли заявка ${leadId} адресату, не прочиталось — ${log.about} не сообщено:`, logText(err instanceof Error ? err.message : err, 160));
-    return 'unknown';
+  if (!args.knowsLead) {
+    try {
+      const { rows } = await pool.query<{ released: boolean }>(REQUEST_RELEASED_SQL, [leadId]);
+      if (rows[0]?.released === false) return 'held';
+    } catch (err) {
+      console.error(`[${log.tag}] выдана ли заявка ${leadId} адресату, не прочиталось — ${log.about} не сообщено:`, logText(err instanceof Error ? err.message : err, 160));
+      return 'unknown';
+    }
   }
   const { reachForPartner } = await import('@/lib/partners/reach');
   const reach = await reachForPartner(operatorId);
