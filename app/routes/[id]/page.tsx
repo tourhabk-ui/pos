@@ -3,6 +3,7 @@ import { LANDING_CANONICAL } from '@/lib/landings/landings';
 import { LandingCrossLink } from '@/components/landings/LandingCrossLink';
 import { cache } from 'react';
 import { notFound, permanentRedirect } from 'next/navigation';
+import { routeDurationDays } from '@/lib/routes/route-days';
 import RouteDetailClient, { type RouteDetail } from './_RouteDetailClient';
 import { loadRouteDetail, logQueryFailure } from '@/lib/routes/route-detail';
 import { relatedRoutesFor, type RelatedRoute } from '@/lib/routes/related';
@@ -172,8 +173,7 @@ async function getRouteRaw(idOrSlug: string) {
       lat: r.lat != null ? parseFloat(r.lat as string) : null,
       lng: r.lng != null ? parseFloat(r.lng as string) : null,
       sourceUrl: publicSourceUrl(r.source_url as string | null, r.source_name as string | null),
-      durationDays: payload.duration_days != null ? Number(payload.duration_days)
-        : r.kr_duration_days != null ? Number(r.kr_duration_days) : null,
+      durationDays: routeDurationDays(payload.duration_days, r.kr_duration_days, r.duration_hours),
       // Тип проверяется, а не обещается: у двух маршрутов season — массив, и
       // каст `as string` ронял generateMetadata (500 боту, перепись 13.10).
       season: payloadText(payload.season) ?? payloadText(r.kr_season),
