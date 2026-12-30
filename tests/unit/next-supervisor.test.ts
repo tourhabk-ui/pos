@@ -188,6 +188,97 @@ describe('правило надзора (createNextSupervisor из start.js)', (
   });
 });
 
+// ── Дверь: запрос ждёт, пока Next откроет порт (30.12) ────────────────────
+
+const GATE_BLOCK = readFileSync(START, 'utf8').match(/\/\/ <nextGate>([\s\S]*?)\/\/ <\/nextGate>/)?.[1] ?? '';
+
+interface Gate { opening(): void; closed(): void; pass(done: (up: boolean) => void): void }
+interface GateDeps {
+  probe: (cb: (up: boolean) => void) => void;
+  setTimer: Deps['setTimer'];
+  clearTimer: Deps['clearTimer'];
+}
+const createNextGate = new Function(`${GATE_BLOCK}; return createNextGate;`)() as (deps: GateDeps) => Gate;
+
+describe('дверь к Next (createNextGate из start.js)', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  function gateRig() {
+    const port = { open: false, held: [] as Array<(up: boolean) => void>, hold: false };
+    const gate = createNextGate({
+      probe: (cb) => { if (port.hold) port.held.push(cb); else cb(port.open); },
+      setTimer: (fn, ms) => setTimeout(fn, ms),
+      clearTimer: (t) => clearTimeout(t),
+    });
+    return { gate, port };
+  }
+
+  it('порт закрыт — запрос ждёт; открылся — уходит один раз', () => {
+    const { gate, port } = gateRig();
+    const done = vi.fn();
+    gate.opening();
+    gate.pass(done);
+    vi.advanceTimersByTime(3 * SEC);
+    expect(done).not.toHaveBeenCalled();
+    port.open = true;
+    vi.advanceTimersByTime(200);
+    expect(done.mock.calls).toEqual([[true]]);
+    vi.advanceTimersByTime(60 * SEC);
+    expect(done).toHaveBeenCalledTimes(1);
+
+    const next = vi.fn();
+    gate.pass(next);
+    expect(next.mock.calls).toEqual([[true]]);
+  });
+
+  it('пришёл раньше, чем Next запущен (идёт накат), — тоже ждёт', () => {
+    const { gate, port } = gateRig();
+    const done = vi.fn();
+    gate.pass(done);
+    port.open = true;
+    vi.advanceTimersByTime(SEC);
+    expect(done).not.toHaveBeenCalled();
+    gate.opening();
+    expect(done.mock.calls).toEqual([[true]]);
+  });
+
+  it('не дождались за 15 с — отказ, а не вечное ожидание', () => {
+    const { gate } = gateRig();
+    const done = vi.fn();
+    gate.opening();
+    gate.pass(done);
+    vi.advanceTimersByTime(15 * SEC - 1);
+    expect(done).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(done.mock.calls).toEqual([[false]]);
+  });
+
+  it('Next вышел — дверь закрыта; запоздалая проба прежнего процесса её не открывает', () => {
+    const { gate, port } = gateRig();
+    port.hold = true;
+    gate.opening();
+    gate.closed();
+    const done = vi.fn();
+    gate.pass(done);
+    port.held[0](true);
+    expect(done).not.toHaveBeenCalled();
+    port.hold = false;
+    port.open = true;
+    gate.opening();
+    expect(done.mock.calls).toEqual([[true]]);
+  });
+
+  it('очередь не бесконечна: сверх 500 ждущих — отказ сразу', () => {
+    const { gate } = gateRig();
+    gate.opening();
+    for (let i = 0; i < 500; i++) gate.pass(() => undefined);
+    const extra = vi.fn();
+    gate.pass(extra);
+    expect(extra.mock.calls).toEqual([[false]]);
+  });
+});
+
 // ── Проводка: настоящий start.js ──────────────────────────────────────────
 //
 // Порт Next (3001) в start.js записан жёстко: на него смотрят прокси, задачи
@@ -198,6 +289,8 @@ const http = require('http');
 const fs = require('fs');
 fs.appendFileSync('starts.log', process.pid + '\\n');
 process.on('SIGTERM', () => { fs.appendFileSync('signals.log', 'SIGTERM\\n'); process.exit(0); });
+// Настоящий Next открывает порт не сразу после запуска процесса.
+setTimeout(() => {
 http.createServer((req, res) => {
   if (req.url === '/die-mid-response') {
     res.writeHead(200, { 'content-type': 'text/plain' });
@@ -205,9 +298,14 @@ http.createServer((req, res) => {
     setTimeout(() => process.exit(1), 50);
     return;
   }
-  res.writeHead(200, { 'content-type': 'text/plain' });
-  res.end('next ok');
+  let body = '';
+  req.on('data', (c) => { body += c; });
+  req.on('end', () => {
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end(body ? 'got ' + body : 'next ok');
+  });
 }).listen(Number(process.env.PORT), process.env.HOSTNAME);
+}, 1200);
 `;
 
 function freePort(): Promise<number> {
@@ -232,9 +330,9 @@ function portIsFree(port: number): Promise<boolean> {
 
 interface Reply { status: number; body: string }
 
-function get(port: number, path: string, timeoutMs = 2000): Promise<Reply> {
+function get(port: number, path: string, timeoutMs = 2000, body?: string): Promise<Reply> {
   return new Promise((resolve, reject) => {
-    const r = request({ host: '127.0.0.1', port, path, method: 'GET', timeout: timeoutMs }, (res) => {
+    const r = request({ host: '127.0.0.1', port, path, method: body === undefined ? 'GET' : 'POST', timeout: timeoutMs }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c: Buffer) => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }));
@@ -242,7 +340,7 @@ function get(port: number, path: string, timeoutMs = 2000): Promise<Reply> {
     });
     r.on('timeout', () => r.destroy(new Error('timeout')));
     r.on('error', reject);
-    r.end();
+    r.end(body);
   });
 }
 
@@ -322,6 +420,17 @@ describe('настоящий start.js с подставным server.js', () => 
     if (dir) rmSync(dir, { recursive: true, force: true });
   });
 
+  it('пока Next открывает порт, посетитель ждёт, а не получает 503 (30.12)', async () => {
+    // Первый же принятый ответ — от Next: прокси слушает, Next ещё 1,2 с нет.
+    const seen: string[] = [];
+    await waitFor(async () => {
+      const r = await get(port, '/hello', 8000);
+      seen.push(`${r.status} ${r.body}`);
+      return r;
+    }, 10_000, `первый ответ прокси; вывод start.js:\n${output}`);
+    expect(seen).toEqual(['200 next ok']);
+  }, 15_000);
+
   it('Next поднят за прокси, здоровье — 200 и называет состояние Next', async () => {
     const hello = await waitFor(async () => {
       const r = await get(port, '/hello');
@@ -349,6 +458,8 @@ describe('настоящий start.js с подставным server.js', () => 
       return r.status === 200 && body.next.restarts === 1 ? body : null;
     }, 10_000, 'Next не поднят заново');
     expect(seen, 'промежуток без Next здоровье обязано назвать').toContain('503:down');
+    // Next поднят, порт ещё закрыт: отправка с телом ждёт и доходит целиком.
+    expect(await get(port, '/submit', 8000, 'точка 53.02,158.65')).toEqual({ status: 200, body: 'got точка 53.02,158.65' });
     expect(back.next.last_exit).toMatchObject({ code: 1, signal: null });
     // «running» — процесс запущен; слушает ли он порт, здоровье не судит (так
     // и при первом старте), поэтому сам ответ Next ждём отдельно.

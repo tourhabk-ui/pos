@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 const http = require('http');
+const net = require('net');
 const { spawn } = require('child_process');
 const { pipeline } = require('stream');
 const zlib = require('zlib');
@@ -192,10 +193,72 @@ function createNextSupervisor({ spawnChild, setTimer, clearTimer, now, log, onSt
 }
 // </nextSupervisor>
 
+// ── Запрос ждёт, пока Next откроет порт ───────────────────────────────────
+// Процесс Next запущен раньше, чем начал слушать: между ними секунды. До
+// 30.12 прокси на всё это время отвечал посетителю 503 «starting» — на каждом
+// выкате и после каждого падения Next, на страницу и на отправку SOS
+// одинаково. Теперь запрос придерживается и уходит в Next, как только тот
+// открыл порт. Тело запроса до этого не читается, поэтому ждать можно и POST.
+// Ожидание ограничено: дольше NEXT_WAIT_MS, сверх NEXT_WAITERS_MAX запросов
+// разом и при петле падений ответ прежний — 503.
+// Сторож — tests/unit/next-supervisor.test.ts.
+// <nextGate>
+const NEXT_WAIT_MS = 15000;
+const NEXT_POLL_MS = 100;
+const NEXT_WAITERS_MAX = 500;
+
+function createNextGate({ probe, setTimer, clearTimer }) {
+  let ready = false;
+  let round = 0; // проба прежнего процесса не открывает дверь новому
+  let waiters = new Set();
+
+  function poll(mine) {
+    probe((up) => {
+      if (mine !== round) return;
+      if (!up) { setTimer(() => poll(mine), NEXT_POLL_MS); return; }
+      ready = true;
+      const all = waiters;
+      waiters = new Set();
+      for (const w of all) { clearTimer(w.timer); w.done(true); }
+    });
+  }
+
+  return {
+    /** Next запущен заново: порт снова не открыт. */
+    opening() { ready = false; round += 1; poll(round); },
+    /** Next вышел: пробовать нечего, пока его не поднимут. */
+    closed() { ready = false; round += 1; },
+    /** done(true) — можно отправлять; done(false) — не дождались. */
+    pass(done) {
+      if (ready) { done(true); return; }
+      if (waiters.size >= NEXT_WAITERS_MAX) { done(false); return; }
+      const w = { done, timer: null };
+      w.timer = setTimer(() => { waiters.delete(w); done(false); }, NEXT_WAIT_MS);
+      waiters.add(w);
+    },
+  };
+}
+// </nextGate>
+
+const nextGate = createNextGate({
+  probe: (cb) => {
+    const s = net.connect({ host: '127.0.0.1', port: 3001 });
+    s.once('connect', () => { s.destroy(); cb(true); });
+    s.once('error', () => { s.destroy(); cb(false); });
+  },
+  setTimer: setTimeout,
+  clearTimer: clearTimeout,
+});
+
 const nextSupervisor = createNextSupervisor({
   // MIGRATIONS_STARTUP_STATE — исход наката для /api/cron/health (A08): Next
   // запускается после наката, и перезапуски несут то же состояние.
-  spawnChild: () => spawn('node', ['server.js'], { env: { ...process.env, PORT: '3001', HOSTNAME: '127.0.0.1', MIGRATIONS_STARTUP_STATE: JSON.stringify(migrationsState) }, stdio: 'inherit', cwd: __dirname }),
+  spawnChild: () => {
+    const c = spawn('node', ['server.js'], { env: { ...process.env, PORT: '3001', HOSTNAME: '127.0.0.1', MIGRATIONS_STARTUP_STATE: JSON.stringify(migrationsState) }, stdio: 'inherit', cwd: __dirname });
+    c.once('exit', () => nextGate.closed());
+    nextGate.opening();
+    return c;
+  },
   setTimer: setTimeout,
   clearTimer: clearTimeout,
   now: Date.now,
@@ -263,6 +326,17 @@ const proxy = http.createServer((req, res) => {
     res.end(JSON.stringify({ ...h.body, uptime_s: Math.round(process.uptime()), migrations: migrationsState }));
     return;
   }
+  const state = nextSupervisor.health().body.next.state;
+  if (state === 'crash_loop' || state === 'stopping') { refuseStarting(res); return; }
+  nextGate.pass((up) => {
+    if (res.destroyed) return; // человек ушёл, пока ждал
+    if (up) forwardToNext(req, res); else refuseStarting(res);
+  });
+});
+
+function refuseStarting(res) { res.writeHead(503); res.end('starting'); }
+
+function forwardToNext(req, res) {
   // Next.js 15.5.16 DNS-rebinding check compares incoming Host header against HOSTNAME.
   // Override host to match the internal bind address; preserve real host via x-forwarded-host.
   // Адрес клиента — только доверенный (clientAddressHeaders ниже).
@@ -293,9 +367,9 @@ const proxy = http.createServer((req, res) => {
       res.writeHead(r.statusCode, markdownPilotHeaders(req.url, r.headers));
       pipeline(r, res, streamDone);
     });
-  p.on('error', () => { res.writeHead(503); res.end('starting'); });
+  p.on('error', () => { refuseStarting(res); });
   req.pipe(p);
-});
+}
 proxy.listen(PORT, '0.0.0.0', () => console.log('[proxy] listening'));
 
 // ── Накат миграций до старта Next (аудит 15.10, A08 — ответ на вопрос 8) ──
