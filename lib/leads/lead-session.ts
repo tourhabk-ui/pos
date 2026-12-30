@@ -80,16 +80,21 @@ export async function leadVisitor(req: NextRequest): Promise<LeadVisitor | NextR
   return { user: null, messenger: null };
 }
 
-/** Меньше слов — выбор из формы («Интересы: вулканы, медведи»): у разных людей он совпадает. */
-const SPAM_MIN_WORDS = 5;
-/** Доля слов нового текста, найденная в прежней заявке: рассылку меняют хвостом, регистром и знаками. */
+/** Меньше пар слов — выбор из формы («Интересы: вулканы, медведи»): у разных людей он совпадает. */
+const SPAM_MIN_PAIRS = 4;
+/** Доля пар нового текста, найденная в прежней заявке: рассылку меняют хвостом, регистром и знаками. */
 const SPAM_SAME_SHARE = 0.8;
 /** Со скольких ДРУГИХ телефонов тот же текст за сутки считается рассылкой. */
 const SPAM_OTHER_PHONES = 2;
 
-/** Слова от четырёх букв: цифры, знаки, регистр и порядок на сверку не влияют. */
-function spamWords(text: string): Set<string> {
-  return new Set(text.toLowerCase().replace(/ё/g, 'е').match(/\p{L}{4,}/gu) ?? []);
+/**
+ * Пары соседних слов от четырёх букв: цифры, знаки и регистр на сверку не влияют.
+ * Именно пары: «вулканы», «медведи» и «двое» есть в заявках разных людей, а
+ * подряд в одном порядке их ставит только один и тот же текст.
+ */
+function spamPairs(text: string): Set<string> {
+  const words = text.toLowerCase().replace(/ё/g, 'е').match(/\p{L}{4,}/gu) ?? [];
+  return new Set(words.slice(1).map((w, i) => `${words[i]} ${w}`));
 }
 
 /**
@@ -101,8 +106,8 @@ function spamWords(text: string): Set<string> {
  * подтверждения её всё равно видит один администратор.
  */
 export async function guestTextNeedsLogin(text: string | null | undefined, phone: string): Promise<boolean> {
-  const words = [...spamWords(text ?? '')];
-  if (words.length < SPAM_MIN_WORDS) return false;
+  const pairs = [...spamPairs(text ?? '')];
+  if (pairs.length < SPAM_MIN_PAIRS) return false;
   try {
     const { rows } = await pool.query<{ phone: string; comment: string }>(
       `SELECT phone, comment FROM leads
@@ -113,8 +118,8 @@ export async function guestTextNeedsLogin(text: string | null | undefined, phone
     );
     const same = new Set<string>();
     for (const r of rows) {
-      const seen = spamWords(r.comment);
-      if (words.filter((w) => seen.has(w)).length >= words.length * SPAM_SAME_SHARE) same.add(r.phone);
+      const seen = spamPairs(r.comment);
+      if (pairs.filter((p) => seen.has(p)).length >= pairs.length * SPAM_SAME_SHARE) same.add(r.phone);
     }
     return same.size >= SPAM_OTHER_PHONES;
   } catch (err) {

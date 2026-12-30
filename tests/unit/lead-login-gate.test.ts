@@ -121,6 +121,10 @@ describe('заявка без входа: от спама держат два у
     expect(await guestTextNeedsLogin(`${TEXT.toUpperCase()} 17!!`, PHONE)).toBe(true);
     expect(await guestTextNeedsLogin(`${TEXT.replace(/,? /g, ' - ')} пожалуйста`, PHONE)).toBe(true);
     expect(await guestTextNeedsLogin('Хотим увидеть медведей и вулканы, едем семьёй с ребёнком в августе', PHONE)).toBe(false);
+    // Короткая заявка из общих слов с длинными чужими не совпадает: слова те же, текст другой.
+    query.mockResolvedValue({ rows: ['1', '2'].map((n) => ({ phone: `+7914000000${n}`, comment: 'Едем вдвоём в августе, хотим вулканы, а ещё медведи и океан: увидеть бы всё за неделю' })) });
+    expect(await guestTextNeedsLogin('Хотим увидеть вулканы, медведи, океан в августе', PHONE)).toBe(false);
+    query.mockResolvedValue(from(2));
     // Короткое у разных людей совпадает: его не сверяем вовсе.
     query.mockClear();
     expect(await guestTextNeedsLogin('Вулканы, 2 человека', PHONE)).toBe(false);
