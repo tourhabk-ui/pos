@@ -99,7 +99,7 @@ export const INBOX_SQL: Readonly<Record<InboxKind, string>> = {
       ) lm
       ${contactJoin('lead', 'l.id::text')}
      WHERE l.operator_id = $1 AND l.is_self = FALSE AND ${leadReleasedSql('l')}
-       AND ((l.status IN ${LEAD_WAITING_SQL} AND lm.first_at IS NULL) OR l.created_at >= $2)`,
+       AND ((l.status IN ${LEAD_WAITING_SQL} AND lm.first_at IS NULL) OR COALESCE(l.contact_verified_at, l.created_at) >= $2)`,
 
   accommodation_booking: `
     SELECT ab.id::text AS item_id, ab.created_at, a.name AS title, ab.check_in_date::text AS item_date,

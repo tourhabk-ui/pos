@@ -50,7 +50,7 @@ const REQUESTS_SQL = `
     ) lm
    WHERE l.operator_id = $1::uuid AND l.is_self = FALSE AND ${leadReleasedSql('l')}
      AND l.source_data->>'kind' = 'charter'
-     AND l.created_at >= NOW() - make_interval(days => $2::int)`;
+     AND COALESCE(l.contact_verified_at, l.created_at) >= NOW() - make_interval(days => $2::int)`;
 
 const RIDES_SQL = `
   SELECT

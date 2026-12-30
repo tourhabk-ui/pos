@@ -264,8 +264,8 @@ withPg('подтверждение контакта заявки (1551)', () => 
       inbox: 0, charterInbox: [], remind: false, clients: 0, own: 0, period: 0, chat: null,
       rentalCabinet: 0, rentalWaiting: { outcome: 'ok', n: 0 }, carrier: 0, answer: 'missing',
     });
-    // Записана трое суток назад, подтверждена сейчас — для напоминания это новая заявка.
-    await pool.query(`UPDATE leads SET created_at = NOW() - INTERVAL '3 days' WHERE id = ANY($1::uuid[])`, [all]);
+    // Записана сорок дней назад, подтверждена сейчас — для напоминания это новая заявка.
+    await pool.query(`UPDATE leads SET created_at = NOW() - INTERVAL '40 days' WHERE id = ANY($1::uuid[])`, [all]);
     // Суточная досклейка клиентов её тоже не берёт.
     expect(await ids(UNLINKED_PAGE_SQL.lead, [cursorStart('lead'), 1000])).not.toContain(tour);
     const { sendPdAlert } = await import('@/lib/notifications/pd-alert');
@@ -281,8 +281,18 @@ withPg('подтверждение контакта заявки (1551)', () => 
     expect(await cancelLeadByClient({ lead: await readCancel(), channel: 'max', today: '2026-01-01', reread: readCancel }))
       .toMatchObject({ kind: 'cancelled', told: 'no_addressee', manager: 'told' });
     expect(vi.mocked(sendPdAlert).mock.calls.every(([a]) => !(a as { to?: unknown }).to)).toBe(true);
+    expect(vi.mocked(sendPdAlert).mock.calls.map(([x]) => (x as { text: string }).text).join('\n')).toContain('оператор этой заявки не видел');
+    // Партнёр успел ответить по неподтверждённой (до 30.12 он её видел) — отмена идёт просьбой, а не сбоем.
+    const answered = await write('+79142220005', { source: 'tour_page' });
+    await pool.query(`UPDATE leads SET status = 'contacted' WHERE id = $1`, [answered]);
+    const readAnswered = async () => (await pool.query(
+      `SELECT ${CANCEL_LEAD_COLUMNS_SQL} FROM leads l ${CANCEL_LEAD_JOINS_SQL} WHERE l.id = $1`, [answered])).rows[0];
+    expect(await cancelLeadByClient({ lead: await readAnswered(), channel: 'max', today: '2026-01-01', reread: readAnswered }))
+      .toMatchObject({ kind: 'requested', manager: 'told' });
 
     for (const id of all) expect(await releaseLeadByAdmin(id)).toBe('released');
+    // Отвеченная заявка держится в списке по дню прихода к партнёру, а не по дню записи.
+    await pool.query(`UPDATE leads SET status = 'contacted' WHERE id = $1`, [tour]);
     expect(await seen()).toEqual({
       inbox: 3, charterInbox: [charter], remind: true, clients: 3, own: 3, period: 3, chat: partner,
       rentalCabinet: 1, rentalWaiting: { outcome: 'ok', n: 1 }, carrier: 1, answer: 'ok',
