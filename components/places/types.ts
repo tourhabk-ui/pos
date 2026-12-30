@@ -1,3 +1,5 @@
+import type { PlaceRouteText } from '@/lib/places/route-text';
+import type { TextMaterial } from '@/lib/text/text-materials';
 import type { PlaceHistory } from '@/lib/history/words';
 import type { CoordSource } from '@/lib/places/coord-source';
 import type { DescriptionSource } from '@/lib/text/description-source';
@@ -202,6 +204,10 @@ export interface PlaceData {
    * об этом карточка говорит словами.
    */
   descriptionWithdrawn?: boolean;
+  /** Чьи материалы под описанием: сайты из журнала происхождения (lib/text/text-materials). */
+  descriptionMaterials?: TextMaterial[];
+  /** Своего описания нет, а маршрут этого имени описан по источнику (lib/places/route-text). */
+  routeText?: PlaceRouteText | null;
   essence: string | null;
   category: string | null;
   locationType: string | null;

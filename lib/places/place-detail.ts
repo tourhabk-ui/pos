@@ -16,6 +16,7 @@ import { cacheDateText, cacheStaticExtras } from '@/lib/cache/static-extras';
 import { query } from '@/lib/database';
 import { chronicleForPlace } from '@/lib/chronicle/articles';
 import { PLACE_ROUTES_SQL, toPlaceRouteRow, type PlaceRouteLineFields, type PlaceRouteRow } from '@/lib/places/place-routes';
+import { loadPlaceRouteText } from '@/lib/places/route-text';
 import { NEARBY_PLACES_SQL } from '@/lib/places/nearby';
 import { pool } from '@/lib/db-pool';
 import { describeDescriptionSource } from '@/lib/text/description-source';
@@ -40,6 +41,8 @@ import { attributionWithFeed, rightsWithFeed } from '@/lib/places/photo-feed-lin
 import type { RouteTourPhoto } from '@/lib/routes/tour-photos';
 import { operatorPagePath } from '@/lib/operators/page-link';
 import type { PlacePhotoAttribution, PlacePhotoRights, PlaceTour } from '@/components/places/types';
+import { textMaterials } from '@/lib/text/text-materials';
+import type { LastRouteTextWrite } from '@/lib/routes/description-source';
 import { publicSourceUrl, stripSourceAttribution } from '@/lib/text/source-attribution';
 import { placeReviewVisibleSql } from '@/lib/reviews/place-review-gate';
 
@@ -300,7 +303,7 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
          gvp.source_ref AS description_source_ref,
          -- Кто записал описание последним (журнал 911): писатель-модель с той
          -- же длиной текста — подпись «написала модель» (description-by-model).
-         (SELECT json_build_object('by', dp.written_by, 'chars', dp.chars)
+         (SELECT json_build_object('by', dp.written_by, 'chars', dp.chars, 'facts', dp.facts_given)
             FROM description_provenance dp
            WHERE dp.entity_id = p.ark_id
            ORDER BY dp.written_at DESC, dp.id DESC
@@ -339,7 +342,8 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
     // Туры со свободными датами — на каждый запрос, параллельно со
     // статичными дополнениями (те в кэше на 10 минут). Загрузчик туров сам
     // ловит отказ и отвечает «не смог» (§4.0): сбой не роняет карточку в 500.
-    const [toursResult, history, extras] = await Promise.all([
+    const hasOwnText = Boolean(stripSourceAttribution(r.description as string | null) || String(r.essence ?? '').trim());
+    const [toursResult, history, extras, routeText] = await Promise.all([
       loadPlaceTours(String(r.place_pk)),
       loadPlaceHistory(String(r.place_pk)),
       loadPlaceStaticExtras(
@@ -349,6 +353,9 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
         Number(r.lng),
         !hasNoOwnPhoto(r),
       ),
+      hasOwnText
+        ? null
+        : loadPlaceRouteText(String(r.place_pk), { name: String(r.name), locationType: (r.location_type as string | null) ?? null }),
     ]);
     const { nearby, reviews, reviewsSummary, routes, tourShots, feedSlugList } = extras;
     const feedSlugs = new Set(feedSlugList);
@@ -393,6 +400,11 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
           (r.description_last_write as LastDescriptionWrite | null) ?? null,
           r.description_chars != null ? Number(r.description_chars) : null,
         ),
+        // Чьи материалы под текстом — из журнала; у перевода ГВП подпись своя, выше.
+        descriptionMaterials: r.description_source_ref ? [] : textMaterials(
+          (r.description_last_write as LastRouteTextWrite | null) ?? null,
+          r.description_chars != null ? Number(r.description_chars) : null,
+        ),
         // Описание было, но снято как путевая заметка и ждёт переписи по
         // источникам (14.10, «2 да»). Переписали — признак гаснет сам.
         descriptionWithdrawn: r.description_withdrawn === true && !stripSourceAttribution(r.description as string | null),
@@ -403,6 +415,8 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
         descriptionImpression:
           !describeDescriptionSource(r.description_source_ref as string | null)
           && descriptionVoice(stripSourceAttribution(r.description as string | null)).voice === 'impression',
+        // Своего текста нет, а маршрут его имени описан по источнику — текст маршрута.
+        routeText,
         essence: r.essence as string | null,
         category: r.category as string | null,
         locationType: r.location_type as string | null,

@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import type { PlaceData } from '@/components/places/types';
 import { placeOwnAlerts, hasRegionalAlerts, placeNameStems } from '@/lib/places/place-own-alerts';
 import { placeClosure, MUTNOVSKY_CLOSURE, KLYUCHEVSKOY_NOTICE } from '@/lib/routes/closures';
+import { textMaterials } from '@/lib/text/text-materials';
 import { placeFirstFacts } from '@/app/places/[id]/_PlaceDetailClient';
 
 vi.mock('next/dynamic', () => ({
@@ -71,6 +72,29 @@ async function card(place: PlaceData, extra: Record<string, unknown> = {}) {
   const { default: PlaceDetailClient } = await import('@/app/places/[id]/_PlaceDetailClient');
   return render(<PlaceDetailClient id={place.id} slug="vulkan-mutnovskij" initialPlace={place} {...extra} />);
 }
+
+describe('чьи материалы под описанием места (30.12)', () => {
+  const TOPKAM = 'https://www.topkam.ru/attractions/volcanos/x.html';
+
+  it('сайты — из последней записи журнала, по одному разу и только из списка', () => {
+    const facts = [TOPKAM, `${TOPKAM}?2`, 'https://ru.wikipedia.org/wiki/X', 'https://idilesom.com/x', 'https://example-tours.ru/x'];
+    expect(textMaterials({ by: 'fact-correction', chars: 10, facts }, 10).map((m) => m.url)).toEqual([TOPKAM, 'https://ru.wikipedia.org/wiki/X']);
+    expect(textMaterials({ by: 'fact-correction', chars: 10, facts }, 11)).toEqual([]);
+    expect(textMaterials({ by: 'editor-ai', chars: 10, facts }, 10)).toEqual([]);
+    expect(textMaterials(null, 10)).toEqual([]);
+  });
+
+  it('карточка называет источник ссылкой', async () => {
+    const { default: PlaceDescription } = await import('@/components/places/PlaceDescription');
+    const props = { name: 'X', essence: null, description: 'Вулкан.', placeId: 'x' };
+    const { container, rerender } = render(<PlaceDescription {...props} materials={[{ label: 'Топкам', url: TOPKAM }]} />);
+    const line = container.querySelector('[data-place-materials]');
+    expect(line?.textContent).toBe('По материалам: Топкам');
+    expect(line?.querySelector('a')?.getAttribute('href')).toBe(TOPKAM);
+    rerender(<PlaceDescription {...props} />);
+    expect(container.querySelector('[data-place-materials]')).toBeNull();
+  });
+});
 
 describe('пять чистых блоков', () => {
   it('своих туров нет — на их месте блок noTours (27.12), выше чужих предложений; свои туры есть или не прочитались — его нет', async () => {
