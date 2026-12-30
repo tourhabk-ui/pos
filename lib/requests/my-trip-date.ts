@@ -43,6 +43,7 @@ import { logText } from '@/lib/log/log-text';
 import { escapeLine } from '@/lib/text/escape-html';
 import { getPublicBaseUrl } from '@/lib/config';
 import { signPayload } from '@/lib/chat-cabinet/signed-payload';
+import { leadReleasedSql } from '@/lib/leads/contact-verify';
 import { LEAD_WAITING_STATUSES } from '@/lib/leads/owner-lead-words';
 import { loadFreeDates, type FreeDate } from '@/lib/tours/nearest-free-date';
 import {
@@ -74,9 +75,16 @@ const WAITING_SQL = `(${LEAD_WAITING_STATUSES.map((s) => `'${s}'`).join(', ')})`
  * мест» оставалась только просьба тому, кто уже отказал. Ответ кнопкой
  * считается только того, кто сейчас адресат: после передачи большой группы
  * ответ прежнего о заявке ничего не говорит.
+ *
+ * Статус заявки с неподтверждённым контактом (1551) — не ответ адресата: он её
+ * не видел, а статус поставил менеджер или разбор. Там ответом считается только
+ * сделанное им самим — до 30.12 партнёр видел и такие.
  */
 export const ANSWERED_SQL = `(
-  l.status NOT IN ${WAITING_SQL}
+  (l.status NOT IN ${WAITING_SQL} AND (${leadReleasedSql('l')}
+    OR EXISTS (SELECT 1 FROM crm_events ev_a
+                WHERE ev_a.source_kind = 'lead' AND ev_a.source_id = l.id::text
+                  AND ev_a.partner_id = l.operator_id AND ev_a.actor_kind = 'partner_user')))
   OR EXISTS (SELECT 1 FROM operator_bookings ob_a WHERE ob_a.lead_id = l.id AND ob_a.deleted_at IS NULL)
   OR EXISTS (SELECT 1 FROM partner_incoming_answers pa_a
               WHERE pa_a.subject_kind = 'lead' AND pa_a.subject_id = l.id::text

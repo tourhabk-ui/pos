@@ -284,11 +284,21 @@ withPg('подтверждение контакта заявки (1551)', () => 
     expect(vi.mocked(sendPdAlert).mock.calls.map(([x]) => (x as { text: string }).text).join('\n')).toContain('оператор этой заявки не видел');
     // Партнёр успел ответить по неподтверждённой (до 30.12 он её видел) — просьба об отмене идёт ему.
     const answered = await write('+79142220005', { source: 'tour_page' });
-    await pool.query(`UPDATE leads SET status = 'contacted' WHERE id = $1`, [answered]);
-    const readAnswered = async () => (await pool.query(
-      `SELECT ${CANCEL_LEAD_COLUMNS_SQL} FROM leads l ${CANCEL_LEAD_JOINS_SQL} WHERE l.id = $1`, [answered])).rows[0];
-    expect(await cancelLeadByClient({ lead: await readAnswered(), channel: 'max', today: '2026-01-01', reread: readAnswered }))
-      .toMatchObject({ kind: 'requested', told: 'max', manager: 'not_needed' });
+    const byManager = await write('+79142220006', { source: 'tour_page' });
+    await pool.query(`UPDATE leads SET status = 'contacted' WHERE id = ANY($1::uuid[])`, [[answered, byManager]]);
+    await pool.query(
+      `INSERT INTO crm_events (partner_id, source_kind, source_id, kind, actor_kind, title)
+       VALUES ($1::uuid, 'lead', $2, 'status_change', 'partner_user', 'Заявка: связались')`, [partner, answered]);
+    const cancel = async (id: string) => {
+      const read = async () => (await pool.query(
+        `SELECT ${CANCEL_LEAD_COLUMNS_SQL} FROM leads l ${CANCEL_LEAD_JOINS_SQL} WHERE l.id = $1`, [id])).rows[0];
+      return cancelLeadByClient({ lead: await read(), channel: 'max', today: '2026-01-01', reread: read });
+    };
+    expect(await cancel(answered)).toMatchObject({ kind: 'requested', told: 'max', manager: 'not_needed' });
+    // Статус поставил менеджер: партнёр заявки не видел — отменяется сразу, партнёру ни слова.
+    vi.mocked(sendPdAlert).mockClear();
+    expect(await cancel(byManager)).toMatchObject({ kind: 'cancelled', told: 'no_addressee', manager: 'told' });
+    expect(vi.mocked(sendPdAlert).mock.calls.every(([a]) => !(a as { to?: unknown }).to)).toBe(true);
 
     for (const id of all) expect(await releaseLeadByAdmin(id)).toBe('released');
     // Отвеченная заявка держится в списке по дню прихода к партнёру, а не по дню записи.
