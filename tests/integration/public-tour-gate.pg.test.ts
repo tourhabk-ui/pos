@@ -598,7 +598,7 @@ withPg('витрина туров: снятый тур не в плане и н�
     await slot(b, 400);
     // C: календаря нет вовсе — «даты по заявке», свободной даты нет.
     const c = await mk('c');
-    // D: сегодня по Камчатке — уже дата.
+    // D: сегодня по Камчатке — уже дата, а с 18:00 не предлагается.
     const d = await mk('d');
     await slot(d, 0);
 
@@ -611,7 +611,9 @@ withPg('витрина туров: снятый тур не в плане и н�
     expect(got[a]).toBe(await day(5));
     expect(got[b]).toBeNull();
     expect(got[c]).toBeNull();
-    expect(got[d]).toBe(await day(0));
+    const { firstOfferDay } = await import('@/lib/dates/first-offer-day');
+    const evening = firstOfferDay() > await day(0);
+    expect(got[d]).toBe(evening ? null : await day(0));
 
     // Каталог сайта судит «даты есть» тем же условием.
     const { hasAvailabilitySql } = await import('@/lib/search/tour-search');
@@ -619,7 +621,7 @@ withPg('витрина туров: снятый тур не в плане и н�
       `SELECT ot.id::text AS id, ${hasAvailabilitySql()} AS h FROM operator_tours ot WHERE ot.id = ANY($1::bigint[])`,
       [[a, b, c, d]],
     )).rows;
-    expect(Object.fromEntries(has.map((r) => [r.id, r.h]))).toEqual({ [a]: true, [b]: false, [c]: false, [d]: true });
+    expect(Object.fromEntries(has.map((r) => [r.id, r.h]))).toEqual({ [a]: true, [b]: false, [c]: false, [d]: !evening });
 
     // Батч — одним запросом; каждому id ответ, неизвестному — null.
     const { pool: appPool } = await import('@/lib/db-pool');
@@ -655,10 +657,10 @@ withPg('витрина туров: снятый тур не в плане и н�
       const fmt = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}${iso.slice(0, 4) === today.slice(0, 4) ? '' : `.${iso.slice(0, 4)}`}`;
       const d5 = await day(5);
 
-      // A, окно [0, +2] пусто: после окна +3 занята, +5 свободна — 4 места
+      // A, окно [0, +2] (вечером — [+1, +3]) пусто: после окна +3 занята, +5 свободна — 4 места
       // (потолок max_participants, а не 10 слотов).
       const nearA = await getTourAvailabilityForKuzmich({ tour: a, days: '3' });
-      expect(nearA).toContain(`свободных мест с ${fmt(today)} по ${fmt(await day(2))} нет`);
+      expect(nearA).toContain(`свободных мест с ${fmt(await day(evening ? 1 : 0))} по ${fmt(await day(evening ? 3 : 2))} нет`);
       expect(nearA).toContain(`Ближайшая свободная дата после этого окна — ${fmt(d5)}, свободно 4`);
       expect(nearA).toContain(`date_from=${d5}`);
       expect(nearA).not.toContain(`— ${fmt(await day(3))},`);

@@ -83,6 +83,9 @@ const PAGE_GREETINGS: Record<string, string> = {
   home:     '',
 };
 
+/** Сколько вопрос ждёт историю; пока вопроса нет, она грузится без предела. */
+const HISTORY_TIMEOUT_MS = 4_000;
+
 export interface PageContext {
   type: 'route' | 'category' | 'home' | 'map' | 'place';
   title?: string;
@@ -104,44 +107,55 @@ export function AssistantButton({ pageContext }: { pageContext?: PageContext }) 
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  // Инициализация — только на клиенте (localStorage + восстановление истории)
+  /** История читается один раз — при первом открытии чата. */
+  const startedRef = useRef(false);
+  /** Вопрос уходит после истории: иначе сервер вернул бы его в ней же, и он встал бы дважды. */
+  const historyRef = useRef<Promise<void>>(Promise.resolve());
+  const historyAbortRef = useRef<AbortController | null>(null);
+  const askedRef = useRef(false);
+
+  // Инициализация — при первом открытии (localStorage + восстановление истории).
+  // Раньше она шла по `pageContext`, а страницы передают его новым объектом: на
+  // каждой перерисовке история запрашивалась заново и затирала разговор (30.12).
   useEffect(() => {
+    if (!isOpen || startedRef.current) return;
+    startedRef.current = true;
     const STORAGE_KEY = 'th_assistant_session';
     const ctx = getInterestContext();
     setInterestContext(ctx);
+    // Приветствие и подсказки — сразу, ответа сервера не ждут.
+    const contextGreeting = pageContext ? PAGE_GREETINGS[pageContext.type] : '';
+    setMessages([{ role: 'assistant', content: contextGreeting || buildGreeting(ctx) }]);
 
     // Генерируем / восстанавливаем sessionId
-    let sid = localStorage.getItem(STORAGE_KEY) ?? '';
+    let sid = '';
+    try { sid = localStorage.getItem(STORAGE_KEY) ?? ''; } catch { /* хранилища нет — сессия на одно открытие */ }
     if (!sid) {
       sid = typeof crypto !== 'undefined' && crypto.randomUUID
         ? crypto.randomUUID()
         : `anon-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-      localStorage.setItem(STORAGE_KEY, sid);
+      try { localStorage.setItem(STORAGE_KEY, sid); } catch { /* хранилища нет */ }
     }
     // Начинаем fetch истории ТУТ, параллельно с setSessionId (не ждём)
-    fetch(`/api/ai/chat?sessionId=${encodeURIComponent(sid)}`)
+    const ctrl = new AbortController();
+    historyAbortRef.current = ctrl;
+    historyRef.current = fetch(`/api/ai/chat?sessionId=${encodeURIComponent(sid)}`, { signal: ctrl.signal })
       .then(r => r.json())
       .then((data: { data?: { messages?: Message[]; limitReached?: boolean; remainingFree?: number | null }; messages?: Message[] }) => {
         const prev = data.data?.messages ?? data.messages ?? [];
         if (data.data?.limitReached) setLimitReached(true);
         if (data.data?.remainingFree != null) setRemainingFree(data.data.remainingFree);
-        if (prev.length > 0) {
-          setMessages(prev);
-        } else {
-          const contextGreeting = pageContext ? PAGE_GREETINGS[pageContext.type] : '';
-          const greeting = contextGreeting || buildGreeting(ctx);
-          setMessages([{ role: 'assistant', content: greeting }]);
-        }
+        // Прежний разговор встаёт на место приветствия; спрошенное за это время остаётся после него.
+        if (prev.length > 0) setMessages((now) => [...prev, ...now.slice(1)]);
       })
       .catch(() => {
-        const contextGreeting = pageContext ? PAGE_GREETINGS[pageContext.type] : '';
-        const greeting = contextGreeting || buildGreeting(ctx);
-        setMessages([{ role: 'assistant', content: greeting }]);
+        // Остаётся приветствие. Человек ещё ничего не спросил — при следующем открытии попробуем снова.
+        if (!askedRef.current) startedRef.current = false;
       });
 
     // Устанавливаем sessionId (не блокирует fetch)
     setSessionId(sid);
-  }, [pageContext]);
+  }, [isOpen, pageContext]);
 
   // Автоскролл при новых сообщениях
   useEffect(() => {
@@ -164,6 +178,10 @@ export function AssistantButton({ pageContext }: { pageContext?: PageContext }) 
     setLoading(true);
 
     try {
+      askedRef.current = true;
+      const late = setTimeout(() => historyAbortRef.current?.abort(), HISTORY_TIMEOUT_MS);
+      await historyRef.current;
+      clearTimeout(late);
       const res = await fetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

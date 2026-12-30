@@ -10,6 +10,10 @@
  * год вперёд, не отменённые, не удалённые, вместимость с потолком
  * max_participants (`freeSlotsSql`), занятость — общим правилом `occupiedOnDaySql`.
  *
+ * Записанные даты считаются с сегодняшнего дня, свободные — с первого
+ * предлагаемого (вечером это завтра): тур, у которого осталась только
+ * сегодняшняя дата, вечером «мест нет», а не «дат не записано».
+ *
  * Три ответа и четвёртый — «не смогли спросить» (§4.0):
  * - есть свободная дата — `InStock`;
  * - даты есть, свободных нет — `SoldOut`;
@@ -18,6 +22,7 @@
  * - запрос упал — `null` и строка в логе.
  */
 import { pool } from '@/lib/db-pool';
+import { FIRST_OFFER_DAY_SQL } from '@/lib/dates/first-offer-day';
 import { KAMCHATKA_TODAY_SQL } from '@/lib/dates/kamchatka-today-sql';
 import { occupiedOnDaySql, freeSlotsSql } from '@/lib/bookings/occupancy';
 
@@ -90,7 +95,8 @@ export async function countTourDates(tourId: number): Promise<DatesCount | null>
          MIN(ta.date)::text AS first_date,
          MAX(ta.date)::text AS last_date,
          COUNT(*) FILTER (
-           WHERE ${freeSlotsSql('ta', 'ot', 'occ.taken')} > 0
+           WHERE ta.date >= ${FIRST_OFFER_DAY_SQL}
+             AND ${freeSlotsSql('ta', 'ot', 'occ.taken')} > 0
          )::text AS open
        FROM tour_availability ta
        JOIN operator_tours ot ON ot.id = ta.operator_tour_id

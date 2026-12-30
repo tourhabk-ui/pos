@@ -7,7 +7,7 @@
 import { occupiedOnDaySql } from '@/lib/bookings/occupancy';
 import { NextResponse } from 'next/server';
 import { pool } from '@/lib/db-pool';
-import { KAMCHATKA_TODAY_SQL } from '@/lib/dates/kamchatka-today-sql';
+import { FIRST_OFFER_DAY_SQL } from '@/lib/dates/first-offer-day';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { wmoDescriptionRu } from '@/lib/weather/wmo-hazard';
@@ -88,7 +88,7 @@ export async function GET() {
        CROSS JOIN LATERAL (
 ${occupiedOnDaySql({ booking: 'ob', day: 'ta.date', tourId: 'ta.operator_tour_id' })}
        ) occ
-       WHERE ta.date >= ${KAMCHATKA_TODAY_SQL}
+       WHERE ta.date >= ${FIRST_OFFER_DAY_SQL}
          AND ta.is_cancelled = FALSE
          AND ta.deleted_at IS NULL
          AND GREATEST(0, LEAST(ta.available_slots, COALESCE(t.max_participants, ta.available_slots)) - occ.taken) > 0

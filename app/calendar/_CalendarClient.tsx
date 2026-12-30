@@ -8,6 +8,8 @@ import {
   CheckCircle, X, SlidersHorizontal, CalendarDays,
   CloudLightning, TrendingDown, Zap, AlertTriangle,
 } from 'lucide-react';
+import { kamchatkaTodayIso } from '@/lib/booking/date-param';
+import { firstOfferDay } from '@/lib/dates/first-offer-day';
 import { Header } from '@/components/layout/Header';
 import TourPaymentModal from '@/components/booking/TourPaymentModal';
 import { OFFER_ORDER_NOTE_DAY_RU } from '@/lib/tours/offer-order';
@@ -238,9 +240,11 @@ function TourCard({
 // ─── Main ─────────────────────────────────────────────────────────────────────
 
 export default function CalendarClient() {
-  const now = new Date();
-  const [year, setYear]   = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
+  // Раньше первого предлагаемого дня выбирать нечего: вечером последнего числа
+  // календарь открывается уже на следующем месяце и назад не листается.
+  const firstDayISO = firstOfferDay();
+  const [year, setYear]   = useState(Number(firstDayISO.slice(0, 4)));
+  const [month, setMonth] = useState(Number(firstDayISO.slice(5, 7)));
   const [activity, setActivity] = useState('');
 
   const [monthData, setMonthData] = useState<DayAvail[]>([]);
@@ -363,7 +367,7 @@ export default function CalendarClient() {
   ];
   while (cells.length % 7 !== 0) cells.push(null);
 
-  const todayISO = toISO(now.getFullYear(), now.getMonth() + 1, now.getDate());
+  const todayISO = kamchatkaTodayIso();
   const dayMap   = new Map(monthData.map(d => [d.date, d]));
 
   // Статистика месяца
@@ -431,15 +435,15 @@ export default function CalendarClient() {
               <div className="ds-card p-4">
                 {/* Навигация */}
                 <div className="flex items-center justify-between mb-4">
-                  <button onClick={prevMonth}
-                    disabled={year === now.getFullYear() && month === now.getMonth() + 1}
+                  <button onClick={prevMonth} aria-label="Предыдущий месяц"
+                    disabled={toISO(year, month, 1).slice(0, 7) <= firstDayISO.slice(0, 7)}
                     className="p-2 rounded-lg hover:bg-[var(--bg-hover)] transition-colors disabled:opacity-30">
                     <ChevronLeft className="w-5 h-5" style={{ color: 'var(--text-secondary)' }} />
                   </button>
                   <h2 className="font-semibold text-lg" style={{ color: 'var(--text-primary)' }}>
                     {MONTHS_RU[month - 1]} {year}
                   </h2>
-                  <button onClick={nextMonth}
+                  <button onClick={nextMonth} aria-label="Следующий месяц"
                     className="p-2 rounded-lg hover:bg-[var(--bg-hover)] transition-colors">
                     <ChevronRight className="w-5 h-5" style={{ color: 'var(--text-secondary)' }} />
                   </button>
@@ -475,7 +479,7 @@ export default function CalendarClient() {
                     {cells.map((day, i) => {
                       if (!day) return <div key={`e-${i}`} />;
                       const iso     = toISO(year, month, day);
-                      const isPast  = iso < todayISO;
+                      const isPast  = iso < firstDayISO;
                       const dayData = dayMap.get(iso);
                       const count   = dayData?.tourCount ?? 0;
                       const isToday = iso === todayISO;

@@ -11,6 +11,7 @@
  * раньше сегодня, не отменён, со свободными местами. Тот же источник, что
  * у get_tour_availability и гейта заявки на бронь.
  */
+import { FIRST_OFFER_DAY_SQL } from '@/lib/dates/first-offer-day';
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -32,7 +33,7 @@ describe('get_tours: даты из живой занятости', () => {
     expect(block).toContain("${nearestFreeDateSql('ot')}");
     expect(nearest).toMatch(/FROM tour_availability ta_nf/);
     // «Сегодня» — по Камчатке (проверка MCP 29.09), не по поясу сессии БД.
-    expect(nearest).toMatch(/ta_nf\.date >= \(NOW\(\) AT TIME ZONE 'Asia\/Kamchatka'\)::date/);
+    expect(nearest).toContain(`ta_nf.date >= ${FIRST_OFFER_DAY_SQL}`);
     expect(nearest).not.toMatch(/CURRENT_DATE/);
     expect(block).not.toMatch(/CURRENT_DATE/);
     expect(nearest).toMatch(/COALESCE\(ta_nf\.is_cancelled, false\) = false/);

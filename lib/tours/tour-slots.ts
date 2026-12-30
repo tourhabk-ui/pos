@@ -12,6 +12,7 @@
  */
 import { occupiedOnDaySql } from '@/lib/bookings/occupancy';
 import { pool } from '@/lib/db-pool';
+import { FIRST_OFFER_DAY_SQL } from '@/lib/dates/first-offer-day';
 import { KAMCHATKA_TODAY_SQL } from '@/lib/dates/kamchatka-today-sql';
 import { tourOpenByLinkSql } from '@/lib/tours/public-visibility';
 import { logText } from '@/lib/log/log-text';
@@ -45,7 +46,7 @@ export const TOUR_SLOTS_DATES_SQL = `
     ${occupiedOnDaySql({ booking: 'ob', day: 'ta.date', tourId: 'ta.operator_tour_id' })}
   ) occ
   WHERE ta.operator_tour_id = $1
-    AND ta.date >= ${KAMCHATKA_TODAY_SQL}
+    AND ta.date >= ${FIRST_OFFER_DAY_SQL}
     AND ta.is_cancelled = false
     AND ta.deleted_at IS NULL
     AND ta.date <= ${KAMCHATKA_TODAY_SQL} + INTERVAL '1 year'
@@ -74,7 +75,7 @@ export const VEDAR_OPEN_DATES_SQL = `
   ) occ
   WHERE ta.operator_tour_id = ANY($1::bigint[])
     AND ta.slots_origin = 'platform_capacity'
-    AND ta.date >= ${KAMCHATKA_TODAY_SQL}
+    AND ta.date >= ${FIRST_OFFER_DAY_SQL}
     AND ta.is_cancelled = false
     AND ta.deleted_at IS NULL
     AND ta.date <= ${KAMCHATKA_TODAY_SQL} + INTERVAL '1 year'

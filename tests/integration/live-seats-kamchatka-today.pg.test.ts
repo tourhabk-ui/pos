@@ -12,7 +12,7 @@
  * Своя база `live_seats_today_test`. Запуск ТРЕБУЕТ KERNEL_PG_TEST_URL; без неё
  * файл честно пропускается — «не прогнано», а не «прошло».
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { createTestDatabase, dropTestDatabase } from '../helpers/pg-schema';
 
 const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
@@ -48,6 +48,8 @@ withPg('«Другая дата»: сегодня — по Камчатке, н�
       `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, is_active, is_published, activity_type, duration_hours)
        VALUES ($1, 'Тур', 10000, 10, TRUE, TRUE, 'hiking', 6) RETURNING id::text`, [ids.operator],
     )).rows[0].id;
+    // Туры из миграций со своими датами опередили бы тур сцены вечером, когда «сегодня» уже не в счёт.
+    await pool.query(`UPDATE operator_tours SET is_published = FALSE WHERE id <> $1::bigint`, [ids.tour]);
     for (const offset of [-1, 0, 3]) {
       await pool.query(
         `INSERT INTO tour_availability (operator_tour_id, date, available_slots) VALUES ($1::bigint, ${KAM_TODAY} + $2::int, 8)`,
@@ -87,14 +89,62 @@ withPg('«Другая дата»: сегодня — по Камчатке, н�
     !v ? null : /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : new Date(v).toLocaleDateString('sv-SE');
   const day = async (o: number) => (await pool.query<{ d: string }>(`SELECT (${KAM_TODAY} + $1::int)::text AS d`, [o])).rows[0].d;
 
+  /** Первый предлагаемый день: 0 — сегодня, 1 — завтра (после 18:00 по Камчатке). */
+  const offered = async (offsets: number[]) => {
+    const { firstOfferDay } = await import('@/lib/dates/first-offer-day');
+    const first = firstOfferDay();
+    return (await Promise.all(offsets.map(day))).filter((d) => d >= first);
+  };
+
+  it('с 18:00 по Камчатке первый предлагаемый день — завтра', async () => {
+    const { firstOfferDaySql } = await import('@/lib/dates/first-offer-day');
+    for (const [at, want] of [
+      ['2026-12-30 05:59:59+00', '2026-12-30'], ['2026-12-30 06:00:00+00', '2026-12-31'],
+      ['2026-12-30 12:00:00+00', '2026-12-31'], ['2026-12-31 06:00:00+00', '2027-01-01'],
+    ]) {
+      const r = await pool.query<{ d: string }>(`SELECT ${firstOfferDaySql(`'${at}'::timestamptz`)}::text AS d`);
+      expect(r.rows[0].d, at).toBe(want);
+    }
+  });
+
+  it('ближайшая дата тура и даты для кнопок — не раньше первого предлагаемого дня', async () => {
+    const { loadNearestFreeDates, loadFreeDates } = await import('@/lib/tours/nearest-free-date');
+    const want = await offered([0, 3]);
+    const near = await loadNearestFreeDates([ids.tour]);
+    expect(near.state === 'ok' ? near.byId.get(ids.tour) : near.state).toBe(want[0]);
+    const free = await loadFreeDates(Number(ids.tour), 1, 10);
+    expect(free.state === 'ok' ? free.dates.map((x) => x.date) : free.state).toEqual(want);
+    // День, который человек назвал сам, проверяется и вечером: места есть — годится.
+    const named = await loadFreeDates(Number(ids.tour), 1, 1, await day(0));
+    expect(named.state === 'ok' ? named.dates.map((x) => x.date) : named.state).toEqual([await day(0)]);
+  });
+
+  it('ответ ИИ-агенту: в 10:00 сегодняшний выезд назван, в 20:00 — нет, и это сказано', async () => {
+    const { getTourAvailabilityForKuzmich } = await import('@/lib/kuzmich/tour-availability-tool');
+    const [d0, d3] = [await day(0), await day(3)];
+    const at = async (hour: string) => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${d0}T${hour}:00:00+12:00`) });
+      try {
+        return await getTourAvailabilityForKuzmich({ tour: ids.tour, date_from: d0, days: '5' });
+      } finally { vi.useRealTimers(); }
+    };
+    const morning = await at('10');
+    expect(morning).toContain(`(${d0})`);
+    expect(morning).toContain(`(${d3})`);
+    const evening = await at('20');
+    expect(evening).not.toContain(`(${d0})`);
+    expect(evening).toContain(`(${d3})`);
+    expect(evening).toContain('выезд сегодня не предлагаю');
+  });
+
   it('календарь карточки тура и даты Ведара начинаются с сегодняшнего дня Камчатки', async () => {
     const { loadTourOpenSlots, loadVedarOpenDates } = await import('@/lib/tours/tour-slots');
     const res = await loadTourOpenSlots(ids.tour);
-    expect(res.status === 'ok' ? res.slots.map((x) => x.date) : res.status).toEqual([await day(0), await day(3)]);
+    expect(res.status === 'ok' ? res.slots.map((x) => x.date) : res.status).toEqual(await offered([0, 3]));
 
     await pool.query(`UPDATE tour_availability SET slots_origin = 'platform_capacity' WHERE operator_tour_id = $1::bigint`, [ids.tour]);
     const vedar = await loadVedarOpenDates([ids.tour]);
-    expect(vedar.state === 'ok' ? vedar.byId.get(ids.tour) : vedar.state).toEqual([await day(0), await day(3)]);
+    expect(vedar.state === 'ok' ? vedar.byId.get(ids.tour) : vedar.state).toEqual(await offered([0, 3]));
     await pool.query(`UPDATE tour_availability SET slots_origin = NULL WHERE operator_tour_id = $1::bigint`, [ids.tour]);
   });
 
@@ -102,13 +152,15 @@ withPg('«Другая дата»: сегодня — по Камчатке, н�
     const { calendarDatesWhereSql } = await import('@/lib/tours/open-dates');
     const n = await pool.query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM tour_availability ta WHERE ${calendarDatesWhereSql('ta', '$1')}`, [ids.tour]);
     expect(n.rows[0].n).toBe(2);
+    const { countTourDates } = await import('@/lib/tours/open-dates');
+    expect(await countTourDates(Number(ids.tour))).toMatchObject({ recorded: 2, open: (await offered([0, 3])).length });
 
     const { loadOwnTours } = await import('@/lib/guides/own-tours');
     expect((await loadOwnTours(ids.operator)).map((t) => t.open_dates)).toEqual([2]);
 
     const { GET } = await import('@/app/api/public/now/route');
     const now = await (await GET()).json() as { data?: { nextDeparture: { date: string } }; nextDeparture?: { date: string } };
-    expect(dayOf((now.data ?? now).nextDeparture?.date)).toBe(await day(0));
+    expect(dayOf((now.data ?? now).nextDeparture?.date)).toBe((await offered([0, 3]))[0]);
   });
 
   it('ближайший выезд маршрута на странице компании — сегодня, а не вчера (представление, 1638)', async () => {

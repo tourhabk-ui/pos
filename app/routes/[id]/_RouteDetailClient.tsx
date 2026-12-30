@@ -495,7 +495,7 @@ function OfferCard({ offer, activityType, onBook }: {
           {seasonStr && (
             <span className="flex items-center gap-1">
               <Calendar className="w-3.5 h-3.5" style={{ color: accentColor }} />
-              <span className="hidden sm:inline">{seasonStr}</span>
+              <span>{seasonStr}</span>
             </span>
           )}
         </div>
@@ -1676,6 +1676,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
               {offers.length > 0 ? (
                 <>
                   <AvailabilityCalendar
+                    loadWhenShown
                     offers={offers.map(o => ({
                       tourId: o.tourId,
                       tourName: o.tourName,

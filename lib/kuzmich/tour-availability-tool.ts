@@ -19,6 +19,7 @@ import { tourRequestHref } from '@/lib/booking/request-prefill';
 import { createPlannerCache, fetchAvailabilityForTour } from '@/lib/planner';
 import { priceForAgent, priceWithUnitWords } from '@/lib/tours/price-label';
 import { containsPattern, escapeLike } from '@/lib/db/like';
+import { firstOfferDay, LAST_OFFER_HOUR } from '@/lib/dates/first-offer-day';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { PriceTierMissError } from '@/lib/tours/price-tiers';
 import { honestTourPrice, loadPricingContext, composeHonestPrice } from '@/lib/tours/honest-price';
@@ -1376,7 +1377,8 @@ async function firstFreeSlot(
  * сравнения туров (compare_tours): дата, на которую посчитан итог за группу.
  */
 export async function nearestSlotFor(tourId: number, people: number | null, today: string): Promise<NearestSlot> {
-  return firstFreeSlot(tourId, today, yearAhead(today), people, 'сравнение', createPlannerCache());
+  const first = firstOfferDay();
+  return firstFreeSlot(tourId, first > today ? first : today, yearAhead(today), people, 'сравнение', createPlannerCache());
 }
 
 /**
@@ -1437,8 +1439,10 @@ async function emptyWindowAnswer(
   const horizon = yearAhead(today);
   const afterFrom = addDays(to, 1);
   const beforeTo = addDays(from, -1) < horizon ? addDays(from, -1) : horizon;
-  const before = from > today
-    ? await firstFreeSlot(tour.id, today, beforeTo, people, 'раньше окна', cache)
+  const firstDay = firstOfferDay();
+  const earliest = firstDay > today ? firstDay : today;
+  const before = from > earliest
+    ? await firstFreeSlot(tour.id, earliest, beforeTo, people, 'раньше окна', cache)
     : null;
   const after = afterFrom <= horizon
     ? await firstFreeSlot(tour.id, afterFrom, horizon, people, 'после окна', cache)
@@ -1461,7 +1465,7 @@ async function emptyWindowAnswer(
   if (before?.state === 'found') {
     lines.push(`Раньше этого окна есть ${people !== null ? groupDateForAgent(people, before.vedar) : 'свободная дата'} — ${dayIn(before.date, today)}, ${seatsForAgent(before.remaining, before.vedar)}; её покажет get_tour_availability с date_from=${before.date}.`);
   } else if (before?.state === 'none') {
-    lines.push(`Раньше этого окна, с ${dayIn(today, today)} по ${dayIn(beforeTo, today)}, свободных дат${forGroup} тоже нет.`);
+    lines.push(`Раньше этого окна, с ${dayIn(earliest, today)} по ${dayIn(beforeTo, today)}, свободных дат${forGroup} тоже нет.`);
   } else if (before?.state === 'failed') {
     lines.push('Свободные даты раньше этого окна проверить не смог — не говори, что их нет.');
   }
@@ -1565,13 +1569,17 @@ async function availabilityForTour(
   // вчерашний день как свободный (проба MCP 29.09, 22:05 UTC — «29.09
   // свободно 12» при 30.09 на Камчатке).
   const pastFrom = dateFrom.kind === 'date' && dateFrom.past;
-  const from = dateFrom.kind === 'date' && !dateFrom.past ? dateFrom.date : today;
+  // Вечером сегодняшний выезд не предлагаем — как витрина (lib/dates/first-offer-day).
+  const firstDay = firstOfferDay();
+  const asked = dateFrom.kind === 'date' && !dateFrom.past ? dateFrom.date : null;
+  const from = asked !== null && asked >= firstDay ? asked : firstDay > today ? firstDay : today;
   const daysRaw = Number(args.days);
   const days = Number.isFinite(daysRaw) ? Math.min(Math.max(Math.trunc(daysRaw), 1), 31) : 14;
   // Поправки запроса называются, а не делаются молча: агент должен знать,
   // что смотрели не то окно, которое он просил.
   const notes = [
-    pastFrom ? `Дата ${args.date_from} уже прошла — показываю с сегодняшнего дня по Камчатке.` : '',
+    pastFrom ? `Дата ${args.date_from} уже прошла — показываю с ${from === today ? 'сегодняшнего' : 'завтрашнего'} дня по Камчатке.` : '',
+    asked !== null && asked < from ? `На Камчатке уже больше ${LAST_OFFER_HOUR}:00, выезд сегодня не предлагаю — показываю с завтрашнего дня.` : '',
     Number.isFinite(daysRaw) && Math.trunc(daysRaw) > 31 ? 'Окно больше 31 дня не смотрю — показываю 31.' : '',
   ].filter(Boolean);
   const to = new Date(Date.parse(from) + (days - 1) * 86400000).toISOString().slice(0, 10);
