@@ -75,6 +75,34 @@ describe('что в посте относится к турам', () => {
     // Одно отличительное слово из нескольких — мало.
     expect(postSignals('Мутновский сегодня в облаках', TOURS).tours).toEqual([]);
   });
+  // Пост «Лагуны» 957 от 30.12 (#4894): по словам назывались два чужих тура.
+  const LAG = [
+    { title: 'Часовая прогулка на вездеходе Sever Truck', url: 'https://laguna-expedition.ru/tours/38058-chasovaya-progulka' },
+    { title: 'Два вулкана (Авачинский перевал) в снегоходной нарте', url: 'https://laguna-expedition.ru/tours/43834-dva-vulkana-avachinskij-pereval' },
+    { title: 'Конная прогулка', url: null },
+  ];
+  const lagPost = (link: string) => `Часовая прогулка в нарте за снегоходом. Взрослый — 4500 ₽.\nПодробности: ${link}`;
+  const lag = (link: string) => postSignals(lagPost(link), LAG.map((t) => t.title), LAG);
+
+  it('ссылка на страницу тура, которого у нас нет, — назван адрес, а не похожие по словам туры', () => {
+    for (const link of ['laguna-expedition.ru/tours/43835-chasovaya-progulka-v-narte-za-snegokhodom', 'https://www.laguna-expedition.ru/tours/43835-drugie-slova/?utm=tg.']) {
+      expect(lag(link), link).toEqual({ price: true, date: false, tours: [], missing: ['https://laguna-expedition.ru/tours/43835'] });
+    }
+    expect(hasSignal(postSignals('laguna-expedition.ru/tours/43835-x', [], LAG))).toBe(true);
+  });
+  it('ссылка на наш тур называет его, даже когда слова в адресе на сайте сменились', () => {
+    expect(lag('laguna-expedition.ru/tours/38058-novye-slova!')).toEqual({ price: true, date: false, tours: [LAG[0]!.title] });
+  });
+  it('тур, названный в посте целиком, остаётся и рядом со ссылкой на другой', () => {
+    expect(postSignals('Конная прогулка — 6 500 ₽, а ещё laguna-expedition.ru/tours/43835-x', LAG.map((t) => t.title), LAG).tours).toEqual(['Конная прогулка']);
+  });
+  it('чужой сайт, другой раздел, битая ссылка — не «тура у нас нет»; похожие туры ищутся по словам, как прежде', () => {
+    for (const link of ['example.com/tours/43835-x', 'laguna-expedition.ru/aktsii/ekskursiya-nedeli', 'laguna-expedition.ru/blog/12-statya', 'https://', 'http://[/1.2', '03.01/04.01']) {
+      expect(lag(link).missing, link).toBeUndefined();
+      expect(lag(link).tours, link).toEqual([LAG[0]!.title, LAG[1]!.title].filter((t) => postSignals(lagPost(link), [t]).tours.length > 0));
+      expect(lag(link).tours.length, link).toBeGreaterThan(0);
+    }
+  });
   it('пост без цены, даты и тура сигналов не несёт', () => {
     const s = postSignals('Доброе утро! Сегодня красивый рассвет над океаном.', TOURS);
     expect(hasSignal(s)).toBe(false);
@@ -206,6 +234,19 @@ describe('задача в GitHub', () => {
     // Текста поста в публичной задаче нет.
     expect(i.body).not.toContain('60 000');
     expect(i.body).not.toContain('Набираем группы');
+  });
+  it('пост о туре, которого у нас нет: владельцу и в задаче — его адрес; сверять чужие карточки не просим', () => {
+    const signals = { price: true, date: false, tours: [], missing: ['https://laguna-expedition.ru/tours/43835'] };
+    const [m] = channelOwnerMessages([report({ posts: [post({ signals })] })]);
+    expect(m).toContain('тура по ссылке на витрине Ведара нет: https://laguna-expedition.ru/tours/43835');
+    expect(m).not.toContain('похоже на наши туры');
+    const [i] = channelIssues([report({ posts: [post({ signals })] })], '2026-12-30');
+    expect(i.body).toContain('- [ ] Решить, заводить ли карточку тура: https://laguna-expedition.ru/tours/43835.');
+    expect(i.body).not.toContain('Сверить карточки туров партнёра с постом');
+    // Рядом пост о нашем туре — сверка остаётся.
+    const [both] = channelIssues([report({ posts: [post({ signals }), post()] })], '2026-12-30');
+    expect(both.body).toContain('Сверить карточки туров партнёра с постом');
+    expect(both.body).toContain('Решить, заводить ли карточку тура');
   });
   it('тихий день и первый отказ задачи не дают; второй отказ подряд — даёт, и это не «постов нет»', () => {
     expect(channelIssues([report({ event: 'none', posts: [] }), report({ event: 'failed', posts: [], failure: 'сеть' })], '2026-12-25')).toEqual([]);

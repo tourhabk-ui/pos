@@ -29,7 +29,7 @@ import type { PartnerIssue } from '@/lib/partners/site-watch';
 import {
   POST_TEXT_CAP, channelBaselineMessage, channelEvent, channelIssues, channelOwnerMessages, channelRef,
   judgePost, postSignals, postTextHash,
-  type ChannelEvent, type ChannelReport, type LoudPost, type SkippedChannel,
+  type ChannelEvent, type ChannelReport, type LoudPost, type SkippedChannel, type TourPage,
 } from '@/lib/partners/channel-watch';
 
 /** Сколько каналов за прогон. Очередь идёт от дольше всех не читанных. */
@@ -50,11 +50,13 @@ export interface WatchedChannel {
   channel: string;
   /** Названия туров партнёра на витрине: по ним пост узнаёт тур. */
   tours: string[];
+  /** Те же туры со страницами на сайте партнёра: ссылка в посте называет тур точнее слов. */
+  pages: TourPage[];
 }
 
 /** Каналы под наблюдением и записи, которые читать нельзя. */
 export async function watchedChannels(limit = CHANNELS_PER_RUN): Promise<{ channels: WatchedChannel[]; skipped: SkippedChannel[] }> {
-  const { rows } = await pool.query<{ partner_id: string; partner_name: string; raw: string; tours: string[] }>(
+  const { rows } = await pool.query<{ partner_id: string; partner_name: string; raw: string; tours: string[]; pages: TourPage[] }>(
     `WITH card AS (
        SELECT p.id, p.name,
               NULLIF(btrim(COALESCE(
@@ -64,12 +66,13 @@ export async function watchedChannels(limit = CHANNELS_PER_RUN): Promise<{ chann
               p.site_managed_by_platform AS managed
          FROM partners p
      ), live AS (
-       SELECT t.operator_id, t.title::text AS title
+       SELECT t.operator_id, t.title::text AS title, t.source_url
          FROM operator_tours t
         WHERE ${publicTourSql('t')}
      )
      SELECT c.id::text AS partner_id, c.name AS partner_name, c.raw,
-            COALESCE((SELECT array_agg(DISTINCT l.title) FROM live l WHERE l.operator_id = c.id), ARRAY[]::text[]) AS tours
+            COALESCE((SELECT array_agg(DISTINCT l.title) FROM live l WHERE l.operator_id = c.id), ARRAY[]::text[]) AS tours,
+            COALESCE((SELECT jsonb_agg(DISTINCT jsonb_build_object('title', l.title, 'url', l.source_url)) FROM live l WHERE l.operator_id = c.id), '[]'::jsonb) AS pages
        FROM card c
       WHERE c.raw IS NOT NULL
         AND (c.verified OR c.managed OR EXISTS (SELECT 1 FROM live l WHERE l.operator_id = c.id))
@@ -90,7 +93,7 @@ export async function watchedChannels(limit = CHANNELS_PER_RUN): Promise<{ chann
     // Один канал у двух карточек читается один раз — за первой по имени.
     if (seen.has(channel)) continue;
     seen.add(channel);
-    channels.push({ partnerId: r.partner_id, partnerName: r.partner_name, channel, tours: r.tours ?? [] });
+    channels.push({ partnerId: r.partner_id, partnerName: r.partner_name, channel, tours: r.tours ?? [], pages: r.pages ?? [] });
   }
   // Ни разу не читанные — первыми, затем дольше всех не читанные.
   channels.sort((a, b) => (lastAt.get(a.channel) ?? '').localeCompare(lastAt.get(b.channel) ?? ''));
@@ -155,7 +158,7 @@ async function readChannel(ch: WatchedChannel, now: Date): Promise<ChannelRead> 
     for (const p of posts) {
       const postId = p.id.toLowerCase();
       const text = p.text.slice(0, POST_TEXT_CAP);
-      const signals = postSignals(text, ch.tours);
+      const signals = postSignals(text, ch.tours, ch.pages);
       const was = knownBy.get(postId);
       // Пост про туры, о котором владельцу ещё не сказано, — сказать снова.
       const pending = was && !was.announced && (was.event === 'new' || was.event === 'edited') ? was.event : null;

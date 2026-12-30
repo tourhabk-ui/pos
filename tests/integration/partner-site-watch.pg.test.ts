@@ -572,6 +572,43 @@ withPg('сайты партнёров: изменения против прош�
     expect(all).not.toContain('Край Тест</b> — главная');
   });
 
+  // 29.12 сайт «Лагуны» показал время на 12 часов раньше, 30.12 вернул прежнее.
+  it('прогон 11 — часы сбились, вернулись, сбились снова: возврат узнан по снимку до сдвига (#4894)', async () => {
+    const MONTHS_GEN = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+    const at = (ms: number, comma: string) => {
+      const t = new Date(ms);
+      return `${String(t.getUTCDate()).padStart(2, '0')} ${MONTHS_GEN[t.getUTCMonth()]} ${t.getUTCFullYear()}${comma}`;
+    };
+    // Выезды начинаются через десять дней: ни один не успевает пройти.
+    const first = Math.floor(Date.now() / 86_400_000) * 86_400_000 + 10 * 86_400_000 + 9 * 3_600_000;
+    const page = (shift: number) => `<html><body><h1>Тур</h1>${Array.from({ length: 30 }, (_, i) => {
+      const s = first + i * 86_400_000 + shift * 3_600_000;
+      return `<div>Начало тура</div><div>${at(s, ',')}</div><div>в ${new Date(s).toISOString().slice(11, 16)}</div>`
+        + `<div>Окончание тура</div><div>${at(s + 6 * 3_600_000, '')}</div><div>от 9 000 руб.</div>`;
+    }).join('')}</body></html>`;
+    const { runSiteWatch } = await import('@/lib/partners/site-watch-run');
+    const url = 'https://onepage-test.ru';
+    const run = async (shift: number) => {
+      net.sent.length = 0;
+      net.pages.set(url, { status: 200, body: page(shift) });
+      const r = await runSiteWatch({ sleep: noSleep });
+      const row = (await snapshots(url)).at(-1);
+      return { clock: (row?.diff as { clock?: object } | null)?.clock, sent: net.sent.join('\n'), issues: r.issues.filter((i) => i.partner === 'Одностраничный Тест') };
+    };
+    await run(0);
+    const broke = await run(-12);
+    expect(broke.clock).toEqual({ hours: 12, departures: 30, unmatched: 0 });
+    expect(broke.issues[0]?.body).toContain('Уточнить у партнёра');
+    const back = await run(0);
+    expect(back.clock).toEqual({ hours: 12, departures: 30, unmatched: 0, returned: true });
+    expect(back.sent).toContain('время выездов снова прежнее');
+    expect(back.issues).toEqual([]);
+    // Новый сбой после возврата — снова сбой, а не «вернулись».
+    const again = await run(-12);
+    expect(again.clock).toEqual({ hours: 12, departures: 30, unmatched: 0 });
+    expect(again.issues[0]?.body).toContain('**Сбилось время');
+  });
+
   it('крон-роут: без секрета — 401; с секретом — ответ с исходами', async () => {
     process.env.CRON_SECRET = 'test-secret';
     const { GET } = await import('@/app/api/cron/partner-site-watch/route');
@@ -689,6 +726,7 @@ withPg('сайты партнёров: изменения против прош�
     // В карточке имя канала строчными, у Telegram — с заглавными: канал тот же.
     await card(CH_PARTNER, 'Облёт Тест', 'https://t.me/oblet_test');
     await liveTour(CH_PARTNER, 'Облёт вулканов Вилючинский и Мутновский', 'ch-tour-1');
+    await pool.query(`UPDATE operator_tours SET source_url = 'https://oblet-test.ru/tours/11-oblet' WHERE slug = 'ch-tour-1'`);
     await card(CH_PRIVATE, 'Сплав Тест', 'https://t.me/+GCy5EVOotCE1NDMy');
     await liveTour(CH_PRIVATE, 'Сплав по Быстрой', 'ch-tour-2');
     // Канал записан, туров на витрине нет, не проверен — как справочник операторов.
@@ -698,6 +736,7 @@ withPg('сайты партнёров: изменения против прош�
     const { channels, skipped } = await watchedChannels();
     expect(channels).toEqual([{
       partnerId: CH_PARTNER, partnerName: 'Облёт Тест', channel: 'oblet_test', tours: ['Облёт вулканов Вилючинский и Мутновский'],
+      pages: [{ title: 'Облёт вулканов Вилючинский и Мутновский', url: 'https://oblet-test.ru/tours/11-oblet' }],
     }]);
     expect(skipped).toEqual([{ partnerId: CH_PRIVATE, partnerName: 'Сплав Тест', reason: 'private' }]);
   });

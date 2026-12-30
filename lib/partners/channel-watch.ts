@@ -75,26 +75,80 @@ function sameWord(a: string, b: string): boolean {
   return i >= need;
 }
 
-export interface PostSignals { price: boolean; date: boolean; tours: string[] }
+/** Тур партнёра на витрине и адрес его страницы на сайте партнёра (`operator_tours.source_url`). */
+export interface TourPage { title: string; url: string | null }
+
+export interface PostSignals {
+  price: boolean; date: boolean; tours: string[];
+  /** Пост ссылается на страницу тура партнёра, а на витрине Ведара такого тура нет. */
+  missing?: string[];
+}
+
+interface PageRef { key: string; host: string; dir: string; numbered: boolean }
+
+/**
+ * Ссылка на страницу тура. У «Лагуны» в адресе номер тура и слова
+ * («/tours/43835-chasovaya-…»), и слова сайт меняет: тур — это номер.
+ */
+function pageRef(raw: string): PageRef | null {
+  let u: URL;
+  try { u = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`); } catch { return null; }
+  const host = u.hostname.toLowerCase().replace(/^www\./, '');
+  const path = u.pathname.replace(/\/$/, '');
+  const cut = path.lastIndexOf('/');
+  if (cut < 0 || cut === path.length - 1) return null;
+  const dir = path.slice(0, cut + 1);
+  const number = /^\d+(?=-|$)/.exec(path.slice(cut + 1))?.[0];
+  return { key: `${host}${dir}${number ?? path.slice(cut + 1)}`, host, dir, numbered: number !== undefined };
+}
+
+/** Туры, на страницы которых пост ссылается: наши — названием, которых у нас нет — адресом. */
+function linkedTours(text: string, pages: readonly TourPage[]): { tours: string[]; missing: string[] } {
+  const ours = pages.flatMap((p) => { const ref = p.url ? pageRef(p.url) : null; return ref ? [{ title: p.title, ref }] : []; });
+  const tours = new Set<string>();
+  const missing = new Map<string, string>();
+  if (ours.length === 0) return { tours: [], missing: [] };
+  for (const token of text.split(/[\s<>"'«»()[\]]+/)) {
+    if (!token.includes('/') || !token.includes('.')) continue;
+    const ref = pageRef(token.replace(/[.,;:!?…]{1,5}$/, ''));
+    if (!ref) continue;
+    const hit = ours.filter((o) => o.ref.key === ref.key);
+    if (hit.length > 0) hit.forEach((o) => tours.add(o.title));
+    // «Нет у нас» говорим только о странице того же рода, что у наших туров: тот же раздел сайта и номер.
+    else if (ref.numbered && ours.some((o) => o.ref.numbered && o.ref.host === ref.host && o.ref.dir === ref.dir)) missing.set(ref.key, `https://${ref.key}`);
+  }
+  return { tours: [...tours], missing: [...missing.values()] };
+}
 
 /**
  * Что в посте относится к турам. Тур назван, когда в посте есть два
  * отличительных слова его названия (одно — если отличительное слово в
  * названии одно). По общим словам («тур», «вулкан») тур не узнаётся.
+ *
+ * Ссылка на страницу тура точнее слов: 30.12 пост «Лагуны» вёл на «Часовую
+ * прогулку в нарте за снегоходом», которой у нас нет, а по словам назывались
+ * «Часовая прогулка на вездеходе» и тур «в снегоходной нарте» (#4894). Есть
+ * такая ссылка — по словам называется только тур, чьё название стоит в посте
+ * целиком.
  */
-export function postSignals(text: string, tourTitles: readonly string[]): PostSignals {
+export function postSignals(text: string, tourTitles: readonly string[], pages: readonly TourPage[] = []): PostSignals {
   const inPost = [...new Set(words(text))];
+  const linked = linkedTours(text, pages);
+  const byLink = linked.tours.length > 0 || linked.missing.length > 0;
   const tours = tourTitles.filter((title) => {
     const own = [...new Set(words(title))].filter((w) => !COMMON_WORDS.has(w));
-    if (own.length === 0) return false;
+    if (own.length === 0) return linked.tours.includes(title);
     const hit = own.filter((w) => inPost.some((p) => sameWord(w, p))).length;
-    return hit >= Math.min(2, own.length);
+    return linked.tours.includes(title) || hit >= (byLink ? own.length : Math.min(2, own.length));
   });
-  return { price: PRICE_RE.test(text), date: DATE_RE.test(text), tours };
+  return {
+    price: PRICE_RE.test(text), date: DATE_RE.test(text), tours,
+    ...(linked.missing.length > 0 ? { missing: linked.missing } : {}),
+  };
 }
 
 export function hasSignal(s: PostSignals): boolean {
-  return s.price || s.date || s.tours.length > 0;
+  return s.price || s.date || s.tours.length > 0 || (s.missing ?? []).length > 0;
 }
 
 /** new и edited — пост про туры, о нём сообщаем; quiet — без цены, даты и тура; old — точка отсчёта. */
@@ -201,6 +255,8 @@ function day(datetime: string): string {
   return new Date(at + 12 * 3_600_000).toISOString().slice(0, 10).split('-').reverse().slice(0, 2).join('.');
 }
 
+const missingOf = (p: LoudPost): string[] => p.signals.missing ?? [];
+
 export const CHANNEL_FOOTER =
   'Наблюдение туры не правит. Сверьте карточки: правку делает оператор из кабинета или мы по вашему слову.';
 
@@ -224,6 +280,7 @@ export function channelOwnerMessages(reports: readonly ChannelReport[]): string[
         escapeLine(p.url),
         ...(found ? [`в посте: ${found}`] : []),
         ...(tours ? [`похоже на наши туры: ${tours}`] : []),
+        ...missingOf(p).map((u) => `тура по ссылке на витрине Ведара нет: ${escapeLine(u)}`),
         `<blockquote>${clip(p.text, cap).split('\n').map(escapeLine).join('\n')}</blockquote>`,
       ].join('\n');
       let cap = SHOW_TEXT;
@@ -285,6 +342,9 @@ export function channelIssues(reports: readonly ChannelReport[], today: string):
     if (r.posts.length === 0 && r.event !== 'failing') continue;
     const partner = issueText(r.partnerName);
     const tours = [...new Set(r.posts.flatMap((p) => p.signals.tours))];
+    const missing = [...new Set(r.posts.flatMap(missingOf))];
+    // Все посты — о турах, которых у нас нет: сверять с ними нечего.
+    const nothingToCheck = r.posts.every((p) => p.signals.tours.length === 0 && missingOf(p).length > 0);
     const parts: string[] = [
       partnerIssueMarker(r.partnerId),
       `**Telegram-канал партнёра «${partner}» — ${today}.** Постов про туры: ${r.posts.length}.`,
@@ -294,7 +354,7 @@ export function channelIssues(reports: readonly ChannelReport[], today: string):
       parts.push('**Посты:**', ...r.posts.map((p) => {
         const found = signalWords(p.signals);
         const named = p.signals.tours.map((t) => `«${issueText(t)}»`).join(', ');
-        return `- ${p.url} — ${p.event === 'edited' ? 'исправлен' : 'новый'}${found ? `; в посте: ${found}` : ''}${named ? `; похоже на наши туры: ${named}` : ''}`;
+        return `- ${p.url} — ${p.event === 'edited' ? 'исправлен' : 'новый'}${found ? `; в посте: ${found}` : ''}${named ? `; похоже на наши туры: ${named}` : ''}${missingOf(p).map((u) => `; тура по ссылке на витрине Ведара нет: ${issueText(u)}`).join('')}`;
       }), '');
     }
     if (r.event === 'failing') {
@@ -307,7 +367,8 @@ export function channelIssues(reports: readonly ChannelReport[], today: string):
       '',
       '**Что сделать**',
       ...(r.posts.length > 0
-        ? [`- [ ] Сверить карточки туров партнёра с постом — цена, даты, состав${tours.length > 0 ? `: ${tours.map((t) => `«${issueText(t)}»`).join(', ')}` : ''}.`,
+        ? [...(nothingToCheck ? [] : [`- [ ] Сверить карточки туров партнёра с постом — цена, даты, состав${tours.length > 0 ? `: ${tours.map((t) => `«${issueText(t)}»`).join(', ')}` : ''}.`]),
+          ...missing.map((u) => `- [ ] Решить, заводить ли карточку тура: ${issueText(u)}.`),
           '- [ ] Наблюдение туры не правит: правку делает оператор из кабинета или мы по слову владельца (§0).']
         : r.ours
           ? ['- [ ] Починить запись журнала наблюдения (причина — в логе прогона и в сводке владельцу). Адрес канала в карточке партнёра менять не нужно.']

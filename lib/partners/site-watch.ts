@@ -624,6 +624,8 @@ export interface ClockShift {
   departures: number;
   /** Сколько выездов со сдвигом не сходится: сняты, добавлены или стоят на прежнем времени. */
   unmatched: number;
+  /** Часы вернулись: выезды снова стоят на времени, которое было до прошлого сдвига (`sameDepartureTimes`). */
+  returned?: true;
 }
 
 const CLOCK_SHIFTS = [-12, 12, -9, 9] as const;
@@ -661,6 +663,18 @@ function departuresOf(text: string): { starts: Set<number>; lines: Set<string> }
     used.add(`${month[0]!.toUpperCase()}${month.slice(1)} ${day.slice(0, 4)}`);
   }
   return { starts, lines: used };
+}
+
+/**
+ * Выезды страницы стоят на том же времени, что в прежнем снимке. 30.12 часы
+ * «Лагуны» вернулись на место, а сравнение с одним вчерашним снимком назвало
+ * это новым сбоем и просило уточнить у партнёра (#4894). Поэтому второй сдвиг
+ * сверяется со снимком, снятым до первого.
+ */
+export function sameDepartureTimes(beforeText: string, nextText: string): boolean {
+  const before = departuresOf(beforeText).starts;
+  const next = [...departuresOf(nextText).starts];
+  return next.length >= CLOCK_MIN_DEPARTURES && next.filter((at) => before.has(at)).length >= next.length * CLOCK_MIN_SHARE;
 }
 
 interface FoundShift {
@@ -728,8 +742,14 @@ function onlyClock(r: PageReport): boolean {
   return r.event === 'changed' && r.diff?.clock?.unmatched === 0 && r.diff.removed.length === 0 && r.diff.added.length === 0;
 }
 
+/** Часы вернулись, и больше на странице ничего не изменилось: делать по ней нечего. */
+function onlyReturned(r: PageReport): boolean {
+  return onlyClock(r) && r.diff?.clock?.returned === true;
+}
+
 /** Что случилось с часами — словами. Причина — предположение, и сказана как предположение. */
-function clockWords(hours: ClockShift['hours']): string {
+function clockWords({ hours, returned }: ClockShift): string {
+  if (returned) return `время выездов снова прежнее: недавний сдвиг на ${hours} часов на сайте исправлен`;
   return `время почти всех выездов сдвинулось ровно на ${hours} часов. Похоже, на сайте сменился часовой пояс`;
 }
 
@@ -877,7 +897,7 @@ function clockGroups(loud: PageReport[]): PageReport[][] {
   const groups = new Map<string, PageReport[]>();
   for (const r of loud) {
     if (r.event !== 'changed' || !r.diff?.clock) continue;
-    const key = `${r.page.partnerName}\u0000${r.diff.clock.hours}`;
+    const key = `${r.page.partnerName}\u0000${r.diff.clock.hours}\u0000${r.diff.clock.returned === true}`;
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
   return [...groups.values()];
@@ -994,8 +1014,8 @@ export function ownerMessages(reports: PageReport[]): string[] {
     const { page, diff } = group[0];
     const named = group.slice(0, SHOW_PAGES).map((r) => escapeLine(what(r.page))).join(', ');
     const more = group.length > SHOW_PAGES ? ` и ещё ${group.length - SHOW_PAGES}` : '';
-    blocks.push(`<b>${escapeLine(page.partnerName)}</b>${page.managedByUs ? ' (сайт ведём мы)' : ''} — ${clockWords(diff!.clock!.hours)}. `
-      + `Само расписание этим не меняется: время в карточках по такому сдвигу не правьте. Страниц: ${group.length} — ${named}${more}.${escapeLine(unmatchedWords(group))}`);
+    blocks.push(`<b>${escapeLine(page.partnerName)}</b>${page.managedByUs ? ' (сайт ведём мы)' : ''} — ${clockWords(diff!.clock!)}. `
+      + `${diff!.clock!.returned ? 'Делать ничего не нужно.' : 'Само расписание этим не меняется: время в карточках по такому сдвигу не правьте.'} Страниц: ${group.length} — ${named}${more}.${escapeLine(unmatchedWords(group))}`);
   }
   for (const r of loud) {
     // Страница, у которой изменился только календарь, уже названа выше.
@@ -1161,7 +1181,8 @@ export function partnerIssues(reports: PageReport[], today: string): PartnerIssu
   const out: PartnerIssue[] = [];
   for (const [key, group] of byPartner) {
     const loud = group.filter((r) => loudKinds.has(r.event));
-    if (loud.length === 0) continue;
+    // Часы сайта вернулись на место — делать нечего, задачи нет.
+    if (loud.every(onlyReturned)) continue;
     const partner = issueText(group[0].page.partnerName);
     const ours = group.some((r) => r.page.managedByUs);
     const shared = toursSharingOnePage(group);
@@ -1191,7 +1212,7 @@ export function partnerIssues(reports: PageReport[], today: string): PartnerIssu
     }
     for (const g of clock) {
       parts.push(
-        `**Сбилось время (страниц: ${g.length}):** ${clockWords(g[0].diff!.clock!.hours)}. Само расписание этим не меняется: время в карточках по такому сдвигу не правится.`,
+        `**${g[0].diff!.clock!.returned ? 'Время снова прежнее' : 'Сбилось время'} (страниц: ${g.length}):** ${clockWords(g[0].diff!.clock!)}. Само расписание этим не меняется: время в карточках по такому сдвигу не правится.`,
         ...g.map((r) => pageLine(r, r.diff!.clock!.unmatched > 0 ? ` (со сдвигом не сходится выездов: ${r.diff!.clock!.unmatched} — сверьте календарь)` : '')), '',
       );
     }
@@ -1209,7 +1230,8 @@ export function partnerIssues(reports: PageReport[], today: string): PartnerIssu
     if (back.length > 0) parts.push('**Снова открываются:**', ...back.map((r) => pageLine(r, sharedSet.has(r) ? ' — одна страница на разные туры' : '')), '');
     parts.push(
       'Сами строки с сайта партнёра в задачу не идут: репозиторий публичный, а в них бывают имена и контакты людей. '
-      + 'Они — в сводке владельцу в Telegram и в журнале наблюдения на сервере; страницу можно открыть по ссылке.',
+      + 'Они — в сводке владельцу в Telegram и в журнале наблюдения на сервере; страницу можно открыть по ссылке.'
+      + (ours ? '' : ' Наши карточки по сайту автоматически не правятся (§0).'),
       '',
       '**Что сделать**',
       ...(ours
@@ -1226,9 +1248,9 @@ export function partnerIssues(reports: PageReport[], today: string): PartnerIssu
           ...(blind.length > 0
             ? [`- [ ] Сверить нельзя, пока страница отдаёт общий список: ${blind.map((t) => `«${issueText(t)}»`).join(', ')} — вернуться, когда партнёр починит.`]
             : []),
-          '- [ ] Тур пропал с сайта партнёра — снимать ли его с витрины, решает человек; карточки по сайту автоматически не правятся (§0).',
+          ...(gone.length > 0 ? ['- [ ] Тур пропал с сайта партнёра — снимать ли его с витрины, решает человек.'] : []),
         ]),
-      ...(!ours && clock.length > 0 ? ['- [ ] Уточнить у партнёра, верно ли время выездов на его сайте.'] : []),
+      ...(!ours && clock.some((g) => !g[0].diff!.clock!.returned) ? ['- [ ] Уточнить у партнёра, верно ли время выездов на его сайте.'] : []),
       ...(shared.length > 0 ? ['- [ ] Сказать партнёру, что страницы туров на его сайте показывают одну страницу.'] : []),
     );
     out.push({ key, partner, title: `Сайт партнёра «${partner}»: сверить карточки туров`, body: parts.join('\n') });

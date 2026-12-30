@@ -32,7 +32,7 @@ import { kamchatkaToday } from '@/lib/planner/calendar-days';
 import type { TgSendOutcome } from '@/lib/notifications/tg-send';
 import {
   OWN_SITE_HOSTS, TEXT_CAP, WATCH_BODY_LIMIT, WATCH_USER_AGENT, baselineMessage, cutSnapshotDiff, fullPageText, legacyReadWasCut, meaningfulDiff,
-  ownerMessages, partnerIssues, robotsDisallows, textHash, watchEvent,
+  ownerMessages, partnerIssues, robotsDisallows, sameDepartureTimes, textHash, watchEvent,
   type PageOutcome, type PageReport, type PartnerIssue, type Snapshot, type TextDiff, type WatchedPage,
 } from '@/lib/partners/site-watch';
 
@@ -138,6 +138,25 @@ async function history(url: string): Promise<History> {
   };
 }
 
+/** За сколько дней назад ищется прошлый сдвиг часов: позже второй сдвиг — уже новость, а не возврат. */
+export const CLOCK_RETURN_DAYS = 14;
+
+/** Текст страницы до последнего сдвига часов; сдвига недавно не было — null. */
+async function textBeforeShift(url: string): Promise<string | null> {
+  const { rows } = await pool.query<{ text: string }>(
+    `SELECT b.text
+       FROM (SELECT id, url, checked_at FROM partner_page_snapshots
+              WHERE url = $1 AND event = 'changed' AND diff->'clock' IS NOT NULL AND diff->'clock'->'returned' IS NULL
+                AND checked_at > NOW() - make_interval(days => $2::int)
+              ORDER BY checked_at DESC, id DESC LIMIT 1) s
+       JOIN partner_page_snapshots b
+         ON b.url = s.url AND b.outcome = 'ok' AND b.text IS NOT NULL AND (b.checked_at, b.id) < (s.checked_at, s.id)
+      ORDER BY b.checked_at DESC, b.id DESC LIMIT 1`,
+    [url, CLOCK_RETURN_DAYS],
+  );
+  return rows[0]?.text ?? null;
+}
+
 /** Почему страница не сравнивалась, хотя открылась. Пишется в снимок. */
 export const TOO_BIG_FAILURE = 'страница больше потолка чтения — прочитана не целиком и не сравнивалась';
 
@@ -234,6 +253,10 @@ export async function runSiteWatch(opts: { sleep?: (ms: number) => Promise<void>
         const d = meaningfulDiff(h.okText ?? '', read.text, today, diffOpts);
         if (d) diff = d; else event = { kind: 'same' };
       }
+    }
+    if (diff?.clock && read.text !== null) {
+      const before = await textBeforeShift(page.url);
+      if (before !== null && sameDepartureTimes(before, read.text)) diff = { ...diff, clock: { ...diff.clock, returned: true } };
     }
     // Текст — при первом чтении и при смене; одинаковый не копится.
     const keepText = read.outcome === 'ok' && (h.okHash === null || hash !== h.okHash);
