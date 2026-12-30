@@ -77,6 +77,7 @@ import { aboutEmptyText, cardDuration } from '@/lib/tours/card-facts';
 import { tourSeasonWords, SEASON_NOT_RECORDED, type CalendarRange } from '@/lib/tours/season-words';
 import { programSteps } from '@/lib/tours/describe';
 import { tourCancellation } from '@/lib/tours/cancellation-words';
+import { useOptionalAuth } from '@/contexts/AuthContext';
 import { tourFaq, tourPaymentLine, tourRequestNote, type CuratedTourFaq } from '@/lib/tours/tour-faq';
 import FaqSection from '@/components/faq/FaqSection';
 import RegistryLine from '@/components/guides/RegistryLine';
@@ -454,6 +455,9 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
   const barRef = useRef<HTMLDivElement>(null);
   const barLift = useLiftAboveConsent(barRef, barShown);
   const pickedDate = sharedDate?.date ?? '';
+  // Гостю дата не нужна (заявка без входа, 30.12): панель ведёт его сразу к форме.
+  const auth = useOptionalAuth();
+  const askDate = Boolean(compactDates) && !pickedDate && !(auth !== undefined && !auth.user);
   const basePath = tourPath({ id: tour.id, slug: (tour as { slug?: string | null }).slug ?? null });
   const requestLabel = pickedDate ? `Оставить заявку на ${chipLabel(pickedDate).long.replace(/ \d{4}$/, '')}` : 'Оставить заявку';
 
@@ -1361,15 +1365,15 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
             <span className="block text-[var(--accent)] whitespace-nowrap" style={{ fontFamily: FD, fontWeight: 700, fontSize: 19, lineHeight: 1.15, letterSpacing: '-0.02em', ...NUMS }}>{priceText}</span>
             <span className="block text-xs leading-tight text-[var(--text-secondary)]">{priceLabel}</span>
           </div>
-          {/* Дата ещё не выбрана — панель ведёт к датам (#dates), выбрана — к форме. */}
+          {/* Вошедшему без даты — к датам (#dates); с датой и гостю — к форме. */}
           <a
-            href={compactDates && !pickedDate ? '#dates' : '#booking'}
-            onClick={compactDates && !pickedDate ? (e) => { e.preventDefault(); scrollToDates(); } : undefined}
+            href={askDate ? '#dates' : '#booking'}
+            onClick={askDate ? (e) => { e.preventDefault(); scrollToDates(); } : undefined}
             tabIndex={barShown ? undefined : -1}
             className="ds-btn ds-btn-primary text-sm flex-1 min-w-0 !whitespace-normal text-center leading-tight"
             style={{ minHeight: 44 }}
           >
-            {compactDates && !pickedDate ? 'Выбрать дату' : requestLabel}
+            {askDate ? 'Выбрать дату' : requestLabel}
           </a>
         </div>
       </div>
