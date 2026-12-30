@@ -126,7 +126,7 @@ describe('источники данных отдают slug и is_public ряд�
     ['lib/places/place-tours.ts', /p\.slug AS partner_slug,\s*p\.is_public AS partner_public/],
     ['app/api/availability/day/route.ts', /p\.is_public\s+AS operator_public/],
     ['app/api/hub/bookings/[id]/route.ts', /p\.is_public\s+AS operator_public/],
-    ['lib/routes/route-detail.ts', /JOIN partners p ON p\.id = v\.operator_id[\s\S]*?p\.is_public AS operator_public|p\.is_public AS operator_public[\s\S]*?JOIN partners p ON p\.id = v\.operator_id/],
+    ['lib/routes/route-detail.ts', /p\.is_public AS operator_public[\s\S]*?JOIN partners p ON p\.id = ot\.operator_id/],
     // Хвост 13.10.
     ['lib/fish/fishing-tours.ts', /p\.slug AS operator_slug, p\.is_public AS operator_public/],
     ['app/hub/fishing/page.tsx', /p\.slug AS operator_slug, p\.is_public AS operator_public/],

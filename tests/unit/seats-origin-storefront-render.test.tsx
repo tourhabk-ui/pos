@@ -90,6 +90,20 @@ describe('карточка маршрута: тур с датой, котору�
     expect(screen.getAllByText(/2 мест ·/).length).toBeGreaterThan(0);
   });
 
+  // 30.12: тур к месту на пути — не тур «на маршрут», карточка так и говорит.
+  it('тур к месту пути подписан местом, и заголовок это называет; прямой тур — «на маршрут»', () => {
+    stubFetch(() => null);
+    const heads = () => screen.getAllByRole('heading', { level: 2 }).map((h) => (h.textContent ?? '').split(' · ')[0]).filter((t) => /^\d+ тур/.test(t));
+    render(<RouteDetailClient id="r1" initialRoute={route([offer(1, { viaPlace: 'Авачинский перевал' }), offer(2, {})])} initialRelated={[]} />);
+    expect(new Set(heads())).toEqual(new Set(['2 тура к местам маршрута']));
+    expect(screen.getByTestId('route-tours-price').textContent).toMatch(/^Туры к местам маршрута: от/);
+    expect(screen.getAllByText('К месту на этом маршруте: Авачинский перевал').length).toBe(heads().length);
+    cleanup();
+    render(<RouteDetailClient id="r1" initialRoute={route([offer(2, {})])} initialRelated={[]} />);
+    expect(new Set(heads())).toEqual(new Set(['1 тур на маршрут']));
+    expect(screen.queryByText(/К месту на этом маршруте/)).toBeNull();
+  });
+
   it('«Отправить заявку» у такого тура — форма получает строку и все даты Ведара тура, а не одну ближайшую', () => {
     stubFetch(() => null);
     const booking = { dateNote: VEDAR_SEATS_DATE_TEXT, dates: ['2027-07-18', '2027-07-25'] };

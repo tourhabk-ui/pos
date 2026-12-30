@@ -40,19 +40,44 @@ export function routeToursKeySql(v: string, arkId: string): string {
  */
 function routeToursSql(arkAlias: string): string {
   return `(
-         SELECT v.tour_id::text AS tour_id, v.tour_price_base AS price, v.price_unit
+         SELECT DISTINCT r.tour_id, r.price, r.price_unit
+           FROM ${routeTourRowsSql(`${arkAlias}.id`)} r
+       )`;
+}
+
+/** Обе связи построчно; `via_place` — место на пути, к которому идёт тур, у прямой привязки NULL. */
+function routeTourRowsSql(arkId: string): string {
+  return `(
+         SELECT v.tour_id::text AS tour_id, v.tour_price_base AS price, v.price_unit,
+                NULL::text AS via_place, 0 AS pos
            FROM ${routeMarketplaceSql('v')}
-          WHERE ${routeToursKeySql('v', `${arkAlias}.id`)}
-         UNION
-         SELECT ot.id::text, ot.base_price, COALESCE(ot.price_unit, 'per_person')
+          WHERE ${routeToursKeySql('v', arkId)}
+         UNION ALL
+         SELECT ot.id::text, ot.base_price, COALESCE(ot.price_unit, 'per_person'),
+                l.place_name, l.pos
            FROM kamchatka_routes krt
           CROSS JOIN LATERAL ${routeTourLinksSql('krt.id')} l
            JOIN operator_tours ot ON ot.id = l.tour_id
            JOIN partners pt ON pt.id = ot.operator_id
-          WHERE (krt.id = ${arkAlias}.id OR krt.ark_id = ${arkAlias}.id)
+          WHERE (krt.id = ${arkId} OR krt.ark_id = ${arkId})
             AND krt.merged_into_id IS NULL
             AND ${publicTourSql('ot')}
             AND ${operatorShownInTourBlocksSql('pt')}
+       )`;
+}
+
+/**
+ * Туры карточки маршрута (30.12): тот же набор, что считает список. До этого
+ * карточка читала одну вьюху, привязки `agent_route_id` у живых туров не
+ * осталось, и все 31 маршрут с «от N ₽» в каталоге открывались без туров.
+ * `via_place` — как тур связан: NULL — записан на сам маршрут, имя — идёт к
+ * месту на его пути; карточка говорит это словами.
+ */
+export function routeCardToursSql(arkId: string): string {
+  return `(
+         SELECT DISTINCT ON (r.tour_id) r.tour_id, r.via_place
+           FROM ${routeTourRowsSql(arkId)} r
+          ORDER BY r.tour_id, r.pos
        )`;
 }
 

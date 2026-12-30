@@ -24,6 +24,7 @@ import dynamic from 'next/dynamic';
 import { Header } from '@/components/layout/Header';
 import { RouteServerSummary, type RouteSummary } from '@/components/routes/RouteServerSummary';
 import { SURFACE_TYPES as SURFACE_LABELS } from '@/lib/import/elevation-profile';
+import { pluralRu } from '@/lib/tours/multi-dates';
 import LeadModal from '@/components/routes/LeadModal';
 import TourPaymentModal from '@/components/booking/TourPaymentModal';
 import AvailabilityCalendar from '@/components/routes/AvailabilityCalendar';
@@ -173,6 +174,8 @@ function priceUnitLabel(unit: string | null): string {
 
 interface Offer {
   tourId: number; tourSlug?: string | null; tourName: string; shortDesc: string | null;
+  /** Место на пути маршрута, к которому идёт тур; null — тур записан на сам маршрут. */
+  viaPlace?: string | null;
   priceBase: number | null; priceOld: number | null; priceUnit: string | null;
   durationHours: number | null; durationType: string | null; multiDayCount: number | null;
   difficulty: string | null;
@@ -360,6 +363,13 @@ function OperatorProfileLink({ offers }: { offers: Offer[] }) {
 
 // ── Карточка оффера ───────────────────────────────────────────────────────────
 
+const toursCount = (n: number) => `${n} ${pluralRu(n, 'тур', 'тура', 'туров')}`;
+
+/** Тур к одному месту пути — не тур «на маршрут»: заголовок говорит, что это. */
+function offersHeading(offers: Offer[]): string {
+  return `${toursCount(offers.length)} ${offers.some((o) => o.viaPlace) ? 'к местам маршрута' : 'на маршрут'}`;
+}
+
 function OfferCard({ offer, activityType, onBook }: {
   offer: Offer; activityType: string | null; onBook: () => void;
 }) {
@@ -456,6 +466,11 @@ function OfferCard({ offer, activityType, onBook }: {
           <p className="text-base font-bold text-[var(--text-primary)] leading-snug">
             {offer.tourName}
           </p>
+          {offer.viaPlace && (
+            <p className="text-xs text-[var(--text-secondary)] mt-1">
+              К месту на этом маршруте: {offer.viaPlace}
+            </p>
+          )}
           {offer.shortDesc && (
             <p className="text-xs text-[var(--text-secondary)] mt-1 line-clamp-1">
               {offer.shortDesc}
@@ -1114,9 +1129,9 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
       {allOffers.length > 0 && Number.isFinite(minPrice) && minPrice > 0 && (
         <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pt-2">
           <p className="text-sm text-[var(--text-secondary)]" data-testid="route-tours-price">
-            Туры по маршруту: <span className="font-semibold text-[var(--text-primary)]">от {minPrice.toLocaleString('ru-RU')} ₽</span>
-            {` · ${allOffers.length} ${allOffers.length === 1 ? 'тур' : allOffers.length < 5 ? 'тура' : 'туров'}`}
-            {uniqueOperators > 1 ? ` · ${uniqueOperators} операторов` : ''}
+            {allOffers.some((o) => o.viaPlace) ? 'Туры к местам маршрута' : 'Туры по маршруту'}: <span className="font-semibold text-[var(--text-primary)]">от {minPrice.toLocaleString('ru-RU')} ₽</span>
+            {` · ${toursCount(allOffers.length)}`}
+            {uniqueOperators > 1 ? ` · ${uniqueOperators} ${pluralRu(uniqueOperators, 'оператор', 'оператора', 'операторов')}` : ''}
           </p>
         </div>
       )}
@@ -1526,7 +1541,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
             {offers.length > 0 && (
               <section className="lg:hidden">
                 <h2 className="text-base font-semibold text-[var(--text-primary)] mb-3">
-                  {offers.length === 1 ? 'Доступный тур' : `${offers.length} туров на маршрут`}
+                  {offersHeading(offers)}
                 </h2>
                 <div className="space-y-3">
                   {(showAllOffers ? offers : offers.slice(0, 3)).map(offer => (
@@ -1536,7 +1551,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                 {offers.length > 3 && !showAllOffers && (
                   <button type="button" onClick={() => setShowAllOffers(true)}
                     className="mt-3 w-full py-2.5 text-sm text-[var(--ocean)] border border-[var(--border)] rounded-lg hover:border-[var(--ocean)] transition-colors">
-                    Ещё {offers.length - 3} {offers.length - 3 < 5 ? 'тура' : 'туров'}
+                    Ещё {toursCount(offers.length - 3)}
                   </button>
                 )}
               </section>
@@ -1676,8 +1691,8 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
 
                   <div className="flex items-center justify-between">
                     <h2 className="text-lg font-playfair font-bold text-[var(--text-primary)]">
-                      {offers.length === 1 ? 'Тур' : `${offers.length} туров`}
-                      {uniqueOperators > 1 ? ` · ${uniqueOperators} оператора` : ''}
+                      {offersHeading(offers)}
+                      {uniqueOperators > 1 ? ` · ${uniqueOperators} ${pluralRu(uniqueOperators, 'оператор', 'оператора', 'операторов')}` : ''}
                     </h2>
                   </div>
 
@@ -1690,7 +1705,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                   {offers.length > 3 && !showAllOffers && (
                     <button type="button" onClick={() => setShowAllOffers(true)}
                       className="w-full py-2.5 text-sm text-[var(--ocean)] border border-[var(--border)] rounded-lg hover:border-[var(--ocean)] transition-colors">
-                      Ещё {offers.length - 3} туров
+                      Ещё {toursCount(offers.length - 3)}
                     </button>
                   )}
 

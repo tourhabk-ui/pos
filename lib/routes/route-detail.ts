@@ -56,9 +56,8 @@ import { vedarFormSeats, vedarSeatsWords } from '@/lib/tours/seats-origin';
 import { loadVedarOpenDates } from '@/lib/tours/tour-slots';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
 import { orderOffersBy, offerOrderDay } from '@/lib/tours/offer-order';
-import { routeToursKeySql } from '@/lib/routes/route-tour-price-sql';
+import { routeCardToursSql } from '@/lib/routes/route-tour-price-sql';
 import { publicSourceUrl } from '@/lib/text/source-attribution';
-import { routeMarketplaceSql } from '@/lib/routes/marketplace-view';
 
 /**
  * Сбой запроса — в лог, с тем, чем его чинят.
@@ -130,49 +129,44 @@ const ROUTE_REVIEWS_SQL = `
 async function loadRouteOffers(id: string): Promise<unknown[]> {
     const offersResult = await query(
       `SELECT
-         v.tour_id,
-         v.tour_name,
-         v.tour_short_desc,
-         v.tour_price_base,
-         v.price_old,
-         v.price_unit,
-         v.tour_duration_hours,
-         v.duration_type,
-         v.multi_day_count,
-         v.tour_difficulty,
-         v.max_group_size,
-         v.min_group_size,
-         v.tour_rating,
-         v.tour_review_count,
-         v.included,
-         v.season_start,
-         v.season_end,
-         v.operator_id,
-         v.operator_name,
-         v.operator_slug,
-         v.operator_rating,
-         v.operator_review_count,
-         v.operator_verified,
-         v.tour_image,
-         v.operator_hero_image,
-         p.is_public AS operator_public,
-         -- Признака группы во вьюхе нет (1342): читается из самого тура.
+         ot.id AS tour_id,
+         ot.title AS tour_name,
+         COALESCE(ot.short_description, ot.description) AS tour_short_desc,
+         ot.base_price AS tour_price_base,
+         ot.price_old,
+         COALESCE(ot.price_unit, 'per_person') AS price_unit,
+         ot.duration_hours AS tour_duration_hours,
+         ot.duration_type,
+         ot.multi_day_count,
+         ot.difficulty AS tour_difficulty,
+         ot.max_participants AS max_group_size,
+         ot.min_participants AS min_group_size,
          ot.group_size_unlimited,
+         ot.rating AS tour_rating,
+         ot.review_count AS tour_review_count,
+         ot.included,
+         ot.season_start,
+         ot.season_end,
+         ot.tour_image,
          -- Адрес тура в разметке цены маршрута (lib/seo/route-offers):
          -- по номеру карточка тура переадресует на slug.
          ot.slug AS tour_slug,
-         -- «В любой день сезона» — тоже из тура: вторая ступень правила 1в.
+         p.id AS operator_id,
+         COALESCE(p.company_name, p.name) AS operator_name,
+         p.slug AS operator_slug,
+         p.rating AS operator_rating,
+         p.review_count AS operator_review_count,
+         p.is_verified AS operator_verified,
+         p.hero_image AS operator_hero_image,
+         p.is_public AS operator_public,
+         rt.via_place,
+         -- «В любой день сезона» — вторая ступень правила 1в.
          ${anyDayOpenSql('ot')} AS any_day_open
-       FROM ${routeMarketplaceSql('v')}
-       -- Открыта ли карточка оператора — из partners, а не «по построению»
-       -- WHERE вьюхи: ссылке на его страницу (13.10) нужен источник.
-       JOIN partners p ON p.id = v.operator_id
-       JOIN operator_tours ot ON ot.id = v.tour_id
-       -- Туры маршрута — по обоим его номерам (lib/routes/route-tour-price):
-       -- до 18.11 только по kamchatka_routes.id, и маршрут, чей номер карточки
-       -- (ark_id) с ним расходится, терял туры, привязанные по номеру карточки.
-       -- То же правило считает цену маршрута в каталоге.
-       WHERE ${routeToursKeySql('v', '$1')}`,
+       -- Набор туров — тот же, что считает список маршрутов («от N ₽»):
+       -- витрина, пауза и тестовый профиль отсечены там.
+       FROM ${routeCardToursSql('$1')} rt
+       JOIN operator_tours ot ON ot.id::text = rt.tour_id
+       JOIN partners p ON p.id = ot.operator_id`,
       [id]
     );
 
@@ -209,6 +203,8 @@ async function loadRouteOffers(id: string): Promise<unknown[]> {
       tourId:           Number(o.tour_id),
       tourSlug:         (o.tour_slug as string | null) ?? null,
       tourName:         o.tour_name as string,
+      /** Место на пути маршрута, к которому идёт тур; null — тур записан на сам маршрут. */
+      viaPlace:         (o.via_place as string | null) ?? null,
       shortDesc:        (o.tour_short_desc as string | null) ?? null,
       priceBase:        o.tour_price_base != null ? Number(o.tour_price_base) : null,
       priceOld:         o.price_old != null ? Number(o.price_old) : null,

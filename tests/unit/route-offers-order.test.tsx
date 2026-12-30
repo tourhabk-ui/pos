@@ -84,7 +84,9 @@ describe('сервер: туры маршрута — правилом 1в, бе
     expect(ids.slice(0, 2)).toEqual([4, 2]);
     const viewSql = String(queryMock.mock.calls.find(([s]) => String(s).includes('FROM v_route_marketplace'))![0]);
     expect(viewSql).not.toMatch(/marketplace_score|commission_rate/);
-    expect(viewSql).not.toMatch(/ORDER BY/);
+    // Внутри набора ORDER BY есть: им DISTINCT ON выбирает связь тура, а не порядок показа.
+    expect(viewSql).toContain(') rt');
+    expect(viewSql.slice(viewSql.lastIndexOf(') rt'))).not.toMatch(/ORDER BY/);
   });
 
   it('комиссия и «очки» вьюхи на порядок не влияют: другая ставка и другой порядок строк — тот же итог', async () => {
