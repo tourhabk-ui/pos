@@ -114,7 +114,6 @@ export const PLACE_NOINDEX: ReadonlySet<string> = new Set([
   // Имена есть только в OpenStreetMap, другого источника не нашлось: сказать о
   // месте нечего, Яндекс счёл страницы слабыми. На карте остаются (владелец 27.12).
   'krater-sosed',
-  'krater-yupiter',
   'sopka-bliznets',
 ]);
 

@@ -80,11 +80,13 @@ describe('T5: подборка', () => {
 });
 
 describe('смотровые: каноникал и noindex', () => {
-  it('три каноникала на родителя, пять noindex, все вне sitemap', () => {
+  it('три каноникала на родителя, четыре noindex, все вне sitemap', () => {
     expect(Object.keys(PLACE_CANONICAL_PARENT)).toHaveLength(3);
-    expect(PLACE_NOINDEX.size).toBe(5);
+    expect(PLACE_NOINDEX.size).toBe(4);
     for (const s of [...Object.keys(PLACE_CANONICAL_PARENT), ...PLACE_NOINDEX]) expect(placeInSitemap(s)).toBe(false);
     expect(placeInSitemap('ganalskie-vostryaki')).toBe(true);
+    // Текст с источником появился (1648) — страница снова для поиска.
+    expect(placeInSitemap('krater-yupiter')).toBe(true);
     expect(placeInSitemap(null)).toBe(true);
   });
 });

@@ -58,6 +58,7 @@ const MIGRATION_1639 = readFileSync(join(process.cwd(), 'migrations/1639_route_p
 const MIGRATION_1641 = readFileSync(join(process.cwd(), 'migrations/1641_route_twins_one_card.sql'), 'utf-8');
 const MIGRATION_1643 = readFileSync(join(process.cwd(), 'migrations/1643_routes_named_by_path_drankinskie_point.sql'), 'utf-8');
 const MIGRATION_1646 = readFileSync(join(process.cwd(), 'migrations/1646_place_texts_kamchatka_sources_2.sql'), 'utf-8');
+const MIGRATION_1648 = readFileSync(join(process.cwd(), 'migrations/1648_empty_places_texts_names_twins.sql'), 'utf-8');
 const MIGRATION_1645 = readFileSync(join(process.cwd(), 'migrations/1645_place_texts_kamchatka_sources.sql'), 'utf-8');
 const MIGRATION_1637 = readFileSync(join(process.cwd(), 'migrations/1637_route_lines_not_to_goal.sql'), 'utf-8');
 const MIGRATION_1620 = readFileSync(join(process.cwd(), 'migrations/1620_passport_mchs_flag_three_routes.sql'), 'utf-8');
@@ -1385,6 +1386,68 @@ describe('очередь Editor', () => {
       const { rows: [cape] } = await pool.query<{ ark: string }>(`SELECT ark_id::text AS ark FROM places WHERE slug = 'mys-mayachnyj'`);
       const card = (await loadPlaceDetail(cape.ark, { countView: false })).body as { data: { descriptionMaterials: { url: string }[] } };
       expect(card.data.descriptionMaterials.map((m) => m.url)).toEqual(texts.find((t) => t.slug === 'mys-mayachnyj')!.src);
+    });
+
+    it('1648: 14 текстов, чистые имена, три дубля влиты вместе со связями, безымянная точка скрыта', async () => {
+      const { resolveMergedTarget } = await import('@/lib/places/aliases');
+      const texts = await placeTextsOf(MIGRATION_1648, 14);
+      const NAMES: Record<string, [string, string]> = {
+        'nizhnesemyachinskie-goryachie-istochniki': ['Нижнесемячинские горячие источники', 'Нижне-Семячикские горячие источники'],
+        'chyornoe-ozero-black-lake': ['Чёрное озеро    ( Black Lake )', 'Чёрное озеро'],
+        'buhta-treugolka': ['бухта Треуголка', 'Бухта Треуголка'],
+        'sopka-bliznets': ['Имя, которое исправил человек', 'Имя, которое исправил человек'],
+      };
+      const TWINS: [string, string][] = [
+        ['vidovka-na-gore-verblyud', 'ekstruziya-verblyud'],
+        ['vidovka-na-sopke-ostraya', 'gora-ostraya'],
+        ['smotrovaya-na-mutnovskij-vulkan-tochka-v', 'smotrovaya-na-mutnovskij-vulkan-tochka-a'],
+      ];
+      const KEEP_IDS: Record<string, string> = {
+        'ekstruziya-verblyud': '32aa0d20-10d9-4fbb-a1f7-b90f327b7687',
+        'gora-ostraya': 'bb31c825-ee4b-4d23-ad3e-a6de2848ae09',
+        'smotrovaya-na-mutnovskij-vulkan-tochka-a': 'af573b5a-3e9d-4832-aa3a-1137cd66a8f0',
+      };
+      const slugs = [...new Set([...texts.map((t) => t.slug), ...Object.keys(NAMES), ...TWINS.flat(), 'samoe-goryachee-mesto'])];
+      await pool.query('DELETE FROM places WHERE slug = ANY($1) OR id = ANY($2)', [slugs, Object.values(KEEP_IDS)]);
+      const ids: Record<string, string> = {};
+      for (const slug of slugs) {
+        ids[slug] = (await pool.query<{ id: string }>(
+          `INSERT INTO places (id, ark_id, name, slug, lat, lng, location_type, is_visible)
+           VALUES (COALESCE($3::text, gen_random_uuid()::text), gen_random_uuid(), $1, $2, 53, 158, 'cape', TRUE) RETURNING id`,
+          [NAMES[slug]?.[0] ?? slug, slug, KEEP_IDS[slug] ?? null])).rows[0]!.id;
+      }
+      const route = async (slug: string) => (await pool.query<{ id: string }>(
+        `INSERT INTO kamchatka_routes (category, title, slug, is_visible) VALUES ('trekking', $1, $1, TRUE) RETURNING id::text`, [slug])).rows[0]!.id;
+      const link = (r: string, slug: string, kind: string) => pool.query(
+        'INSERT INTO route_waypoints (route_id, place_id, position, link_kind) VALUES ($1::uuid, $2, 0, $3)', [r, ids[slug], kind]);
+      const both = await route('t1648-both');
+      const only = await route('t1648-only');
+      await link(both, 'gora-ostraya', 'nearby');
+      await link(both, 'vidovka-na-sopke-ostraya', 'waypoint');
+      await link(only, 'vidovka-na-sopke-ostraya', 'waypoint');
+
+      for (let run = 0; run < 2; run += 1) {
+        await pool.query(MIGRATION_1648);
+        const { rows } = await pool.query<{ slug: string; name: string; d: string | null; v: boolean; m: string | null }>(
+          'SELECT slug, name, description AS d, is_visible AS v, merged_into_id::text AS m FROM places WHERE slug = ANY($1)', [slugs]);
+        const at = Object.fromEntries(rows.map((r) => [r.slug, r]));
+        for (const t of texts) expect(at[t.slug]!.d, t.slug).toBe(t.txt);
+        for (const [slug, [, now]] of Object.entries(NAMES)) expect(at[slug]!.name).toBe(now);
+        for (const [twin, keep] of TWINS) {
+          expect(at[twin]).toMatchObject({ v: false, m: ids[keep] });
+          expect(at[keep]).toMatchObject({ v: true, m: null });
+          expect((await resolveMergedTarget(twin))?.canonical).toBe(keep);
+        }
+        expect(at['samoe-goryachee-mesto']).toMatchObject({ v: false, m: null });
+        const { rows: links } = await pool.query(
+          'SELECT route_id::text AS r, place_id AS p, link_kind AS k FROM route_waypoints WHERE route_id::text = ANY($1) ORDER BY route_id::text = $2', [[both, only], both]);
+        expect(links).toEqual([only, both].map((r) => ({ r, p: ids['gora-ostraya'], k: 'waypoint' })));
+      }
+      const { rows: aliases } = await pool.query<{ alias: string }>(
+        'SELECT alias FROM place_aliases WHERE place_id = ANY($1) ORDER BY alias', [Object.values(ids)]);
+      // Псевдоним пишется, где имя отличается не только регистром.
+      expect(aliases.map((a) => a.alias).sort()).toEqual(
+        ['Нижнесемячинские горячие источники', 'Чёрное озеро ( Black Lake )', ...TWINS.map(([t]) => t)].sort());
     });
 
     it('карточка места без описания берёт текст маршрута своего имени — только с записанным источником (30.12)', async () => {
