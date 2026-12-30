@@ -126,7 +126,7 @@ export function isMarineHeadline(head: string): boolean {
 const MARINE_DENIED = new RegExp(
   `(?:${MARINE_TITLE.source})[^.,;()]{0,40}\\sне\\s+(?:ожидае|прогнозируе)[а-яё]*` +
   `|(?<![а-яё])не\\s+(?:ожидае|прогнозируе)[а-яё]*[^.,;()]{0,40}(?:${MARINE_TITLE.source})`,
-  'g',
+  'gi',
 );
 
 /** «Ослабления волнения моря не ожидается» — отрицается конец опасности, а не она сама. */
@@ -134,8 +134,8 @@ const HAZARD_EASING = /(?<![а-яё])(?:ослаб|улучш|сниж|умен�
 
 /** Текст без слов о том, чего на море НЕ ждут: «опасное волнение моря не ожидается». */
 export function withoutDeniedMarine(text: string): string {
-  return text.toLowerCase().replace(MARINE_DENIED, (match: string, offset: number, whole: string) =>
-    HAZARD_EASING.test((whole.slice(Math.max(0, offset - 30), offset).split(/[.,;!?\n]/).pop() ?? '') + match) ? match : ' ');
+  return text.replace(MARINE_DENIED, (match: string, offset: number, whole: string) =>
+    HAZARD_EASING.test((whole.slice(Math.max(0, offset - 30), offset).split(/[.,;!?\n]/).pop() ?? '').toLowerCase() + match.toLowerCase()) ? match : ' ');
 }
 
 /**
@@ -155,14 +155,16 @@ const MARINE_WARNING_LIFTED = new RegExp(
   `|^\\s*${LIFTED_VERB}${LIFTED_FILLER}{0,60}предупреждени[а-яё]*${LIFTED_FILLER}{0,60}(?:\\.|$)`,
 );
 
-/** Предупреждение снято не везде: об этом говорит предложение о нём самом или о море, а не о ветре на дорогах. */
+/**
+ * Снято не везде или не до конца. Ищется во всём посте намеренно: слово о другом
+ * («на дорогах сохраняется туман») оставит лишнюю тревогу до конца дня, а поиск
+ * только рядом со словом «предупреждение» терял бы настоящую.
+ */
 const STILL_IN_FORCE = /сохраня|оста[её]тся|продолж|(?<!не\s)действует|кроме(?!\s+того)|исключени|частичн/;
-const ABOUT_THE_WARNING = /предупрежден|волнени|побереж|акватор/;
 
 export function isMarineWarningLifted(head: string, text: string): boolean {
   const h = head.toLowerCase();
-  if (!MARINE_TITLE.test(h) || !MARINE_WARNING_LIFTED.test(h)) return false;
-  return !text.toLowerCase().split(/[.!?\n]/).some((part) => ABOUT_THE_WARNING.test(part) && STILL_IN_FORCE.test(part));
+  return MARINE_TITLE.test(h) && MARINE_WARNING_LIFTED.test(h) && !STILL_IN_FORCE.test(text.toLowerCase());
 }
 
 /** Тревога `ea` морская. Шаблоны в долларовых кавычках: обратная косая доходит до сервера как есть. */

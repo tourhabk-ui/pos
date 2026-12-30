@@ -3057,10 +3057,10 @@ export function isServiceStatistics(text: string): boolean {
 }
 
 /** Прогноз морского явления: ожидается, возможно, объявлено. «Не ожидается» и «невозможно» — не прогноз. */
-const SEA_FORECAST_RE = /(?<!(?:^|[^а-яё])не\s+)(?<![а-яё])(?:прогнозируе|ожидае|сохранит|продолжит|усилит|возможн(?:о|ы|а|ен)(?![а-яё])|предупрежда|приближае|объявлен)/;
+const SEA_FORECAST_RE = /(?<!(?:^|[^а-яё])не\s+)(?<![а-яё])(?:прогнозируе|ожидае|сохран(?:ит|ят|яет|яют)|продолж(?:ит|ат|ает|ают)|усил(?:ит|ят|ива)|действует|возможн(?:о|ы|а|ен)(?![а-яё])|предупрежда|приближае|объявлен)/i;
 
 /** Волнение моря, названное не в начале поста: «ветер 15–20 м/с, опасное волнение моря». */
-const SEA_WAVES_RE = /(?:опасн|сильн|штормов)[а-яё]*\s+волнени[а-яё]*\s+мор/;
+const SEA_WAVES_RE = /(?:опасн|сильн|штормов)[а-яё]*\s+волнени[а-яё]*\s+мор/i;
 
 /**
  * Гидрометеорологическое предупреждение: циклон, ливень, метель, гололёд.
@@ -3247,14 +3247,14 @@ export function classifyMchsItem(
   const marineSource = title ? `${title}. ${description}` : description;
   const marineText = withoutDeniedMarine(marineSource);
   const marineAhead = !isMarineWarningLifted(title || description.slice(0, 200), marineSource)
-    && (/предупрежден/.test(marineHead) || SEA_FORECAST_RE.test(marineText) || addressesTouristsWithBan(text));
+    && (/предупрежден/i.test(marineHead) || SEA_FORECAST_RE.test(marineText) || addressesTouristsWithBan(text));
   const marineWarning = marineAhead && isMarineHeadline(marineHead);
   // Волнение, названное не первым, — предупреждение, если оно стоит в заголовке
   // или прогноз дан в том же предложении, и только когда другого вида у поста
   // нет (ветка ниже — последняя).
   const seaWavesAhead = marineAhead
     && ((title !== '' && SEA_WAVES_RE.test(marineHead))
-      || marineText.split(/[.!?\n]/).some((part) => SEA_WAVES_RE.test(part) && SEA_FORECAST_RE.test(part)));
+      || sentencesOf(marineText).some((part) => SEA_WAVES_RE.test(part) && SEA_FORECAST_RE.test(part)));
   const parkClosure = detectParkClosure(cased);
   // Сводка об открытии (решение владельца 06.11) — только когда закрытия в
   // тексте нет: смешанное решается в пользу закрытия. Заголовок — отдельным
