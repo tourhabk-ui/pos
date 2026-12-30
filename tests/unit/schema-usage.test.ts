@@ -65,9 +65,7 @@ const KNOWN_GAPS = [
   // agent_approvals.agent_id ушёл 22.08.2026 вместе с lib/agents/tools/agent-toolkits.ts
   // — модулем инструментов Совета директоров, удалённого в апреле.
   'ai_actions_log.agent_id',
-  'ai_actions_log.agent_name',
   'ai_actions_log.details',
-  'ai_actions_log.result',
   'ai_actions_log.status',
   'assets.bytes',
   'assets.key',

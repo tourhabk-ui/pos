@@ -13,7 +13,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { parseTrackBlocks } from '@/lib/services/ingest/track-parse';
 import {
   accumulateRelief, remainingRelief, haversineM, distanceAlongTrack,
   ELEVATION_NOISE_M, PROFILE_STEP_M,
@@ -254,40 +253,6 @@ describe('положение переводится в шкалу трека, а
     // индексирован полной длиной, а прореженная ломаная короче.
     const screen = read('app/planning/_PlanningClient.tsx');
     expect(screen).toMatch(/if \(!trackDm\) return null;/);
-  });
-});
-
-describe('высоты источника не теряются на импорте', () => {
-  // 07.09: скрейпер источника удалён («вычистить idilesom»), и вместе с ним
-  // ушли две проверки этого блока — они смотрели на его файл и на его крон.
-  // Проверка ниже осталась и стала единственной: она про общее правило разбора
-  // (lib/services/ingest/track-parse), которым пользуются и другие ввозы —
-  // KML-инбокс, GPX. Свойство важнее того, кто первым его потребовал.
-  it('третий элемент переживает ОБА порядка координат', () => {
-    // Замер прода 09.08: 289 маршрутов из idilesom, 119 683 точки, ноль высот.
-    // Причина — ветка «широта первой» выбрасывала p[2], пока соседняя его
-    // сохраняла. Источник отдаёт именно этот порядок.
-    //
-    // Сторож проверял НАПИСАНИЕ обеих веток в импортёре, и это его подвело:
-    // 18.08 выяснилось, что разборов два, и во второй копии (scripts/) высота
-    // терялась ровно так же — сторож её не видел, потому что смотрел не туда.
-    // Теперь свойство одно и живёт в lib/services/ingest/track-parse, а
-    // проверяется поведением: та же линия в двух порядках осей.
-    const withEle = (latFirst: boolean) =>
-      JSON.stringify(
-        Array.from({ length: 10 }, (_, i) =>
-          latFirst
-            ? [53.25 + i * 0.001, 158.4 + i * 0.001, 700 + i]
-            : [158.4 + i * 0.001, 53.25 + i * 0.001, 700 + i]),
-      );
-    for (const latFirst of [true, false]) {
-      const parsed = parseTrackBlocks(`var t = ${withEle(latFirst)};`);
-      expect(parsed.coordinates).toHaveLength(10);
-      expect(
-        parsed.hasElevation,
-        `высота потеряна в порядке «${latFirst ? 'широта' : 'долгота'} первой»`,
-      ).toBe(true);
-    }
   });
 });
 

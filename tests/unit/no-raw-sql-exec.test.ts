@@ -122,7 +122,7 @@ describe('lib/: ни одна экспортированная функция н
     const files = repoCodeFiles(ROOT).filter((f) => f.startsWith('lib/') && /\.(ts|tsx)$/.test(f));
     // Пустой обход зеленел бы всегда: сторож обязан видеть, что он читает.
     expect(files.length).toBeGreaterThan(500);
-    expect(files).toContain('lib/agents/tools/board-executor-tools.ts');
+    expect(files).toContain('lib/agents/execution/initiative-executor.ts');
     const found = files.flatMap((f) => findRawSqlExec(f, readFileSync(join(ROOT, f), 'utf-8')));
     expect(found, found.map((x) => `${x.file}:${x.line} ${x.fn}`).join('\n')).toEqual([]);
     // Разбор компилятором TypeScript каждого файла lib/: в одиночку ~2 с, а в полном

@@ -92,7 +92,6 @@ const OWN_SENDERS: readonly string[] = [
   'lib/agents/scout-ai-features.ts',
   'lib/agents/scout-digest.ts',
   'lib/agents/scout-innovator.ts',
-  'lib/agents/tools/board-executor-tools.ts',
   'lib/agents/volcano/merge-gate.ts',
   'lib/leads/proposal-delivery.ts',
   'lib/notifications/operator-booking.ts',

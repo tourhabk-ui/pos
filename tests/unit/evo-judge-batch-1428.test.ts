@@ -81,29 +81,9 @@ describe('3-4. Сирота SMS удалена, а не «починена»', (
   });
 });
 
-describe('5. Почта: «не настроено» отличимо от «не смогли отправить»', () => {
-  const src = read('lib/notifications/email.ts');
-
-  it('незаданные переменные собираются по именам', () => {
-    expect(src).toContain('SMTP_USER');
-    expect(src).toContain('SMTP_PASS');
-    expect(src).toContain('missingEnv');
-  });
-
-  it('при незаданных настройках до SMTP не идём вовсе', () => {
-    // Проверка обязана стоять ДО try/sendMail, иначе ответ придёт от
-    // почтового сервера и будет выглядеть как проблема доступа.
-    const check = src.indexOf('this.missingEnv.length > 0');
-    const send = src.indexOf('this.transporter.sendMail');
-    expect(check, 'проверка настроек пропала').toBeGreaterThan(-1);
-    expect(send, 'отправка пропала').toBeGreaterThan(-1);
-    expect(check, 'отправка идёт раньше проверки настроек').toBeLessThan(send);
-  });
-
-  it('в текст ошибки не попадает значение пароля', () => {
-    expect(src).not.toMatch(/process\.env\.SMTP_PASS[^\n]*error/);
-  });
-});
+// Пункт 5 (почта: «не настроено» отличимо от «не смогли отправить») держит
+// вызовом tests/unit/email-escaping.test.ts: файл, который читал этот блок,
+// никто не звал, и 30.12 он удалён.
 
 describe('6. ILIKE: шаблон ищет текст, а не всё подряд', () => {
   // Детектор обязан уметь и находить, и не находить — иначе он зеленеет

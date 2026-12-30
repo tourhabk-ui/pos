@@ -54,13 +54,6 @@ describe('агенты не пишут в исходники', () => {
     ).toEqual([]);
   });
 
-  it('инструмента-переписывателя больше нет ни в реестре, ни в диспетчере', () => {
-    const TOOLS = readFileSync('lib/agents/tools/board-executor-tools.ts', 'utf-8');
-    // Разбор наверху файла его называет — запрещаем ВЫЗОВ, а не слово.
-    expect(TOOLS).not.toMatch(/return fixSQLColumnErrors\(/);
-    expect(TOOLS).not.toMatch(/^\s*'fixSQLColumnErrors',$/m);
-  });
-
   it('исполнителя самоисцеления нет в реестре инициатив', () => {
     const EXEC = readFileSync('lib/agents/execution/initiative-executor.ts', 'utf-8');
     expect(EXEC).not.toMatch(/sql_query_fix:\s+executeSQLQueryFix/);
@@ -70,52 +63,5 @@ describe('агенты не пишут в исходники', () => {
   it('запрет ядра на месте — на нём и держится довод', () => {
     const POLICY = readFileSync('lib/agents/kernel/policy.ts', 'utf-8');
     expect(POLICY).toContain('правка кода на проде мимо PR запрещена');
-  });
-});
-
-describe('права не выписаны мёртвым', () => {
-  it('каждое агентство реестра прав существует на диске', async () => {
-    // Здесь стояли шесть удалённых агентств, и двум из них был выписан
-    // ПОЛНЫЙ доступ, включая правку схемы прода мимо миграций. Права
-    // мёртвых не безобидны: имя приходит строкой, и подставивший её
-    // получает то, чего не имеет никто живой.
-    const { AGENCY_TOOL_SCOPE } = await import('@/lib/agents/tools/board-executor-tools');
-    const missing = Object.keys(AGENCY_TOOL_SCOPE).filter((a) => {
-      try { statSync(join(ROOT, 'lib/agents/agencies', `${a}.ts`)); return false; } catch { return true; }
-    });
-    expect(missing, `в реестре прав есть, на диске нет: ${missing.join(', ')}`).toEqual([]);
-  });
-
-  it('правка схемы прода и свободный SQL не выписаны никому и не существуют', async () => {
-    // CLAUDE.md: изменение схемы БД — только SQL-миграцией. 27.11 (#1428)
-    // applySchemaFix и runDiagnosticQuery удалены совсем: реестр прав не
-    // защищает от прямого импорта экспортированной функции.
-    const mod = await import('@/lib/agents/tools/board-executor-tools');
-    for (const [agency, tools] of Object.entries(mod.AGENCY_TOOL_SCOPE)) {
-      expect(tools as string[], `${agency} может менять схему прода`).not.toContain('applySchemaFix');
-      expect(tools as string[], `${agency} может выполнять свободный SQL`).not.toContain('runDiagnosticQuery');
-    }
-    expect(mod.BOARD_TOOLS as readonly string[]).not.toContain('applySchemaFix');
-    expect(mod.BOARD_TOOLS as readonly string[]).not.toContain('runDiagnosticQuery');
-    expect(Object.keys(mod)).not.toContain('applySchemaFix');
-    expect(Object.keys(mod)).not.toContain('runDiagnosticQuery');
-  });
-});
-
-describe('перепись SQL смотрит на существующие файлы', () => {
-  const TOOLS = readFileSync('lib/agents/tools/board-executor-tools.ts', 'utf-8');
-  const listed = [...TOOLS.matchAll(/^\s*'([a-z-]+-agency\.ts)',$/gm)].map((m) => m[1]);
-
-  it('список непустой', () => {
-    expect(listed.length).toBeGreaterThan(0);
-  });
-
-  it('каждый названный файл существует на диске', () => {
-    // Перепись молча пропускала несуществующие, поэтому список выглядел
-    // живым, а смотрел в пустоту: девять из одиннадцати удалены в апреле.
-    const missing = listed.filter((f) => {
-      try { statSync(join(ROOT, 'lib/agents/agencies', f)); return false; } catch { return true; }
-    });
-    expect(missing, `в списке переписи нет на диске: ${missing.join(', ')}`).toEqual([]);
   });
 });

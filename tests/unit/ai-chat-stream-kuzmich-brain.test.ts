@@ -6,7 +6,7 @@
  * по словам (token-события), OpenRouter-стрим НЕ открывается (нет двойной
  * генерации); loop вернул null → фолбэк на legacy one-shot с прежним
  * псевдостримом; не-tourist роль → loop не вызывается. SSE-контракт
- * (start/token/end + finalResponse) сохранён — его читает useAIStream.
+ * (start/token/end + finalResponse) сохранён — его читают клиенты потока.
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';

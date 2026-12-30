@@ -1,7 +1,7 @@
 /**
  * Письма: значения экранируются, тема не принимает чужих заголовков.
  *
- * Находка судьи эволюции 08.09 (issue #1428): в `lib/notifications/email.ts`
+ * Находка судьи эволюции 08.09 (issue #1428): в одном из почтовых сервисов
  * маршрут, имя водителя, телефон и суммы подставлялись в HTML и в
  * `href="tel:"` БЕЗ экранирования. Значения приходят из брони, то есть в
  * конечном счёте от человека, а письмо читает другой человек.
@@ -11,10 +11,11 @@
  * часть закрывает только `& < >`. Правило, написанное семнадцать раз, это
  * семнадцать правил (§12).
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { escapeHtml, telHref, safeSubject } from '@/lib/text/escape-html';
+import { emailService } from '@/lib/notifications/email-service';
 
 describe('общее экранирование', () => {
   it('закрывает угловые скобки и кавычки', () => {
@@ -48,75 +49,61 @@ describe('общее экранирование', () => {
   });
 });
 
-describe('шаблоны писем', () => {
-  const SRC = readFileSync(join(process.cwd(), 'lib/notifications/email.ts'), 'utf8');
-  const htmlBlocks = SRC.match(/const html = `[\s\S]*?`;/g) ?? [];
+/**
+ * Письма заявок — вызовом живого сервиса (lib/notifications/email-service.ts).
+ *
+ * До 30.12 этот блок читал исходник `lib/notifications/email.ts` — второго
+ * почтового сервиса, которого не звал никто. Сторож зеленел, а письма людям
+ * собирал другой файл, и его не проверял никто. Мёртвый файл удалён.
+ */
+const sent = vi.hoisted(() => [] as Array<{ subject: string; html: string }>);
+vi.mock('nodemailer', () => ({
+  default: {
+    createTransport: () => ({
+      sendMail: async (m: { subject: string; html: string }) => { sent.push(m); return { messageId: 'x' }; },
+    }),
+  },
+}));
 
-  it('шаблоны вообще есть — иначе тест сторожит пустоту', () => {
-    expect(htmlBlocks.length).toBeGreaterThanOrEqual(5);
+const EVIL = `<img src=x onerror="alert(1)">'&`;
+const EVIL_TITLE = `Авача ${EVIL}\r\nBcc: chuzhoy@example.com`;
+const BOOKING = {
+  bookingId: '0f8fad5b-d9cb-469f-a165-70867728950e', touristName: EVIL, touristEmail: 'gost@example.com',
+  tourTitle: EVIL_TITLE, date: new Date('2027-07-01T00:00:00Z'), participants: 2, totalAmount: 1000,
+  specialRequests: EVIL,
+};
+
+describe('письма заявок', () => {
+  beforeEach(() => {
+    sent.length = 0;
+    vi.stubEnv('SMTP_USER', 'robot@example.com');
+    vi.stubEnv('SMTP_PASS', 'x');
+  });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it.each([
+    ['туристу: заявка отправлена', () => emailService.sendBookingConfirmation(BOOKING)],
+    ['оператору: новая заявка', () => emailService.sendOperatorNewBooking({ ...BOOKING, operatorEmail: 'op@example.com' })],
+    ['туристу: заявка отменена, есть возврат', () => emailService.sendBookingCancellation({ ...BOOKING, refundAmount: 500, refundPercent: 50, refundReason: EVIL })],
+    ['туристу: заявка отменена, возврата нет', () => emailService.sendBookingCancellation({ ...BOOKING, refundAmount: 0, refundPercent: 0, refundReason: EVIL })],
+  ])('%s — чужое значение не становится разметкой, тема — чужим заголовком', async (_name, send) => {
+    expect(await send()).toMatchObject({ success: true });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].html).not.toContain('<img');
+    expect(sent[0].html).toContain('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;&#39;&amp;');
+    expect(sent[0].subject).not.toMatch(/[\r\n]/);
+    // Выдуманный контакт в письме хуже отсутствующего (09.09); псевдоиконки
+    // в теме режут спам-фильтры (владелец 10.09).
+    expect(sent[0].html).not.toMatch(/\+7\s*\(X{3}\)|X{3}-X{2}-X{2}/i);
+    expect(sent[0].subject).not.toMatch(/\[[✓✗]\]/);
   });
 
-  it('в HTML не осталось ни одной неэкранированной подстановки', () => {
-    const raw: string[] = [];
-    for (const block of htmlBlocks) {
-      for (const m of block.matchAll(/\$\{([^{}]*)\}/g)) {
-        const inner = m[1].trim();
-        // Вызовы map/тернарники, собирающие разметку, — это код, а не значение.
-        if (/^(e|telHref)\(/.test(inner)) continue;
-        if (/\.map\(|\?\s*`/.test(inner)) continue;
-        raw.push(inner.slice(0, 60));
-      }
-    }
-    expect(raw, `не экранировано: ${raw.join(' | ')}`).toEqual([]);
-  });
-
-  it('телефон в href идёт через telHref, а не через экранирование', () => {
-    expect(SRC).toMatch(/href="tel:\$\{telHref\(/);
-    expect(SRC).not.toMatch(/href="tel:\$\{e\(/);
-  });
-
-  /**
-   * Выдуманный контакт в письме хуже отсутствующего.
-   *
-   * До 09.09 в футере подтверждения трансфера стояло «+7 (XXX) XXX-XX-XX» —
-   * плейсхолдер из первой версии шаблона, уезжавший в настоящее письмо
-   * настоящему туристу. Человек, которому понадобилось позвонить по броне,
-   * получал номер, по которому нельзя дозвониться, и узнавал об этом в тот
-   * момент, когда звонил. Отсутствие телефона он бы увидел сразу и пошёл
-   * другим путём.
-   *
-   * Тот же механизм, что в §4.0: место, где нельзя сказать «не знаю»,
-   * заполняется выдумкой. Появится настоящий номер — придёт из переменной
-   * окружения, а не из шаблона.
-   */
-  it('в письмах нет плейсхолдеров вместо контактов', () => {
-    // Комментарии выброшены: объяснение, ПОЧЕМУ плейсхолдер убран, само
-    // плейсхолдером не является. Первая версия этой проверки покраснела на
-    // собственном пояснении в коде — а сторож, красный на объяснении, учит
-    // объяснения не писать.
-    const code = SRC
-      .replace(/<!--[\s\S]*?-->/g, ' ')
-      .replace(/\/\*[\s\S]*?\*\//g, ' ')
-      .replace(/^\s*\/\/.*$/gm, ' ');
-    const placeholders = [/\+7\s*\(X{3}\)/i, /X{3}-X{2}-X{2}/i, /\bTODO\b/, /\bпример@/i];
-    for (const re of placeholders) {
-      expect(code, `плейсхолдер ${re} в шаблоне письма`).not.toMatch(re);
-    }
-  });
-
-  it('темы писем без маркеров [✓]/[✗] (владелец 10.09)', () => {
-    // Псевдоиконки в теме читаются в почтовике как мусор и режутся спам-фильтрами;
-    // смысл темы несут слова «Подтверждение» и «Отмена».
-    const src = readFileSync(join(process.cwd(), 'lib/notifications/email.ts'), 'utf-8');
-    const subjects = src.match(/safeSubject\([^)]*\)/g) ?? [];
-    expect(subjects.length).toBeGreaterThan(0);
-    for (const s of subjects) expect(s, s).not.toMatch(/\[[✓✗]\]/);
-  });
-
-  it('все темы писем проходят через safeSubject', () => {
-    const subjects = SRC.match(/const subject = [^;]+;/g) ?? [];
-    expect(subjects.length).toBeGreaterThanOrEqual(5);
-    for (const s of subjects) expect(s, s).toMatch(/safeSubject\(/);
+  it('почта не настроена — так и сказано, до сервера не доходим', async () => {
+    vi.stubEnv('SMTP_PASS', '');
+    vi.resetModules();
+    const fresh = (await import('@/lib/notifications/email-service')).emailService;
+    expect(await fresh.sendBookingConfirmation(BOOKING)).toEqual({ success: false, error: 'Email service not configured' });
+    expect(sent).toHaveLength(0);
   });
 });
 
