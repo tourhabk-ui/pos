@@ -248,6 +248,23 @@ function fmtUsd(usd) {
 }
 
 /**
+ * Отказы, при которых соединения не было и запрос до прода не дошёл. Повтор
+ * безопасен только для них: обрыв после отправки мог записать расход, и второй
+ * запрос посчитал бы его дважды. Повод — 30.12: раннер не открыл соединение, а
+ * сайт работал, и расход ревью в книги не попал.
+ */
+const NOT_CONNECTED = new Set(['UND_ERR_CONNECT_TIMEOUT', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH']);
+
+/**
+ * Код причины у `fetch failed`: сам текст причины не называет.
+ * @param {unknown} e
+ */
+function causeCode(e) {
+  const c = /** @type {{ cause?: { code?: unknown } } | null} */ (e)?.cause?.code;
+  return typeof c === 'string' ? c : '';
+}
+
+/**
  * Учёт одного прогона руки. Возвращает строки для stdout (команды
  * ::error:: / ::warning:: / ::notice::), сводку markdown и код выхода.
  *
@@ -263,10 +280,11 @@ function fmtUsd(usd) {
  *   env: Record<string, string | undefined>,
  *   fetchImpl?: typeof fetch,
  *   timeoutMs?: number,
+ *   retryDelaysMs?: number[],
  * }} opts
  * @returns {Promise<{ out: string[], summary: string, exitCode: number }>}
  */
-export async function runHandsUsage({ env, fetchImpl = globalThis.fetch, timeoutMs = 15_000 }) {
+export async function runHandsUsage({ env, fetchImpl = globalThis.fetch, timeoutMs = 15_000, retryDelaysMs = [5_000, 15_000] }) {
   /** @type {string[]} */
   const out = [];
   /** @type {string[]} */
@@ -341,16 +359,23 @@ export async function runHandsUsage({ env, fetchImpl = globalThis.fetch, timeout
   }
 
   let res;
-  try {
-    res = await fetchImpl(`${PROD_BASE}${REPORT_PATH}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${secret}` },
-      body: JSON.stringify({ rows }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch (e) {
-    fail(`${agentId}: расход руки не отправлен — ${e instanceof Error ? e.message : String(e)}`);
-    return finish(1);
+  for (let attempt = 0; !res; attempt++) {
+    try {
+      res = await fetchImpl(`${PROD_BASE}${REPORT_PATH}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${secret}` },
+        body: JSON.stringify({ rows }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (e) {
+      const code = causeCode(e);
+      if (NOT_CONNECTED.has(code) && attempt < retryDelaysMs.length) {
+        await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
+        continue;
+      }
+      fail(`${agentId}: расход руки не отправлен — ${e instanceof Error ? e.message : String(e)}${code ? ` (${code})` : ''}, попыток: ${attempt + 1}`);
+      return finish(1);
+    }
   }
 
   const text = await res.text().catch(() => '');
