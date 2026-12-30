@@ -40,6 +40,7 @@ describe('записан ли источник текста', () => {
     const LAKE = 'https://ru.wikipedia.org/wiki/Нерпичье_(озеро,_Камчатский_край)';
     expect(linksInFacts([WIKI, LAKE])).toEqual([WIKI, LAKE]);
     expect(linksInFacts([`Википедия (${WIKI}), паспорт (${PDF}); «Озеро» — ${LAKE}.`])).toEqual([WIKI, PDF, LAKE]);
+    expect(linksInFacts([`(${WIKI})(${PDF}),(${LAKE})`])).toEqual([WIKI, PDF, LAKE]);
   });
 });
 
