@@ -331,7 +331,7 @@ http.createServer((req, res) => {
     res.end(body ? 'got ' + body : 'next ok');
   });
 }).listen(Number(process.env.PORT), process.env.HOSTNAME);
-}, 1200);
+}, Number(process.env.FAKE_NEXT_DELAY || 1200));
 `;
 
 function freePort(): Promise<number> {
@@ -512,6 +512,9 @@ describe('настоящий start.js с подставным server.js', () => 
 
   it('SIGTERM доходит до Next, start.js выходит сам и Next не поднимает', async () => {
     proc?.kill('SIGTERM');
+    // Балансировщик ещё шлёт сюда людей: первые секунды сайт обязан отвечать.
+    await new Promise((r) => setTimeout(r, 3000));
+    expect(await get(port, '/hello')).toEqual({ status: 200, body: 'next ok' });
     const end = await Promise.race([
       exited,
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 9000)),
@@ -524,14 +527,14 @@ describe('настоящий start.js с подставным server.js', () => 
 
   it('остановка, пока порт ещё закрыт: ждущий получает 503, а не обрыв', async () => {
     const again = await freePort();
-    const env: NodeJS.ProcessEnv = { ...process.env, PORT: String(again) };
+    const env: NodeJS.ProcessEnv = { ...process.env, PORT: String(again), FAKE_NEXT_DELAY: '60000' };
     delete env.CRON_SECRET;
     proc = spawn(process.execPath, ['start.js'], { cwd: dir, env, stdio: 'ignore' });
     await waitFor(async () => {
       const r = await get(again, '/api/health');
       return parseHealth(r).next.state === 'running' ? r : null;
     }, 10_000, 'второй start.js не поднялся');
-    const waiting = get(again, '/hello', 8000);
+    const waiting = get(again, '/hello', 9000);
     await new Promise((r) => setTimeout(r, 200));
     proc.kill('SIGTERM');
     expect(await waiting).toEqual({ status: 503, body: 'starting' });
