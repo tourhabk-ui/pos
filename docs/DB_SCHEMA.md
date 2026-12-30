@@ -1,6 +1,6 @@
 # Схема базы данных Ведара
 
-> Снято 2026-12-30 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1643_routes_named_by_path_drankinskie_point.sql`.
+> Снято 2026-12-30 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1644_catalog_view_types_and_legacy_id_index.sql`.
 > Файл порождён `scripts/gen-db-schema.ts` (`npm run db:schema-doc`); править руками бессмысленно — следующий прогон перепишет.
 > Что здесь НЕ учтено: дрейф прода после baseline, не отражённый миграциями. Судья дрейфа — `GET /api/cron/schema-drift` на проде (`lib/db/schema-drift.ts`). Значений данных в файле нет — только имена и типы.
 
@@ -414,7 +414,7 @@ SOS пишет `sos_events` (`app/api/safety/sos`, §7). Внешние сигн
 
 Три master-сущности: `places` (точка), `kamchatka_routes` (маршрут), связь — `route_waypoints` с родом `link_kind`. Читать маршруты наружу только через `v_kamchatka_routes_api`.
 
-**_agent_route_knowledge_legacy** · 23 кол. · индексов 10
+**_agent_route_knowledge_legacy** · 23 кол. · индексов 11
 
 `id uuid!=` `route_dedupe_key text!` `route_id uuid` `category text!` `title text!` `description text` `lat numeric` `lng numeric` `source_url text` `source_name text` `search_text text!` `payload jsonb!=` `source_hash text!` `source_updated_at timestamptz` `last_synced_at timestamptz!=` `created_at timestamptz!=` `updated_at timestamptz!=` `is_visible boolean!=` `location_type text` `activity_type text` `kuzmich_review text` `zone varchar` `kind varchar!=`
 
