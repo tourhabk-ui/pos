@@ -278,7 +278,7 @@ export function StayRequestForm({ accommodationId, phoneLabel, ownerOnMax }: {
           {error}{phoneLabel ? ` Телефон владельца: ${phoneLabel}.` : ''}
         </p>
       )}
-      <LeadLoginHint />
+      <LeadLoginHint door="login" />
       <SubmitButton
         phase={sentOk ? 'done' : sending ? 'sending' : 'idle'}
         disabled={!pdConsent || chosenBusy.length > 0}

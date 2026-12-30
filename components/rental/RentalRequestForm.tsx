@@ -285,7 +285,7 @@ export function RentalRequestForm({ companySlug, companyName, offers, initialOff
       )}
 
       {/* Неактивная — и выглядит неактивной; под ней сказано, чего не хватает. */}
-      <LeadLoginHint />
+      <LeadLoginHint door="login" />
       <SubmitButton
         phase={sentOk ? 'done' : submitting ? 'sending' : 'idle'}
         className="ds-btn ds-btn-primary w-full disabled:opacity-50 disabled:cursor-not-allowed"

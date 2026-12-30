@@ -32,7 +32,7 @@ import { LEAD_FORM_KEY_NAME, issueRequestKey, requestPageLinks } from '@/lib/mcp
 import { notifyOperatorNewLead } from '@/lib/notifications/lead-notify';
 import { askOperatorAboutDate, dateQuestionComment, dateQuestionRefusal, dateQuestionSentText } from '@/lib/requests/tour-date-question';
 import { issueLeadContactVerify, releaseLeadVerifiedAtEntry } from '@/lib/leads/contact-verify-service';
-import { requireLeadSession } from '@/lib/leads/lead-session';
+import { guestTextNeedsLogin, leadLoginRequiredResponse, leadVisitor } from '@/lib/leads/lead-session';
 
 export const dynamic = 'force-dynamic';
 
@@ -57,8 +57,8 @@ const fail = (status: number, error: string, field?: string) =>
 export async function POST(req: NextRequest) {
   const ip = getTrustedClientIp(req.headers);
   if (!limiter.check(ip)) return fail(429, 'Слишком много запросов. Попробуйте через минуту.');
-  // Вопрос о дате — заявка: только после входа (слово владельца 14.12).
-  const session = await requireLeadSession(req, { messenger: true });
+  // Вход не нужен (30.12, lib/leads/lead-session): контакт подтверждается после отправки.
+  const session = await leadVisitor(req);
   if (session instanceof NextResponse) return session;
 
   let body: unknown;
@@ -78,6 +78,8 @@ export async function POST(req: NextRequest) {
   const isSelf = isSelfVisit(req.headers.get('cookie'));
   const sourceUrl = `${getPublicBaseUrl()}/catalog/tours/${d.tour_id}`;
   const comment = d.comment || null;
+
+  if (!session.user && await guestTextNeedsLogin(comment, phone)) return leadLoginRequiredResponse();
 
   const outcome = await askOperatorAboutDate({
     tourId: d.tour_id, date: d.date, participants: d.participants,

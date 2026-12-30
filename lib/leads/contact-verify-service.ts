@@ -17,6 +17,7 @@ import { notifyPartnerNewLeadPersonally } from '@/lib/notifications/lead-notify'
 import { recordPartnerDelivery } from '@/lib/leads/delivery-outcome';
 import { sendPdAlert } from '@/lib/notifications/pd-alert';
 import { leadOrigin } from '@/lib/leads/origin';
+import { NOT_CLIENT_CANCELLED_SQL } from '@/lib/leads/client-cancelled';
 import {
   LEAD_VERIFY_TTL_DAYS,
   leadVerifyLinks,
@@ -143,8 +144,10 @@ export async function verifyLeadContact(token: string, channel: LeadVerifyChanne
  * Ничейную отдельно никому не шлём: её подберёт очередь добивки
  * (lib/leads/followup-scope), которой до подтверждения она не видна.
  */
-export async function releaseVerifiedLead(lead: ReleasedLead, channel: LeadVerifyChannel): Promise<void> {
-  const via = channel === 'max' ? 'MAX' : 'Telegram';
+export async function releaseVerifiedLead(lead: ReleasedLead, channel: LeadVerifyChannel | 'admin'): Promise<void> {
+  const how = channel === 'admin'
+    ? 'администратор проверил контакт и передал заявку'
+    : `турист подтвердил контакт в ${channel === 'max' ? 'MAX' : 'Telegram'}`;
   let partnerLine = 'Заявка без адресата: теперь её видит очередь компаний.';
   if (lead.operator_id && !lead.is_self) {
     const origin = leadOrigin({ source_url: lead.source_url, source_data: lead.source_data, pd_consent_source: lead.pd_consent_source }).label;
@@ -166,7 +169,7 @@ export async function releaseVerifiedLead(lead: ReleasedLead, channel: LeadVerif
   // Только номер заявки и исходы — без имени и телефона: текст один в MAX и в Telegram.
   const text = [
     '<b>Контакт подтверждён</b>',
-    `Заявка <code>${lead.id}</code>: турист подтвердил контакт в ${via}.`,
+    `Заявка <code>${lead.id}</code>: ${how}.`,
     partnerLine,
   ].join('\n');
   const res = await sendPdAlert({ text, stub: text });
@@ -196,4 +199,42 @@ export async function releaseLeadVerifiedAtEntry(leadId: string, channel: LeadVe
     [lead.id, channel],
   ).catch((err: unknown) => logFail(`журнал подтверждения заявки ${lead.id}`, err));
   await releaseVerifiedLead(lead, channel);
+}
+
+/**
+ * Администратор созвонился с туристом и передаёт заявку сам (1652): у человека
+ * может не быть ни MAX, ни Telegram. Ровно один раз: условие — в самой записи.
+ * Отменённую клиентом заявку не возвращаем.
+ */
+export async function releaseLeadByAdmin(leadId: string): Promise<'released' | 'nothing' | 'db_error'> {
+  let lead: ReleasedLead | undefined;
+  try {
+    const { rows } = await pool.query<ReleasedLead>(
+      `UPDATE leads
+          SET contact_verified_at = NOW(),
+              contact_verified_via = 'admin',
+              updated_at = NOW()
+        WHERE id = $1::uuid
+          AND contact_verify_required = TRUE
+          AND contact_verified_at IS NULL
+          AND ${NOT_CLIENT_CANCELLED_SQL}
+        RETURNING id::text AS id, operator_id::text AS operator_id, name, phone, comment,
+                  route_title, source_url, source_data, is_self, pd_consent_source`,
+      [leadId],
+    );
+    lead = rows[0];
+  } catch (err) {
+    logFail(`заявка ${leadId} администратором не передана`, err);
+    return 'db_error';
+  }
+  if (!lead) return 'nothing';
+  await pool.query(
+    `INSERT INTO lead_activity_log (lead_id, actor, action, details)
+     VALUES ($1::uuid, 'admin', 'contact_verified', jsonb_build_object('via', 'admin'))`,
+    [lead.id],
+  ).catch((err: unknown) => logFail(`журнал передачи заявки ${leadId}`, err));
+  await releaseVerifiedLead(lead, 'admin').catch((err: unknown) => {
+    console.error(`[leads/contact-verify] заявка ${leadId} после передачи администратором не выдана:`, err instanceof Error ? err.message : err);
+  });
+  return 'released';
 }

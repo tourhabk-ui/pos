@@ -56,6 +56,8 @@ interface TourDateFieldProps {
    * кнопке. По умолчанию true — корзина и кабинет агента как раньше.
    */
   calendar?: boolean;
+  /** Без даты форма не отправляется. У короткой заявки гостя дата по желанию. */
+  required?: boolean;
 }
 
 /** Исход загрузки календаря или ручной ввод, выбранный туристом. */
@@ -74,7 +76,7 @@ function scrollToDatesLink(e: React.MouseEvent<HTMLAnchorElement>) {
 
 const MODE_BTN = 'inline-flex items-center min-h-[44px] text-sm text-[var(--ocean)] hover:underline';
 
-export default function TourDateField({ tourId, tourTitle, value, onChange, inputName = 'booking_date', inputId, invalid, seasonWindow = null, onCalendarState, calendar = true }: TourDateFieldProps) {
+export default function TourDateField({ tourId, tourTitle, value, onChange, inputName = 'booking_date', inputId, invalid, seasonWindow = null, onCalendarState, calendar = true, required = true }: TourDateFieldProps) {
   /**
    * calendar — календарь может показать даты; empty — их нет; failed — не
    * смогли загрузить (#3990); manual — так решил турист. При empty и failed
@@ -121,7 +123,7 @@ export default function TourDateField({ tourId, tourTitle, value, onChange, inpu
       className="ds-input w-full"
       aria-invalid={invalid || undefined}
       style={invalid ? { borderColor: 'var(--danger)' } : undefined}
-      required
+      required={required}
     />
   );
 

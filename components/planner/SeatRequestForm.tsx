@@ -326,7 +326,7 @@ export function SeatRequestForm({
                 ) : null}
               </div>
             )}
-            <LeadLoginHint />
+            <LeadLoginHint door="login" />
             <button type="submit" disabled={sending} className="ds-btn ds-btn-primary w-full inline-flex items-center justify-center gap-2">
               {sending && <Loader2 className="w-4 h-4 animate-spin" />}
               Отправить запрос оператору

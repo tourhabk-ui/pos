@@ -29,7 +29,7 @@ import { visitorFromHeaders } from '@/lib/funnel/record';
 import { aiFoundSubstance, AI_SCORE_LABEL, NO_TOUR_MATCHED } from '@/lib/leads/ai-notice';
 import { leadContact, LEAD_PHONE_INVALID } from '@/lib/leads/lead-phone';
 import { issueLeadContactVerify, releaseLeadVerifiedAtEntry } from '@/lib/leads/contact-verify-service';
-import { requireLeadSession } from '@/lib/leads/lead-session';
+import { guestTextNeedsLogin, leadLoginRequiredResponse, leadVisitor } from '@/lib/leads/lead-session';
 
 /** Строка списка: поля для подписи «откуда» и всё прочее как есть. */
 type LeadOriginRow = LeadOriginInput & Record<string, unknown>;
@@ -154,9 +154,9 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Заявка — только после входа (слово владельца 14.12, lib/leads/login-gate):
-  // аноним получает 401 до разбора тела и ничего не записывает.
-  const session = await requireLeadSession(req, { messenger: true });
+  // Вход не нужен (30.12, lib/leads/lead-session): контакт подтверждается после
+  // отправки. Сверх суточного предела адреса гостя просят войти.
+  const session = await leadVisitor(req);
   if (session instanceof NextResponse) return session;
 
   let body: unknown;
@@ -175,6 +175,9 @@ export async function POST(req: NextRequest) {
   }
 
   const { name, phone, comment, route_id, route_title, source_url, source_data, partner_slug, pd_consent_purpose } = parse.data;
+
+  // Тот же текст с разных телефонов — рассылка: такому гостю нужен вход.
+  if (!session.user && await guestTextNeedsLogin(comment, phone)) return leadLoginRequiredResponse();
 
   // Если пришёл partner_slug — резолвим operator_id. Форма виджета до 29.09
   // клала slug только в source_data, и лид вставал без оператора: в пул и в
@@ -239,8 +242,8 @@ export async function POST(req: NextRequest) {
     // Суточный хэш визита в шаге воронки «заявка записана» (#4237), как у брони тура.
     visitor: visitorFromHeaders(req.headers, getTrustedClientIp(req.headers)),
     // Вошёл через MAX/Telegram — контакт подтверждён мессенджером при записи;
-    // вход по почте — подтверждение кодом в боте, до него заявка только у
-    // администратора (1551; вход перед формой — слово владельца 14.12).
+    // гость и вход по почте — подтверждение кодом в боте, до него заявка только
+    // у администратора (1551).
     contact_verify: session.messenger ?? 'required',
   });
 

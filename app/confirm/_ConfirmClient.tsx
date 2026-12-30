@@ -175,7 +175,7 @@ export function ConfirmClient() {
                 <a href={PD_CONSENT_POLICY_URL} target="_blank" rel="noopener noreferrer" className="text-[var(--ocean)] hover:underline">политикой конфиденциальности</a>.
               </span>
             </label>
-            <LeadLoginHint />
+            <LeadLoginHint door="login" />
             <button type="button" onClick={send} disabled={!consent || sending}
               aria-describedby={!consent ? 'confirm-consent-hint' : undefined}
               className="ds-btn ds-btn-primary w-full inline-flex items-center justify-center gap-2 disabled:opacity-50">
