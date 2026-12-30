@@ -174,6 +174,12 @@ jobs:
       - name: Chunk syntax (old browser)
         run: node scripts/check-chunk-syntax.mjs .next
 
+      # Страница не тянет скрипты чужой (30.12): общие части сайта берутся из
+      # макета. Без правила сборки (scripts/next-shared-chunks-plugin.js) 368
+      # страниц из 371 грузили вместе с собой главную — лишние ~150 КБ.
+      - name: Foreign page chunks
+        run: node scripts/check-foreign-chunks.mjs .next
+
       # Token gate — семантика каскада из computed styles (редизайн 31.07):
       # после редизайна базовая линия нарушений равна нулю и обязана такой
       # оставаться. Динамические маршруты без БД дают предупреждение, не провал.

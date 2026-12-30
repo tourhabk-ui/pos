@@ -161,7 +161,6 @@ export const PUBLIC_API_ROUTES: Record<string, PublicApiMethods> = {
   '/api/channels/yandex/feed': ['GET'],
   '/api/widget': ['POST', 'GET', 'OPTIONS'],    // Partner widget API — CORS-enabled
   '/api/health': ['GET'],              // health checks — monitoring/infra
-  '/api/agent-market': ['GET'],        // HTTP 402 платный API для внешних AI-агентов
   // Полевая проверка маршрутов (владелец 21.08). Форма по устройству
   // анонимная: человек в поле стоит без аккаунта, в перчатке и на одной
   // палке связи — регистрация тут отняла бы саму возможность сверки.

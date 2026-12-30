@@ -53,8 +53,6 @@ const BASELINE = new Set<string>([
   // а не починкой: реализовывать CloudPayments в файле, к которому нет
   // входа, значит заводить второй приёмник денег рядом с настоящим (§7).
   'lib/planner/data.ts',
-  'lib/services/analytics.service.ts',
-  'lib/services/operators/support.service.ts',
   'lib/services/rag.service.ts',
   'lib/services/tours/tour.service.ts',
   // 'lib/transfers/matching.ts' снят 12.09: файла нет с #1496 («Заход

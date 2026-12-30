@@ -90,7 +90,6 @@ describe('семь адресов планера — только после в�
     // открытым молча, хотя «без входа планер не работает».
     const EXCEPTIONS: Record<string, string> = {
       companion: 'признак беды проверяется раньше входа: 112 — без входа, ответ модели — только вошедшему',
-      preferences: 'вход проверяет своим путём (requireAuth): это настройки аккаунта',
     };
     const dirs = readdirSync(join(process.cwd(), 'app/api/planner'), { withFileTypes: true })
       .filter((d) => d.isDirectory()).map((d) => d.name).sort();

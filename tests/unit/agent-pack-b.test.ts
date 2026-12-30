@@ -25,6 +25,7 @@ vi.mock('@/lib/db-pool', () => ({ pool: { query: (...a: unknown[]) => poolQuery(
 const requireAgentMock = vi.fn();
 vi.mock('@/lib/auth/middleware', () => ({ requireAgent: (...a: unknown[]) => requireAgentMock(...a) }));
 
+import { isPublicApiPath } from '@/lib/auth/public-api-routes';
 import {
   classifySale, summarize, payableForRequest, commissionAmount, type SaleRow,
 } from '@/lib/payments/agent-commission';
@@ -264,18 +265,11 @@ describe('администратор заводит агента честно', 
   });
 });
 
-describe('агентский маркет данных: подтверждение — от администратора и только не истёкшее', () => {
-  it('confirmed_by — из JWT, а не из тела; истёкший не подтверждается', () => {
-    const code = strip(read('app/api/admin/agent-market/route.ts'));
-    expect(code).not.toMatch(/confirmed_by:\s*z\./);
-    expect(code).toMatch(/\[payment_id, authError\.userId, tx_id \?\? null\]/);
-    expect(code).toMatch(/status = 'pending' AND expires_at > NOW\(\)/);
-  });
-
-  it('данные отдаются только по подтверждённому платежу; payment_id — UUID', () => {
-    const code = strip(read('app/api/agent-market/routes/route.ts'));
-    expect(code).toMatch(/if \(payment\.status !== 'confirmed'\)/);
-    expect(code).toMatch(/payment_id: z\.string\(\)\.uuid\(/);
+describe('продажа данных ИИ-агентам за USDT снята (решения владельца 06.12 и 30.12)', () => {
+  it('адреса нет, и анонима к нему Edge не пускает', () => {
+    expect(existsSync(join(ROOT, 'app/api/agent-market'))).toBe(false);
+    expect(existsSync(join(ROOT, 'app/api/admin/agent-market'))).toBe(false);
+    expect(isPublicApiPath('/api/agent-market/routes', 'GET')).toBe(false);
   });
 });
 

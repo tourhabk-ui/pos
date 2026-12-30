@@ -104,6 +104,21 @@ describe('публикаторы каналов', () => {
     expect(calls.filter((c) => c.includes('send'))).toEqual([]);
   });
 
+  it('ручной пост, которому после срока некуда идти, — отказ, а не «ok»', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(AFTER);
+    const { publishManualChannelPost, ManualChannelPostSchema } = await import('@/lib/notifications/manual-channel-post');
+    const text = 'Открыли даты на Горелый: 12 и 14 января, группа до 6 человек, сбор в 7:00.';
+    // У последнего поста MAX — единственный адрес, и он не настроен (Bugbot, #4875).
+    vi.stubEnv('MAX_CHANNEL_ID', '');
+    for (const post of [{ channel: 'ai', text }, { channel: 'travel', text, video: 'https://vedarai.ru/v.mp4' }, { channel: 'travel', text, toMax: true }]) {
+      const r = await publishManualChannelPost(ManualChannelPostSchema.parse(post));
+      expect(r.ok).toBe(false);
+      expect(r.error).toContain('Не отправлено никуда');
+    }
+    expect(calls.filter((c) => c.includes('send'))).toEqual([]);
+  });
+
   it('служебные адресаты не блокируются и после срока: админ-чат, личка бота', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(AFTER);

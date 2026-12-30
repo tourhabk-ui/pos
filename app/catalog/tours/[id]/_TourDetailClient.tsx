@@ -2,7 +2,6 @@
 
 import { ClosureNotice } from '@/components/routes/ClosureNotice';
 import type { RouteClosure } from '@/lib/routes/closures';
-import type { NewsChannelLink } from '@/lib/seo/news-channel';
 import { tourHeadingTail } from '@/lib/seo/h1-templates';
 import { RecordModified } from '@/components/seo/RecordModified';
 import AskYourAi from '@/components/kuzmich/AskYourAi';
@@ -49,7 +48,6 @@ import SafetyWarnings from '@/components/safety/SafetyWarnings';
 // при прокрутке вместе с фото (аудит П6, #29/#31).
 import { Header } from '@/components/layout/Header';
 import { TourKuzmichAsk } from '@/components/tours/TourKuzmichAsk';
-import { Footer } from '@/components/layout/Footer';
 import DescriptionWithFishLinks from '@/components/shared/DescriptionWithFishLinks';
 import FishSeasonCalendar from '@/components/tours/FishSeasonCalendar';
 import { detectFishSpecies, seasonMonthsBetween } from '@/lib/fish-species';
@@ -353,7 +351,7 @@ function SectionTitle({ children, icon: Icon, iconColor }: {
 
 /* ─── Main Component ─── */
 
-function TourDetailInner({ guidePerformer = null, compactDates = null, tour, reviews = [], askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, placeOffers = null, calendarRange = null, promotions = [], prefill = {}, closure = null, safetyToday = null, relatedTours = null, crossLink = null, curatedFaq = null, newsChannel }: { /** 235-ФЗ: тур продаёт сам гид — запись реестра или нейтральная подпись (lib/guides/registry-performer). */ guidePerformer?: GuidePerformer; /** Ближайшие даты для строки под ценой (SSR): только даты и режим, без чисел мест. */ compactDates?: CompactDates | null; prefill?: { date?: string; guests?: number }; closure?: RouteClosure | null; /** Блок «Безопасность маршрута сегодня» — серверный компонент (SSR), клиент только ставит его на место. */ safetyToday?: ReactNode; /** «Похожие туры» — серверный компонент (SSR), ставится после сетки с формой (Эскиз 07.12). */ relatedTours?: ReactNode; /** Перекрёстная ссылка на посадочный гид (SSR, внутри основного контента). */ crossLink?: ReactNode; /** Подготовленные ответы FAQ этого тура (Связной, 12.12) — читает сервер, вливаются в тот же FAQPage. */ curatedFaq?: CuratedTourFaq | null; /** Новостной канал подвала — считает сервер по заголовкам запроса (lib/seo/news-channel). */ newsChannel: NewsChannelLink; tour: TourFull; reviews?: TourReview[]; askSeatsFirst?: boolean; seasonWindow?: SeasonWindowView | null; seasonNote?: string | null; /** Тур принимает заявку на любую дату (`acceptsAnyDate`). */ anyDate?: boolean; placeOffers?: PlaceOffersView | null; /** Первая и последняя дата календаря — подпись сезона, когда он не записан (#3487). */ calendarRange?: CalendarRange | null; promotions?: TourPromotionView[] }) {
+function TourDetailInner({ guidePerformer = null, compactDates = null, tour, reviews = [], askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, placeOffers = null, calendarRange = null, promotions = [], prefill = {}, closure = null, safetyToday = null, relatedTours = null, crossLink = null, curatedFaq = null, footer = null }: { /** 235-ФЗ: тур продаёт сам гид — запись реестра или нейтральная подпись (lib/guides/registry-performer). */ guidePerformer?: GuidePerformer; /** Ближайшие даты для строки под ценой (SSR): только даты и режим, без чисел мест. */ compactDates?: CompactDates | null; prefill?: { date?: string; guests?: number }; closure?: RouteClosure | null; /** Блок «Безопасность маршрута сегодня» — серверный компонент (SSR), клиент только ставит его на место. */ safetyToday?: ReactNode; /** «Похожие туры» — серверный компонент (SSR), ставится после сетки с формой (Эскиз 07.12). */ relatedTours?: ReactNode; /** Перекрёстная ссылка на посадочный гид (SSR, внутри основного контента). */ crossLink?: ReactNode; /** Подготовленные ответы FAQ этого тура (Связной, 12.12) — читает сервер, вливаются в тот же FAQPage. */ curatedFaq?: CuratedTourFaq | null; /** Подвал — серверный компонент (SSR). Собранный здесь, он приносил в браузер тексты всех посадочных: список ссылок берётся из их реестра. */ footer?: ReactNode; tour: TourFull; reviews?: TourReview[]; askSeatsFirst?: boolean; seasonWindow?: SeasonWindowView | null; seasonNote?: string | null; /** Тур принимает заявку на любую дату (`acceptsAnyDate`). */ anyDate?: boolean; placeOffers?: PlaceOffersView | null; /** Первая и последняя дата календаря — подпись сезона, когда он не записан (#3487). */ calendarRange?: CalendarRange | null; promotions?: TourPromotionView[] }) {
   const router = useRouter();
   const [wishlisted, setWishlisted] = useState(false);
   const [wishlistLoading, setWishlistLoading] = useState(false);
@@ -1380,9 +1378,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
 
       {/* Футер — только desktop (§2): юрлицо, ИНН, оферта и контакты на
           странице, где продаём (аудит П6, #30). */}
-      <div className="hidden md:block">
-        <Footer newsChannel={newsChannel} />
-      </div>
+      <div className="hidden md:block">{footer}</div>
 
       {lightbox !== null && allPhotos.length > 0 && (
         <PhotoLightbox images={allPhotos} alt={tour.title} startIdx={lightbox} onClose={() => setLightbox(null)} captions={photoCaptions} />

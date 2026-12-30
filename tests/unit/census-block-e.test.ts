@@ -104,8 +104,6 @@ describe('удалённое не возвращается', () => {
     ['lib/errors/sanitize.ts', 'isClientError'],
     ['lib/errors/sanitize.ts', 'logError'],
     ['lib/errors/sanitize.ts', 'isDatabaseError'],
-    ['lib/monitoring/logger.ts', 'logApiRequest'],
-    ['lib/monitoring/logger.ts', 'logApiError'],
     ['lib/config.ts', 'getClientConfig'],
     ['lib/auth.ts', 'getUserFromToken'],
     ['lib/auth/tourist-helpers.ts', 'getTouristRecommendations'],

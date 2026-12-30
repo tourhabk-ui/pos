@@ -211,6 +211,9 @@ describe('классификатор road_closure', () => {
   });
 });
 
+/** Срок — от сегодня: записанная датой строка однажды прошла бы, и роут честно ответил бы 400. */
+const IN_A_MONTH = new Date(Date.now() + 30 * 86_400_000).toISOString();
+
 describe('POST /api/admin/external-alerts', () => {
   const VALID_BODY = {
     title: 'Вилючинский перевал: проезд по пропускам',
@@ -218,7 +221,7 @@ describe('POST /api/admin/external-alerts', () => {
     alertType: 'road_closure',
     severity: 1,
     affectedZones: ['avachinsky'],
-    expiresAt: '2027-01-01T00:00:00+00:00',
+    expiresAt: IN_A_MONTH,
     sourceUrl: 'https://www.ustoym.ru',
   };
 
@@ -264,7 +267,7 @@ describe('POST /api/admin/external-alerts — закрытие парка рук
     alertType: 'park_closure',
     severity: 2,
     affectedParks: ['nalychevo', 'klyuchevskoy'],
-    expiresAt: '2027-01-01T00:00:00+00:00',
+    expiresAt: IN_A_MONTH,
   };
 
   it('парки сверяются со справочником, зоны пустые, affected_parks уходит в строку', async () => {
@@ -313,7 +316,7 @@ const VALID_BODY_ROAD = {
   alertType: 'road_closure',
   severity: 1,
   affectedZones: ['avachinsky'],
-  expiresAt: '2027-01-01T00:00:00+00:00',
+  expiresAt: IN_A_MONTH,
 };
 
 describe('DELETE /api/admin/external-alerts/[id]', () => {

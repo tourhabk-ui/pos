@@ -81,9 +81,8 @@ describe('1547: каждый публичный читатель соблюда�
     expect(hits.length).toBeGreaterThanOrEqual(2);
   });
 
-  it('публичные списки /api/kamchatka-routes и /api/agent-market/routes — только видимые', () => {
+  it('публичный список /api/kamchatka-routes — только видимые', () => {
     expect(read('app/api/kamchatka-routes/route.ts')).toMatch(/is_visible = TRUE OR is_visible IS NULL/);
-    expect(read('app/api/agent-market/routes/route.ts')).toMatch(/is_visible = TRUE OR is_visible IS NULL/);
   });
 });
 
