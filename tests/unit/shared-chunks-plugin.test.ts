@@ -50,6 +50,17 @@ describe('общие части сайта берутся из макета', ()
     expect(manifest.clientModules.footer.chunks).toEqual(LAYOUT);
   });
 
+  it('экран загрузки списка стоит над списком, а не над карточкой рядом', () => {
+    const loading = { name: 'app/routes/(list)/loading', ids: new Set(['400']), chunks: ['4', 'static/chunks/app/routes/(list)/loading-9999.js'] };
+    const run = (page: string) => {
+      const manifest = { clientModules: { skeleton: mod(400, HOME) } };
+      pointToLayout(manifest, page, [...shared, loading]);
+      return manifest.clientModules.skeleton.chunks;
+    };
+    expect(run('app/routes/(list)/page')).toEqual(loading.chunks);
+    expect(run('app/routes/[id]/page')).toEqual(HOME);
+  });
+
   it('у главной и у страницы с [id] свои куски чужими не считаются', () => {
     expect(foreignPage(HOME, 'app/page')).toBeNull();
     expect(foreignPage(['3', 'static/chunks/app/places/%5Bid%5D/page-1111.js'], 'app/places/[id]/page')).toBeNull();
@@ -80,8 +91,8 @@ describe('проверка собранного сайта (шаг CI)', () => {
     const r = spawnSync('node', ['scripts/check-foreign-chunks.mjs', dir], { encoding: 'utf8' });
     return { code: r.status, out: r.stdout };
   }
-  const list = (chunks: string[]) => 'globalThis.__RSC_MANIFEST=(globalThis.__RSC_MANIFEST||{});globalThis.__RSC_MANIFEST["/articles/page"]='
-    + JSON.stringify({ clientModules: { 'components/layout/FooterGroupsSync.tsx': mod(100, chunks) } });
+  const list = (chunks: string[], own = ARTICLES) => 'globalThis.__RSC_MANIFEST=(globalThis.__RSC_MANIFEST||{});globalThis.__RSC_MANIFEST["/articles/page"]='
+    + JSON.stringify({ clientModules: { 'components/layout/FooterGroupsSync.tsx': mod(100, chunks), 'app/articles/_Own.tsx': mod(700, own) } });
 
   it('общая часть из макета — зелёный; из главной — красный с именем страницы', () => {
     expect(check(list(LAYOUT)).code).toBe(0);
@@ -91,7 +102,7 @@ describe('проверка собранного сайта (шаг CI)', () => {
   });
 
   it('нечего или нечем проверять — «не смог проверить», а не зелёный', () => {
-    for (const r of [check(null), check('формат сменился'), check(list(LAYOUT), [])]) {
+    for (const r of [check(null), check('формат сменился'), check(list(LAYOUT), []), check(list(LAYOUT, LAYOUT))]) {
       expect(r.code).toBe(1);
       expect(r.out).toContain('НЕ СМОГ ПРОВЕРИТЬ');
     }

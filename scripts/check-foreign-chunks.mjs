@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { parse } from 'acorn';
 
-const { foreignPage } = createRequire(import.meta.url)('./next-shared-chunks-plugin.js');
+const { foreignPage, PAGE_CHUNK } = createRequire(import.meta.url)('./next-shared-chunks-plugin.js');
 
 /** Номера модулей куска: `push([[номера кусков],{модуль: функция, …}])`. */
 export function moduleIds(source) {
@@ -72,16 +72,20 @@ export function runCheck(nextDir) {
   if (layoutIds.size === 0) unchecked.push('в макете сайта не найдено ни одного модуля');
 
   let pages = 0;
+  let pageChunks = 0;
   for (const file of manifestFiles(join(nextDir, 'server/app'))) {
     const found = readManifest(readFileSync(file, 'utf8'));
     if (!found) { unchecked.push(`список не разобран: ${relative(nextDir, file)}`); continue; }
     pages += 1;
     for (const [key, mod] of Object.entries(found.modules)) {
+      if (mod.chunks.some((c) => PAGE_CHUNK.test(c))) pageChunks += 1;
       const foreign = foreignPage(mod.chunks, found.page);
       if (foreign && layoutIds.has(String(mod.id))) bad.push({ page: found.page, foreign, module: key.split('/').slice(-3).join('/') });
     }
   }
   if (pages === 0) unchecked.push('списков страниц ноль');
+  // Ни одного куска страницы не узнано — сменились имена кусков, и чужих не видно тоже.
+  else if (pageChunks === 0) unchecked.push('ни один модуль не указывает на кусок страницы');
 
   console.log(`Проверено страниц: ${pages}, модулей в макете: ${layoutIds.size}.`);
   const pagesBad = new Set(bad.map((b) => b.page));

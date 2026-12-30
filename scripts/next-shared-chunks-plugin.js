@@ -27,8 +27,8 @@ const PAGE_CHUNK = /static\/chunks\/(app\/(?:.*\/)?page)-[^/]*\.js/;
 /** Имя страницы из адреса куска: `app/places/%5Bid%5D/page` → `app/places/[id]/page`. */
 const decoded = (name) => { try { return decodeURIComponent(name); } catch { return name; } };
 
-/** Каталог записи без групп и слотов: `app/catalog/(list)/page` → `app/catalog`. */
-const dirOf = (entry) => entry.slice(0, entry.lastIndexOf('/')).replace(/\/(\([^/]+\)|@[^/]+)(?=\/|$)/g, '');
+/** Каталог записи как есть, с группой: экран загрузки `app/routes/(list)` стоит над списком, а не над `app/routes/[id]`. */
+const dirOf = (entry) => entry.slice(0, entry.lastIndexOf('/'));
 
 /** Лежит ли страница под каталогом макета. */
 const isUnder = (page, dir) => dirOf(page) === dir || dirOf(page).startsWith(`${dir}/`);
@@ -101,4 +101,4 @@ class SharedChunksPlugin {
   }
 }
 
-module.exports = { SharedChunksPlugin, pointToLayout, foreignPage, dirOf };
+module.exports = { SharedChunksPlugin, pointToLayout, foreignPage, PAGE_CHUNK };
