@@ -13,11 +13,17 @@ import { ROUTE_PRICE_UNIT } from '@/lib/routes/route-tour-price';
  * Строки вьюхи `v_route_marketplace` (псевдоним `v`), относящиеся к маршруту
  * с номером карточки `arkId` (номер вьюхи `agent_route_knowledge`): по самому
  * номеру и по `kamchatka_routes.id` живой строки, чей `ark_id` равен ему.
+ *
+ * Номера — массивом, а не через `OR … IN (подзапрос)` (30.12): с `OR` база не
+ * берёт индекс по id (1644) и на каждый маршрут списка читает старую таблицу
+ * мест целиком.
  */
 export function routeToursKeySql(v: string, arkId: string): string {
-  return `(${v}.route_id = ${arkId}
-       OR ${v}.route_id IN (SELECT krk.id FROM kamchatka_routes krk
-                             WHERE krk.ark_id = ${arkId} AND krk.merged_into_id IS NULL))`;
+  return `${v}.route_id = ANY (ARRAY(
+         SELECT (${arkId})::uuid
+          UNION ALL
+         SELECT krk.id FROM kamchatka_routes krk
+          WHERE krk.ark_id = ${arkId} AND krk.merged_into_id IS NULL))`;
 }
 
 /**
