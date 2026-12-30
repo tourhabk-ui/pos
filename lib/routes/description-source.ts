@@ -47,7 +47,15 @@ function cutAtUnpairedBracket(raw: string): string {
 /** Ссылки, названные в фактах журнала: и сами адреса, и адрес внутри фразы. */
 export function linksInFacts(facts: unknown): string[] {
   const text = JSON.stringify(facts ?? null) ?? '';
-  return [...new Set([...text.matchAll(/https?:\/\/[^\s"\\<>]+/gu)].map((m) => cutAtUnpairedBracket(m[0]).replace(/[.,;(]+$/u, '')))];
+  const pattern = /https?:\/\/[^\s"\\<>]+/gu;
+  const links = new Set<string>();
+  for (let m = pattern.exec(text); m; m = pattern.exec(text)) {
+    const cut = cutAtUnpairedBracket(m[0]);
+    // Дальше ищем с места обрезки: следом без пробела может стоять ещё один адрес.
+    pattern.lastIndex = m.index + cut.length;
+    links.add(cut.replace(/[.,;(]+$/u, ''));
+  }
+  return [...links];
 }
 
 export function routeTextSource(last: LastRouteTextWrite | null, currentChars: number): RouteTextSource {

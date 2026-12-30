@@ -62,3 +62,21 @@ describe('текст о месте', () => {
     expect(container.querySelector('details')).toBeNull();
   });
 });
+
+describe('карточка места берёт текст маршрута своего имени (зеркало)', () => {
+  it('служебная вставка в начале снимается, ссылка маршрута-статьи ведёт на статью', async () => {
+    const { pickPlaceRouteText } = await import('@/lib/places/route-text');
+    const place = { name: 'Мыс Пробный', locationType: 'cape' };
+    const row = (description: string, slug: string | null) => ({
+      id: 'r-1', slug, title: 'Мыс Пробный', description, chars: description.length,
+      last_write: { by: 'fact-correction', chars: description.length, facts: ['https://visitkamchatka.ru/x.pdf'] },
+    });
+    const STUB = 'Это Мыс Пробный в Камчатском крае. Место, которое стоит посмотреть.';
+    expect(pickPlaceRouteText(place, [row(`${STUB} Мыс стоит у входа в бухту.`, 'mys')]))
+      .toEqual({ title: 'Мыс Пробный', href: '/routes/mys', paragraphs: ['Мыс стоит у входа в бухту.'] });
+    // Кроме вставки ничего нет — показывать нечего.
+    expect(pickPlaceRouteText(place, [row(STUB, 'mys')])).toBeNull();
+    expect(pickPlaceRouteText(place, [row('Мыс стоит у входа в бухту.', 'kl-mys')])?.href).toBe('/articles/mys');
+    expect(pickPlaceRouteText(place, [row('Мыс стоит у входа в бухту.', null)])?.href).toBe('/routes/r-1');
+  });
+});

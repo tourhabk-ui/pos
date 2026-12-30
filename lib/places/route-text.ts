@@ -8,13 +8,15 @@
  */
 import { query } from '@/lib/database';
 import { stripSourceAttribution } from '@/lib/text/source-attribution';
+import { stripFillerLead } from '@/lib/text/filler-lead';
+import { routeSlugPath } from '@/lib/routes/url-slug';
 import { descriptionVoice } from '@/lib/places/description-voice';
 import { titleNamesPlace } from '@/lib/routes/goal-place';
 import { routeTextSource, type LastRouteTextWrite } from '@/lib/routes/description-source';
 
 export interface PlaceRouteText {
   title: string;
-  /** Адрес карточки маршрута: короткий, а нет его — номер карточки. */
+  /** Адрес карточки маршрута (у маршрута-статьи — статьи): короткий, а нет его — номер карточки. */
   href: string;
   paragraphs: string[];
 }
@@ -54,12 +56,12 @@ export function pickPlaceRouteText(
   const named = rows.filter((r) => titleNamesPlace(r.title, place.name, place.locationType));
   if (named.length !== 1) return null;
   const [route] = named;
-  const text = stripSourceAttribution(route.description);
+  const text = stripFillerLead(stripSourceAttribution(route.description)).trim();
   if (!text || routeTextSource(route.last_write, route.chars) !== 'sourced') return null;
   if (descriptionVoice(text).voice !== 'plain') return null;
   return {
     title: route.title,
-    href: `/routes/${route.slug ?? route.id}`,
+    href: routeSlugPath(route.slug ?? route.id),
     paragraphs: text.split('\n').map((p) => p.trim()).filter(Boolean),
   };
 }
