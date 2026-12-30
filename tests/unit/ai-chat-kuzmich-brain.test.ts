@@ -55,7 +55,6 @@ vi.mock('@/lib/ai/rag-context', () => ({
 }));
 vi.mock('@/lib/ai/tourist-demand-aggregator', () => ({ recordTouristDemand: vi.fn() }));
 vi.mock('@/lib/agents/sdk/sdk-runner', () => ({ runSDKAgent: vi.fn() }));
-vi.mock('@/lib/agents/sdk/tourist-tools', () => ({ getTouristTools: vi.fn() }));
 vi.mock('@/lib/agents/sdk/operator-tools', () => ({ getOperatorTools: vi.fn() }));
 
 const aiChatAgentLoopMock = vi.fn();

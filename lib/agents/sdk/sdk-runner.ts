@@ -10,7 +10,7 @@
  *   SDK:      message → Claude → [tool?] → execute → Claude → [tool?] → ... → ответ (N вызовов)
  *
  * Инструменты сюда НЕ кладутся: их даёт вызывающий, типизированными наборами по
- * роли — `tourist-tools.ts` и `operator-tools.ts`. Универсальные `makeQueryTool`
+ * роли — `operator-tools.ts`. Универсальные `makeQueryTool`
  * (произвольный SELECT) и `makeReadMemoryTool` (чтение `agent_memory`) здесь
  * лежали и не были подключены ни к одному набору; удалены 22.08.2026. Причина
  * не в чистоте: произвольный SELECT в чате означает, что подсказка, пришедшая

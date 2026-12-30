@@ -211,7 +211,6 @@ const KNOWN_EMPTY_CATCHES: Record<string, number> = {
   'lib/operators/team.ts': 2,
   'lib/partners/channel-link.ts': 1,
   'lib/places/place-detail.ts': 1,
-  'lib/planner/compose.ts': 1,
   'lib/planner/engine.ts': 1,
   'lib/preparation/storage.ts': 1,
   'lib/referral/agent-link.ts': 2,
