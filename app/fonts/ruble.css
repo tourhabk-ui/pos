@@ -1,0 +1,23 @@
+/*
+ * Знак рубля — своим файлом на 1 КБ (30.12). Fontsource кладёт U+20BD в
+ * подмножество latin-ext: ради одного знака страница с ценой качала 85 КБ.
+ * Здесь тот же глиф из того же файла Inter, с осью веса.
+ *
+ * Подключается ПОСЛЕ пакета: при пересечении unicode-range браузер берёт
+ * правило, объявленное последним, и latin-ext остаётся для букв, которые
+ * правда нужны. Обновился пакет шрифта — файл собрать заново (fonttools):
+ *   pyftsubset node_modules/@fontsource-variable/inter/files/inter-latin-ext-wght-normal.woff2 \
+ *     --unicodes=U+20BD --flavor=woff2 --layout-features='*' --output-file=app/fonts/inter-ruble-wght.woff2
+ *
+ * Лицензия Inter — SIL OFL 1.1 (The Inter Project Authors), имя не
+ * зарезервировано. С Playfair Display так нельзя: имя зарезервировано, да и
+ * знака рубля в нём нет.
+ */
+@font-face {
+  font-family: 'Inter Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url(./inter-ruble-wght.woff2) format('woff2-variations');
+  unicode-range: U+20BD;
+}
