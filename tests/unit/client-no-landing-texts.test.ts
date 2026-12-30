@@ -28,8 +28,8 @@ function files(dir: string, out: string[] = []): string[] {
 }
 
 function resolveImport(spec: string, from: string): string | null {
-  const base = spec.startsWith('@/') ? spec.slice(2) : spec.startsWith('.') ? relative(ROOT, join(ROOT, dirname(from), spec)) : null;
-  if (base === null) return null;
+  // Без `@/` и точки — тоже свой файл, если он есть от корня: `baseUrl` в tsconfig.
+  const base = spec.startsWith('@/') ? spec.slice(2) : spec.startsWith('.') ? relative(ROOT, join(ROOT, dirname(from), spec)) : spec;
   for (const ext of ['', '.ts', '.tsx', '.json', '/index.ts', '/index.tsx']) {
     const p = join(ROOT, base + ext);
     if (existsSync(p) && statSync(p).isFile()) return base + ext;
@@ -38,33 +38,36 @@ function resolveImport(spec: string, from: string): string | null {
 }
 
 const cache = new Map<string, string[]>();
-/** Что файл подключает на деле: без импортов типов, с `import()` и реэкспортом. */
+/** Что файл подключает на деле: без импортов типов, с `import()`, `require` и реэкспортом. */
 function imports(file: string): string[] {
   const known = cache.get(file);
   if (known) return known;
-  const out: string[] = [];
-  if (!file.endsWith('.json')) {
-    const src = ts.createSourceFile(file, readFileSync(join(ROOT, file), 'utf-8'), ts.ScriptTarget.Latest, false, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-    const add = (node: ts.Node | undefined) => {
-      const target = node && ts.isStringLiteral(node) ? resolveImport(node.text, file) : null;
-      if (target) out.push(target);
-    };
-    const visit = (node: ts.Node): void => {
-      if (ts.isImportDeclaration(node)) {
-        const c = node.importClause;
-        const named = c?.namedBindings && ts.isNamedImports(c.namedBindings) ? c.namedBindings.elements : null;
-        const onlyTypes = c?.isTypeOnly || (!!c && !c.name && !!named && named.length > 0 && named.every((e) => e.isTypeOnly));
-        if (!onlyTypes) add(node.moduleSpecifier);
-      } else if (ts.isExportDeclaration(node)) {
-        if (!node.isTypeOnly) add(node.moduleSpecifier);
-      } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-        add(node.arguments[0]);
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(src);
-  }
+  const out = file.endsWith('.json') ? [] : importsOf(file, readFileSync(join(ROOT, file), 'utf-8'));
   cache.set(file, out);
+  return out;
+}
+
+function importsOf(file: string, text: string): string[] {
+  const out: string[] = [];
+  const src = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, file.endsWith('x') ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const add = (node: ts.Node | undefined) => {
+    const target = node && ts.isStringLiteralLike(node) ? resolveImport(node.text, file) : null;
+    if (target) out.push(target);
+  };
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node)) {
+      const c = node.importClause;
+      const named = c?.namedBindings && ts.isNamedImports(c.namedBindings) ? c.namedBindings.elements : null;
+      const onlyTypes = c?.isTypeOnly || (!!c && !c.name && !!named && named.length > 0 && named.every((e) => e.isTypeOnly));
+      if (!onlyTypes) add(node.moduleSpecifier);
+    } else if (ts.isExportDeclaration(node)) {
+      if (!node.isTypeOnly) add(node.moduleSpecifier);
+    } else if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(node.expression) && node.expression.text === 'require'))) {
+      add(node.arguments[0]);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(src);
   return out;
 }
 
@@ -85,8 +88,22 @@ describe('тексты посадочных остаются на сервере
     expect(pathToTexts('components/layout/Footer.tsx')).toContain('lib/landings/landings.ts');
   });
 
+  it('импорт узнаётся в любой записи, которую понимает сборка; импорт типа — нет', () => {
+    const seen = (code: string) => importsOf('app/x.tsx', code);
+    for (const code of [
+      "import { LANDING_TEXTS } from '@/lib/landings/texts';",
+      "import { LANDING_TEXTS } from 'lib/landings/texts';",
+      "import { LANDING_TEXTS } from '../lib/landings/texts';",
+      "export * from '@/lib/landings/texts';",
+      "const t = require('@/lib/landings/texts');",
+      'const t = import(`@/lib/landings/texts`);',
+    ]) expect(seen(code), code).toEqual(['lib/landings/texts.ts']);
+    expect(seen("import type { LandingText } from '@/lib/landings/texts';")).toEqual([]);
+    expect(seen("import React from 'react';")).toEqual([]);
+  });
+
   it('ни один клиентский файл до текстов не доходит', () => {
-    const client = [...files('app'), ...files('components')]
+    const client = ['app', 'components', 'contexts', 'hooks', 'lib'].flatMap((d) => files(d))
       .filter((f) => /^\s*(\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*['"]use client['"]/.test(readFileSync(join(ROOT, f), 'utf-8')));
     expect(client.length).toBeGreaterThan(100);
     expect(client.map(pathToTexts).filter(Boolean).map((p) => p!.join(' → '))).toEqual([]);
