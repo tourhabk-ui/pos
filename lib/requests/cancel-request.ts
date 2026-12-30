@@ -63,6 +63,8 @@ export interface CancelLeadRow {
   status: string | null;
   /** Адресат заявки; null — большая группа передана другим или заявка у менеджера. */
   operator_id: string | null;
+  /** Адресат назван, но заявка ему не выдана: контакт не подтверждён (1551). */
+  held?: boolean;
   date: string | null;
   participants: number | null;
   tour_title: string | null;
@@ -102,6 +104,7 @@ const KNOWING_OPERATOR_SQL = `CASE WHEN ${leadReleasedSql('l')} OR ${ANSWERED_SQ
 /** Колонки заявки для отмены — одни на каждую дверь; псевдоним лида — `l`. */
 export const CANCEL_LEAD_COLUMNS_SQL = `
   l.id::text AS id, l.status, ${KNOWING_OPERATOR_SQL} AS operator_id,
+  (l.operator_id IS NOT NULL AND NOT ${leadReleasedSql('l')}) AS held,
   l.source_data->>'date' AS date,
   CASE WHEN l.source_data->>'participants' ~ '^[0-9]{1,3}$' THEN (l.source_data->>'participants')::int END AS participants,
   ot.title AS tour_title,
@@ -293,7 +296,9 @@ export function managerCancelText(
 ): string {
   const what = kind === 'cancelled' ? 'Клиент отменил заявку' : 'Клиент просит отменить заявку';
   const tail = why === 'held'
-    ? 'Контакт клиента не был подтверждён, оператор этой заявки не видел: сообщать ему не нужно.'
+    ? kind === 'cancelled'
+      ? 'Контакт клиента не был подтверждён, оператор этой заявки не видел: сообщать ему не нужно.'
+      : 'Контакт клиента не был подтверждён, оператор этой заявки не видел, но по ней стоит отметка «Договорились»: заявка действует. Закройте её сами.'
     : why === 'no_addressee'
     ? kind === 'cancelled'
       ? 'У заявки нет адресата (передана другим операторам или была у вас): дальше её никому не передаём. Если кто-то из операторов уже взялся — предупредите его.'
@@ -425,7 +430,7 @@ export async function cancelLeadByClient(args: {
           });
         const manager: ManagerNotice = told !== 'no_addressee' && operatorTold(told)
           ? 'not_needed'
-          : await tellManager('request', lead.id, facts, told === 'no_addressee' ? 'no_addressee' : 'not_told', agent);
+          : await tellManager('request', lead.id, facts, told !== 'no_addressee' ? 'not_told' : lead.held ? 'held' : 'no_addressee', agent);
         if (manager === 'failed') {
           // Не узнал никто: просьбы как бы не было — так и записано, и человеку сказано это.
           await recordDelivery(logId, told, manager, CANCEL_REQUEST_UNDELIVERED_SQL);

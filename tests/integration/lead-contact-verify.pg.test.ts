@@ -285,6 +285,8 @@ withPg('подтверждение контакта заявки (1551)', () => 
     // Партнёр успел ответить по неподтверждённой (до 30.12 он её видел) — просьба об отмене идёт ему.
     const answered = await write('+79142220005', { source: 'tour_page' });
     const byManager = await write('+79142220006', { source: 'tour_page' });
+    const agreed = await write('+79142220007', { source: 'tour_page' });
+    await pool.query(`UPDATE leads SET status = 'converted' WHERE id = $1`, [agreed]);
     await pool.query(`UPDATE leads SET status = 'contacted' WHERE id = ANY($1::uuid[])`, [[answered, byManager]]);
     await pool.query(
       `INSERT INTO crm_events (partner_id, source_kind, source_id, kind, actor_kind, title)
@@ -298,6 +300,9 @@ withPg('подтверждение контакта заявки (1551)', () => 
     // Статус поставил менеджер: партнёр заявки не видел — отменяется сразу, партнёру ни слова.
     vi.mocked(sendPdAlert).mockClear();
     expect(await cancel(byManager)).toMatchObject({ kind: 'cancelled', told: 'no_addressee', manager: 'told' });
+    // «Договорились» отметил менеджер: просьба — ему, и причина названа верно.
+    expect(await cancel(agreed)).toMatchObject({ kind: 'requested', told: 'no_addressee', manager: 'told' });
+    expect((vi.mocked(sendPdAlert).mock.calls.at(-1)![0] as { text: string }).text).toContain('оператор этой заявки не видел, но по ней стоит отметка «Договорились»');
     expect(vi.mocked(sendPdAlert).mock.calls.every(([a]) => !(a as { to?: unknown }).to)).toBe(true);
 
     for (const id of all) expect(await releaseLeadByAdmin(id)).toBe('released');
