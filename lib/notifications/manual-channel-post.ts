@@ -25,7 +25,7 @@ import { tgPostPhoto, tgPostMediaGroup, tgPostVideo, maxChannelPost } from '@/li
 import { recordOwnChannelPosts } from '@/lib/notifications/own-channel-posts';
 import type { TgSentMessage } from '@/lib/notifications/tg-sent-messages';
 import { adaptNewsChannelLinks } from '@/lib/seo/news-channel';
-import { telegramChannelsDisabled } from '@/lib/notifications/telegram-channels-guard';
+import { telegramChannelsDisabled, TELEGRAM_CHANNELS_OFF_REASON } from '@/lib/notifications/telegram-channels-guard';
 
 const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://vedarai.ru';
 
@@ -196,6 +196,12 @@ export async function publishManualChannelPost(
   const channelId = resolveChannelId(post.channel);
   if (!channelId) {
     return { ok: false, error: `Канал ${post.channel} не настроен (env отсутствует)` };
+  }
+
+  // Каналы Telegram закрыты, а в MAX этот пост не идёт (видео или ИИ-канал без
+  // toMax): отправлять некуда, и ответ «ok» был бы неправдой.
+  if (telegramChannelsDisabled() && (post.video || !(post.toMax || post.channel === 'travel'))) {
+    return { ok: false, error: `Не отправлено никуда: ${TELEGRAM_CHANNELS_OFF_REASON}` };
   }
 
   const textHash = manualPostTextHash(post.text, post.photos, post.video);

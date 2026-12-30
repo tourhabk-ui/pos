@@ -86,6 +86,18 @@ describe('postAdminText — единственный путь канала, ис
     expect(JSON.parse(String((m.maxFetch.mock.calls[0][1] as RequestInit).body))).toMatchObject({ text: GOOD });
   });
 
+  it('каналы Telegram закрыты — это не «ушло»: MAX получил, Telegram назван закрытым; без MAX публиковать некуда', async () => {
+    vi.setSystemTime(new Date('2026-12-31T12:00:00Z'));
+    vi.stubEnv('TELEGRAM_CHANNEL_ID', '');
+    expect(await postAdminText(GOOD)).toEqual({
+      kind: 'sent', telegram: { ok: false, closed: true, error: expect.stringContaining('остановлены') }, max: { ok: true },
+    });
+    expect(tg).toHaveLength(0);
+    expect(m.maxFetch).toHaveBeenCalledTimes(1);
+    vi.stubEnv('MAX_CHANNEL_ID', '');
+    expect(await postAdminText(GOOD)).toEqual({ kind: 'not_configured' });
+  });
+
   it('MAX отказал — отказ назван, Telegram ушёл', async () => {
     m.maxFetch.mockImplementation(async () => new Response(JSON.stringify({ description: 'Chat not found' }), { status: 404 }));
     expect(await postAdminText(GOOD)).toEqual({

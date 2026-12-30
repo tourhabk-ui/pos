@@ -24,11 +24,19 @@ import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } 
 import { NextRequest } from 'next/server';
 import { createTestDatabase } from '../helpers/pg-schema';
 
-const { sent, channelPosts, maxChannel } = vi.hoisted(() => ({
+const { sent, channelPosts, maxChannel, tgChannels } = vi.hoisted(() => ({
   sent: [] as Array<{ chatId: number; text: string; opts: unknown }>,
   /** Посты в MAX-канал (фаза 2г): адрес и текст. */
   channelPosts: [] as Array<{ url: string; text: string }>,
   maxChannel: { fail: false },
+  /** Каналы Telegram закрыты с 01.01.2027: сцены называют обе стороны срока, а не живут по календарю. */
+  tgChannels: { closed: false },
+}));
+
+vi.mock('@/lib/notifications/telegram-channels-guard', async (orig) => ({
+  ...(await orig<typeof import('@/lib/notifications/telegram-channels-guard')>()),
+  telegramChannelsDisabled: () => tgChannels.closed,
+  blockTelegramChannelPost: () => tgChannels.closed,
 }));
 
 vi.mock('@/lib/max/max-fetch', () => ({
@@ -1361,6 +1369,7 @@ withPg('вход через MAX подтверждается вопросом в
         tgSent.length = 0;
         channelPosts.length = 0;
         maxChannel.fail = false;
+        tgChannels.closed = false;
         tg.fail = false;
         vi.stubEnv('TELEGRAM_BOT_TOKEN', 'test-tg-token');
         vi.stubEnv('TELEGRAM_CHANNEL_ID', '-100777');
@@ -1441,6 +1450,33 @@ withPg('вход через MAX подтверждается вопросом в
         expect(channelPosts).toHaveLength(1);
         expect(channelPosts[0].text).toContain('Наш канал в MAX: https://max.ru/vedar_test');
         expect(channelPosts[0].text).not.toContain('t.me/kamchatka_real');
+      });
+
+      it('каналы Telegram закрыты: превью и итог называют только MAX, в Telegram не ушло ничего', async () => {
+        tgChannels.closed = true;
+        await sayPost(`пост\n${POST}`);
+        expect(lastText()).toContain('Куда: канал Ведара в MAX. Каналы Telegram закрыты с 1 января 2027 года.');
+        const yes = yesButton()!;
+        sent.length = 0;
+        await pressAs(yes.payload);
+        expect(lastText()).toBe('Опубликовано в канале Ведара в MAX. Каналы Telegram закрыты с 1 января 2027 года.');
+        expect(tgSent).toHaveLength(0);
+        expect(channelPosts).toHaveLength(1);
+        // Повтор читает тот же итог из журнала.
+        sent.length = 0;
+        await pressAs(yes.payload);
+        expect(lastText()).toContain('Уже нажато раньше. Опубликовано в канале Ведара в MAX.');
+        expect(channelPosts).toHaveLength(1);
+
+        // MAX не принял — «не опубликовано», а не «опубликовано в Telegram».
+        maxChannel.fail = true;
+        await sayPost(`пост\n${POST} Второй.`);
+        const again = yesButton()!;
+        sent.length = 0;
+        await pressAs(again.payload);
+        expect(lastText()).toContain('Не опубликовано: в MAX не ушло (not.found: Chat not found).');
+        expect(lastText()).not.toContain('Опубликовано в Telegram');
+        expect((await postRows()).map((r) => r.status)).toEqual(['done', 'refused']);
       });
 
       it('проверка не пропустила — отказ словами до вопроса: прежний вопрос снят, в канал ничего', async () => {

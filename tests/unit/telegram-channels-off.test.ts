@@ -104,6 +104,19 @@ describe('публикаторы каналов', () => {
     expect(calls.filter((c) => c.includes('send'))).toEqual([]);
   });
 
+  it('ручной пост, которому после срока некуда идти, — отказ, а не «ok»', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(AFTER);
+    const { publishManualChannelPost, ManualChannelPostSchema } = await import('@/lib/notifications/manual-channel-post');
+    const text = 'Открыли даты на Горелый: 12 и 14 января, группа до 6 человек, сбор в 7:00.';
+    for (const post of [{ channel: 'ai', text }, { channel: 'travel', text, video: 'https://vedarai.ru/v.mp4' }]) {
+      const r = await publishManualChannelPost(ManualChannelPostSchema.parse(post));
+      expect(r.ok).toBe(false);
+      expect(r.error).toContain('Не отправлено никуда');
+    }
+    expect(calls.filter((c) => c.includes('send'))).toEqual([]);
+  });
+
   it('служебные адресаты не блокируются и после срока: админ-чат, личка бота', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(AFTER);
