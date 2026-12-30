@@ -80,8 +80,11 @@ describe('браузеру не едет лишнее', () => {
     expect(bad).toEqual([]);
   });
 
-  it('у каркаса сайта нет клиентских частей, общих с главной', () => {
-    const layout = clientParts('app/layout.tsx'); const home = clientParts('app/page.tsx');
+  // Каркас и экран 404 вшиты в каждую страницу; Next записывает их части в одну группу с «/».
+  it('у каркаса сайта и экрана 404 нет клиентских частей, общих с главной', () => {
+    const layout = new Set([...clientParts('app/layout.tsx'), ...clientParts('app/not-found.tsx')]);
+    const home = clientParts('app/page.tsx');
+    expect(layout).toContain('components/shared/NotFoundLinks.tsx');
     expect(layout).toContain('components/layout/SiteFooter.tsx');
     expect(home.size).toBeGreaterThan(5);
     expect([...layout].filter((p) => home.has(p))).toEqual([]);
@@ -93,12 +96,12 @@ describe('браузеру не едет лишнее', () => {
     for (const l of FEATURED_GUIDE_LINKS) expect(html).toContain(`href="${l.path}"`);
   });
 
-  it('знак рубля — отдельным лёгким файлом, объявленным после Inter', () => {
-    const order = importsOf(join(ROOT, 'app/layout.tsx')).map((x) => relative(ROOT, x));
-    const inter = order.findIndex((x) => x.endsWith('@fontsource-variable/inter/wght.css'));
-    const ruble = order.indexOf('app/fonts/inter-ruble.css');
-    expect(inter).toBeGreaterThanOrEqual(0);
-    expect(ruble).toBeGreaterThan(inter);
+  it('знак рубля — своим лёгким семейством, раньше Inter', () => {
+    const globals = readFileSync(join(ROOT, 'app/globals.css'), 'utf-8');
+    const stack = /--font-outfit:\s*([^;]+);/.exec(globals)?.[1]?.split(',').map((x) => x.trim().replace(/'/g, '')) ?? [];
+    expect(stack.slice(0, 2)).toEqual(['Inter Ruble', 'Inter Variable']);
+    expect(importsOf(join(ROOT, 'app/layout.tsx')).map((x) => relative(ROOT, x))).toContain('app/fonts/inter-ruble.css');
+    expect(readFileSync(join(ROOT, 'app/fonts/inter-ruble.css'), 'utf-8')).toMatch(/font-family: 'Inter Ruble'[\s\S]*unicode-range: U\+20BD;/);
     expect(statSync(join(ROOT, 'app/fonts/inter-ruble-wght-normal.woff2')).size).toBeLessThan(3000);
   });
 });

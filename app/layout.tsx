@@ -9,7 +9,7 @@ import { Metadata, Viewport } from 'next';
 import '@fontsource-variable/playfair-display/wght.css';
 import '@fontsource-variable/playfair-display/wght-italic.css';
 import '@fontsource-variable/inter/wght.css';
-// После Inter: знак «₽» — своим файлом в 1 КБ вместо 85 КБ latin-ext (30.12).
+// Знак «₽» — своим файлом в 1 КБ вместо 85 КБ latin-ext (30.12).
 import './fonts/inter-ruble.css';
 import '@fontsource-variable/jetbrains-mono/wght.css';
 import { defaultOgImages } from '@/lib/seo/og-image';

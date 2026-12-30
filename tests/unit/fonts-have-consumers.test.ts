@@ -22,9 +22,9 @@ const LAYOUT = readFileSync(join(ROOT, 'app/layout.tsx'), 'utf-8');
 
 const GLOBALS = readFileSync(join(ROOT, 'app/globals.css'), 'utf-8');
 
-/** Переменные шрифтов из globals.css: имя и первое семейство Fontsource. */
+/** Переменные шрифтов из globals.css: имя и первое семейство Fontsource (перед ним может стоять знак «₽»). */
 function fontVars(css: string): Array<{ name: string; family: string }> {
-  return [...css.matchAll(/(--font-[\w-]+):\s*'([^']+) Variable'/g)].map((m) => ({ name: m[1], family: m[2] }));
+  return [...css.matchAll(/(--font-[\w-]+):\s*(?:'Inter Ruble',\s*)?'([^']+) Variable'/g)].map((m) => ({ name: m[1], family: m[2] }));
 }
 
 /** «Playfair Display» → @fontsource-variable/playfair-display. */
@@ -54,7 +54,7 @@ describe('шрифты сайта', () => {
   });
 
   it('у каждой переменной шрифта есть читатель', () => {
-    const consumers = CONSUMERS.replace(/(--font-[\w-]+):\s*'[^']+ Variable'/g, '');
+    const consumers = CONSUMERS.replace(/(--font-[\w-]+):\s*(?:'Inter Ruble',\s*)?'[^']+ Variable'/g, '');
     const dead = vars.map((v) => v.name).filter((v) => !consumers.includes(`var(${v}`));
     expect(dead).toEqual([]);
   });

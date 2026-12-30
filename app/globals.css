@@ -1369,7 +1369,7 @@ button.fx-solid-on-photo:hover {
  */
 :root {
   --font-playfair: 'Playfair Display Variable', 'Playfair Display', Georgia, serif;
-  --font-outfit: 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --font-outfit: 'Inter Ruble', 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --font-jetbrains: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
 }
 .section-swipebar {

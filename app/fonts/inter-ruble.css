@@ -2,11 +2,13 @@
  * Один знак «₽» (U+20BD) из Inter Variable. У Fontsource он лежит в наборе
  * latin-ext, и каждая страница с ценой качала ради него 85 КБ. Здесь — тот же
  * контур, вырезанный из того же файла: 1,2 КБ (pyftsubset, --unicodes=U+20BD).
- * Правило стоит после пакета Inter: при пересечении диапазонов браузер берёт
- * объявленное позже. Лицензия — SIL OFL 1.1, как у Inter.
+ * Семейство своё и стоит в --font-outfit первым (globals.css): порядок файлов
+ * стилей в сборке не гарантирован, и под именем «Inter Variable» побеждал бы
+ * latin-ext. Пробела в наборе нет, поэтому высоту строки по-прежнему задаёт Inter.
+ * Лицензия — SIL OFL 1.1, как у Inter.
  */
 @font-face {
-  font-family: 'Inter Variable';
+  font-family: 'Inter Ruble';
   font-style: normal;
   font-display: swap;
   font-weight: 100 900;
