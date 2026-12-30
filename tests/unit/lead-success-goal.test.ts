@@ -60,7 +60,13 @@ describe('вызовы стоят после успешного ответа с�
 
   it('форма брони — после проверки id и перед переходом на /booking-success', () => {
     const src = read('components/marketplace/BookingFormClient.tsx');
-    const call = src.indexOf("trackLeadSuccess('booking_form', tourId)");
+    const goal = "trackLeadSuccess('booking_form', tourId)";
+    // Гость (заявка без входа): цель — после разбора отказа, до экрана «Заявка записана».
+    const guestCall = src.indexOf(goal);
+    expect(guestCall).toBeGreaterThan(src.indexOf("fetch('/api/leads/tour-request'"));
+    expect(guestCall).toBeGreaterThan(src.indexOf('if (!res.ok || data?.success !== true) {'));
+    expect(guestCall).toBeLessThan(src.indexOf('setGuestSent({'));
+    const call = src.lastIndexOf(goal);
     expect(call).toBeGreaterThan(src.indexOf("if (!id) throw new Error("));
     expect(call).toBeLessThan(src.indexOf('router.push(`/booking-success/'));
     expect(call).toBeGreaterThan(src.indexOf('if (!res.ok) {'));
