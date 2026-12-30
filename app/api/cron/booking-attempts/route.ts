@@ -74,14 +74,17 @@ export async function GET(req: NextRequest) {
   const W = `NOW() - ($1 || ' days')::INTERVAL`;
 
   const [beacon, bookings, unpaid, errors, leads] = await Promise.all([
-    // С какого момента счёт попыток вообще становится честным.
+    // С какого момента счёт попыток вообще становится честным — за всё время;
+    // касания — за то же окно, что брони и заявки ниже: иначе их не сравнить.
     measure('funnel_events.beacon', async () => (await pool.query<{
       first_at: string | null; total: number; touches: number;
     }>(
       `SELECT MIN(created_at)::text AS first_at,
               COUNT(*)::int AS total,
-              COUNT(*) FILTER (WHERE step = 'booking_start' AND is_self = FALSE)::int AS touches
+              COUNT(*) FILTER (WHERE step = 'booking_start' AND is_self = FALSE
+                                 AND created_at > ${W})::int AS touches
          FROM funnel_events`,
+      [days],
     )).rows[0]),
 
     measure('operator_bookings', async () => (await pool.query<{

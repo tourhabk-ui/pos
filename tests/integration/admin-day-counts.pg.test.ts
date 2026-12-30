@@ -708,6 +708,22 @@ withPg('числа суток в админке', () => {
       expect(body.failed_500_total).toBe(1);
       expect(body.failed_with_500).toEqual([expect.objectContaining({ route: '/api/hub/bookings/create', n: 1 })]);
     }, 30_000);
+
+    it('перепись попыток брони: касания формы — за окно запроса, начало счёта — за всё время', async () => {
+      const { GET } = await import('@/app/api/cron/booking-attempts/route');
+      const { NextRequest } = await import('next/server');
+      const read = async (days: number) => (await (await GET(new NextRequest(`http://localhost/api/cron/booking-attempts?days=${days}`, {
+        headers: { Authorization: 'Bearer cron-pg-test' },
+      }))).json()) as { form_touches: number | null; measurable_since: string | null };
+      const before = { week: (await read(7)).form_touches ?? 0, year: (await read(365)).form_touches ?? 0 };
+      await pool.query(`INSERT INTO funnel_events (entity_id, step, created_at)
+        VALUES ('touch-now', 'booking_start', NOW()), ('touch-old', 'booking_start', NOW() - INTERVAL '40 days')`);
+      const week = await read(7);
+      expect(week.form_touches).toBe(before.week + 1);
+      expect((await read(365)).form_touches).toBe(before.year + 2);
+      expect(new Date(week.measurable_since!).getTime()).toBeLessThan(Date.now() - 39 * 86_400_000);
+      await pool.query(`DELETE FROM funnel_events WHERE entity_id IN ('touch-now', 'touch-old')`);
+    }, 30_000);
   });
 
   // #3179, слово владельца 19.11 «1 да»: сколько раз звали оценщика и чем это
