@@ -1,12 +1,19 @@
 /** Первый предлагаемый день: сегодня по Камчатке, с 18:00 — завтра. SQL на настоящей базе — live-seats-kamchatka-today.pg. */
+// @vitest-environment jsdom
+import { createElement } from 'react';
+import { cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FIRST_OFFER_DAY_SQL, firstOfferDay } from '@/lib/dates/first-offer-day';
 import {
   FREE_DATES_SQL, NEAR_FREE_DATES_SQL, TOURS_ON_DATE_SQL, maxFreeSpotsSql, nearestFreeDateInWindowSql, nearestFreeDateSql,
 } from '@/lib/tours/nearest-free-date';
-import { calendarDatesWhereSql } from '@/lib/tours/open-dates';
 import { TOUR_SLOTS_DATES_SQL, VEDAR_OPEN_DATES_SQL } from '@/lib/tours/tour-slots';
 
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn(), back: vi.fn(), prefetch: vi.fn() }),
+  usePathname: () => '/calendar',
+  useSearchParams: () => new URLSearchParams(),
+}));
 const query = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/db-pool', () => ({ pool: { query } }));
 
@@ -44,6 +51,20 @@ describe('первый предлагаемый день', () => {
     expect(query.mock.calls.length > 0).toBe(dayAsked);
   });
 
+  it.each([
+    ['2026-12-31T05:00:00Z', '2026-12'],
+    ['2026-12-31T07:00:00Z', '2027-01'],
+  ])('страница /calendar в %s открывается на месяце %s', async (at, month) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(at) });
+    const fetchMock = vi.fn(async (_url: string) => ({ ok: true, json: async () => ({ success: true, data: [], activities: [] }) }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { default: CalendarClient } = await import('@/app/calendar/_CalendarClient');
+    render(createElement(CalendarClient));
+    await waitFor(() => expect(fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.startsWith('/api/availability?')).at(0)).toContain(`month=${month}`));
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
   // Час у базы не подменить: днём прогон на PostgreSQL не отличит «сегодня» от
   // первого предлагаемого дня, поэтому выражение сверяется здесь.
   it.each([
@@ -55,7 +76,6 @@ describe('первый предлагаемый день', () => {
     ['другие компании на дату', TOURS_ON_DATE_SQL],
     ['календарь карточки тура', TOUR_SLOTS_DATES_SQL],
     ['даты Ведара', VEDAR_OPEN_DATES_SQL],
-    ['счёт дат для разметки', calendarDatesWhereSql('ta', 'ot.id')],
   ])('%s — с первого предлагаемого дня', (_name, sql) => {
     expect(sql).toContain(FIRST_OFFER_DAY_SQL);
   });

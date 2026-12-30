@@ -30,6 +30,7 @@
 import { pool } from '@/lib/db-pool';
 import { freeSlotsSql, occupiedOnDaySql } from '@/lib/bookings/occupancy';
 import { FIRST_OFFER_DAY_SQL } from '@/lib/dates/first-offer-day';
+import { KAMCHATKA_TODAY_SQL } from '@/lib/dates/kamchatka-today-sql';
 import { logText } from '@/lib/log/log-text';
 import { publicTourSql, tourOpenByLinkSql } from '@/lib/tours/public-visibility';
 
@@ -327,7 +328,8 @@ export function openYearsLabel(years: readonly number[] | null): string {
  * Свободные даты тура для выбора кнопками (#2970, «Изменить дату»): то же
  * условие, что у ближайшей свободной даты, плюс мест хватает на `people`.
  * `$1` — тур, `$2` — люди, `$3` — сколько дат, `$4` — одна дата или NULL
- * (проверка выбранной перед записью).
+ * (проверка выбранной перед записью: названный человеком сегодняшний день
+ * годится и вечером, список предлагает уже с завтрашнего).
  */
 export const FREE_DATES_SQL = `
   SELECT ta_fd.date::text AS date, ${freeSlotsSql('ta_fd', 'ot_fd', 'occ_fd.taken')}::int AS free,
@@ -336,7 +338,7 @@ export const FREE_DATES_SQL = `
     JOIN operator_tours ot_fd ON ot_fd.id = ta_fd.operator_tour_id
     CROSS JOIN LATERAL (${occupiedOnDaySql({ booking: 'ob_fd', day: 'ta_fd.date', tourId: 'ta_fd.operator_tour_id' })}) occ_fd
    WHERE ta_fd.operator_tour_id = $1::bigint
-     AND ta_fd.date >= ${FIRST_OFFER_DAY_SQL}
+     AND ta_fd.date >= CASE WHEN $4::date IS NULL THEN ${FIRST_OFFER_DAY_SQL} ELSE ${KAMCHATKA_TODAY_SQL} END
      AND ta_fd.date <= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date + INTERVAL '1 year'
      AND COALESCE(ta_fd.is_cancelled, false) = false
      AND ta_fd.deleted_at IS NULL

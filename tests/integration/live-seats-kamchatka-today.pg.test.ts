@@ -114,6 +114,9 @@ withPg('«Другая дата»: сегодня — по Камчатке, н�
     expect(near.state === 'ok' ? near.byId.get(ids.tour) : near.state).toBe(want[0]);
     const free = await loadFreeDates(Number(ids.tour), 1, 10);
     expect(free.state === 'ok' ? free.dates.map((x) => x.date) : free.state).toEqual(want);
+    // День, который человек назвал сам, проверяется и вечером: места есть — годится.
+    const named = await loadFreeDates(Number(ids.tour), 1, 1, await day(0));
+    expect(named.state === 'ok' ? named.dates.map((x) => x.date) : named.state).toEqual([await day(0)]);
   });
 
   it('ответ ИИ-агенту: в 10:00 сегодняшний выезд назван, в 20:00 — нет, и это сказано', async () => {
@@ -148,7 +151,9 @@ withPg('«Другая дата»: сегодня — по Камчатке, н�
   it('счёт дат для разметки, свой тур гида и ближайший выезд вчерашний день не берут', async () => {
     const { calendarDatesWhereSql } = await import('@/lib/tours/open-dates');
     const n = await pool.query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM tour_availability ta WHERE ${calendarDatesWhereSql('ta', '$1')}`, [ids.tour]);
-    expect(n.rows[0].n).toBe((await offered([0, 3])).length);
+    expect(n.rows[0].n).toBe(2);
+    const { countTourDates } = await import('@/lib/tours/open-dates');
+    expect(await countTourDates(Number(ids.tour))).toMatchObject({ recorded: 2, open: (await offered([0, 3])).length });
 
     const { loadOwnTours } = await import('@/lib/guides/own-tours');
     expect((await loadOwnTours(ids.operator)).map((t) => t.open_dates)).toEqual([2]);

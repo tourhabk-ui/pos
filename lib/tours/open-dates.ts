@@ -10,6 +10,10 @@
  * год вперёд, не отменённые, не удалённые, вместимость с потолком
  * max_participants (`freeSlotsSql`), занятость — общим правилом `occupiedOnDaySql`.
  *
+ * Записанные даты считаются с сегодняшнего дня, свободные — с первого
+ * предлагаемого (вечером это завтра): тур, у которого осталась только
+ * сегодняшняя дата, вечером «мест нет», а не «дат не записано».
+ *
  * Три ответа и четвёртый — «не смогли спросить» (§4.0):
  * - есть свободная дата — `InStock`;
  * - даты есть, свободных нет — `SoldOut`;
@@ -48,7 +52,7 @@ export function calendarDatesWhereSql(ta: string, tourIdExpr: string): string {
     throw new Error(`calendarDatesWhereSql: недопустимое выражение id тура «${tourIdExpr}»`);
   }
   return `${ta}.operator_tour_id = ${tourIdExpr}
-         AND ${ta}.date >= ${FIRST_OFFER_DAY_SQL}
+         AND ${ta}.date >= ${KAMCHATKA_TODAY_SQL}
          AND ${ta}.is_cancelled = false
          AND ${ta}.deleted_at IS NULL
          AND ${ta}.date <= ${KAMCHATKA_TODAY_SQL} + INTERVAL '1 year'`;
@@ -91,7 +95,8 @@ export async function countTourDates(tourId: number): Promise<DatesCount | null>
          MIN(ta.date)::text AS first_date,
          MAX(ta.date)::text AS last_date,
          COUNT(*) FILTER (
-           WHERE ${freeSlotsSql('ta', 'ot', 'occ.taken')} > 0
+           WHERE ta.date >= ${FIRST_OFFER_DAY_SQL}
+             AND ${freeSlotsSql('ta', 'ot', 'occ.taken')} > 0
          )::text AS open
        FROM tour_availability ta
        JOIN operator_tours ot ON ot.id = ta.operator_tour_id

@@ -11,7 +11,7 @@
  * расписание» считают день прежним «сегодня» (`kamchatka-today-sql`): дату,
  * которую человек назвал сам, подтверждает оператор.
  *
- * Сторож: tests/unit/first-offer-day.test.ts; настоящая база —
+ * Сторож: tests/unit/first-offer-day.test.tsx; настоящая база —
  * tests/integration/live-seats-kamchatka-today.pg.test.ts.
  */
 

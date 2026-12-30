@@ -8,6 +8,7 @@ import {
   CheckCircle, X, SlidersHorizontal, CalendarDays,
   CloudLightning, TrendingDown, Zap, AlertTriangle,
 } from 'lucide-react';
+import { firstOfferDay } from '@/lib/dates/first-offer-day';
 import { Header } from '@/components/layout/Header';
 import TourPaymentModal from '@/components/booking/TourPaymentModal';
 import { OFFER_ORDER_NOTE_DAY_RU } from '@/lib/tours/offer-order';
@@ -239,8 +240,9 @@ function TourCard({
 
 export default function CalendarClient() {
   const now = new Date();
-  const [year, setYear]   = useState(now.getFullYear());
-  const [month, setMonth] = useState(now.getMonth() + 1);
+  // Месяц первого предлагаемого дня: вечером последнего числа это уже следующий.
+  const [year, setYear]   = useState(() => Number(firstOfferDay().slice(0, 4)));
+  const [month, setMonth] = useState(() => Number(firstOfferDay().slice(5, 7)));
   const [activity, setActivity] = useState('');
 
   const [monthData, setMonthData] = useState<DayAvail[]>([]);
