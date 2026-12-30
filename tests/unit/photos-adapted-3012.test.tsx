@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import sharp from 'sharp';
+import manifest from '@/lib/images/photo-variants.json';
 import { photoSrc, photoSrcSet } from '@/lib/images/variant';
 import { s3WebpVariantOf } from '@/lib/images/photo-key';
 import { HeroPhoto } from '@/components/media/HeroPhoto';
@@ -70,6 +71,23 @@ describe('у каждого рода снимка есть адрес копии
     };
     expect(sizesOf(`/api/images/route/${ARK}?v=17`)).toEqual([true, true]);
     expect(sizesOf('/images/shatun/shatun-01.jpg')).toEqual([false, false]);
+  });
+
+  it('снимок из хранилища с готовыми копиями: 960 — между 640 и 1280, и сервер её режет из оригинала', () => {
+    const stored = manifest.map((e) => e.src).filter((src) => src.startsWith('/api/images/s3/photos/'));
+    const withWide = stored.filter((src) => photoSrcSet(src)!.includes(' 1280w'));
+    expect(withWide.length).toBeGreaterThan(200);
+    for (const src of withWide) {
+      const copies = photoSrcSet(src)!.split(', ').map((c) => c.split(' ') as [string, string]);
+      const widths = copies.map(([, w]) => parseInt(w, 10));
+      expect(widths, src).toEqual([...widths].sort((a, b) => a - b));
+      const url = copies.find(([, w]) => w === '960w')![0];
+      expect(s3WebpVariantOf(url.replace('/api/images/s3/', '').split('/')), src)
+        .toMatchObject({ sourceKey: src.replace('/api/images/s3/', ''), width: 960 });
+    }
+    // Уже 1280 копии нет — исходник узкий, растягивать его незачем.
+    const narrow = stored.find((src) => !photoSrcSet(src)!.includes(' 1280w'))!;
+    expect(photoSrcSet(narrow)).not.toContain(' 960w');
   });
 });
 
