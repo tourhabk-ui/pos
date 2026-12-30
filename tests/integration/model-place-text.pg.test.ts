@@ -1467,6 +1467,11 @@ describe('очередь Editor', () => {
           expect(rows[0]).toEqual({ d: t.txt, n: 1 });
         }
       }
+      // Оба паспорта водопада требуют регистрации в МЧС; у нарзанов паспорта нет — флаг не выдуман.
+      const flags = (await pool.query<{ slug: string; f: boolean | null; p: string | null }>(
+        'SELECT slug, mchs_registration_required AS f, mchs_phone AS p FROM kamchatka_routes WHERE id::text = ANY($1) ORDER BY slug DESC', [ids])).rows;
+      expect(flags[0]).toEqual({ slug: 'vilyuchinskij-vodopad', f: true, p: '+7 (4152) 30-10-81' });
+      expect(flags[1]!.f).not.toBe(true);
       await pool.query('UPDATE kamchatka_routes SET description = $2 WHERE id::text = $1', [ids[0], OWN]);
       await pool.query(MIGRATION_1651);
       expect((await pool.query<{ d: string }>('SELECT description AS d FROM kamchatka_routes WHERE id::text = $1', [ids[0]])).rows[0]!.d).toBe(OWN);
