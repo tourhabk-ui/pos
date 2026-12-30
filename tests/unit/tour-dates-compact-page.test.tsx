@@ -19,6 +19,10 @@ vi.mock('@/components/safety/SafetyWarnings', () => ({ default: () => null }));
 const fetchMock = vi.fn(async () => ({ ok: false, status: 404, json: async () => ({}) }));
 vi.stubGlobal('fetch', fetchMock);
 
+// Без провайдера входа (undefined) о человеке не известно ничего — страница как у вошедшего.
+const auth = vi.hoisted(() => ({ value: undefined as unknown }));
+vi.mock('@/contexts/AuthContext', async (orig) => ({ ...(await orig<object>()), useOptionalAuth: () => auth.value }));
+
 import TourDetailClient from '@/app/catalog/tours/[id]/_TourDetailClient';
 import type { CompactDates } from '@/lib/tours/compact-dates';
 
@@ -79,6 +83,20 @@ describe('страница тура с блоком дат', () => {
     const after = container.querySelector('[data-testid="tour-bottom-bar"] a')!;
     expect(after.getAttribute('href')).toBe('#booking');
     expect(after.textContent).toBe('Оставить заявку на 5 декабря');
+  });
+
+  it('нижняя панель гостя: дата не нужна — сразу «Оставить заявку» → #booking; вошедшему — «Выбрать дату»', () => {
+    const bar = () => {
+      const a = render(<TourDetailClient {...props} compactDates={DATES} />).container.querySelector('[data-testid="tour-bottom-bar"] a')!;
+      const seen = [a.textContent, a.getAttribute('href')];
+      cleanup();
+      return seen;
+    };
+    auth.value = { user: null, isLoading: false };
+    expect(bar()).toEqual(['Оставить заявку', '#booking']);
+    auth.value = { user: { id: 'u1' }, isLoading: false };
+    expect(bar()).toEqual(['Выбрать дату', '#dates']);
+    auth.value = undefined;
   });
 
   it('без compactDates (нет данных) страница работает по-старому: календарь в форме, блока дат нет', () => {
