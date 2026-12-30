@@ -69,3 +69,31 @@ describe('лист места: выбрали другое место', () => {
     nothingOfFirst();
   });
 });
+
+describe('лист места: закрытое место и предупреждение', () => {
+  const open = async (realtime: Record<string, unknown>) => {
+    const answer = heldFetch();
+    render(sheet('p1', 'Горелый'));
+    const reply = body('gorelyj', 'Описание Горелого', []);
+    await act(async () => answer('p1').ok({ ...reply, data: { ...reply.data, sourceName: 'Википедия', realtime: { ...reply.data.realtime, ...realtime } } }));
+    return screen.getByTestId('sheet-safety-status').textContent ?? '';
+  };
+
+  it('причина закрытия — словами человека, а не кодом пересчёта', async () => {
+    const said = await open({ isOpen: false, reason: 'place_alert', alertMessage: 'Сход лавин на подъезде' });
+    expect(said).toContain('Закрыто: Сход лавин на подъезде');
+    expect(said).not.toMatch(/place_alert|Википедия/);
+  });
+
+  it('причины нет — так и сказано', async () => {
+    const said = await open({ isOpen: false, reason: 'place_alert' });
+    expect(said).toContain('Закрыто. Причина не записана');
+    expect(said).not.toContain('place_alert');
+  });
+
+  it('источник записи о месте не выдаётся за источник предупреждения', async () => {
+    const said = await open({ activeAlerts: [AVALANCHE] });
+    expect(said).toContain(AVALANCHE);
+    expect(said).not.toContain('Википедия');
+  });
+});
