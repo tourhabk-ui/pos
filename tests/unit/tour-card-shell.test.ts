@@ -114,7 +114,7 @@ describe('липкая колонка брони (десктоп)', () => {
 describe('каркас: шапка, крошки, футер', () => {
   it('общая плоская шапка (макет v2: фото под шапкой, не под ней), футер на md+', () => {
     expect(CARD).toMatch(/<Header overPhoto=\{false\} flat \/>/);
-    expect(CARD).toMatch(/<div className="hidden md:block">\s*<Footer newsChannel=\{newsChannel\} \/>/);
+    expect(CARD).toMatch(/<div className="hidden md:block">\{footer\}<\/div>/);
   });
 
   it('цвет и зона 44px — на каждой ссылке крошек, а не на <nav>', () => {

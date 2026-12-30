@@ -84,7 +84,8 @@ describe('4. ориентир <main>', () => {
     const s = read('app/catalog/tours/[id]/_TourDetailClient.tsx');
     expect(s.match(/^\s*<main[\s>]/gm)?.length).toBe(1);
     expect(s.indexOf('<Header')).toBeLessThan(s.indexOf('<main'));
-    expect(s.indexOf('</main>')).toBeLessThan(s.indexOf('<Footer'));
+    // Подвал собирает страница и отдаёт карточке готовым (30.12).
+    expect(s.indexOf('</main>')).toBeLessThan(s.indexOf('{footer}</div>'));
     expect(s).toContain('<main id="tour-main" className="contents">');
   });
   it('страница парка: <main> есть', () => {
