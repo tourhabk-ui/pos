@@ -19,6 +19,7 @@ import { decodeHtmlEntities } from '@/lib/html/entities';
 import { stripTags } from '@/lib/html/text';
 import { appendSafetyEvent, hashPayload } from '@/lib/safety/ledger';
 import { BAN_AUDIENCE, BAN_VERB } from '@/lib/services/safety/tourist-ban';
+import { isMarineHeadline } from '@/lib/safety/marine-alert';
 import { datedWarningHours, DATED_WARNING_TYPES, namedDayEnded, untilWarningMatch } from '@/lib/safety/dated-warning';
 import { warningSystemTest, warningTestHours } from '@/lib/safety/warning-system-test';
 import { isPastForecast, isWarningEnded } from '@/lib/safety/resolution-notice';
@@ -3055,6 +3056,9 @@ export function isServiceStatistics(text: string): boolean {
   return !forward;
 }
 
+/** Прогноз морского явления: ожидается, прогнозируется, возможно. */
+const SEA_FORECAST_RE = /прогнозируе|ожидае|сохранит|продолжит|усилит|возможн(?:о|ы|а|ен)(?![а-яё])|предупрежда/;
+
 /**
  * Гидрометеорологическое предупреждение: циклон, ливень, метель, гололёд.
  *
@@ -3071,7 +3075,7 @@ export function isServiceStatistics(text: string): boolean {
 export function isHydrometWarning(text: string): boolean {
   const lower = text.toLowerCase();
   const phenomenon =
-    /циклон|ливн|очень сильн|сильн[а-яё]*\s+(дожд|снег|метел|осадк)|шквал|метел|гололёд|гололед|гололедиц|снегопад|налипани[ея] (мокрого )?снега|штормово[а-яё]* предупрежд|неблагоприятн[а-яё]* (метео|погодн)/.test(lower);
+    /циклон|ливн|очень сильн|сильн[а-яё]*\s+(дожд|снег|метел|осадк)|шквал|метел|гололёд|гололед|гололедиц|снегопад|налипани[ея] (мокрого )?снега|штормово[а-яё]* предупрежд|неблагоприятн[а-яё]* (метео|погодн)|(опасн|сильн|штормов)[а-яё]*\s+волнени[а-яё]*\s+мор/.test(lower);
   if (!phenomenon) return false;
   const forecast = /прогнозирует|ожидает|приближает|сохранит|продолжит|усилит|объявлен|предупрежда/.test(lower);
   return forecast || addressesTouristsWithBan(lower);
@@ -3233,6 +3237,11 @@ export function classifyMchsItem(
   // (isStormSurgeNotTsunami, 19.11): у него своя ветка ниже.
   const stormSurge = isStormSurgeNotTsunami(title || description.slice(0, 200), text);
   const tsunami = stormSurge ? null : tsunamiStatus(text);
+  // Предупреждение о море (#4859): начало поста называет морское явление, и это
+  // прогноз, а не рассказ о прошедшем.
+  const marineHead = title || description.slice(0, 200);
+  const marineWarning = isMarineHeadline(marineHead)
+    && (/предупрежден/i.test(marineHead) || SEA_FORECAST_RE.test(text));
   const parkClosure = detectParkClosure(cased);
   // Сводка об открытии (решение владельца 06.11) — только когда закрытия в
   // тексте нет: смешанное решается в пользу закрытия. Заголовок — отдельным
@@ -3317,6 +3326,11 @@ export function classifyMchsItem(
     // actionable-типы, и `info` в белый список не входит. То есть штормовое
     // предупреждение классифицировалось, сохранялось и не показывалось никому.
     alert_type = 'weather'; severity = 2; expires_hours = 24;
+  } else if (marineWarning) {
+    // Море — до паводка (#4859): волна заливает низкий берег, и слово
+    // «подтопление» в таком предупреждении — о побережье, а не о реке. Уровень
+    // и срок — как у нагона: 1 и до конца названного дня (dated-warning).
+    alert_type = 'weather'; severity = 1; expires_hours = 24;
     // Основы слов, а не словарные формы. МЧС пишет «возможны подтоплениЯ
     // дорог» и «ожидается паводОК», а список ловил ровно одну форму каждого
     // слова: памятка владельца 10.08 про подтопление дворов не подошла ни под
