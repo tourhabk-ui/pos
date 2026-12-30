@@ -1,4 +1,5 @@
 import { errorsUncached } from '@/lib/images/serve-stored';
+import { webpOfBytes } from '@/lib/images/serve-s3-webp';
 import { NextResponse } from 'next/server';
 import { parseTripsterProxyTarget } from '@/lib/integrations/tripster-photo-url';
 
@@ -62,6 +63,24 @@ async function readBoundedBytes(body: ReadableStream<Uint8Array>, maxBytes: numb
 }
 
 /**
+ * Метка лёгкой копии — своя, с меткой исходника внутри (ревью #4858). С меткой
+ * CDN браузер, запомнивший старый тяжёлый снимок, получал бы 304 и держал его.
+ */
+const COPY_TAG = /^(?:W\/)?"w320\.([A-Za-z0-9_-]+)"$/;
+const UPSTREAM_TAG = /^(?:W\/)?"[\x21\x23-\x7e]*"$/;
+
+function copyTagOf(etag: string): string {
+  return `"w320.${Buffer.from(etag).toString('base64url')}"`;
+}
+
+function upstreamTagOf(header: string | null): string | null {
+  const own = header?.trim().match(COPY_TAG);
+  if (!own) return null;
+  const tag = Buffer.from(own[1]!, 'base64url').toString('latin1');
+  return UPSTREAM_TAG.test(tag) ? tag : null;
+}
+
+/**
  * GET /api/images/tripster?url=<encoded https://resize.tripster.ru/...>
  *
  * Отдаёт превью-фото экскурсии Tripster байтами с нашего домена, как
@@ -88,10 +107,8 @@ async function answer(request: Request): Promise<Response> {
   }
 
   const conditional: Record<string, string> = {};
-  const inm = request.headers.get('if-none-match');
-  const ims = request.headers.get('if-modified-since');
-  if (inm) conditional['If-None-Match'] = inm;
-  if (ims) conditional['If-Modified-Since'] = ims;
+  const known = upstreamTagOf(request.headers.get('if-none-match'));
+  if (known) conditional['If-None-Match'] = known;
 
   let upstream: Response;
   try {
@@ -111,9 +128,7 @@ async function answer(request: Request): Promise<Response> {
     'X-Content-Type-Options': 'nosniff',
   };
   const etag = upstream.headers.get('etag');
-  const lastModified = upstream.headers.get('last-modified');
-  if (etag) passthrough.ETag = etag;
-  if (lastModified) passthrough['Last-Modified'] = lastModified;
+  if (etag) passthrough.ETag = copyTagOf(etag);
 
   if (upstream.status === 304) return new Response(null, { status: 304, headers: passthrough });
   if (upstream.status === 404 || upstream.status === 403) {
@@ -152,6 +167,14 @@ async function answer(request: Request): Promise<Response> {
     return NextResponse.json({ error: 'Снимок временно недоступен' }, { status: 502 });
   }
 
+  // Плитка экскурсии — 88 точек, а снимок приходит до 654 КБ (замер 30.12).
+  const small = await webpOfBytes(bytes, 320);
+  if (small) {
+    for (const [name, value] of Object.entries(passthrough)) small.headers.set(name, value);
+    return small;
+  }
+
+  delete passthrough.ETag; // метка — у копии, не у исходника
   return new Response(Buffer.from(bytes), {
     status: 200,
     headers: {
