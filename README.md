@@ -213,7 +213,7 @@ curl -s https://vedarai.ru/api/mcp -H "$H" -H "$A" \
 | UI компонентов | 468 |
 | lib-модулей | 2097 |
 | SQL миграций | 1091 (последняя `1644`) |
-| Юнит-тестов | 41054 в 3352 файлах |
+| Юнит-тестов | 41064 в 3353 файлах |
 | GitHub Actions | 208 workflow |
 <!-- STATS:END -->
 
@@ -223,7 +223,7 @@ curl -s https://vedarai.ru/api/mcp -H "$H" -H "$A" \
 | Сущность | Живых |
 |----------|-------|
 | Мест (`places`) | 374 |
-| Маршрутов (`kamchatka_routes`) | 339 |
+| Маршрутов (`kamchatka_routes`) | 324 |
 | Гидов с действующей аттестацией | 112 |
 
 <sub>places: is_visible = true и merged_into_id IS NULL · kamchatka_routes: is_visible = true и merged_into_id IS NULL · guide_certifications: различных guide_id с is_verified = true и неистёкшим expiry_date</sub>
