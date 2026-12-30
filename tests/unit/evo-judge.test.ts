@@ -12,14 +12,17 @@
  * отправки во внешнюю модель.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import * as yaml from 'js-yaml';
 import {
   renderReport, balanceLine, selectForJudging, splitGenres, readSnippet,
   readSnippetOutcome, describeOutcome,
   prepareJudgeInput, hashJudgeInput, hashJudgeOutput, hashOwnerDecisions,
   countActionable, isDegraded, canonicalJSON, reportKey, reportTitle,
-  JUDGE_CONTRACT_VERSION,
+  JUDGE_CONTRACT_VERSION, judgeFacts, isProdErrorFact,
   type Judged, type Finding, type PreparedJudgeInput,
 } from '@/scripts/evo-judge';
 
@@ -842,6 +845,68 @@ describe('идемпотентность отчёта: три отпечатка
     const prepared = prepareJudgeInput(mixed, { days: 7, offset: 0 });
     expect(prepared.picked.map((p) => p.id)).toEqual(['bug1']);
     expect(prepared.intel.map((i) => i.id)).toEqual(['intel1']);
+  });
+});
+
+/**
+ * «Прод 500» — запись журнала сайта, а не утверждение о коде. 29.12 судья назвал
+ * «шумом» две такие ошибки: у страницы нет файла в находке.
+ */
+describe('ошибки сайта из журнала — факт, а не предмет суда', () => {
+  const f = (id: string, category: string, title: string, description: string | null = null): Finding => ({
+    id, category, severity: 'medium', file_path: null, line_number: null, title, description, suggestion: null,
+  });
+  const page = f('p', 'bug', 'Прод 500: /articles/[slug]', 'За сутки 2 серверных ошибок.\n  Последняя: connection terminated.');
+
+  it('модели не показываются, но в отпечаток входа попадают', () => {
+    const all = [page, f('c', 'bug', 'Дефект кода'), f('i', 'intel', 'Прод 500: идея разведки')];
+    const prepared = prepareJudgeInput(all, { days: 7, offset: 0 });
+    expect(prepared.picked.map((x) => x.id)).toEqual(['c']);
+    expect(prepared.intel.map((x) => x.id)).toEqual(['i']);
+    expect(prepared.facts.map((x) => x.id)).toEqual(['p']);
+    expect(hashJudgeInput(prepared)).not.toBe(hashJudgeInput(prepareJudgeInput(all.slice(1), { days: 7, offset: 0 })));
+  });
+
+  it('в отчёте стоят «по делу», с текстом последней ошибки, и считаются решением', () => {
+    const judged = judgeFacts([page]);
+    const md = renderReport(judged);
+    expect(md).toContain('| по делу | 1 |');
+    expect(md).toContain('| шум | 0 |');
+    expect(md).toContain('Последняя: connection terminated.');
+    expect(countActionable(judged, [])).toBe(1);
+  });
+
+  it('описания нет — так и сказано', () => {
+    expect(judgeFacts([{ ...page, description: null }])[0].reason).toContain('Описание не записано');
+  });
+
+  it('полную немоту судьи факт не прикрывает; один факт без вопросов к модели — не немота', () => {
+    const mute: Judged = { finding: f('c', 'bug', 'Дефект кода'), verdict: 'unjudged', reason: 'модель не ответила' };
+    expect(isDegraded([...judgeFacts([page]), mute])).toBe(true);
+    expect(isDegraded(judgeFacts([page]))).toBe(false);
+    expect(renderReport([...judgeFacts([page]), mute])).toContain('НИ ОДНОЙ');
+  });
+
+  it('шаг workflow краснеет при немом судье, даже когда рядом есть факт журнала', () => {
+    // Исполняется сам шаг, а не пересказ его условия.
+    const wf = yaml.load(WF) as { jobs: Record<string, { steps: Array<{ name?: string; run?: string }> }> };
+    const script = Object.values(wf.jobs).flatMap((x) => x.steps).find((x) => x.name === 'Красный, если не разобрано ничего')?.run ?? '';
+    expect(script).toContain('/tmp/report.md');
+    const dir = mkdtempSync(join(tmpdir(), 'judge-'));
+    const code = (judged: Judged[]): number | null => {
+      const file = join(dir, 'report.md');
+      writeFileSync(file, renderReport(judged));
+      return spawnSync('bash', ['-c', script.replaceAll('/tmp/report.md', file)], { encoding: 'utf8' }).status;
+    };
+    const claim = (verdict: Judged['verdict']): Judged => ({ finding: f('c', 'bug', 'Дефект кода'), verdict, reason: 'причина' });
+    expect(code([...judgeFacts([page]), claim('unjudged')])).toBe(1);
+    expect(code([...judgeFacts([page]), claim('noise')])).toBe(0);
+    expect(code(judgeFacts([page]))).toBe(0);
+    rmSync(dir, { recursive: true });
+  });
+
+  it('узнаётся по заголовку сканера, а не по любому упоминанию', () => {
+    expect(isProdErrorFact({ category: 'bug', title: 'Починить Прод 500: где-то' })).toBe(false);
   });
 });
 

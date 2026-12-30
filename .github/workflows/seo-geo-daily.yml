@@ -1,0 +1,86 @@
+name: Сводка SEO/GEO по дням — автоматический сбор
+
+# ── Зачем ─────────────────────────────────────────────────────────────────
+#
+# Владелец 27.12.2026: «нужно настроить автоматом есть же апи». Дневную сводку
+# /hub/admin/seo-geo до этого обновляла рутина агента. Этот прогон делает то же
+# обычным кодом (scripts/seo-geo-daily.ts, lib/seo-geo/daily-auto.ts): читает
+# Google Search Console, Яндекс Вебмастер и Яндекс Метрику по API и кладёт
+# данные на сайт через POST /api/admin/seo-geo/daily.
+#
+# Почему GitHub Actions, а не сервер сайта: на сервере Timeweb (app 198048)
+# нет ни токена Вебмастера/Метрики, ни ключа Search Console (проверено 27.12
+# по именам переменных). В секретах репозитория есть YANDEX_WEBMASTER_TOKEN
+# (Вебмастер его принимает) и CRON_SECRET.
+#
+# Ключи (только имена):
+#  - YANDEX_WEBMASTER_TOKEN — есть;
+#  - CRON_SECRET — есть;
+#  - Метрика: YANDEX_METRIKA_TOKEN или YANDEX_OAUTH_TOKEN — нет. Токен
+#    Вебмастера Метрика не пускает (HTTP 403 в еженедельном отчёте 22.12);
+#  - Google: GSC_SERVICE_ACCOUNT_JSON либо GSC_OAUTH_CLIENT_ID +
+#    GSC_OAUTH_CLIENT_SECRET + GSC_OAUTH_REFRESH_TOKEN — нет.
+# Нет ключа — источник пропускается, сохранённые данные не трогаются, прогон
+# красный с предупреждением: «не собрали» не выдаётся за «обновили».
+#
+# Расписания здесь пока нет намеренно: пока нет ключей Метрики и Google,
+# ежедневный прогон был бы красным каждый день. Расписание добавляется после
+# того, как ключи появятся и ручной прогон станет зелёным. До этого сводку
+# обновляет прежняя рутина.
+#
+# Только чтение внешних API. Журнал публичный: значения ключей не печатаются.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Пробный запуск: собрать и показать, на сайт не записывать'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: seo-geo-daily
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --prefer-offline --no-audit
+
+      - name: Собрать и записать дневную сводку
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          YANDEX_WEBMASTER_TOKEN: ${{ secrets.YANDEX_WEBMASTER_TOKEN }}
+          YANDEX_METRIKA_TOKEN: ${{ secrets.YANDEX_METRIKA_TOKEN }}
+          YANDEX_OAUTH_TOKEN: ${{ secrets.YANDEX_OAUTH_TOKEN }}
+          GSC_SERVICE_ACCOUNT_JSON: ${{ secrets.GSC_SERVICE_ACCOUNT_JSON }}
+          GSC_OAUTH_CLIENT_ID: ${{ secrets.GSC_OAUTH_CLIENT_ID }}
+          GSC_OAUTH_CLIENT_SECRET: ${{ secrets.GSC_OAUTH_CLIENT_SECRET }}
+          GSC_OAUTH_REFRESH_TOKEN: ${{ secrets.GSC_OAUTH_REFRESH_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set +x
+          set -euo pipefail
+          for v in CRON_SECRET YANDEX_WEBMASTER_TOKEN YANDEX_METRIKA_TOKEN YANDEX_OAUTH_TOKEN GSC_SERVICE_ACCOUNT_JSON GSC_OAUTH_CLIENT_ID GSC_OAUTH_CLIENT_SECRET GSC_OAUTH_REFRESH_TOKEN; do
+            if [ -n "${!v}" ]; then echo "::add-mask::${!v}"; fi
+          done
+          if [ "${DRY_RUN}" = "false" ]; then
+            npx tsx scripts/seo-geo-daily.ts
+          else
+            npx tsx scripts/seo-geo-daily.ts --dry-run
+          fi

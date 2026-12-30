@@ -2358,6 +2358,108 @@ withPg('крон добивки лидов на настоящем PostgreSQL', 
       }
     });
 
+    // Слово владельца 29.12: люди отдельно от роботов, прошедшие сутки вместо
+    // «сегодня», из туров — только пробел расписания в сезон.
+    it('дайджест: сутки по Камчатке, люди без роботов и своих, туры без дат — только с витрины и в сезон', async () => {
+      const { digestPeriod } = await import('@/lib/leads/daily-digest');
+      const { shiftDate, kamchatkaDate } = await import('@/lib/analytics/kamchatka-day');
+      const { callAIWithModelDirect } = await import('@/lib/ai/providers');
+      const { NextRequest } = await import('next/server');
+      const { GET } = await import('@/app/api/cron/digest/route');
+      const period = digestPeriod(new Date());
+      const today = kamchatkaDate(new Date());
+      const sec = (from: Date, n: number) => new Date(from.getTime() + n * 1000);
+      const sent: string[] = [];
+      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+        sent.push((JSON.parse(String(init?.body ?? '{}')) as { text?: string }).text ?? '');
+        return new Response('{"ok":true}', { status: 200 });
+      });
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const prev = { t: process.env.TELEGRAM_BOT_TOKEN, c: process.env.TELEGRAM_CHAT_ID };
+      Object.assign(process.env, { TELEGRAM_BOT_TOKEN: 'test-token', TELEGRAM_CHAT_ID: '1' });
+      const run = async () => {
+        sent.length = 0;
+        vi.mocked(callAIWithModelDirect).mockClear();
+        const res = await GET(new NextRequest('http://localhost/api/cron/digest?force=1', { headers: { authorization: `Bearer ${CRON_SECRET}` } }));
+        expect(res.status).toBe(200);
+        const body = await res.json() as { toursNoSlots: number | null };
+        return { message: sent[0]!, total: body.toursNoSlots };
+      };
+      const tourIds: string[] = [];
+      try {
+        await pool.query(`DELETE FROM page_views`);
+        const before = await run();
+        // Ни один запрос не упал: «не прочитано» на живой схеме — это ошибка в SQL.
+        expect(errors.mock.calls.flat().filter((x) => String(x).includes('не прочитано'))).toEqual([]);
+        expect(before.message).not.toContain('не прочитано');
+
+        const view = (hash: string, at: Date, o: { bot?: boolean; self?: boolean; dwell?: number; ip?: string; ref?: string } = {}) => pool.query(
+          `INSERT INTO page_views (path, referrer, visitor_hash, session_id, is_bot, is_self, client_beacon, dwell_ms, ip_hash, created_at)
+           VALUES ('/places', $1, $2, $3, $4, $5, TRUE, $6, $7, $8)`,
+          [o.ref ?? null, hash, `${hash}-${at.getTime()}`, o.bot ?? false, o.self ?? false, o.dwell ?? null, o.ip ?? null, at],
+        );
+        await view('chelovek-1', sec(period.dayFrom, 0), { ref: 'https://ya.ru/', dwell: 45_000 });
+        await view('chelovek-1', sec(period.dayFrom, 60), { ref: 'https://ya.ru/', dwell: 2_000 });
+        await view('chelovek-2', sec(period.to, -1), { ref: 'https://ya.ru/', dwell: 3_000 });
+        await view('robot', sec(period.dayFrom, 100), { bot: true });
+        await view('svoj', sec(period.dayFrom, 100), { self: true });
+        // Три пустых захода с одного адреса — подозрительный повтор, не человек.
+        for (const n of [1, 2, 3]) await view(`povtor-${n}`, sec(period.dayFrom, 200 + n), { ip: 'adres' });
+        // Вчерашняя полночь и сегодняшнее утро в сутки не входят; первый — в неделю.
+        await view('ranshe', sec(period.dayFrom, -1), { ref: 'https://ya.ru/' });
+        await view('segodnya', sec(period.to, 1), { ref: 'https://ya.ru/' });
+        await view('davno', sec(period.weekFrom, -1), { ref: 'https://ya.ru/' });
+
+        const leadAt = async (at: Date, self: boolean) => pool.query(
+          `INSERT INTO leads (name, phone, status, is_self, created_at) VALUES ('Гость', '+79000000000', 'contacted', $1, $2)`, [self, at]);
+        await leadAt(sec(period.dayFrom, 10), false);
+        await leadAt(sec(period.dayFrom, 10), true);
+        await leadAt(sec(period.dayFrom, -10), false);
+        await leadAt(sec(period.to, 10), false);
+
+        const { rows: [op] } = await pool.query<{ id: string }>(`SELECT id FROM partners WHERE slug = 'op-p1'`);
+        const tour = async (title: string, o: { from?: number; to?: number; kind?: string; published?: boolean; date?: number } = {}) => {
+          const d = (n?: number) => (n === undefined ? null : shiftDate(today, n));
+          const { rows: [t] } = await pool.query<{ id: string }>(
+            `INSERT INTO operator_tours (operator_id, title, base_price, max_participants, is_active, is_published, activity_type, difficulty, duration_hours, season_start, season_end, schedule_kind)
+             VALUES ($1, $2, 1000, 10, TRUE, $3, 'hiking', 'easy', 8, $4, $5, $6) RETURNING id::text AS id`,
+            [op!.id, title, o.published ?? true, d(o.from), d(o.to), o.kind ?? null],
+          );
+          tourIds.push(t!.id);
+          if (o.date !== undefined) {
+            await pool.query(`INSERT INTO tour_availability (operator_tour_id, date, available_slots) VALUES ($1, $2, 5)`, [t!.id, d(o.date)]);
+          }
+        };
+        await tour('Летний', { from: 150, to: 250 });
+        await tour('Кончился', { from: -90, to: -1 });
+        await tour('Снят с витрины', { from: -10, to: 60, published: false });
+        await tour('Любой день', { from: -10, to: 60, kind: 'any_day' });
+        await tour('Любой день, сезон не записан', { kind: 'any_day' });
+        await tour('С датой', { from: -10, to: 60, date: 7 });
+        await tour('Без сезона, даты летом', { date: 150 });
+        await tour('Пробел в сезоне', { from: -10, to: 60, date: 45 });
+        await tour('Без сезона и дат');
+
+        const after = await run();
+        expect(after.message).toContain('Люди за сутки: 2, из них дольше 10 секунд на странице — 1');
+        expect(after.message).toContain('Люди за неделю: 3, из них дольше 10 секунд на странице — 1');
+        expect(after.message).toContain('Роботы за неделю: просмотров — 4; ваши и сотрудников — 1');
+        expect(after.message).toContain('Лиды: 1 за сутки / 2 за неделю');
+        expect(after.total! - before.total!).toBe(2);
+        const line = after.message.split('\n').find((l) => l.startsWith('В сезоне, но без свободных дат'))!;
+        expect(line).toContain('Без сезона и дат (Оператор П1), Пробел в сезоне (Оператор П1)');
+        expect(line).not.toMatch(/Летний|Кончился|Снят с витрины|Любой день|С датой|даты летом/);
+      } finally {
+        fetchSpy.mockRestore();
+        errors.mockRestore();
+        if (prev.t === undefined) delete process.env.TELEGRAM_BOT_TOKEN; else process.env.TELEGRAM_BOT_TOKEN = prev.t;
+        if (prev.c === undefined) delete process.env.TELEGRAM_CHAT_ID; else process.env.TELEGRAM_CHAT_ID = prev.c;
+        await pool.query(`DELETE FROM tour_availability WHERE operator_tour_id::text = ANY($1::text[])`, [tourIds]);
+        await pool.query(`DELETE FROM operator_tours WHERE id::text = ANY($1::text[])`, [tourIds]);
+        await pool.query(`DELETE FROM page_views`);
+      }
+    });
+
     it('дверь живости: «последний прогон» дайджеста и очереди — прогон с работой, а не пропуск', async () => {
       const run = (agent: string, status: string, ago: string, metadata: object | null) => pool.query(
         `INSERT INTO agent_run_history (agent_id, status, started_at, ended_at, duration_ms, items_processed, metadata)

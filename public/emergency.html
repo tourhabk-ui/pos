@@ -150,6 +150,12 @@ body{
     <button id="retry-btn" onclick="startGPS()" style="display:none">Повторить GPS</button>
     <a id="maps-btn" href="#" style="display:none">Открыть на карте</a>
   </div>
+  <!-- Последнее известное место: пока текущих координат нет, с сетью и без неё -->
+  <div id="last-place-box" style="display:none;margin-top:10px;padding-top:8px;border-top:1px solid #374151">
+    <div style="font-size:12px;font-weight:600;color:#9ca3af">Последнее известное место</div>
+    <div id="last-place-coords" style="font-family:monospace;font-size:15px;font-weight:700;color:#e5e7eb;margin-top:3px"></div>
+    <div id="last-place-meta" style="font-size:12px;color:#9ca3af;margin-top:3px"></div>
+  </div>
   <div id="coords-hint" style="font-size:11px;color:#6b7280;margin-top:8px;display:none">Скопируй и назови оператору при звонке на 112</div>
   <!-- QR с координатами: показать спасателю/попутчику с рабочим телефоном.
        Генерируется офлайн (/safety/qrcode.js из precache), при сканировании
@@ -353,6 +359,19 @@ function showLastSignal(){
   box.style.display='block';
 }
 
+// Место, которое телефон знал последним (в том числе с экрана «На маршруте»), —
+// только пока нет текущих координат. Копировать и рисовать QR с него нельзя:
+// человек мог уже уйти оттуда.
+function showLastPlace(){
+  var box=document.getElementById('last-place-box');
+  // Модуль мог остаться в кеше прежней версии — тогда подсказки нет, а поиск идёт.
+  var place=lat===null&&window.VedarGeo.readLastPlace?window.VedarGeo.readLastPlace():null;
+  if(!place){ box.style.display='none'; return; }
+  document.getElementById('last-place-coords').textContent=place.lat.toFixed(5)+', '+place.lng.toFixed(5);
+  document.getElementById('last-place-meta').textContent=window.VedarGeo.lastPlaceNote(place);
+  box.style.display='block';
+}
+
 // Принимает coords из состояния локатора: { lat, lng, acc, timestamp }.
 // Остановку поиска и запись последней онлайн-позиции делает сам локатор.
 function onGPSSuccess(c,refining){
@@ -382,6 +401,7 @@ function onGPSSuccess(c,refining){
   }
   // Обновляем блок "последний сигнал" с расстоянием
   showLastSignal();
+  showLastPlace();
   // Интерактивная карта Leaflet (тайлы из SW-кеша — работает офлайн)
   var mapBox=document.getElementById('mini-map-box');
   if(mapBox){
@@ -539,8 +559,8 @@ function onGPSError(err){
   document.getElementById('retry-btn').style.display=(err&&err.retryable)?'':'none';
 }
 
-// Один локатор на экран — вся оркестрация поиска (строгая попытка → мягкий
-// watch → человеческий отказ) живёт в общем модуле, общем с /sos (#897).
+// Один локатор на экран — вся оркестрация поиска (быстрая точка → слежение →
+// причина словами, слежение при этом не снимается) живёт в общем модуле, общем с /sos (#897).
 var _locator=window.VedarGeo.createLocator({
   onState:function(s){
     if(s.phase==='locating'){
@@ -556,7 +576,9 @@ var _locator=window.VedarGeo.createLocator({
   }
 });
 
-function startGPS(){ lat=null; _locator.start(); }
+function startGPS(){ lat=null; showLastPlace(); _locator.start(); }
+// Возраст точки растёт, пока экран открыт.
+setInterval(showLastPlace,30000);
 
 // Сразу показываем последнюю онлайн-позицию (без расстояния — GPS ещё не готов)
 showLastSignal();

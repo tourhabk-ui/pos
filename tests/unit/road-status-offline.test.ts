@@ -66,9 +66,7 @@ describe('карта показывает ограничения', () => {
     expect(MAP).toContain('restrictionsAt: r.alertsAt ?? null');
   });
 
-  it('маркеры пробрасывают ограничения в попап', () => {
-    expect(MAP).toContain('restrictions:   r.restrictions ?? undefined');
-  });
+  // Что маркер несёт ограничения в попап, судит рендер карты — tests/unit/map-v2-pr3.test.tsx.
 
   it('попап рисует блок ограничений ПЕРЕД описанием и экранирует текст', () => {
     const popup = LEAFLET.slice(LEAFLET.indexOf('function buildPopupHtml'), LEAFLET.indexOf('export default function LeafletMap'));

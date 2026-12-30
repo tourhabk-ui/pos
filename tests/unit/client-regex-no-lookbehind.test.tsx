@@ -67,6 +67,14 @@ function unsupportedFlags(src: string): string[] {
 
 /** Импорты внутри репозитория: статические, реэкспорт, побочные и import(). */
 const LOCAL_IMPORT = /(?:from|import)\s*\(?\s*['"](@\/[^'"]+|\.\.?\/[^'"]+)['"]/g;
+/**
+ * «import type … from» и «export type … from» стираются при сборке: модуль за
+ * ними в браузер не едет. Обход их пропускает (#4818): LiveStatus берёт из
+ * серверного app/_home/data один тип, и сторож винил в клиенте весь каталог.
+ * Смешанный импорт («import { type A, b }») остаётся — он тянет модуль.
+ */
+const TYPE_ONLY = /^[ \t]*(?:import|export)\s+type\s+(?:\{[^}]*\}|\*\s+as\s+[\w$]+|[\w$]+)\s+from\s*['"][^'"]+['"]/gm;
+const localImports = (src: string) => [...src.replace(TYPE_ONLY, '').matchAll(LOCAL_IMPORT)].map((m) => m[1]);
 const EXTS = ['.ts', '.tsx', '.js', '.jsx', '.mjs'];
 
 function resolveLocal(spec: string, fromAbs: string): string | null {
@@ -97,8 +105,8 @@ function clientGraph(): Map<string, string[]> {
   while (stack.length) {
     const abs = stack.pop() as string;
     const src = readFileSync(abs, 'utf-8');
-    for (const m of src.matchAll(LOCAL_IMPORT)) {
-      const next = resolveLocal(m[1], abs);
+    for (const spec of localImports(src)) {
+      const next = resolveLocal(spec, abs);
       if (!next || chain.has(next)) continue;
       chain.set(next, [...(chain.get(abs) ?? []), rel(next)]);
       stack.push(next);
@@ -114,6 +122,24 @@ describe('клиентский бандл: регулярки без lookbehind'
     const protocols = graph.get(join(ROOT, 'lib/safety/rescue-protocols.ts'));
     expect(protocols, 'обход не видит rescue-protocols — запрет ниже судил бы пустоту').toBeDefined();
     expect(protocols?.[0]).toMatch(/RescueChat|SafetyHubClient/);
+  });
+
+  it('пропускаются только импорты одних типов: всё, что едет в бандл, обходится', () => {
+    expect(localImports([
+      "import type { A } from '@/lib/a';",
+      "import type {",
+      "  B,",
+      "} from './b';",
+      "export type { C } from '../c';",
+    ].join('\n'))).toEqual([]);
+    expect(localImports([
+      "import { type A, b } from '@/lib/mixed';",
+      "import '@/lib/side';",
+      "export { d } from './d';",
+      "import type { E } from '@/lib/e';",
+      "import f from './f';",
+      "const g = import('@/lib/g');",
+    ].join('\n'))).toEqual(['@/lib/mixed', '@/lib/side', './d', './f', '@/lib/g']);
   });
 
   it('ни один модуль, достижимый из \'use client\', не содержит lookbehind', () => {

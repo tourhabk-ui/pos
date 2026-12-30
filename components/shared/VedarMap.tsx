@@ -1606,7 +1606,7 @@ export default function VedarMap({
       features: (closurePoints ?? []).map((pt) => ({
         type: 'Feature' as const,
         geometry: { type: 'Point' as const, coordinates: [pt.lng, pt.lat] },
-        properties: { id: pt.id, title: pt.title, reason: pt.reason ?? '' },
+        properties: { id: pt.id, title: pt.title, reason: pt.reason ?? '', closure: pt.closure ?? 'place' },
       })),
     };
     try {
@@ -1621,9 +1621,11 @@ export default function VedarMap({
           source: MCHS_CLOSURES_SOURCE_ID,
           paint: {
             'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 5, 8, 8, 12, 11],
+            // Закрытый парк — янтарное кольцо: мест в нём десятки, и сплошной
+            // круг закрыл бы их знаки. Закрытое место — красный круг.
             'circle-color': '#B91C1C',
-            'circle-opacity': 0.92,
-            'circle-stroke-color': '#FFFFFF',
+            'circle-opacity': ['case', ['==', ['get', 'closure'], 'park'], 0, 0.92],
+            'circle-stroke-color': ['case', ['==', ['get', 'closure'], 'park'], '#D29922', '#FFFFFF'],
             'circle-stroke-width': 2.5,
           },
         } as unknown as Parameters<MLMap['addLayer']>[0]);

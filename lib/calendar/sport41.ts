@@ -40,6 +40,23 @@ export interface SportEvent {
   url: string;
 }
 
+export const SPORT_FEE_WORDS: Record<SportEventFee, string> = {
+  free: 'Бесплатно',
+  paid: 'Платно',
+  mixed: 'Частично платно',
+};
+
+/** Площадка с уточнением, как её назвал источник; не назвал — пусто. */
+export const sportEventPlace = (e: SportEvent): string => [e.venue, e.venueNote].filter(Boolean).join(', ');
+
+/** Что об этом событии напечатано в афише: вид, площадка, оплата, для кого. Только записанное. */
+export function sportEventFacts(e: SportEvent): string[] {
+  return [e.sport, sportEventPlace(e), e.fee ? SPORT_FEE_WORDS[e.fee] : '', e.forSvoFamilies ? SVO_WORDS : ''].filter(Boolean);
+}
+
+/** Метка источника о том, для кого событие. */
+export const SVO_WORDS = 'Детям из семей СВО';
+
 export type SportEventsRead =
   | { kind: 'ok'; events: SportEvent[]; until: string | null; fetchedAt: string; stale: boolean }
   | { kind: 'failed'; reason: string };

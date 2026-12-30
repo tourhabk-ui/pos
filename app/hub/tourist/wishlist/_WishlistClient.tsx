@@ -7,6 +7,7 @@ import { Protected } from '@/components/auth/Protected';
 import { Heart, Loader2, ExternalLink, Mountain } from 'lucide-react';
 import { useApiFetch } from '@/hooks/use-api-fetch';
 import { WISHLIST_TYPE_LABELS, wishlistHref, isWishlistType } from '@/lib/wishlist/contract';
+import { photoSrc } from '@/lib/images/variant';
 
 interface WishlistItem {
   id: string;
@@ -159,7 +160,7 @@ export default function WishlistClient({ anyRole = false }: { anyRole?: boolean 
                   <div className="relative h-40 flex flex-col items-center justify-center gap-2 bg-[var(--bg-primary)]">
                     {coverImage ? (
                       <Image
-                        src={coverImage}
+                        src={photoSrc(coverImage, 640)}
                         alt={displayName}
                         fill
                         className="object-cover"

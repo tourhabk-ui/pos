@@ -429,7 +429,7 @@ describe('статья «Природный парк „Налычево“»', 
     // H1 летописи объекта с парком — с хвостом (Сыщик 21.11, T4).
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('Природный парк «Налычево»: история и летопись');
     const img = screen.getByRole('img', { name: article.hero!.alt });
-    expect(img.getAttribute('src')).toContain('/api/images/s3/photos/nalychevo/vladelec-koryakskaya-sopka-vecherom.jpg');
+    expect(img.getAttribute('src')).toContain('/api/images/s3/photos/nalychevo/vladelec-koryakskaya-sopka-vecherom.'); // копия, не оригинал (30.12)
     const figure = img.closest('figure')!;
     // Снимок владельца — подпись словами: ни ссылки, ни лицензии, которых у
     // него нет, и ни висящего « · » после имени.

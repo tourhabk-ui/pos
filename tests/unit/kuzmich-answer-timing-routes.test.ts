@@ -62,7 +62,6 @@ vi.mock('@/lib/ai/rag-context', () => ({
 }));
 vi.mock('@/lib/ai/tourist-demand-aggregator', () => ({ recordTouristDemand: vi.fn() }));
 vi.mock('@/lib/agents/sdk/sdk-runner', () => ({ runSDKAgent: (...a: unknown[]) => m.sdk(...a) }));
-vi.mock('@/lib/agents/sdk/tourist-tools', () => ({ getTouristTools: vi.fn(() => []) }));
 vi.mock('@/lib/agents/sdk/operator-tools', () => ({ getOperatorTools: vi.fn() }));
 vi.mock('@/lib/kuzmich/safety-review-log', () => ({ recordSafetyReview: vi.fn() }));
 vi.mock('@/lib/kuzmich/core', async () => ({

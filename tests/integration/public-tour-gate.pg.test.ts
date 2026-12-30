@@ -136,17 +136,6 @@ withPg('витрина туров: снятый тур не в плане и н�
     await (appPool as unknown as { end?: () => Promise<void> }).end?.();
   });
 
-  it('план поездки (composeTrip): удалённого, выключенного и снятого тура в плане нет', async () => {
-    const { composeTrip } = await import('@/lib/planner/compose');
-    const plan = await composeTrip({
-      total_days: 30, budget_total: 10_000_000, interests: STATES.map(activity), month: 7, group_size: 2,
-    });
-    expect(plan, 'живые туры есть — план не пуст').not.toBeNull();
-    const ids = (plan?.tours ?? []).map((t) => String(t.id)).sort();
-    expect(ids).toEqual(live());
-    for (const h of hidden()) expect(ids).not.toContain(h);
-  });
-
   it('запасной тур плана (fetchContingencyAlternatives) — только с витрины', async () => {
     const { fetchContingencyAlternatives, createPlannerCache } = await import('@/lib/planner');
     const alts = await fetchContingencyAlternatives(id.live, createPlannerCache());
@@ -171,35 +160,25 @@ withPg('витрина туров: снятый тур не в плане и н�
     expect(body.tours.map((t) => String(t.id)).sort()).toEqual(live());
   });
 
-  it('инструменты Кузьмича: поиск, подробности, даты и сравнение не видят снятый тур', async () => {
-    const { getTouristTools } = await import('@/lib/agents/sdk/tourist-tools');
-    const tools = getTouristTools(null);
-    const run = async (name: string, args: Record<string, unknown>) => {
-      const t = tools.find((x) => x.name === name);
-      if (!t) throw new Error(`инструмента ${name} нет`);
-      return JSON.parse(await t.execute(args)) as Record<string, unknown>;
-    };
-
-    for (const s of STATES) {
-      const found = await run('search_tours', { activity_type: activity(s) });
-      expect(found.found, `search_tours ${s}`).toBe(s === 'live' || s === 'live2' ? 1 : 0);
-    }
+  // До 30.12 сцена звала набор lib/agents/sdk/tourist-tools, не подключённый ни
+  // к одному чату. Теперь — те инструменты, которыми отвечает Кузьмич.
+  it('инструменты Кузьмича: подробности, даты и сравнение не видят снятый тур', async () => {
+    const { executeKuzmichTool } = await import('@/lib/kuzmich/core');
     for (const h of hidden()) {
-      expect((await run('get_tour_details', { tour_id: h })).error, `get_tour_details ${h}`).toBe('Тур не найден или снят с публикации');
-      const avail = await run('check_availability', { tour_id: h });
-      expect(avail.available, `check_availability ${h}`).toBe(false);
-      expect(avail.message).toBe('Тур не найден.');
+      const details = await executeKuzmichTool('get_tour_details', { name: h });
+      expect(details, `get_tour_details ${h}`).not.toMatch(/W2PT тур (deleted|inactive|unpublished)/);
+      expect(await executeKuzmichTool('get_tour_availability', { tour: h }), `get_tour_availability ${h}`)
+        .not.toMatch(/W2PT тур (deleted|inactive|unpublished)/);
     }
-    expect((await run('get_tour_details', { tour_id: id.live })).title).toBe('W2PT тур live');
+    expect(await executeKuzmichTool('get_tour_details', { name: id.live })).toContain('W2PT тур live');
 
-    // Сравнение — общее ядро compare_tours (29.10): снятые названы «не найден
-    // среди активных», а не выброшены молча; одного живого сравнивать не с чем.
-    const cmp = await run('compare_tours', { tour_ids: [id.live, id.deleted, id.inactive].join(',') });
-    const text = String(cmp.comparison);
+    // Снятые названы «не найден среди активных», а не выброшены молча; одного
+    // живого сравнивать не с чем.
+    const text = await executeKuzmichTool('compare_tours', { tours: [id.live, id.deleted, id.inactive].join(',') });
     expect(text).toMatch(new RegExp(`^Сравнивать нечего: на витрине из названных остался один тур \\(ID${id.live}\\)`));
     for (const h of [id.deleted, id.inactive]) expect(text).toContain(`Тур по запросу "${h}" не найден среди активных — в сравнение не взят.`);
     expect(text).not.toMatch(/W2PT тур (deleted|inactive)/);
-    const two = String((await run('compare_tours', { tour_ids: `${id.live2},${id.unpublished},${id.live}` })).comparison);
+    const two = await executeKuzmichTool('compare_tours', { tours: `${id.live2},${id.unpublished},${id.live}` });
     expect(two).toMatch(new RegExp(`^Сравнение 2 туров[^\\n]*\\n1\\. ID${id.live2} «W2PT тур live2»[^\\n]*\\n2\\. ID${id.live} «W2PT тур live»`));
     expect(two).toContain(`Тур по запросу "${id.unpublished}" не найден среди активных — в сравнение не взят.`);
     expect(two).not.toContain('W2PT тур unpublished');
@@ -2019,6 +1998,203 @@ withPg('витрина туров: снятый тур не в плане и н�
       expect(card.tours).toHaveLength(7);
       expect(card.toursState).toBe('ok');
       expect(card.toursDay).toBe(r.day);
+    });
+
+    it('история места (1611, #4782): наружу — только одобренное, с проверяющим и проверенным источником', async () => {
+      const data = JSON.stringify({
+        Volcano_Number: 300260, Volcano_Name: 'Klyuchevskoy', Eruption_Number: 1, Activity_Type: 'Confirmed Eruption',
+        StartEvidenceMethod: 'Observations: Reported', StartDateYear: 2025, StartDateMonth: 4, StartDateDay: 8,
+      });
+      const add = (locator: string, status: string, o: { source?: string; reviewer?: string | null; year?: number } = {}) => pool.query(
+        `INSERT INTO place_history_attestations
+           (place_id, source_key, locator, original_text, data, observed_year, status, reject_reason, reviewed_by, reviewed_at)
+         VALUES ('tp-place-many', $1, $2, 'проба', $3::jsonb, $4, $5, $6, $7::uuid, CASE WHEN $7::uuid IS NULL THEN NULL ELSE NOW() END)`,
+        [o.source ?? 'gvp-votw', locator, data, o.year ?? 2025, status, status === 'rejected' ? 'проба' : null,
+          o.reviewer === undefined ? '11111111-2222-3333-4444-555555555555' : o.reviewer],
+      );
+      const { loadPlaceDetail } = await import('@/lib/places/place-detail');
+      const history = async () => ((await loadPlaceDetail('tp-place-many', { countView: false })).body.data as { history: { state: string; items?: Array<{ observedYear: number }>; total?: number } }).history;
+
+      await add('h/pending', 'pending', { reviewer: null });
+      await add('h/rejected', 'rejected');
+      await add('h/unmatched', 'unmatched');
+      await add('h/nobody', 'approved', { reviewer: null });
+      await add('h/book', 'approved', { source: 'ditmar-1901' });
+      expect(await history()).toEqual({ state: 'empty' });
+
+      await add('h/ok', 'approved', { year: 1990 });
+      const shown = await history();
+      expect(shown.state).toBe('ok');
+      expect(shown.total).toBe(1);
+      expect(shown.items!.map((i) => i.observedYear)).toEqual([1990]);
+    });
+
+    it('Крашенинников (1628) и старые имена (#4784): отрывки ложатся в очередь дословно, имя находит место только после одобрения', async () => {
+      const m1628 = readFileSync(join(process.cwd(), 'migrations', '1628_krasheninnikov_history_passages.sql'), 'utf8');
+      const file = JSON.parse(readFileSync(join(process.cwd(), 'content', 'history', 'krasheninnikov-1755.json'), 'utf8')) as {
+        passages: Array<{ placeId: string; placeName: string; locator: string; quote: string; observedYear: number | null; oldNames: string[] }>;
+      };
+      const ids = [...new Set(file.passages.map((x) => x.placeId))];
+      const madeHere = (await pool.query<{ id: string }>(
+        `INSERT INTO places (id, ark_id, name, lat, lng, is_visible, location_type)
+         SELECT u.id, gen_random_uuid(), u.name, 55, 160, TRUE, 'lake'
+           FROM unnest($1::text[], $2::text[]) AS u(id, name)
+         ON CONFLICT (id) DO NOTHING RETURNING id`,
+        [ids, ids.map((i) => file.passages.find((x) => x.placeId === i)!.placeName)],
+      )).rows.map((x) => x.id);
+      const { placesSearchQuery } = await import('@/lib/search/geo-query');
+      const { placeInfoForKuzmich } = await import('@/lib/kuzmich/place-info-tool');
+      const find = async (q: string) => {
+        const built = placesSearchQuery(q, 20);
+        return (await pool.query<{ title: string; old_name: { name: string; year: number } | null }>(built.sql, built.params)).rows;
+      };
+      const lake = file.passages.find((x) => x.oldNames.includes('Колкокро'))!;
+      const setStatus = (status: string, reviewer: string | null) => pool.query(
+        `UPDATE place_history_attestations SET status = $2, reviewed_by = $3::uuid, reviewed_at = CASE WHEN $3::uuid IS NULL THEN NULL ELSE NOW() END
+          WHERE place_id = $1 AND source_key = 'krasheninnikov-1755'`, [lake.placeId, status, reviewer]);
+      const ADMIN = '11111111-2222-3333-4444-555555555555';
+      try {
+        await pool.query(m1628);
+        await pool.query(m1628); // повтор ничего не добавляет
+        const rows = (await pool.query(
+          `SELECT place_id, locator, original_text, observed_year, old_names, status, published_year
+             FROM place_history_attestations WHERE source_key = 'krasheninnikov-1755' ORDER BY place_id, locator`,
+        )).rows;
+        const key = (a: string, b: string) => `${a}|${b}`;
+        expect(new Map(rows.map((r) => [key(r.place_id, r.locator), [r.original_text, r.observed_year, r.old_names]])))
+          .toEqual(new Map(file.passages.map((x) => [key(x.placeId, x.locator), [x.quote, x.observedYear, x.oldNames]])));
+        expect(rows.every((r) => r.status === 'pending' && r.published_year === 1755)).toBe(true);
+
+        // 1629: слово владельца 29.12 «одобрить». Учётка — по журналу 1530; её нет или
+        // она не администратор — не одобрено ничего; решённое человеком не трогается.
+        const m1629 = readFileSync(join(process.cwd(), 'migrations', '1629_approve_krasheninnikov_passages.sql'), 'utf8');
+        const statuses = async () => (await pool.query<{ status: string; n: number; by: string | null }>(
+          `SELECT status, COUNT(*)::int AS n, MIN(reviewed_by::text) AS by FROM place_history_attestations
+            WHERE source_key = 'krasheninnikov-1755' GROUP BY status ORDER BY status`)).rows;
+        const owner = (await pool.query<{ id: string }>(
+          `INSERT INTO users (email, name, role, password_hash) VALUES ('history-owner@example.invalid', 'Проба', 'admin', 'x') RETURNING id::text`)).rows[0]!.id;
+        const total = file.passages.length;
+        try {
+          await pool.query(m1629);
+          expect(await statuses(), 'записи 1530 в журнале нет').toEqual([{ status: 'pending', n: total, by: null }]);
+          await pool.query(`INSERT INTO audit_log (entity_type, entity_id, action, data, created_at)
+                            VALUES ('user', $1::uuid, 'role_change', '{"role":"admin","changedBy":"migration 1530"}'::jsonb, NOW())`, [owner]);
+          await pool.query(`UPDATE users SET role = 'tourist' WHERE id::text = $1`, [owner]);
+          await pool.query(m1629);
+          expect(await statuses(), 'уже не администратор').toEqual([{ status: 'pending', n: total, by: null }]);
+          // Переключился в кабинет туриста, администратор — в списке своих ролей: это он же.
+          await pool.query(`UPDATE users SET preferences = '{"roles":["admin","tourist"]}'::jsonb WHERE id::text = $1`, [owner]);
+          const [one, weak] = (await pool.query<{ id: string }>(`SELECT id::text FROM place_history_attestations WHERE source_key = 'krasheninnikov-1755' ORDER BY id LIMIT 2`)).rows;
+          await pool.query(`UPDATE place_history_attestations SET status = 'rejected', reject_reason = 'проба' WHERE id = $1`, [one!.id]);
+          await pool.query(`UPDATE place_history_attestations SET match_signals = '[{"kind":"name","detail":"а"},{"kind":"name","detail":"б"}]' WHERE id = $1`, [weak!.id]);
+          await pool.query(m1629);
+          await pool.query(m1629); // повтор ничего не меняет и в журнал не пишет
+          expect(await statuses()).toEqual([
+            { status: 'approved', n: total - 2, by: owner }, { status: 'pending', n: 1, by: null }, { status: 'rejected', n: 1, by: null }]);
+          const log = (await pool.query<{ ids: number[]; reason: string }>(
+            `SELECT data->'ids' AS ids, data->>'reason' AS reason FROM audit_log WHERE action = 'history_passages_approved' AND entity_id::text = $1`, [owner])).rows;
+          expect(log.map((l) => [l.ids.length, l.reason])).toEqual([[total - 2, 'слово владельца 29.12 «одобрить»']]);
+        } finally {
+          await pool.query(`DELETE FROM audit_log WHERE entity_id::text = $1`, [owner]);
+          await pool.query(`DELETE FROM users WHERE id::text = $1`, [owner]);
+          await pool.query(`UPDATE place_history_attestations SET status = 'pending', reject_reason = NULL, reviewed_by = NULL, reviewed_at = NULL
+                             WHERE source_key = 'krasheninnikov-1755'`);
+        }
+
+        // 1632: на проде 1629 не одобрила ничего — след 1530 не сработал. Владелец —
+        // отправитель своих пробных SOS; следы на двух людей — не одобрено ничего.
+        const m1632 = readFileSync(join(process.cwd(), 'migrations', '1632_approve_krasheninnikov_passages_owner_found.sql'), 'utf8');
+        const person = async (email: string, role: string, roles: string[]) => (await pool.query<{ id: string }>(
+          `INSERT INTO users (email, name, role, password_hash, preferences) VALUES ($1, 'Проба', $2, 'x', jsonb_build_object('roles', $3::jsonb)) RETURNING id::text`,
+          [email, role, JSON.stringify(roles)])).rows[0]!.id;
+        const [boss, other, guest] = [
+          await person('history-boss@example.invalid', 'tourist', ['admin', 'tourist']),
+          await person('history-other@example.invalid', 'admin', ['admin']),
+          await person('history-guest@example.invalid', 'tourist', ['tourist'])];
+        const sos = async (user: string, at: string) => pool.query(
+          `INSERT INTO sos_events (user_id, status, origin_class, created_at) VALUES ($1::uuid, 'false_alarm', 'authenticated', $2::timestamptz)`, [user, at]);
+        const reset = async () => {
+          await pool.query(`DELETE FROM sos_events WHERE user_id::text = ANY($1::text[])`, [[boss, other, guest]]);
+          await pool.query(`DELETE FROM audit_log WHERE entity_id::text = ANY($1::text[])`, [[boss, other, guest]]);
+          await pool.query(`UPDATE place_history_attestations SET status = 'pending', reviewed_by = NULL, reviewed_at = NULL WHERE source_key = 'krasheninnikov-1755'`);
+        };
+        const switched = async (user: string, at: string) => pool.query(
+          `INSERT INTO audit_log (entity_type, entity_id, action, data, created_at) VALUES ('user', $1::uuid, 'role_switch', '{"from":"tourist","to":"admin"}', $2::timestamptz)`, [user, at]);
+        const waiting = [{ status: 'pending', n: total, by: null }];
+        // Отрывок weak после сцены 1629 держится на одном роде признаков — он не одобряется.
+        const approvedBy = (id: string) => [{ status: 'approved', n: total - 1, by: id }, { status: 'pending', n: 1, by: null }];
+        try {
+          await pool.query(m1632);
+          expect(await statuses(), 'следов нет').toEqual(waiting);
+
+          await sos(guest, '2026-12-24T00:31:00Z'); // турист в те же минуты — не владелец
+          await sos(other, '2026-12-24T00:40:00Z'); // администратор, но вне окна
+          await pool.query(m1632);
+          expect(await statuses(), 'турист и чужое время').toEqual(waiting);
+
+          await sos(boss, '2026-12-24T00:31:00Z');
+          await sos(boss, '2026-12-24T00:32:00Z');
+          await switched(other, '2026-12-01T15:00:00Z'); // SOS главнее переключения
+          await pool.query(m1632);
+          await pool.query(m1632);
+          expect(await statuses()).toEqual(approvedBy(boss));
+          expect((await pool.query(`SELECT data->>'ownerFoundBy' AS how FROM audit_log WHERE action = 'history_passages_approved' AND entity_id::text = $1`, [boss])).rows)
+            .toEqual([{ how: 'пробные SOS' }]);
+
+          await reset();
+          await sos(boss, '2026-12-24T00:31:00Z');
+          await sos(other, '2026-12-24T00:32:00Z');
+          await pool.query(m1632);
+          expect(await statuses(), 'два администратора в одном окне').toEqual(waiting);
+
+          await reset();
+          await switched(other, '2026-12-01T10:00:00Z'); // до выката 1530
+          await switched(boss, '2026-12-01T15:00:00Z');
+          await pool.query(m1632);
+          expect(await statuses(), 'запасной след').toEqual(approvedBy(boss));
+        } finally {
+          await reset();
+          await pool.query(`DELETE FROM users WHERE id::text = ANY($1::text[])`, [[boss, other, guest]]);
+        }
+
+        // Ждёт проверки или одобрено без проверяющего — имя не находит ничего.
+        expect(await find('Колкокро')).toEqual([]);
+        await setStatus('approved', null);
+        expect(await find('Колкокро')).toEqual([]);
+
+        await setStatus('approved', ADMIN);
+        expect(await find('  колкокро ')).toEqual([expect.objectContaining({ title: lake.placeName, old_name: { name: 'Колкокро', year: 1755 } })]);
+        expect((await find(lake.placeName))[0]!.old_name).toBeNull();
+        // Часть старого имени — не имя.
+        const part = await find('Колко');
+        expect(part.map((r) => r.title)).not.toContain(lake.placeName);
+        expect(part.every((r) => r.old_name === null)).toBe(true);
+        const info = await placeInfoForKuzmich('Колкокро');
+        expect(info).toContain('«Колкокро» — старое имя (книга 1755 г.)');
+        expect(info).toContain(lake.placeName);
+        expect(info).toContain('1737–1741 гг.');
+
+        // Так сейчас зовётся другое место — старое имя молчит, находится то место.
+        await pool.query(`INSERT INTO places (id, ark_id, name, lat, lng, is_visible, location_type)
+                          VALUES ('tp-old-name-twin', gen_random_uuid(), 'Колкокро', 53, 158, TRUE, 'lake')`);
+        const twin = await find('Колкокро');
+        expect(twin.map((r) => [r.title, r.old_name])).toEqual([['Колкокро', null]]);
+        // То же, когда имя занято псевдонимом другого места.
+        await pool.query(`UPDATE places SET name = 'Озеро с псевдонимом' WHERE id = 'tp-old-name-twin'`);
+        await pool.query(`INSERT INTO place_aliases (place_id, alias) VALUES ('tp-old-name-twin', 'Колкокро')`);
+        expect((await find('Колкокро')).map((r) => [r.title, r.old_name])).toEqual([['Озеро с псевдонимом', null]]);
+        await pool.query(`DELETE FROM place_aliases WHERE place_id = 'tp-old-name-twin'`);
+
+        // Скрытое место по старому имени не находится и агенту.
+        await pool.query(`UPDATE places SET is_visible = FALSE WHERE id = $1`, [lake.placeId]);
+        expect(await find('Колкокро')).toEqual([]);
+        expect(await placeInfoForKuzmich('Колкокро')).toBeNull();
+      } finally {
+        await pool.query(`DELETE FROM place_history_attestations WHERE source_key = 'krasheninnikov-1755'`);
+        await pool.query(`DELETE FROM place_aliases WHERE place_id = 'tp-old-name-twin'`);
+        await pool.query(`UPDATE places SET is_visible = TRUE WHERE id = $1`, [lake.placeId]);
+        await pool.query(`DELETE FROM places WHERE id = ANY($1::text[]) OR id = 'tp-old-name-twin'`, [madeHere]);
+      }
     });
 
     it('туры места не прочитались — «failed» и SQLSTATE в логе; карточка места отвечает 200', async () => {

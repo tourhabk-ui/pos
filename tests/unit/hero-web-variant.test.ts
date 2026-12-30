@@ -114,15 +114,18 @@ describe('копия для карточки (scope thumb)', () => {
       rows = [{ image_data: null, mime_type: 'image/jpeg', s3_url: `${base}/places/a.jpg`, s3_key: null, thumb_url: `${base}/places/a.card.jpg` }];
       const card = await call('?size=card');
       expect(fetched.at(-1)).toBe(`${base}/places/a.card.jpg`);
-      expect(card.headers.get('cache-control')).toMatch(/max-age=31536000/);
+      // На год — только адрес с версией снимка: без неё замена не была бы видна (30.12).
+      expect(card.headers.get('cache-control')).toMatch(/max-age=86400/);
+      expect((await call('?v=17&size=card')).headers.get('cache-control')).toMatch(/max-age=31536000/);
 
       rows = [{ image_data: null, mime_type: 'image/jpeg', s3_url: `${base}/places/a.jpg`, s3_key: null, thumb_url: null }];
       const noThumb = await call('?size=card');
       expect(fetched.at(-1)).toBe(`${base}/places/a.jpg`);
-      expect(noThumb.headers.get('cache-control')).toBe('public, max-age=3600');
+      // Байты «jpeg» не снимок: копия не вышла, оригинал уходит ненадолго.
+      expect(noThumb.headers.get('cache-control')).toBe('public, max-age=300');
 
       const full = await call('');
-      expect(full.headers.get('cache-control')).toMatch(/max-age=31536000/);
+      expect(full.headers.get('cache-control')).toMatch(/max-age=86400/);
     } finally {
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();

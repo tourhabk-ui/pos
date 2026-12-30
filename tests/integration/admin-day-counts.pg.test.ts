@@ -158,6 +158,37 @@ withPg('числа суток в админке', () => {
     });
   });
 
+  it('сводка за 7 дней: последние 7 камчатских дней против 7 дней перед ними, и с какого дня учёт', async () => {
+    const { readDaySummary } = await import('@/lib/analytics/day-summary');
+    // Окна: 16.10–22.10 и 09.10–15.10. Края — секунда до полуночи и сама полночь по Камчатке.
+    const rows: Array<[string, string]> = [
+      ['2026-10-15T12:00:00Z', 'w1'], ['2026-10-15T11:59:59Z', 'w2'], ['2026-10-08T12:00:00Z', 'w3'], ['2026-10-08T11:59:59Z', 'w4'],
+    ];
+    for (const [at, hash] of rows) await pool.query(`INSERT INTO page_views (path, visitor_hash, created_at) VALUES ('/w', $1, $2)`, [hash, at]);
+    try {
+      const s = await readDaySummary(NOW, 7);
+      expect({ today: s.today, yesterday: s.yesterday, days: s.days }).toEqual({ today: '2026-10-16', yesterday: '2026-10-09', days: 7 });
+      // Сегодня vA, vB; вчера vC; позавчера vOld; и w1 в полночь 16.10.
+      expect(s.people.ok && s.people.today.visitors).toBe(5);
+      expect(s.people.ok && s.people.yesterday.visitors).toBe(2);
+      expect(s.mcp).toEqual({ ok: true, today: { calls: 21, callers: 5 }, yesterday: { calls: 0, callers: 0 } });
+      expect(s.starts).toMatchObject({ people: '2026-10-08', mcp: '2026-10-21', a2a: '2026-10-21', kuzmich: '2026-10-21' });
+      expect((await readDaySummary(NOW)).starts).toBeUndefined();
+
+      // Один отпечаток по обе стороны камчатской полуночи — по разу в каждые сутки: число за
+      // период обязано равняться сумме суточных.
+      await pool.query(`INSERT INTO page_views (path, visitor_hash, created_at) VALUES ('/w', 'vMid', '2026-10-18T11:59:00Z'), ('/w', 'vMid', '2026-10-18T12:01:00Z')`);
+      const again = await readDaySummary(NOW, 7);
+      expect(again.people.ok && again.people.today.visitors).toBe(7);
+
+      // Запись старше отметки своих заходов: сравнивать можно только с 03.10.
+      await pool.query(`INSERT INTO page_views (path, visitor_hash, created_at) VALUES ('/w', 'vPre', '2026-08-01T00:00:00Z')`);
+      expect((await readDaySummary(NOW, 7)).starts?.people).toBe('2026-10-03');
+    } finally {
+      await pool.query(`DELETE FROM page_views WHERE path = '/w'`);
+    }
+  });
+
   it('выгрузка A2A по датам: границы дней камчатские, оба дня включительно', async () => {
     const { vi } = await import('vitest');
     vi.doMock('@/lib/auth/middleware', () => ({ requireAdmin: async () => ({ userId: 'admin' }) }));

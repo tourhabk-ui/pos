@@ -10,6 +10,7 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { JsonLd } from '@/components/seo/JsonLd';
+import { ogPhotoSrc } from '@/lib/images/variant';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { PartnerSitePage } from '@/components/partner-site/PartnerSitePage';
 import { loadPartnerSite } from '@/lib/partner-sites/load';
@@ -36,7 +37,9 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
   const url = partnerSiteUrl(site);
   const data = await loadPartnerSite(site.partnerId);
   const logo = data?.profile.logo_image ?? null;
-  const ogImage = data ? absolute(site, data.profile.hero_image ?? extractGallery(data.profile.gallery)[0] ?? null) : null;
+  const cover = data ? data.profile.hero_image ?? extractGallery(data.profile.gallery)[0] ?? null : null;
+  // Лёгкий адрес — до домена партнёра: по полному адресу снимок уже не узнать.
+  const ogImage = absolute(site, cover && ogPhotoSrc(cover));
   return {
     // absolute: шаблон «… | Ведар» корневого layout к сайту партнёра не относится.
     title: { absolute: site.title },

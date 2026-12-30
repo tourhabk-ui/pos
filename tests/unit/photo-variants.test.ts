@@ -19,6 +19,9 @@ import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { photoSrc, photoSrcSet } from '@/lib/images/variant';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { PhotoLightbox } from '@/components/shared/PhotoLightbox';
 import manifest from '@/lib/images/photo-variants.json';
 
 const ROOT = process.cwd();
@@ -147,13 +150,13 @@ describe('поверхности с жалобы владельца подклю
     expect(src).toMatch(/photoSrc\(tour\.tour_image/);
   });
 
-  it('лайтбокс остаётся на оригинале — полное качество по запросу', () => {
+  it('просмотрщик показывает копию 1280, а не оригинал (владелец 30.12)', () => {
     // С 09.10 просмотрщик один на все галереи (components/shared/PhotoLightbox):
-    // карточка тура, страница оператора и лента перевозчика отдают ему адреса
-    // оригиналов, а он не подменяет их нарезкой.
-    const src = readFileSync(join(ROOT, 'components/shared/PhotoLightbox.tsx'), 'utf-8');
-    expect(src).toMatch(/Image src=\{images\[idx\]!?\}/);
-    expect(src).not.toMatch(/photoSrc/);
+    // ему отдают адреса оригиналов, на экран идёт нарезка.
+    const src = 'https://s3.twcstorage.ru/bucket/images/tours/tour_1.jpg';
+    const html = decodeURIComponent(renderToStaticMarkup(createElement(PhotoLightbox, { images: [src], alt: 'Тур', startIdx: 0, onClose: () => {} })));
+    expect(html).toContain('/api/images/s3/images/tours/tour_1.1280.webp');
+    expect(html).not.toContain(src);
   });
 
   it('статика фото кэшируется — повторный визит не платит второй раз', () => {

@@ -26,6 +26,8 @@
  * — разные ответы, и различать их обязан роут, а не молчащий catch.
  */
 import { query } from '@/lib/database';
+import { KAMCHATKA_TODAY_SQL } from '@/lib/dates/kamchatka-today-sql';
+import { kamchatkaToday } from '@/lib/seat-requests/core';
 
 const OP_STATUS_MAP: Record<string, string> = {
   new: 'pending', confirmed: 'confirmed',
@@ -172,8 +174,8 @@ export async function touristTravelStats(userId: string, touristProfileId: strin
   const b = await query<{ total: string; completed: string; upcoming: string; active: string; spent: string }>(
     `SELECT COUNT(*)::text AS total,
             COUNT(*) FILTER (WHERE booking_status IN ('completed', 'no_show'))::text AS completed,
-            COUNT(*) FILTER (WHERE booking_status IN ('new', 'confirmed') AND booking_date > CURRENT_DATE)::text AS upcoming,
-            COUNT(*) FILTER (WHERE booking_status = 'confirmed' AND booking_date = CURRENT_DATE)::text AS active,
+            COUNT(*) FILTER (WHERE booking_status IN ('new', 'confirmed') AND booking_date > ${KAMCHATKA_TODAY_SQL})::text AS upcoming,
+            COUNT(*) FILTER (WHERE booking_status = 'confirmed' AND booking_date = ${KAMCHATKA_TODAY_SQL})::text AS active,
             COALESCE(SUM(COALESCE(final_price, base_total_price)) FILTER (WHERE payment_status = 'paid'), 0)::text AS spent
        FROM operator_bookings
       WHERE user_id = $1 AND deleted_at IS NULL AND booking_status <> 'cancelled'`,
@@ -258,14 +260,14 @@ export async function upcomingTrips(userId: string, limit = 5): Promise<Upcoming
     `SELECT id::text AS id, title, arrival_date::text AS arrival_date, departure_date::text AS departure_date
        FROM user_trips
       WHERE user_id = $1 AND deleted_at IS NULL
-        AND (departure_date IS NULL OR departure_date >= CURRENT_DATE)
+        AND (departure_date IS NULL OR departure_date >= ${KAMCHATKA_TODAY_SQL})
       ORDER BY arrival_date ASC NULLS LAST LIMIT $2`,
     [userId, limit],
   );
   return res.rows.map((r) => ({
     id: r.id,
     title: r.title,
-    status: r.arrival_date && r.arrival_date <= new Date().toISOString().slice(0, 10) ? 'active' : 'upcoming',
+    status: r.arrival_date && r.arrival_date <= kamchatkaToday() ? 'active' : 'upcoming',
     start_date: r.arrival_date,
     end_date: r.departure_date,
   }));

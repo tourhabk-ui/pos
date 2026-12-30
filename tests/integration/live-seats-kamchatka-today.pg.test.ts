@@ -6,6 +6,9 @@
  * (UTC+12), и «вчера по Камчатке» совпадает с `CURRENT_DATE`. Прежний запрос
  * предлагал оператору этот вчерашний день как открытый.
  *
+ * 30.12 сюда добавлены остальные читатели дат: календарь карточки тура, счёт дат
+ * для разметки, ближайший выезд, планер, кабинеты туриста, гида и агента.
+ *
  * Своя база `live_seats_today_test`. Запуск ТРЕБУЕТ KERNEL_PG_TEST_URL; без неё
  * файл честно пропускается — «не прогнано», а не «прошло».
  */
@@ -77,5 +80,89 @@ withPg('«Другая дата»: сегодня — по Камчатке, н�
     const got = await nextOpenDates(ids.operator, ids.booking);
     expect(got).not.toBe('failed');
     expect(Array.isArray(got) ? got.map((x) => x.date) : got).toEqual(expected);
+  });
+
+  /** DATE уходит в JSON моментом местной полуночи: день читается в поясе машины. */
+  const dayOf = (v: string | null | undefined): string | null =>
+    !v ? null : /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : new Date(v).toLocaleDateString('sv-SE');
+  const day = async (o: number) => (await pool.query<{ d: string }>(`SELECT (${KAM_TODAY} + $1::int)::text AS d`, [o])).rows[0].d;
+
+  it('календарь карточки тура и даты Ведара начинаются с сегодняшнего дня Камчатки', async () => {
+    const { loadTourOpenSlots, loadVedarOpenDates } = await import('@/lib/tours/tour-slots');
+    const res = await loadTourOpenSlots(ids.tour);
+    expect(res.status === 'ok' ? res.slots.map((x) => x.date) : res.status).toEqual([await day(0), await day(3)]);
+
+    await pool.query(`UPDATE tour_availability SET slots_origin = 'platform_capacity' WHERE operator_tour_id = $1::bigint`, [ids.tour]);
+    const vedar = await loadVedarOpenDates([ids.tour]);
+    expect(vedar.state === 'ok' ? vedar.byId.get(ids.tour) : vedar.state).toEqual([await day(0), await day(3)]);
+    await pool.query(`UPDATE tour_availability SET slots_origin = NULL WHERE operator_tour_id = $1::bigint`, [ids.tour]);
+  });
+
+  it('счёт дат для разметки, свой тур гида и ближайший выезд вчерашний день не берут', async () => {
+    const { calendarDatesWhereSql } = await import('@/lib/tours/open-dates');
+    const n = await pool.query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM tour_availability ta WHERE ${calendarDatesWhereSql('ta', '$1')}`, [ids.tour]);
+    expect(n.rows[0].n).toBe(2);
+
+    const { loadOwnTours } = await import('@/lib/guides/own-tours');
+    expect((await loadOwnTours(ids.operator)).map((t) => t.open_dates)).toEqual([2]);
+
+    const { GET } = await import('@/app/api/public/now/route');
+    const now = await (await GET()).json() as { data?: { nextDeparture: { date: string } }; nextDeparture?: { date: string } };
+    expect(dayOf((now.data ?? now).nextDeparture?.date)).toBe(await day(0));
+  });
+
+  it('ближайший выезд маршрута на странице компании — сегодня, а не вчера (представление, 1638)', async () => {
+    const routeId = '00000000-0000-4000-8000-000000001638';
+    await pool.query(
+      `INSERT INTO _agent_route_knowledge_legacy (id, route_dedupe_key, category, title, search_text, source_hash, is_visible, kind)
+       VALUES ($1, 'today-test-route', 'hiking', 'Маршрут', 'маршрут', 'today-test', TRUE, 'route')`, [routeId]);
+    await pool.query(`INSERT INTO kamchatka_routes (id, ark_id, category, title, slug, is_visible) VALUES ($1, $1, 'hiking', 'Маршрут', 'today-route', TRUE)`, [routeId]);
+    await pool.query(`UPDATE partners SET slug = 'today-op', is_public = TRUE WHERE id = $1`, [ids.operator]);
+    await pool.query(`UPDATE operator_tours SET agent_route_id = $2 WHERE id = $1::bigint`, [ids.tour, routeId]);
+    const { NextRequest } = await import('next/server');
+    const { GET } = await import('@/app/api/operators/[slug]/routes/route');
+    const res = await GET(new NextRequest('http://localhost/api/operators/today-op/routes'), { params: Promise.resolve({ slug: 'today-op' }) });
+    expect(res.status).toBe(200);
+    const vm = await pool.query<{ d: string }>(`SELECT next_departure_date::text AS d FROM v_route_marketplace WHERE tour_id = $1::bigint`, [ids.tour]);
+    expect(vm.rows.map((r) => r.d)).toEqual([await day(0)]);
+    const body = await res.json() as { data: Array<{ nextDeparture: string | null }> };
+    expect(body.data.map((r) => dayOf(r.nextDeparture))).toEqual([await day(0)]);
+  });
+
+  it('ни одно представление базы не сравнивает даты с CURRENT_DATE', async () => {
+    const all = await pool.query<{ viewname: string; bad: boolean }>(
+      `SELECT viewname, definition ~* 'date\\s*(<=|>=|<|>|=)\\s*\\(?CURRENT_DATE' AS bad FROM pg_views WHERE schemaname = 'public'`);
+    expect(all.rows.length).toBeGreaterThan(0);
+    expect(all.rows.filter((r) => r.bad).map((r) => r.viewname)).toEqual([]);
+  });
+
+  it('календарь занятости: вчера — прошедший день, сегодня — ещё нет', async () => {
+    const { NextRequest } = await import('next/server');
+    const { GET } = await import('@/app/api/tours/[id]/availability/route');
+    const res = await GET(
+      new NextRequest(`http://localhost/api/tours/${ids.tour}/availability?startDate=${await day(-1)}&endDate=${await day(1)}`),
+      { params: Promise.resolve({ id: ids.tour }) },
+    );
+    const body = await res.json() as { data: { availability: Array<{ date: string; available: boolean }> } };
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body.data.availability.map((x) => [x.date, x.available]))
+      .toEqual([[await day(-1), false], [await day(0), true], [await day(1), true]]);
+  });
+
+  it('кабинет туриста: выезд сегодня — «идёт», а закончившаяся вчера поездка ушла из ближайших', async () => {
+    const { touristTravelStats, upcomingTrips } = await import('@/lib/tourist/cabinet');
+    await pool.query(
+      `INSERT INTO operator_bookings (operator_tour_id, user_id, booking_date, participants, booking_status, final_price, tourist_name, tourist_email)
+       VALUES ($1::bigint, $2, ${KAM_TODAY}, 1, 'confirmed', 1, 'Турист', 'y@test')`, [ids.tour, ids.user]);
+    const stats = await touristTravelStats(ids.user, null);
+    expect(JSON.stringify(stats)).toContain('active');
+    expect(Object.entries(stats).filter(([k]) => /active|upcoming/.test(k)).map(([, v]) => Number(v)).sort()).toEqual([0, 1]);
+
+    for (const [title, from, to] of [['Вчера кончилась', -3, -1], ['Сегодня началась', 0, 2]] as const) {
+      await pool.query(
+        `INSERT INTO user_trips (user_id, title, arrival_date, departure_date) VALUES ($1, $2, ${KAM_TODAY} + $3::int, ${KAM_TODAY} + $4::int)`,
+        [ids.user, title, from, to]);
+    }
+    expect((await upcomingTrips(ids.user)).map((t) => [t.title, t.status])).toEqual([['Сегодня началась', 'active']]);
   });
 });

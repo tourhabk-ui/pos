@@ -36,6 +36,10 @@ import { placeClosure } from '@/lib/routes/closures';
  *    сплошная непрозрачная заливка --danger с --on-danger (≥ 4.5:1 в обеих
  *    темах: 6.47 в светлой, 5.65 в тёмной), без стекла и прозрачности: это
  *    знак закрытия, а не украшение;
+ *  - маршруты парка закрыты (#4807, 29.12) — строка с янтарной полосой, а не
+ *    «Закрыто»: закрыт проход по маршрутам парка, а не само место. Слова даёт
+ *    lib/safety/park-closure-mark; нет строки — закрытия не знаем, об
+ *    открытости карточка молчит;
  *  - нет снимка — нет и пустой рамки под него.
  * Карточка общая для каталога только с lockedKind="place"; PlaceCard
  * (подборки, планировщик) не тронута.
@@ -108,6 +112,14 @@ export default function PlaceCatalogCard({ route, eager = false }: { route: Rout
               >
                 Закрыто
               </span>
+            )}
+            {!closed && route.parkClosure && (
+              <p
+                className="mt-2 border-l-[3px] border-[var(--warning)] pl-2 text-sm text-[var(--text-primary)]"
+                data-testid="place-card-park-closed"
+              >
+                {route.parkClosure}
+              </p>
             )}
             {!photoSrc && toursBadge && (
               <span

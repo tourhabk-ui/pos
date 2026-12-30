@@ -423,6 +423,7 @@ describe('замечания Bugbot к #4785', () => {
     const res = await POST(post('http://x/api/admin/history-attestations/review', { placeId: KLYUCH.placeId, action: 'approve' }));
     expect(res.status).toBe(200);
     expect(String(txQuery.mock.calls[0][0])).toMatch(/WHERE place_id = \$1 AND status = 'pending'/);
+    expect(txQuery.mock.calls[0][1]).toEqual([KLYUCH.placeId, null]);
     expect((txQuery.mock.calls[1][1] as unknown[])[0]).toEqual([11, 12]);
   });
 
@@ -437,6 +438,7 @@ describe('замечания Bugbot к #4785', () => {
     const { POST } = await import('@/app/api/admin/history-attestations/review/route');
     expect((await POST(post('http://x/r', { action: 'approve' }))).status).toBe(400);
     expect((await POST(post('http://x/r', { ids: [1], placeId: 'x', action: 'approve' }))).status).toBe(400);
+    expect((await POST(post('http://x/r', { ids: [1], sourceKey: 'gvp-votw', action: 'approve' }))).status).toBe(400);
     expect(txQuery).not.toHaveBeenCalled();
   });
 });

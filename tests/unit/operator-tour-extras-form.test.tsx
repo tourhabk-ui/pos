@@ -51,7 +51,7 @@ function mockFetch(tour: Record<string, unknown>, after?: Record<string, unknown
       patchBodies.push(JSON.parse(String(init.body)));
       return json({ success: true, data: { id: '51' } });
     }
-    if (u.includes('/availability')) return json({ success: true, data: [] });
+    if (u.includes('/availability') || u.includes('/api/kamchatka-routes')) return json({ success: true, data: [] });
     gets += 1;
     return json({ success: true, data: gets > 1 && after ? { ...tour, ...after } : tour });
   }) as unknown as typeof fetch;

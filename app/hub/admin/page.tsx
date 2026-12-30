@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AccessDeniedCard } from '@/components/hub/AccessDeniedCard';
@@ -18,6 +18,7 @@ import DaySummaryStrip from './_DaySummary';
 import AdminMessengers from './_AdminMessengers';
 import PulseButton from './_PulseButton';
 import { formatRuPercent } from '@/lib/text/ru-percent';
+import type { SummaryDays } from '@/lib/analytics/day-summary-types';
 
 /* ═══════════════════════════════════════════
    Types
@@ -59,7 +60,7 @@ interface DashboardData {
   pendingPartners?: number;
 }
 
-type Period = 7 | 30 | 90;
+type Period = SummaryDays;
 
 /* ═══════════════════════════════════════════
    Formatters
@@ -105,6 +106,7 @@ function Trend({ change, trend }: { change: number; trend: string }) {
 }
 
 const PERIOD_OPTIONS: { value: Period; label: string }[] = [
+  { value: 1, label: 'Сутки' },
   { value: 7, label: '7 дн' },
   { value: 30, label: '30 дн' },
   { value: 90, label: '90 дн' },
@@ -134,11 +136,11 @@ const KPI_DEFS: KpiDef[] = [
     format: fmtRub, suffix: ' \u20BD',
   },
   {
-    key: 'conversionRate', href: '/hub/admin/analytics', label: 'Конверсия', icon: Percent,
+    key: 'conversionRate', href: '/hub/admin/analytics', label: 'Конверсия за всё время', icon: Percent,
     format: (v) => formatRuPercent(v),
   },
   {
-    key: 'pwaInstalls', href: '/hub/admin/analytics', label: 'Установки PWA', icon: Smartphone,
+    key: 'pwaInstalls', href: '/hub/admin/analytics', label: 'Установки PWA, всего', icon: Smartphone,
     format: fmt,
   },
 ];
@@ -167,39 +169,47 @@ function getActivityStyle(type: string): { icon: LucideIcon; dotColor: string } 
 
 export default function AdminDashboard() {
   const router = useRouter();
-  const [data, setData] = useState<DashboardData | null>(null);
+  // Ответ хранится со своим периодом: броням прежнего периода под новой подписью не место.
+  const [loaded, setLoaded] = useState<{ period: Period; data: DashboardData } | null>(null);
+  const [refreshToken, setRefreshToken] = useState(0);
+  const lastRequest = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   // 403 — не сбой загрузки, а «вы не в той роли». Раньше он попадал в общий
   // error и предлагал «Повторить», который не может помочь никогда.
   const [denied, setDenied] = useState(false);
-  const [period, setPeriod] = useState<Period>(30);
+  const [period, setPeriod] = useState<Period>(1);
 
   const fetchData = useCallback(async (p: Period) => {
+    const request = ++lastRequest.current;
+    const stale = () => request !== lastRequest.current;
     setLoading(true);
     setError('');
     setDenied(false);
     try {
       const res = await fetch(`/api/admin/dashboard?period=${p}`);
+      if (stale()) return;
       if (res.status === 403) { setDenied(true); return; }
       const json = await res.json();
+      if (stale()) return;
       if (!json.success) throw new Error(json.error ?? 'Ошибка');
-      setData(json.data);
+      setLoaded({ period: p, data: json.data });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ошибка загрузки');
+      if (!stale()) setError(err instanceof Error ? err.message : 'Ошибка загрузки');
     } finally {
-      setLoading(false);
+      if (!stale()) setLoading(false);
     }
   }, []);
 
   useEffect(() => { fetchData(period); }, [fetchData, period]);
 
-  const handlePeriod = (p: Period) => {
-    setPeriod(p);
+  const refresh = () => {
+    setRefreshToken((n) => n + 1);
+    fetchData(period);
   };
 
   /* ── Skeleton ── */
-  if (loading) {
+  if (loading && !loaded) {
     return (
       <div className="p-5 lg:p-6 space-y-5">
         {/* Header skeleton */}
@@ -252,7 +262,9 @@ export default function AdminDashboard() {
     );
   }
 
-  if (!data) return null;
+  if (!loaded) return null;
+  const { data } = loaded;
+  const periodReady = loaded.period === period;
 
   const metrics = data.metrics;
   const maxBookings = Math.max(...data.charts.topTours.map(t => t.bookings), 1);
@@ -277,9 +289,11 @@ export default function AdminDashboard() {
     <div className="p-4 lg:p-6 space-y-4 max-w-[1400px]">
 
       {/* ─── Header ─── */}
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-full admin-glass-chip flex items-center justify-center">
+      {/* На телефоне период стоит своей строкой: рядом с заголовком он выталкивал
+          «Обновить» за край экрана (снимки владельца 29.12). */}
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-1 min-w-0 items-center gap-3">
+          <div className="w-8 h-8 shrink-0 rounded-full admin-glass-chip flex items-center justify-center">
             <Shield className="w-4 h-4 text-[var(--text-secondary)]" />
           </div>
           <div>
@@ -287,19 +301,20 @@ export default function AdminDashboard() {
               Панель управления
             </h1>
             <p className="text-[11px] text-[var(--text-muted)] mt-0.5">
-              Обзор за {period} дней
+              {period === 1 ? 'Обзор за сутки' : `Обзор за ${period} дней`}
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
           {/* Period tabs */}
-          <div className="flex admin-glass rounded-full p-0.5">
+          <div role="group" aria-label="Период обзора" className="order-3 sm:order-2 grid w-full sm:w-auto grid-cols-4 admin-glass rounded-full p-0.5">
             {PERIOD_OPTIONS.map(opt => (
               <button
                 key={opt.value}
-                onClick={() => handlePeriod(opt.value)}
-                className={`px-2.5 py-1.5 text-[11px] font-medium rounded-full whitespace-nowrap transition-colors ${
+                type="button"
+                aria-pressed={period === opt.value}
+                onClick={() => setPeriod(opt.value)}
+                className={`min-h-[44px] sm:min-h-0 px-2.5 py-1.5 text-xs font-medium rounded-full whitespace-nowrap transition-colors ${
                   period === opt.value
                     ? 'bg-[var(--text-primary)] text-[var(--bg-primary)]'
                     : 'text-[var(--text-muted)] hover:text-[var(--text-secondary)]'
@@ -310,13 +325,14 @@ export default function AdminDashboard() {
             ))}
           </div>
           <button
-            onClick={() => fetchData(period)}
-            className="p-2 text-[var(--text-muted)] admin-glass rounded-2xl hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)] transition-colors"
+            type="button"
+            onClick={refresh}
+            className="order-2 sm:order-3 inline-flex h-11 w-11 shrink-0 items-center justify-center text-[var(--text-muted)] admin-glass rounded-full hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)] transition-colors"
             title="Обновить"
+            aria-label="Обновить"
           >
-            <RefreshCw className="w-3.5 h-3.5" />
+            <RefreshCw className="w-4 h-4" />
           </button>
-        </div>
       </div>
 
       {/* ─── Пульс Ведара: кнопка к блоку на «Работе Volcano OS» (слово владельца 01.12) ─── */}
@@ -333,8 +349,8 @@ export default function AdminDashboard() {
         </Link>
       </div>
 
-      {/* ─── За сутки: люди, MCP, A2A, Кузьмич (слово владельца 22.10) ─── */}
-      <DaySummaryStrip />
+      {/* ─── За период из шапки: люди, MCP, A2A, Кузьмич (слова владельца 22.10 и 29.12) ─── */}
+      <DaySummaryStrip days={period} refreshToken={refreshToken} />
 
       {/* ─── Мессенджеры администратора: MAX (23.10) и Telegram (24.10) ─── */}
       <AdminMessengers />
@@ -398,8 +414,12 @@ export default function AdminDashboard() {
       )}
 
       {/* ─── KPI Cards ─── */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5">
-        {KPI_DEFS.map((kpi) => {
+      <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+        {period === 1 ? 'Последние 24 часа' : `Последние ${period} дней`}: пользователи и брони
+      </h2>
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5" aria-busy={!periodReady}>
+        {!periodReady && KPI_DEFS.map((kpi) => <div key={kpi.key} className="ds-skeleton h-24 rounded-2xl" />)}
+        {periodReady && KPI_DEFS.map((kpi) => {
           const m = metrics[kpi.key as keyof typeof metrics];
           // Метрика может отсутствовать (старый ответ API) — не роняем дашборд.
           if (!m) return null;
@@ -448,9 +468,11 @@ export default function AdminDashboard() {
               <BarChart3 className="w-3.5 h-3.5 text-[var(--text-muted)]" />
               <span className="text-xs font-semibold text-[var(--text-primary)]">Популярные туры</span>
             </div>
-            <span className="text-[10px] text-[var(--text-muted)] tabular-nums">{data.charts.topTours.length} шт</span>
+            <span className="text-[10px] text-[var(--text-muted)] tabular-nums">{periodReady ? `${data.charts.topTours.length} шт` : ''}</span>
           </div>
-          {data.charts.topTours.length === 0 ? (
+          {!periodReady ? (
+            <div className="ds-skeleton m-4 h-40 rounded-lg" />
+          ) : data.charts.topTours.length === 0 ? (
             <div className="px-4 py-16 text-center">
               <BarChart3 className="w-8 h-8 text-[var(--text-muted)] mx-auto mb-2 opacity-40" />
               <p className="text-xs text-[var(--text-muted)]">Нет данных за выбранный период</p>
@@ -515,7 +537,7 @@ export default function AdminDashboard() {
               <Activity className="w-3.5 h-3.5 text-[var(--text-muted)]" />
               <span className="text-xs font-semibold text-[var(--text-primary)]">Лента активности</span>
             </div>
-            <span className="text-[10px] text-[var(--text-muted)] tabular-nums">24ч</span>
+            <span className="text-[10px] text-[var(--text-muted)] tabular-nums">последние 10 броней</span>
           </div>
           <div className="flex-1 max-h-80 overflow-y-auto">
             {data.recentActivities.length === 0 ? (

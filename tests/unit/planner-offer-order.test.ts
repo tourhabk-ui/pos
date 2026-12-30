@@ -18,7 +18,6 @@ vi.mock('@/lib/db-pool', () => ({ pool: { query: (...a: unknown[]) => poolQuery(
 
 import { fetchRealToursForZone, createPlannerCache } from '@/lib/planner/data';
 import { GET as toursForDay } from '@/app/api/planner/tours-for-day/route';
-import { orderComposeCandidates } from '@/lib/planner/compose';
 import { orderOffers } from '@/lib/tours/offer-order';
 
 const NEAREST: Record<string, string | null> = { '1': null, '2': '2026-11-20', '3': null, '4': '2026-11-03', '5': null, '6': null, '7': null, '8': null };
@@ -96,17 +95,5 @@ describe('туры дня (GET /api/planner/tours-for-day)', () => {
     const res = await toursForDay(req('activity_type=trekking'));
     expect(res.status).toBe(500);
     expect(err.mock.calls.flat().map((x) => JSON.stringify(x)).join(' ')).toMatch(/57014/);
-  });
-});
-
-describe('compose_trip: кандидаты вида', () => {
-  it('виды — группами в порядке выборки, внутри вида — правило; цена не участвует', () => {
-    const it = (id: number, act: string, cost: number) => ({ row: { id, activity_type: act, nearest_free_date: NEAREST[String(id)] ?? null }, cost });
-    const items = [it(1, 'fishing', 1), it(2, 'fishing', 900), it(3, 'rafting', 5), it(4, 'rafting', 800), it(5, 'fishing', 2)];
-    const out = orderComposeCandidates(items, '2026-10-29').map((x) => x.row.id);
-    const fishing = rule([1, 2, 5]).map(Number);
-    const rafting = rule([3, 4]).map(Number);
-    expect(out).toEqual([...fishing, ...rafting]);
-    expect(out[0]).toBe(2);
   });
 });

@@ -72,3 +72,20 @@ describe('шрифты сайта', () => {
     expect(LAYOUT).not.toMatch(/\bUnbounded\b|\bManrope\b/);
   });
 });
+
+/**
+ * Знак рубля (30.12): в пакете он лежит в latin-ext на 85 КБ, и страница с
+ * ценой качала их ради одного знака. Свой файл обязан быть маленьким, стоять
+ * после пакета (при пересечении диапазонов браузер берёт последнее правило) и
+ * закрывать только U+20BD.
+ */
+describe('знак рубля не тянет latin-ext', () => {
+  it('файл на один знак подключён после пакета Inter', () => {
+    const css = readFileSync(join(ROOT, 'app/fonts/ruble.css'), 'utf-8').replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(css.match(/unicode-range:[^;]+/g)).toEqual(['unicode-range: U+20BD']);
+    expect(css).toContain("font-family: 'Inter Variable'");
+    const file = /url\(\.\/([^)]+)\)/.exec(css)?.[1] ?? '';
+    expect(readFileSync(join(ROOT, 'app/fonts', file)).length).toBeLessThan(4096);
+    expect(LAYOUT.indexOf("import './fonts/ruble.css'")).toBeGreaterThan(LAYOUT.indexOf("import '@fontsource-variable/inter/wght.css'"));
+  });
+});

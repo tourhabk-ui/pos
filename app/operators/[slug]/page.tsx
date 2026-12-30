@@ -40,7 +40,7 @@ import { loadLandingPlaces, operatorReviewCountSql } from '@/lib/operators/landi
 import { LandingPlaces, LandingMchs } from '@/components/operators/LandingPlaces';
 import { kuzmichTelegramHref, kuzmichMaxHref } from '@/lib/kuzmich/start-context';
 import { splitAboutLegal, splitFeaturesLegal, legalPaymentLine, stripSmallGroups } from '@/lib/operators/landing-legal-text';
-import { photoSrc, photoSrcSet } from '@/lib/images/variant';
+import { ogPhotoSrc, photoSrc, photoSrcSet } from '@/lib/images/variant';
 
 export const dynamic = 'force-dynamic';
 
@@ -195,7 +195,7 @@ function MainTourCard({ tour: t, credits }: { tour: OperatorPageTourRow; credits
       {img && (
         <div className="relative h-48 sm:h-64 lg:row-span-2 lg:h-72">
           {/* alt пустой: название тура — текст этой же ссылки, диктор не читает его дважды. */}
-          <Image src={img} alt="" fill className="object-cover" style={{ objectPosition: tourPhotoPosition(img) }} sizes="(max-width: 1024px) 100vw, 1100px" />
+          <Image src={photoSrc(img, 640)} alt="" fill className="object-cover" style={{ objectPosition: tourPhotoPosition(img) }} sizes="(max-width: 1024px) 100vw, 1100px" />
         </div>
       )}
       {credit && <p className="text-xs text-[var(--text-muted)] px-4 pt-2">{credit}</p>}
@@ -217,7 +217,7 @@ function TourRow({ tour: t }: { tour: OperatorPageTourRow }) {
     <Link href={tourPath(t)} className="group flex items-center gap-3 py-3" style={{ minHeight: 44 }}>
       <div className="relative w-16 h-16 shrink-0 rounded-lg overflow-hidden bg-[var(--bg-hover)]">
         {img
-          ? <Image src={img} alt="" fill className="object-cover" style={{ objectPosition: tourPhotoPosition(img) }} sizes="64px" />
+          ? <Image src={photoSrc(img, 320)} alt="" fill className="object-cover" style={{ objectPosition: tourPhotoPosition(img) }} sizes="64px" />
           : <MapPin className="w-5 h-5 m-auto mt-5 text-[var(--text-muted)]" aria-hidden />}
       </div>
       {/* Цена — в столбце текста, под названием: справа от него на 390 px она
@@ -277,7 +277,7 @@ export async function generateMetadata(
       type: 'website',
       // Нет своего снимка — картинка сайта: `undefined` снимал og:image вовсе
       // (аудит 01.10, /operators/kamchatka-rafting).
-      images: profile.hero_image ? [{ url: displayHero(profile.slug, profile.hero_image) as string }] : defaultOgImages(),
+      images: profile.hero_image ? [{ url: ogPhotoSrc(displayHero(profile.slug, profile.hero_image) as string) }] : defaultOgImages(),
     },
   };
 }
@@ -434,7 +434,7 @@ export default async function OperatorProfilePage(
                 <div className="flex items-center gap-3 mb-3">
                   {profile.logo_image && (
                     <div className="relative w-14 h-14 sm:w-20 sm:h-20 shrink-0 rounded-xl overflow-hidden bg-black border border-[var(--border)]">
-                      <Image src={profile.logo_image} alt={`Логотип ${profile.name}`} fill className="object-contain" sizes="80px" />
+                      <Image src={photoSrc(profile.logo_image, 320)} alt={`Логотип ${profile.name}`} fill className="object-contain" sizes="80px" />
                     </div>
                   )}
                   <h1 className="ds-h1 min-w-0">{profile.name}</h1>

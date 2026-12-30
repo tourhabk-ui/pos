@@ -156,7 +156,7 @@ interface LeafletMapProps {
   /** Землетрясения поверх карты (/map v2, PR 3). */
   quakes?: Array<{ id: string; lat: number; lng: number; mag?: number; magnitude?: number; place?: string }>;
   onQuakeClick?: (quake: never) => void;
-  /** МЧС-закрытия поверх карты (/map v2, PR 3). */
+  /** Закрытия мест и парков поверх карты (/map v2, PR 3). */
   closurePoints?: MapOverlayPoint[];
   /** Топ-16 МЧС поверх карты (/map v2, PR 3). */
   top16Points?: MapOverlayPoint[];
@@ -1370,12 +1370,14 @@ export default function LeafletMap({
     const drawn: Array<{ remove: () => void }> = [];
 
     for (const pt of closurePoints ?? []) {
+      // Закрытый парк — янтарное кольцо, закрытое место — красный круг (#4807).
+      const park = pt.closure === 'park';
       const c = L.circleMarker([pt.lat, pt.lng], {
-        radius: 8,
-        color: '#FFFFFF',
+        radius: park ? 11 : 8,
+        color: park ? '#D29922' : '#FFFFFF',
         weight: 2.5,
         fillColor: '#B91C1C',
-        fillOpacity: 0.92,
+        fillOpacity: park ? 0 : 0.92,
       }).addTo(map);
       drawn.push(c);
     }
@@ -1442,7 +1444,7 @@ export default function LeafletMap({
         <div
           role="alert"
           style={{
-            position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column',
+            position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, display: 'flex', flexDirection: 'column',
             alignItems: 'center', justifyContent: 'center', gap: 12, padding: 24,
             textAlign: 'center', background: 'var(--bg-primary)',
           }}

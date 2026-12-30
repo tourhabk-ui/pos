@@ -209,21 +209,21 @@ curl -s https://vedarai.ru/api/mcp -H "$H" -H "$A" \
 | Метрика | Значение |
 |---------|----------|
 | Страниц | 370 |
-| API routes | 1012 |
-| UI компонентов | 467 |
-| lib-модулей | 2101 |
-| SQL миграций | 1059 (последняя `1612`) |
-| Юнит-тестов | 40895 в 3340 файлах |
-| GitHub Actions | 207 workflow |
+| API routes | 987 |
+| UI компонентов | 468 |
+| lib-модулей | 2097 |
+| SQL миграций | 1091 (последняя `1644`) |
+| Юнит-тестов | 41065 в 3353 файлах |
+| GitHub Actions | 208 workflow |
 <!-- STATS:END -->
 
 <!-- CATALOG:START -->
-**Каталог** — перепись `GET /api/cron/catalog-census` на проде, замер 2026-12-28 (обновляется после каждого мержа; «живые» — видимые и не слитые):
+**Каталог** — перепись `GET /api/cron/catalog-census` на проде, замер 2026-12-30 (обновляется после каждого мержа; «живые» — видимые и не слитые):
 
 | Сущность | Живых |
 |----------|-------|
-| Мест (`places`) | 375 |
-| Маршрутов (`kamchatka_routes`) | 362 |
+| Мест (`places`) | 374 |
+| Маршрутов (`kamchatka_routes`) | 324 |
 | Гидов с действующей аттестацией | 112 |
 
 <sub>places: is_visible = true и merged_into_id IS NULL · kamchatka_routes: is_visible = true и merged_into_id IS NULL · guide_certifications: различных guide_id с is_verified = true и неистёкшим expiry_date</sub>

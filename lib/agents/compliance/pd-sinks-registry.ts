@@ -113,7 +113,7 @@ export const DEVICE_STORAGE: readonly DeviceStorageEntry[] = [
   { file: 'components/tracking/LastPositionTracker.tsx', personal: 'own-device', holds: 'последняя координата устройства в сети', why: 'SOS без сети называет последнюю точку' },
   { file: 'hooks/useOfflineGPS.ts', personal: 'own-device', holds: 'последняя координата устройства', why: 'SOS и карта без сети' },
   { file: 'contexts/GeoContext.tsx', personal: 'own-device', holds: 'место устройства и режим геолокации', why: 'погода и обстановка рядом без повторного вопроса' },
-  { file: 'lib/offline/last-fix.ts', personal: 'own-device', holds: 'точная последняя координата устройства на 30 суток', why: 'экран поля и SOS без сети показывают, где человек был последний раз' },
+  { file: 'lib/offline/last-fix.ts', personal: 'own-device', holds: 'точная последняя координата устройства и её точность на 30 суток', why: 'экран поля открывает нужный район, а экраны SOS показывают последнее место (не старше суток), пока телефон ищет себя' },
   { file: 'lib/on-route/wp-progress.ts', personal: 'own-device', holds: 'номер пройденной точки маршрута', why: 'прогресс на маршруте без сети' },
   { file: 'lib/safety/register-submit.ts', personal: 'own-device', holds: 'случайный ключ повтора формы контроля возвращения', why: 'повтор той же формы узнаёт свою запись, а не создаёт вторую (§10)' },
   {
@@ -173,7 +173,6 @@ export const DEVICE_STORAGE: readonly DeviceStorageEntry[] = [
   { file: 'lib/hub/plaque-dismiss.ts', personal: 'none', holds: 'плашка кабинета скрыта' },
   { file: 'lib/routes/catalog-return.ts', personal: 'none', holds: 'адрес каталога и прокрутка для возврата' },
   { file: 'lib/safety/new-alerts.ts', personal: 'none', holds: 'ключи уже показанных тревог' },
-  { file: 'contexts/AdventureModeContext.tsx', personal: 'none', holds: 'режим экрана' },
   { file: 'contexts/CartContext.tsx', personal: 'none', holds: 'туры в корзине' },
   { file: 'contexts/ThemeContext.tsx', personal: 'none', holds: 'тема оформления' },
 ];

@@ -19,7 +19,7 @@ import { a2aChatGuard } from '@/lib/ai/anon-chat-guard';
 import type { A2AExecutors, A2AResult } from '@/lib/a2a/handle';
 import { logA2aRequest, sendMessageFacts, type A2aBinding, type A2aJournalOp } from '@/lib/a2a/journal';
 import { logA2aDialog } from '@/lib/a2a/dialog-log';
-import { A2A_VERSION_HEADER, readVersion, type VersionRead } from '@/lib/a2a/wire';
+import { A2A_VERSION_HEADER, readVersion, type A2AError, type VersionRead } from '@/lib/a2a/wire';
 import { createRateLimiter, getTrustedClientIp, getTrustedClientIpOrNull } from '@/lib/rate-limit';
 import { isSelfMcpCaller } from '@/lib/analytics/self-visit';
 import { getPublicBaseUrl } from '@/lib/config';
@@ -141,6 +141,11 @@ export interface JournalFields {
   method?: string | null;
 }
 
+/** Код ошибки для журнала; у InvalidParams — с причиной: `InvalidParams:no_parts` (#4723). */
+function errorCodeOf(err: A2AError): string {
+  return err.journalReason ? `${err.kind}:${err.journalReason}` : err.kind;
+}
+
 /**
  * Факт запроса — в журнал A2A (lib/a2a/journal): кто пришёл, что просил, чем
  * кончилось, сколько заняло. Зовётся на КАЖДОМ исходе роута, включая отказы
@@ -156,7 +161,7 @@ export function journalA2a(request: NextRequest, binding: A2aBinding, startedAt:
     version: f.version.ok ? f.version.version : f.version.requested,
     versionDeclared: f.version.ok ? f.version.declared : true,
     ok,
-    errorCode: ok ? null : (f.out && !f.out.ok ? f.out.error.kind : (f.errorCode ?? null)),
+    errorCode: ok ? null : (f.out && !f.out.ok ? errorCodeOf(f.out.error) : (f.errorCode ?? null)),
     input: facts?.input ?? null,
     tool: facts?.tool ?? null,
     state: facts?.state ?? null,

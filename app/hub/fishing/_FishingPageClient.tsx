@@ -7,6 +7,7 @@ import { tourPhotoPosition } from '@/lib/tours/photo-focus';
 import { tourPath } from '@/lib/tours/tour-url';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import { OFFER_ORDER_NOTE } from '@/lib/tours/offer-order';
+import { photoSrc } from '@/lib/images/variant';
 
 interface FishingTour {
   id: number;
@@ -67,7 +68,7 @@ function TourCard({ tour }: { tour: FishingTour }) {
         <div className="relative h-48 bg-[var(--bg-hover)] overflow-hidden">
           {photo ? (
             <img
-              src={photo}
+              src={photoSrc(photo, 640)}
               alt={tour.title}
               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
               style={{ objectPosition: tourPhotoPosition(photo) }}

@@ -49,6 +49,11 @@ export default function CheckinOkClient() {
       .finally(() => setLoading(false));
   }, [registrationId]);
 
+  // Экран после отметки — с начала: он сохранял прокрутку формы, и заголовок уходил за край.
+  useEffect(() => {
+    if (doneMessage) window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [doneMessage]);
+
   const handleCheckin = async () => {
     if (!registrationId) return;
     setSubmitting(true);

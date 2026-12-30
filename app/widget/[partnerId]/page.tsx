@@ -38,6 +38,7 @@ import { trimWidgetHistory, type WidgetTurn } from '@/lib/embed/widget-chat-limi
 import { readWidgetOriginParams, type WidgetOriginInput } from '@/lib/embed/widget-origin';
 import { widgetGreeting, widgetTexts, type WidgetLang, type WidgetTexts } from '@/lib/embed/widget-i18n';
 import { useWidgetLang } from '@/hooks/use-widget-lang';
+import { photoSrc } from '@/lib/images/variant';
 
 interface PartnerConfig {
   name: string;
@@ -233,7 +234,7 @@ export default function WidgetPage() {
       }}>
         {config.logo && (
           <img
-            src={config.logo}
+            src={photoSrc(config.logo, 320)}
             alt={config.name}
             style={{ width: 28, height: 28, borderRadius: 6, objectFit: 'cover' }}
           />

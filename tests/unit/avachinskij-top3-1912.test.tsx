@@ -40,8 +40,11 @@ describe('/voshozhdenie-na-avachinskij-vulkan — топ-3 SEO + UX (19.12)', ()
     const l = landingBySlug('voshozhdenie-na-avachinskij-vulkan');
     expect(l.title).toBe('Авачинский вулкан: высота 2751 м, восхождение 2026–2027');
     expect(l.description).toBe(
-      'Восхождение на Авачинский вулкан (2751 м по KVERT): 14 км, набор 1859 м, 4–6 ч вверх, сезон июль–сентябрь. Цены туров 2027 от 18 000 ₽, дорога, разрешения и МЧС.',
+      'Восхождение на Авачинский вулкан (2751 м по KVERT): 15 км туда и обратно, 6–8 ч вверх, сезон июль–сентябрь. Цены туров 2027 от 18 000 ₽, дорога, разрешения и МЧС.',
     );
+    // Длина и время подъёма — паспорт парка № 7: 7,5 км в одну сторону, подъём 6–8 часов.
+    expect(l.before + l.after).toMatch(/pasport_7_voshozhdenie_na_avachinskij_vulkan\.pdf/);
+    expect(l.before + l.after).not.toMatch(/14 км/);
     expect(l.date).toBe('2026-12-19');
     expect(l.before + l.after).not.toMatch(/12 ноября 2026|2026-11-21|21.11.2026/);
 
@@ -172,7 +175,6 @@ describe('/voshozhdenie-na-avachinskij-vulkan — топ-3 SEO + UX (19.12)', ()
       '/places/vulkan-avachinskij',
       '/places/kordon-avachinskij',
       '/routes/voshozhdenie-na-avachinskij-vulkan',
-      '/routes/odnodnevnyj-pohod-k-avachinskomu-vulkanu',
       '/weather/avachinsky',
       '/catalog/tours/zaporozhets-avacha-voskhozhdenie',
     ];

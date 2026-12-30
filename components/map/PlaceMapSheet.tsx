@@ -8,6 +8,7 @@ import { X, Navigation, Bookmark, Share2, Download, Sparkles, MapPin } from 'luc
 import { shareLink, shareOutcomeMessage } from '@/lib/share';
 import { hazardLabelLower } from '@/lib/safety/hazard-labels';
 import { buildKuzmichPlaceHref, formatPlaceSheetStatus } from '@/lib/map/v2-helpers';
+import { photoSrc } from '@/lib/images/variant';
 
 interface InitialData {
   id: string;
@@ -19,6 +20,8 @@ interface InitialData {
   urlSlug?: string | null;
   restrictions?: string[];
   restrictionsAt?: number | null;
+  /** «Маршруты парка закрыты» из списка мест карты (#4807). */
+  parkClosure?: string | null;
 }
 
 interface RouteLink {
@@ -33,8 +36,8 @@ interface DetailData {
   /** Опасности из профиля безопасности места (как `get_place_info`). */
   hazards: string[];
   placeStatus: string | null;
-  statusSource: string | null;
   statusUpdatedAt: string | null;
+  parkClosure: string | null;
   slug: string | null;
 }
 
@@ -86,9 +89,12 @@ export function PlaceMapSheet({
   distLabel,
   regionalAlertCount = null,
 }: Props) {
-  const [detail, setDetail] = useState<DetailData | null>(null);
-  const [loaded, setLoaded] = useState<{ id: string; state: 'ok' | 'failed' } | null>(null);
-  const detailState: DetailState = loaded && loaded.id === initialData.id ? loaded.state : 'loading';
+  // Ответ хранится вместе с id своего места: лист не размонтируется при выборе
+  // другого места, и статус, фото или ссылка прежнего не должны стоять под новым именем.
+  const [loaded, setLoaded] = useState<{ id: string; detail: DetailData | null } | null>(null);
+  const own = loaded?.id === initialData.id ? loaded : null;
+  const detail = own?.detail ?? null;
+  const detailState: DetailState = !own ? 'loading' : own.detail ? 'ok' : 'failed';
   const [shareStatus, setShareStatus] = useState<string | null>(null);
   const fav = useWishlist('place', initialData.id);
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -107,13 +113,16 @@ export function PlaceMapSheet({
   useEffect(() => {
     if (isOffline) return;
     const id = initialData.id;
+    let left = false;
+    // Запоздавший ответ о прежнем месте не перезаписывает нынешнее.
+    const settle = (d: DetailData | null) => { if (!left) setLoaded({ id, detail: d }); };
     fetch(`/api/places/${id}`)
       .then((r) => r.json())
       .then((d: unknown) => {
         const body = typeof d === 'object' && d !== null
           ? (d as Record<string, unknown>).data as Record<string, unknown> | undefined
           : undefined;
-        if (!body) { setLoaded({ id, state: 'failed' }); return; }
+        if (!body) { settle(null); return; }
         const safety = typeof body.safety === 'object' && body.safety !== null ? body.safety as Record<string, unknown> : null;
         const realtime = typeof body.realtime === 'object' && body.realtime !== null ? body.realtime as Record<string, unknown> : null;
         const hazards = Array.isArray(safety?.hazardTypes)
@@ -128,47 +137,41 @@ export function PlaceMapSheet({
 
         // Выделяем конкретное ограничение/статус по точке, если оно есть в realtime
         let placeStatus: string | null = null;
-        let statusSource: string | null = null;
         let statusUpdatedAt: string | null = null;
         if (realtime) {
           const activeAlerts = Array.isArray(realtime.activeAlerts)
             ? (realtime.activeAlerts as unknown[]).filter((a): a is string => typeof a === 'string' && a.trim() !== '')
             : [];
-          const reason = typeof realtime.reason === 'string' && realtime.reason.trim() ? realtime.reason.trim() : null;
           const alertMessage = typeof realtime.alertMessage === 'string' && realtime.alertMessage.trim() ? realtime.alertMessage.trim() : null;
           if (realtime.isOpen === false) {
-            placeStatus = reason ? `Доступ ограничен: ${reason}` : 'Доступ по этому месту ограничен';
+            // realtime.reason — код пересчёта (place_alert), а не слова: причину пишет человек в alertMessage.
+            placeStatus = alertMessage ? `Закрыто: ${alertMessage}` : 'Закрыто. Причина не записана — уточните у МЧС.';
           } else if (activeAlerts.length > 0) {
             placeStatus = activeAlerts[0];
           } else if (alertMessage) {
             placeStatus = alertMessage;
           }
           if (placeStatus) {
-            const rawSource = typeof body.sourceName === 'string' ? body.sourceName.trim() : '';
-            // Внутренняя пометка о координате не для публичной карточки.
-            statusSource = /координата от владельца/i.test(rawSource)
-              ? null
-              : (rawSource || 'МЧС / КГКУ');
             statusUpdatedAt = typeof realtime.updatedAt === 'string' ? realtime.updatedAt : null;
           }
         }
 
-        setDetail({
+        settle({
           photoUrl: (body.photoUrl as string | null) ?? null,
           routes,
           description: typeof body.description === 'string' ? body.description : null,
           hazards,
           placeStatus,
-          statusSource,
           statusUpdatedAt,
+          parkClosure: typeof realtime?.parkClosure === 'string' ? realtime.parkClosure : null,
           slug: typeof body.slug === 'string' && body.slug.trim() ? body.slug.trim() : null,
         });
-        setLoaded({ id, state: 'ok' });
       })
       .catch((err: unknown) => {
         console.error('[place-sheet] карточка места не загрузилась:', err instanceof Error ? err.name : 'unknown');
-        setLoaded({ id, state: 'failed' });
+        settle(null);
       });
+    return () => { left = true; };
   }, [initialData.id, isOffline]);
 
   const typeLabel = LOCATION_LABELS[initialData.locationType ?? 'other'] ?? 'Место';
@@ -184,9 +187,15 @@ export function PlaceMapSheet({
     ? initialData.restrictions[0]
     : null;
 
-  const safetyStatusText = formatPlaceSheetStatus({
-    placeStatus: detail?.placeStatus ?? initialRestriction,
-    source: detail?.statusSource ?? (initialRestriction ? 'МЧС / КГКУ' : null),
+  // Закрытие парка — своей строкой: первым в статусе места может стоять другое
+  // предупреждение (лавины), и о закрытых маршрутах шторка промолчала бы. Своего
+  // статуса у места нет — закрытие и есть статус, без чужого источника.
+  const parkClosure = detail ? detail.parkClosure : initialData.parkClosure ?? null;
+  const ownStatus = detail?.placeStatus ?? initialRestriction;
+  const safetyStatusText = !ownStatus && parkClosure ? parkClosure : formatPlaceSheetStatus({
+    placeStatus: ownStatus,
+    // Чьё предупреждение, база не отдаёт; body.sourceName — источник записи о месте, не предупреждения.
+    source: null,
     updatedAt: detail?.statusUpdatedAt ?? initialData.restrictionsAt ?? null,
     regionalAlertCount,
   });
@@ -231,7 +240,7 @@ export function PlaceMapSheet({
             <div className="flex items-start gap-2.5 min-w-0 flex-1 max-lg:w-full">
               {detail?.photoUrl ? (
                 <div className="relative w-14 h-14 rounded-xl overflow-hidden shrink-0 bg-[var(--bg-hover)]">
-                  <Image src={detail.photoUrl} alt={initialData.title} fill className="object-cover" sizes="56px" />
+                  <Image src={photoSrc(detail.photoUrl, 320)} alt={initialData.title} fill className="object-cover" sizes="56px" />
                 </div>
               ) : (
                 <div className="w-11 h-11 rounded-xl shrink-0 bg-[var(--bg-secondary)] flex items-center justify-center">
@@ -307,6 +316,9 @@ export function PlaceMapSheet({
             data-testid="sheet-safety-status"
             className="rounded-xl border border-[var(--border)] bg-[var(--bg-secondary)] px-3 py-2.5 mb-2.5 text-xs leading-relaxed text-[var(--text-primary)]"
           >
+            {ownStatus && parkClosure && (
+              <p className="mb-1 font-semibold" data-testid="sheet-park-closed">{parkClosure}</p>
+            )}
             {safetyStatusText}
           </div>
 

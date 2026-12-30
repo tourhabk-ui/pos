@@ -15,6 +15,7 @@ import RescueChat from '@/components/safety/RescueChat';
 import { geolocationOnce } from '@/lib/geo/current-position';
 import { reportClientError } from '@/lib/client-errors/report';
 import { dedupId } from '@/lib/security/random-uuid';
+import { pageBehindSos } from '@/lib/offline/page-behind-sos';
 import { SOS_SMS_LABEL, SOS_SMS_STEP, sosSmsHint, sosSmsHref } from '@/lib/safety/sos-sms';
 
 const SYSTEM_FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -52,6 +53,13 @@ const ONLINE_LINK: React.CSSProperties = {
   textAlign: 'center',
 };
 
+/** Строка под заголовком: экран открыли сами, вместо страницы без сети, и сеть вернулась. */
+const SUBTITLE = {
+  own: 'Звонок, SMS и координаты работают без интернета',
+  noNetwork: 'Нет интернета, страница не открылась. Звонок, SMS и координаты работают без него.',
+  networkBack: 'Интернет появился, страницу можно открыть снова.',
+} as const;
+
 type SendStatus = 'idle' | 'locating' | 'sending' | 'sent' | 'queued' | 'error';
 
 // Единый источник номеров — работает офлайн, без зависимостей (см. lib/safety/emergency-numbers.ts).
@@ -76,6 +84,10 @@ type LastKnown = {
 interface VedarGeoAPI {
   LAST_POS_KEY: string;
   readLastKnown: (now?: number) => LastKnown | null;
+  // Нет у копии модуля из кеша прежней версии: страница новая, модуль старый.
+  // Подсказка тогда не показывается, а поиск координат обязан запуститься.
+  readLastPlace?: (now?: number) => LastKnown | null;
+  lastPlaceNote?: (place: LastKnown) => string;
   attachDistance: (last: LastKnown | null, curLat: number | null, curLng: number | null) => LastKnown | null;
   progressLabel: (seconds: number) => string;
   accuracyLabel: (acc: number | null, refining?: boolean) => string;
@@ -161,6 +173,9 @@ export default function SosPage() {
   const bestFixRef = useRef<{ lat: number; lng: number; acc: number | null } | null>(null);
   const [geoError, setGeoError] = useState<GeoErrorInfo | null>(null);
   const [lastKnown, setLastKnown] = useState<LastKnown | null>(null);
+  // Последнее известное место — пока текущих координат нет, с сетью и без неё.
+  // Только подсказка человеку: ни в сигнал, ни в SMS, ни в QR она не идёт.
+  const [lastPlace, setLastPlace] = useState<{ lat: number; lng: number; note: string } | null>(null);
   // Блок «последний сигнал сети» — страховка для ОФЛАЙНА. При живой сети он
   // зовёт к точке многочасовой давности за десятки километров от человека.
   const [isOnline, setIsOnline] = useState(true);
@@ -183,6 +198,7 @@ export default function SosPage() {
   // последняя известная позиция ТОЛЬКО когда она реально есть (#897).
   useEffect(() => {
     let cancelled = false;
+    let ageTimer: ReturnType<typeof setInterval> | null = null;
     void ensureGeoModule().then((api) => {
       if (cancelled) return;
       if (!api) {
@@ -192,6 +208,13 @@ export default function SosPage() {
       }
       // Последнюю позицию показываем только если она реально существует.
       setLastKnown(api.readLastKnown() ?? null);
+      const refreshLastPlace = () => {
+        const place = api.readLastPlace?.();
+        setLastPlace(place && api.lastPlaceNote ? { lat: place.lat, lng: place.lng, note: api.lastPlaceNote(place) } : null);
+      };
+      refreshLastPlace();
+      // Возраст точки растёт, пока экран открыт: «2 мин назад» не должно висеть час.
+      ageTimer = setInterval(refreshLastPlace, 30_000);
       const locator = api.createLocator({
         onState: (s) => {
           if (cancelled) return;
@@ -223,10 +246,19 @@ export default function SosPage() {
       locatorRef.current = locator;
       locator.start();
     });
-    return () => { cancelled = true; locatorRef.current?.stop(); };
+    return () => {
+      cancelled = true;
+      if (ageTimer) clearInterval(ageTimer);
+      locatorRef.current?.stop();
+    };
   }, []);
 
+  // Экран открылся вместо страницы, которая без сети не пришла. Сам он никуда
+  // не уходит, даже когда сеть вернулась: человек мог уже звонить.
+  const [missedPage, setMissedPage] = useState<string | null>(null);
+
   useEffect(() => {
+    setMissedPage(pageBehindSos(window.location.hash));
     setIsOnline(navigator.onLine);
     const goOnline = () => setIsOnline(true);
     const goOffline = () => setIsOnline(false);
@@ -395,6 +427,7 @@ export default function SosPage() {
     }
   };
 
+  const subtitle = !missedPage ? SUBTITLE.own : isOnline ? SUBTITLE.networkBack : SUBTITLE.noNetwork;
   const sendBusy = sendStatus === 'sending' || sendStatus === 'locating';
   const sendLocked = sendBusy || sendStatus === 'sent' || sendStatus === 'queued';
   // Цвет текста на яркой заливке статуса: --on-danger — контрастная к заливке
@@ -427,9 +460,16 @@ export default function SosPage() {
         <h1 style={{ fontSize: '22px', fontWeight: 700, lineHeight: 1.2, margin: 0, fontFamily: 'var(--font-playfair), Georgia, serif', overflowWrap: 'anywhere' }}>
           Экстренная помощь
         </h1>
-        <p style={{ fontSize: '14px', color: 'var(--text-secondary)', margin: '4px 0 0', lineHeight: 1.4 }}>
-          Звонок, SMS и координаты работают без интернета
-        </p>
+        {/* Все варианты строки лежат в одной клетке, виден один: высота всегда по
+            самому длинному, и кнопка 112 не сдвигается ни при какой ширине и шрифте. */}
+        <div style={{ display: 'grid', fontSize: '14px', color: 'var(--text-secondary)', margin: '4px 0 0', lineHeight: 1.4 }}>
+          {Object.values(SUBTITLE).map((text) => (
+            <p key={text} aria-hidden={text !== subtitle || undefined}
+              style={{ gridArea: '1 / 1', margin: 0, visibility: text === subtitle ? 'visible' : 'hidden' }}>
+              {text}
+            </p>
+          ))}
+        </div>
       </header>
 
       {/* ПЕРВЫМ — позвонить. Прогулка 10.09 (#1779): tel:112 стоял на
@@ -466,6 +506,9 @@ export default function SosPage() {
         <div style={{ fontSize: '26px', fontWeight: 800, fontFamily: 'monospace', flexShrink: 0 }}>{PRIMARY.phone}</div>
       </a>
 
+      {/* Обычная ссылка, не next/link: без сети переход нужен документом. */}
+      {missedPage && <a href={missedPage} style={ONLINE_LINK}>Открыть страницу снова</a>}
+
       {/* Координаты — честная деградация: прогресс, причина отказа, повтор */}
       <div style={{
         ...CARD,
@@ -501,6 +544,19 @@ export default function SosPage() {
               )}
             </>
           )}
+          {!coords && lastPlace && (
+            <div data-testid="sos-last-place" style={{ marginTop: '8px', paddingTop: '8px', borderTop: '1px solid var(--border-strong)' }}>
+              <p style={{ fontSize: '12px', color: 'var(--text-secondary)', margin: 0, fontWeight: 600 }}>
+                Последнее известное место
+              </p>
+              <p style={{ fontSize: '15px', fontWeight: 700, fontFamily: 'monospace', margin: '2px 0 0', color: 'var(--text-primary)', overflowWrap: 'anywhere' }}>
+                {lastPlace.lat.toFixed(5)}, {lastPlace.lng.toFixed(5)}
+              </p>
+              <p style={{ fontSize: '13px', margin: '2px 0 0', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                {lastPlace.note}
+              </p>
+            </div>
+          )}
         </div>
         {geoError && geoError.retryable && (
           <button
@@ -530,7 +586,7 @@ export default function SosPage() {
 
       {/* Данные + отправка в Telegram + SMS на 112 */}
       <div style={{ ...CARD, padding: '14px' }}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '10px', marginBottom: '12px' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px', marginBottom: '12px' }}>
           <div style={{ minWidth: 0 }}>
             <label htmlFor="sos-name" style={FIELD_LABEL}>Ваше имя</label>
             <input

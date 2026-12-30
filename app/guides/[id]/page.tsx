@@ -12,6 +12,7 @@ import { jsonLdHtml } from '@/lib/seo/json-ld-html';
 import { registryAdvertSql, registryView, registryJsonLd, type GuideRegistryView } from '@/lib/guides/registry-235fz';
 import { readGuideRegistry } from '@/lib/guides/registry-read';
 import RegistryLine from '@/components/guides/RegistryLine';
+import { photoSrc } from '@/lib/images/variant';
 
 // Публичный профиль гида — витрина доверия (паттерн 57hours): турист видит
 // ПОДТВЕРЖДЁННЫЕ аттестаты до брони, а не просто «112 аттестованных» цифрой.
@@ -182,7 +183,7 @@ export default async function GuideProfilePage({ params }: { params: Promise<{ i
         <div className="flex items-start gap-5 mb-8">
           {guide.photo_url ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={guide.photo_url} alt={guide.name} className="w-20 h-20 rounded-2xl object-cover flex-shrink-0" />
+            <img src={photoSrc(guide.photo_url, 320)} alt={guide.name} className="w-20 h-20 rounded-2xl object-cover flex-shrink-0" />
           ) : (
             <div className="w-20 h-20 rounded-2xl bg-[var(--ocean)]/10 flex items-center justify-center flex-shrink-0">
               <span className="font-playfair text-2xl font-bold text-[var(--ocean)]">{initials}</span>

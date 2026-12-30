@@ -8,6 +8,7 @@ import { query } from '@/lib/database';
 import { extractTrackpoints } from '@/lib/routes/track';
 import { stripTags } from '@/lib/html/text';
 import { gpxContentDisposition } from '@/lib/routes/gpx-filename';
+import { BORROWED_LINE_JOIN_SQL, OWN_ROUTE_JOIN_SQL } from '@/lib/routes/borrowed-line';
 
 export const dynamic = 'force-dynamic';
 
@@ -49,20 +50,8 @@ export async function GET(
          ark.payload,
          COALESCE(kr.geometry, krs.geometry) AS geometry
        FROM agent_route_knowledge ark
-       LEFT JOIN kamchatka_routes kr ON kr.id = ark.id
-       LEFT JOIN LATERAL (
-         -- Трек места может жить отдельной строкой kamchatka_routes:
-         -- «Гора Замок» — точка, её трек — маршрут. Связь: metadata.place_ark_id
-         -- (backfill скрейпа) или общий source_url
-         SELECT geometry FROM kamchatka_routes k2
-         WHERE k2.geometry IS NOT NULL
-           AND k2.id <> ark.id
-           AND (
-             k2.metadata->>'place_ark_id' = ark.id::text
-             OR (ark.source_url IS NOT NULL AND k2.source_url = ark.source_url)
-           )
-         LIMIT 1
-       ) krs ON TRUE
+     ${OWN_ROUTE_JOIN_SQL}
+       ${BORROWED_LINE_JOIN_SQL}
        WHERE ark.id = $1 AND ark.is_visible = TRUE`,
       [id]
     );

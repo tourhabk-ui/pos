@@ -6,7 +6,7 @@
  * different canonical than user»). Нет ЧПУ — адрес по id, как было.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { ReactElement } from 'react';
+import { Suspense, type ReactElement } from 'react';
 
 const queryMock = vi.fn();
 vi.mock('@/lib/routes/catalog-query', () => ({
@@ -21,6 +21,19 @@ vi.mock('@/lib/routes/live-categories', () => ({ listLiveCategories: vi.fn(async
 import RoutesPage from '@/app/routes/(list)/page';
 
 const UUID_RE = /\/(?:places|routes)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
+
+/** Список внутри <Suspense> уходит в конец ответа: до него человек видит подвал (30.12, CLS 1–3 на /places, та же обёртка была на /routes). */
+function insideSuspense(node: unknown, prop: string, inside = false): boolean | null {
+  if (!node || typeof node !== 'object') return null;
+  const el = node as ReactElement & { props?: Record<string, unknown> };
+  if (el.props && prop in el.props) return inside;
+  const children = el.props?.children;
+  for (const c of Array.isArray(children) ? children : [children]) {
+    const found = insideSuspense(c, prop, inside || el.type === Suspense);
+    if (found !== null) return found;
+  }
+  return null;
+}
 
 function collectHtml(node: unknown, out: string[]): void {
   if (!node || typeof node !== 'object') return;
@@ -48,6 +61,11 @@ const NO_SLUG_UUID = '4665abb2-7b6f-44eb-91f6-589b1603215c';
 
 describe('/routes JSON-LD ItemList — адреса по ЧПУ', () => {
   beforeEach(() => queryMock.mockReset());
+
+  it('список маршрутов — в самой странице, а не за границей ожидания', async () => {
+    queryMock.mockResolvedValue({ items: [], meta: { total: 0, pages: 1 } });
+    expect(insideSuspense(await RoutesPage({ searchParams: Promise.resolve({}) }), 'initialItems')).toBe(false);
+  });
 
   it('маршрут и место с ЧПУ — без UUID в адресе; без ЧПУ — по id', async () => {
     queryMock.mockResolvedValue({

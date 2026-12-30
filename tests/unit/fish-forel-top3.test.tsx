@@ -73,8 +73,9 @@ describe('/fish/forel: усиление под топ-3 (19.12.2026)', () => {
     expect(html).toContain('https://www.kamchatsky-krai.ru/geography/red-book-1/forel.htm');
   });
 
-  it('летние туры (без зимних) строго ниже «Путёвка и правила», честная подпись и /hub/fishing', async () => {
+  it('летние туры строго ниже «Путёвка и правила», честная подпись и /hub/fishing', async () => {
     const html = await renderFish('forel');
+    // Этот зимний тур рыбу не называет — на странице форели его нет.
     expect(html).not.toContain('Зимняя рыбалка: ноябрь — январь');
     expect(html).toContain('Летняя рыбалка на чавычу и нерку');
     expect(html).toContain('Летняя рыбалка на кижуча');

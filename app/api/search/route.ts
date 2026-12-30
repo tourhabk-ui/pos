@@ -22,6 +22,7 @@ import { noteSemanticSearchOff, semanticSearchEnabled } from '@/lib/ai/semantic-
 import { parksSearchQuery, placesSearchQuery, routesSearchQuery } from '@/lib/search/geo-query';
 import { findToursForQuery, tourPriceFrom } from '@/lib/search/tour-query-match';
 import { activityLabel } from '@/lib/tours/labels';
+import { isOldName, oldNameWords } from '@/lib/history/words';
 import { tourPath } from '@/lib/tours/tour-url';
 import { parkKindLabel } from '@/lib/parks/park-kind';
 
@@ -228,7 +229,9 @@ export async function GET(request: NextRequest) {
         id: `place-${r.id as string}`,
         type: 'place' as const,
         title: r.title as string,
-        subtitle: LOCATION_LABELS[r.location_type as string] ?? 'Место',
+        // Нашли по старому имени (#4784) — так и сказано, с годом книги.
+        subtitle: [LOCATION_LABELS[r.location_type as string] ?? 'Место', isOldName(r.old_name) ? oldNameWords(r.old_name) : null]
+          .filter(Boolean).join(' · '),
         href: `/places/${r.id as string}`,
       })),
       ...parksResult.rows.map(r => ({

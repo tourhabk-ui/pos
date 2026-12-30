@@ -46,6 +46,8 @@ export const MODERATED_TOUR_COLUMNS = [
   'location_name', 'location_type', 'latitude', 'longitude',
   // Главное место — связь «тур → место»: по ней карточка места показывает тур.
   'main_place_id',
+  // Маршрут — связь «тур → маршрут»: страница маршрута показывает тур и его цену (#4678).
+  'route_id',
   'season_start', 'season_end', 'seasonal_only',
 ] as const;
 
@@ -90,6 +92,7 @@ export const TOUR_FIELD_LABELS: Record<ModeratedTourColumn, string> = {
   latitude: 'Широта',
   longitude: 'Долгота',
   main_place_id: 'Главное место',
+  route_id: 'Маршрут',
   season_start: 'Начало сезона',
   season_end: 'Конец сезона',
   seasonal_only: 'Только в сезон',
@@ -262,15 +265,26 @@ function photosOf(v: unknown): string[] {
  */
 export interface TourValueContext {
   placeNames?: ReadonlyMap<string, string> | null;
+  /** Названия маршрутов — по тому же правилу. */
+  routeNames?: ReadonlyMap<string, string> | null;
   /** Кто предложил поле, словами: {колонка: чем занят автомат}. */
   proposedBy?: Partial<Record<ModeratedTourColumn, string>>;
 }
 
 /** Адреса мест, названные в строках и правках: по ним читаются имена. */
 export function mainPlaceIdsOf(...rows: Array<Record<string, unknown> | null | undefined>): string[] {
+  return idsOf('main_place_id', rows);
+}
+
+/** Номера маршрутов, названные в строках и правках. */
+export function routeIdsOf(...rows: Array<Record<string, unknown> | null | undefined>): string[] {
+  return idsOf('route_id', rows);
+}
+
+function idsOf(field: 'main_place_id' | 'route_id', rows: Array<Record<string, unknown> | null | undefined>): string[] {
   const ids = new Set<string>();
   for (const row of rows) {
-    const id = row?.main_place_id;
+    const id = row?.[field];
     if (typeof id === 'string' && id.trim() !== '') ids.add(id);
   }
   return [...ids];
@@ -281,6 +295,13 @@ function mainPlaceText(value: unknown, ctx: TourValueContext | undefined): strin
   const names = ctx?.placeNames;
   if (names === undefined || names === null) return `место ${id} (название не прочитано)`;
   return names.get(id) ?? `место не найдено в справочнике (${id})`;
+}
+
+function routeText(value: unknown, ctx: TourValueContext | undefined): string {
+  const id = String(value);
+  const names = ctx?.routeNames;
+  if (names === undefined || names === null) return `маршрут ${id} (название не прочитано)`;
+  return names.get(id) ?? `маршрут не найден (${id})`;
 }
 
 export function tourValueText(field: ModeratedTourColumn, value: unknown, ctx?: TourValueContext): string {
@@ -309,6 +330,7 @@ export function tourValueText(field: ModeratedTourColumn, value: unknown, ctx?: 
   if (field === 'duration_type') return DURATION_TYPE_WORDS[String(value)] ?? String(value);
   if (field === 'location_type') return locationTypeLabel(String(value));
   if (field === 'main_place_id') return mainPlaceText(value, ctx);
+  if (field === 'route_id') return routeText(value, ctx);
   if (field === 'photos' || field === 'tour_image') {
     const n = photosOf(value).length;
     return `снимков: ${n}`;

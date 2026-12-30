@@ -17,7 +17,7 @@ vi.mock('@/lib/articles/queries', () => ({ getArticle: async () => db.article, l
 vi.mock('@/lib/fish/fishing-tours', () => ({
   getFishingTours: async () => ['Летняя рыбалка 1', 'Зимняя рыбалка', 'Летняя рыбалка 2', 'Летняя рыбалка 3', 'Летняя рыбалка 4'].map((title, id) => ({
     id, title, slug: `f-${id}`, base_price: 28000, price_unit: 'per_person', duration_hours: 24, operator_name: 'К', operator_slug: null, operator_public: false,
-    named_species: title === 'Зимняя рыбалка' ? ['mikizha'] : [],
+    named_species: title === 'Зимняя рыбалка' ? ['mikizha', 'forel'] : [],
   })),
 }));
 vi.mock('@/lib/landings/tours', async (orig) => ({ ...(await orig<object>()), loadPublicTours: async () => db.rows }));
@@ -164,13 +164,13 @@ describe('страница рыбы', () => {
     return renderToStaticMarkup(await Page({ params: Promise.resolve({ id }) }));
   };
 
-  it('форель: строка «Туры» считает показанные туры и ведёт к блоку, зимней рыбалки нет', async () => {
+  it('форель: строка «Туры» считает показанные туры и ведёт к блоку, зимний тур, назвавший форель, на месте (#4713)', async () => {
     const html = await fishHtml('forel');
     const line = html.slice(html.indexOf('data-fish-tours-line'));
     expect(line).toContain('href="#tury"');
-    expect(line).toContain('3 рыболовных тура — ниже на странице');
-    expect(html).not.toContain('Зимняя рыбалка');
-    expect(html.split('data-tour-id').length - 1).toBe(3);
+    expect(line).toContain('5 рыболовных туров — ниже на странице');
+    expect(html).toContain('Зимняя рыбалка');
+    expect(html.split('data-tour-id').length - 1).toBe(5);
     expect(html).toContain('id="tury"');
   });
 

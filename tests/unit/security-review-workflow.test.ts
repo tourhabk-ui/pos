@@ -811,13 +811,13 @@ describe('платное ревью — только где ошибка сто�
       'trending', 'trip', 'webmcp', 'wishlist', 'fish-species.ts', 'planner-constants.ts',
     ],
     'тексты, страницы, переводы, оформление': [
-      'articles', 'blog', 'calendar', 'chronicle', 'currency', 'dates', 'docs', 'fish', 'help', 'history', 'html', 'http', 'hub', 'i18n', 'landings', 'layout',
+      'articles', 'calendar', 'chronicle', 'currency', 'dates', 'docs', 'fish', 'help', 'history', 'html', 'http', 'hub', 'i18n', 'landings', 'layout',
       'partner-sites', 'seo', 'facts', 'text', 'ui', 'utils', 'zh', 'mchs-top16.ts', 'share.ts', 'text-links.ts', 'theme.ts',
     ],
     'снимки и видео': ['images', 'media'],
     'кэш статичных дополнений карточек (в кэш попадает сокращённое публичное имя автора отзыва «Имя Ф.», не полное users.name; без входа и оплаты)': ['cache/static-extras.ts'],
     'журналы, переписи, качество кода': [
-      'errors', 'events', 'funnel', 'log', 'moderation', 'monitoring', 'observability', 'quality', 'seo-geo', 'server-errors', 'stats',
+      'errors', 'events', 'funnel', 'log', 'moderation', 'observability', 'quality', 'seo-geo', 'server-errors', 'stats',
     ],
     'база, сборка, внешнее чтение без данных людей': [
       'build', 'database', 'db', 'lodging', 'scraping', 'types', 'x', 'config.ts', 'database.ts', 'db-pool.ts', 'platform-settings.ts',

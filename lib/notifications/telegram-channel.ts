@@ -46,7 +46,7 @@ import {
   type TgSentMessage,
 } from '@/lib/notifications/tg-sent-messages';
 import { publicPartnerSql } from '@/lib/partners/test-profile';
-import { blockTelegramChannelPost } from '@/lib/notifications/telegram-channels-guard';
+import { blockTelegramChannelPost, telegramChannelsDisabled, TELEGRAM_CHANNELS_OFF_REASON } from '@/lib/notifications/telegram-channels-guard';
 
 // ── helpers ───────────────────────────────────────────────────────────────────
 
@@ -684,18 +684,20 @@ export async function postToAllChannels(post: ChannelPost): Promise<ChannelPostR
 }
 
 /** Каналы поста администратора: настроены ли они на сервере — для превью до «Да». */
-export function adminPostChannels(): { telegram: boolean; max: boolean } {
+export function adminPostChannels(): { telegram: boolean; telegramClosed: boolean; max: boolean } {
   return {
     telegram: Boolean(process.env.TELEGRAM_CHANNEL_ID && process.env.TELEGRAM_BOT_TOKEN),
+    /** Каналы Telegram закрыты (telegram-channels-guard): пост идёт только в MAX. */
+    telegramClosed: telegramChannelsDisabled(),
     max: Boolean(process.env.MAX_BOT_TOKEN && process.env.MAX_CHANNEL_ID),
   };
 }
 
-/** Исход канала: ушло или нет и почему. */
-export type ChannelMark = { ok: true } | { ok: false; error: string };
+/** Исход канала: ушло или нет и почему. `closed` — канал закрыт решением владельца, это не сбой. */
+export type ChannelMark = { ok: true } | { ok: false; error: string; closed?: true };
 
 export type AdminPostResult =
-  /** Telegram-канал не настроен на сервере: не отправлено никуда. */
+  /** Публиковать некуда — канал не настроен на сервере: не отправлено никуда. */
   | { kind: 'not_configured' }
   /** Проверка текста не пропустила: не отправлено никуда. */
   | { kind: 'refused'; reason: string }
@@ -709,13 +711,16 @@ export type AdminPostResult =
  * Telegram, затем MAX — и ответа MAX ждёт, чтобы назвать исход человеку.
  */
 export async function postAdminText(html: string): Promise<AdminPostResult> {
-  const channelId = process.env.TELEGRAM_CHANNEL_ID;
-  if (!channelId || !process.env.TELEGRAM_BOT_TOKEN) return { kind: 'not_configured' };
-  const r = await postToAllChannels({ channelId, postType: 'admin_max', text: html, awaitMax: true });
+  const to = adminPostChannels();
+  if (to.telegramClosed ? !to.max : !to.telegram) return { kind: 'not_configured' };
+  const r = await postToAllChannels({ channelId: process.env.TELEGRAM_CHANNEL_ID ?? '', postType: 'admin_max', text: html, awaitMax: true });
   if (r.checkRefused !== undefined) return { kind: 'refused', reason: r.checkRefused };
   return {
     kind: 'sent',
-    telegram: r.ok ? { ok: true } : { ok: false, error: r.error ?? 'Telegram не ответил' },
+    // Закрытый канал отвечает публикатору «ok» (отправка погашена, а не сорвалась) — человеку это не «ушло».
+    telegram: to.telegramClosed
+      ? { ok: false, error: TELEGRAM_CHANNELS_OFF_REASON, closed: true }
+      : r.ok ? { ok: true } : { ok: false, error: r.error ?? 'Telegram не ответил' },
     max: r.max?.ok ? { ok: true } : { ok: false, error: r.max?.error ?? 'MAX не ответил' },
   };
 }

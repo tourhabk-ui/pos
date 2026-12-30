@@ -3,6 +3,7 @@ import { LANDING_CANONICAL } from '@/lib/landings/landings';
 import { LandingCrossLink } from '@/components/landings/LandingCrossLink';
 import { cache } from 'react';
 import { notFound, permanentRedirect } from 'next/navigation';
+import { routeDurationDays } from '@/lib/routes/route-days';
 import RouteDetailClient, { type RouteDetail } from './_RouteDetailClient';
 import { loadRouteDetail, logQueryFailure } from '@/lib/routes/route-detail';
 import { relatedRoutesFor, type RelatedRoute } from '@/lib/routes/related';
@@ -23,6 +24,7 @@ import { stripTags } from '@/lib/html/text';
 import { routeDescription } from '@/lib/seo/place-meta';
 import { routeSearchMeta } from '@/lib/seo/route-search-meta';
 import { routeSplitTitle } from '@/lib/seo/title-split-1112';
+import { ogPhotoSrc } from '@/lib/images/variant';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { shownPhotoSql } from '@/lib/images/origin';
 import { brandedTitle, fitTitleRequired, ROUTE_TITLE_TAILS } from '@/lib/seo/title-fit';
@@ -171,8 +173,7 @@ async function getRouteRaw(idOrSlug: string) {
       lat: r.lat != null ? parseFloat(r.lat as string) : null,
       lng: r.lng != null ? parseFloat(r.lng as string) : null,
       sourceUrl: publicSourceUrl(r.source_url as string | null, r.source_name as string | null),
-      durationDays: payload.duration_days != null ? Number(payload.duration_days)
-        : r.kr_duration_days != null ? Number(r.kr_duration_days) : null,
+      durationDays: routeDurationDays(payload.duration_days, r.kr_duration_days, r.duration_hours),
       // Тип проверяется, а не обещается: у двух маршрутов season — массив, и
       // каст `as string` ронял generateMetadata (500 боту, перепись 13.10).
       season: payloadText(payload.season) ?? payloadText(r.kr_season),
@@ -320,9 +321,9 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   // сайта. Без последней ссылка раскрывалась голым текстом: openGraph
   // страницы заменяет картинку layout целиком (аудит 01.10, 397 маршрутов).
   const images = route.photos?.length
-    ? route.photos.slice(0, 1).map(url => ({ url, width: 1200, height: 630, alt: route.title }))
+    ? route.photos.slice(0, 1).map(url => ({ url: ogPhotoSrc(url), alt: route.title }))
     : route.hasRealPhoto
-      ? [{ url: `/api/images/route/${route.id}`, alt: route.title }]
+      ? [{ url: ogPhotoSrc(`/api/images/route/${route.id}`), alt: route.title }]
       : defaultOgImages();
 
   return {

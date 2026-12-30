@@ -21,6 +21,8 @@ export interface ApprovedVariant {
   /** Способ передвижения словами парка; null — не указан. */
   movement: string | null;
   passportUrls: string[];
+  /** Паспорт у парка записан, но его файл не открывается (`PASSPORT_BROKEN_WORDS`). */
+  passportBroken: boolean;
   trackUrl: string | null;
   sourceUrl: string;
   /** Когда прочитана страница парка, 'YYYY-MM-DD'. */
@@ -73,9 +75,23 @@ export function approvedRouteLines(c: ApprovedRouteCase | null): string[] {
   const lines: string[] = [];
   for (const vs of byTitle.values()) {
     const v0 = vs[0]!;
-    lines.push(`Утверждённый маршрут парка (${v0.parkName}): «${v0.title}» — ${vs.map((v) => `${variantWords(v)}, ${variantStatusWords(v)}`).join('; ')}.`);
+    lines.push(`Утверждённый маршрут парка (${v0.parkName}): «${v0.title}» — ${vs.map((v) => `${variantWords(v)}, ${variantStatusWords(v)}${v.passportBroken ? `, ${passportBrokenWords(v)}` : ''}`).join('; ')}.`);
   }
   const first = c.variants[0]!;
-  lines.push(`Паспорт маршрута и GPS-трек — на сайте парка; источник: ${first.sourceUrl} (прочитано ${readOnWords(first.readOn)}).`);
+  // Все паспорта записи не открываются — не обещать их на сайте парка (ревью #4857).
+  const noPassport = c.variants.some((v) => v.passportBroken) && c.variants.every((v) => v.passportUrls.length === 0);
+  lines.push(`${noPassport ? 'GPS-трек' : 'Паспорт маршрута и GPS-трек'} — на сайте парка; источник: ${first.sourceUrl} (прочитано ${readOnWords(first.readOn)}).`);
   return lines;
+}
+
+/**
+ * Папка зимних паспортов на сайте парка отвечает ошибкой 500 — и со страницы
+ * парка тоже (проверено 30.12.2026, все 15 файлов). Ссылку в ошибку карточка не
+ * даёт. Парк починит папку — константу снять.
+ */
+export const PASSPORT_BROKEN_FOLDER = '/images/2024/pasporta_zima_2025/';
+export const PASSPORT_BROKEN_WORDS = 'паспорт на сайте парка не открывается (проверено 30 декабря 2026)';
+/** Рядом есть открывающийся паспорт («Вокруг Вершинской») — не говорить, что нет ни одного (ревью #4857). */
+export function passportBrokenWords(v: Pick<ApprovedVariant, 'passportUrls'>): string {
+  return v.passportUrls.length > 0 ? `ещё один ${PASSPORT_BROKEN_WORDS}` : PASSPORT_BROKEN_WORDS;
 }

@@ -116,7 +116,7 @@ describe('страница места: превью ссылки и размет
   it('og:image — наш снимок места, хотя в photo_url лежит чужая ссылка', async () => {
     row = placeRow({ real_photo: `/api/images/route/${ARK}` });
     const meta = await generateMetadata({ params: params() });
-    expect((meta.openGraph?.images as Array<{ url: string }>)[0].url).toBe(`/api/images/route/${ARK}`);
+    expect((meta.openGraph?.images as Array<{ url: string }>)[0].url).toBe(`/api/images/route/${ARK}?w=og`);
   });
 
   it('своего снимка нет — превью картинкой сайта, а не чужой ссылкой', async () => {

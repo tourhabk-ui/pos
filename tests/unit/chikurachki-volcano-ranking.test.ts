@@ -33,7 +33,7 @@ describe('#2888 — Чикурачки и ранжирование вулкан�
   });
 
   it('get_place_info и страж зовут одно правило; у стража видимые по-прежнему первыми (08.11)', () => {
-    expect(read('lib/kuzmich/place-info-tool.ts')).toContain("ORDER BY ${placeRankOrderSql('p', exactParam)}");
+    expect(read('lib/kuzmich/place-info-tool.ts')).toContain("ORDER BY (old.name IS NOT NULL) DESC, ${placeRankOrderSql('p', exactParam)}");
     expect(read('lib/kuzmich/guardian-context.ts')).toContain(
       "ORDER BY (p.is_visible IS NOT FALSE) DESC, ${placeRankOrderSql('p', exactParam)}",
     );

@@ -19,8 +19,10 @@
 import { cacheDateText, cacheStaticExtras } from '@/lib/cache/static-extras';
 import { query } from '@/lib/database';
 import { pool } from '@/lib/db-pool';
+import { routeDurationDays } from '@/lib/routes/route-days';
 import { extractTrackpoints, decimateTrackWithScale } from '@/lib/routes/track';
 import { accumulateRelief } from '@/lib/routes/relief';
+import { BORROWED_LINE_JOIN_SQL, OWN_ROUTE_JOIN_SQL } from '@/lib/routes/borrowed-line';
 import { collapseOperationalAlerts } from '@/lib/routes/operational-alerts';
 import { buildRoutePassport } from '@/lib/routes/passport';
 import { MIN_ROUTE_WAYPOINTS } from '@/lib/routes/navigability';
@@ -366,6 +368,7 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
        kr.elevation_max_m,
        kr.surface_types,
        kr.duration_hours AS kr_duration_hours,
+       kr.duration_days AS kr_duration_days,
        kr.pdf_url,
        kr.official_passport_url,
        kr.passport_agency,
@@ -385,21 +388,8 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
      -- id VIEW для маршрутов — COALESCE(ark_id, id): строка kamchatka_routes
      -- ищется по обоим, иначе маршрут с заполненным ark_id терял трек,
      -- МЧС-поля и waypoints (id-пространства расходились молча).
-     LEFT JOIN kamchatka_routes kr ON kr.id = ark.id OR kr.ark_id = ark.id
-     LEFT JOIN LATERAL (
-       -- Трек места может жить отдельной строкой kamchatka_routes
-       -- (точка «Гора Замок» ↔ её маршрут): связь через metadata.place_ark_id
-       -- или общий source_url — та же логика, что в GPX-экспорте
-       SELECT geometry FROM kamchatka_routes k2
-       WHERE k2.geometry IS NOT NULL
-         AND k2.id <> ark.id
-         AND k2.id IS DISTINCT FROM kr.id
-         AND (
-           k2.metadata->>'place_ark_id' = ark.id::text
-           OR (ark.source_url IS NOT NULL AND k2.source_url = ark.source_url)
-         )
-       LIMIT 1
-     ) krs ON TRUE
+     ${OWN_ROUTE_JOIN_SQL}
+     ${BORROWED_LINE_JOIN_SQL}
      LEFT JOIN LATERAL (
        SELECT slug, display_name FROM parks
        WHERE kr.park_name IS NOT NULL
@@ -582,7 +572,7 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
       // payload — JSONB: season бывает массивом (перепись 13.10) — тип проверяется.
       season:      payloadText(payload.season) ?? payloadText(r.kr_season),
       difficulty:  payloadText(payload.difficulty),
-      durationDays: payload.duration_days != null ? Number(payload.duration_days) : null,
+      durationDays: routeDurationDays(payload.duration_days, r.kr_duration_days, r.kr_duration_hours),
       bestMonths:  payloadStrings(payload.best_months),
       altitude:    payload.altitude != null ? Number(payload.altitude) : null,
       groupSizeMax: payload.group_size_max != null ? Number(payload.group_size_max) : null,

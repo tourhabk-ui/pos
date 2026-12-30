@@ -11,6 +11,7 @@ import { CHRONICLE_ARTICLES, CHRONICLE_BY_SLUG } from '@/lib/chronicle/articles'
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { metaDescription } from '@/lib/seo/meta-description';
 import { photoPath } from '@/lib/images/photo-key';
+import { ogPhotoSrc, photoSrc } from '@/lib/images/variant';
 
 // Статьи — константа в коде, базы страница не трогает: собрать их на сборке
 // безопасно (ср. tests/unit/no-build-time-db.test.ts).
@@ -35,7 +36,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     openGraph: {
       // Главный кадр статьи — и превью в мессенджерах; нет его — общий кадр.
       images: a.hero
-        ? [{ url: `https://vedarai.ru${photoPath(a.hero.key)}`, width: a.hero.width, height: a.hero.height, alt: a.hero.alt }]
+        ? [{ url: `https://vedarai.ru${ogPhotoSrc(photoPath(a.hero.key))}`, alt: a.hero.alt }]
         : defaultOgImages(),
       title: a.title,
       description,
@@ -90,7 +91,7 @@ export default async function ChronicleArticlePage({ params }: Props) {
           {a.hero && (
             <figure className="mb-8">
               <Image
-                src={photoPath(a.hero.key)}
+                src={photoSrc(photoPath(a.hero.key), 1280)}
                 alt={a.hero.alt}
                 width={a.hero.width}
                 height={a.hero.height}

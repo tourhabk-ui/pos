@@ -369,7 +369,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
   const operatorBadge = tour.operator_logo ? (
     <div className="w-14 h-14 rounded-full overflow-hidden shrink-0 relative bg-[var(--bg-hover)]">
       <Image
-        src={tour.operator_logo}
+        src={photoSrc(tour.operator_logo, 320)}
         alt={`Логотип: ${tour.operator_name}`}
         fill
         className="object-cover"
@@ -1190,7 +1190,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
                             // eslint-disable-next-line @next/next/no-img-element
                             <img
                               key={url}
-                              src={url}
+                              src={photoSrc(url, 320)}
                               alt={`Фото из отзыва ${r.author_name}`}
                               loading="lazy"
                               className="w-20 h-20 rounded-lg object-cover bg-[var(--bg-hover)]"

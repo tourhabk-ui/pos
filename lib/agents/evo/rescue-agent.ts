@@ -30,6 +30,7 @@
  */
 
 import { pool } from '@/lib/db-pool';
+import { KAMCHATKA_TODAY_SQL } from '@/lib/dates/kamchatka-today-sql';
 import { fetchForecastDays } from '@/lib/planner/intelligence';
 import {
   ZONES, ZONE_NAMES, getZoneAssessment, getFullDangerSummary,
@@ -169,8 +170,8 @@ async function loadUpcomingBookings(): Promise<BookingRow[]> {
     LEFT JOIN partners p ON p.id = ot.operator_id
     LEFT JOIN kamchatka_routes kr ON kr.id = ot.route_id
     WHERE ob.booking_status IN ('new', 'confirmed')
-      AND ob.booking_date >= CURRENT_DATE
-      AND ob.booking_date <= CURRENT_DATE + make_interval(days => $1)
+      AND ob.booking_date >= ${KAMCHATKA_TODAY_SQL}
+      AND ob.booking_date <= ${KAMCHATKA_TODAY_SQL} + make_interval(days => $1)
       AND ob.deleted_at IS NULL
     ORDER BY ob.booking_date ASC
     LIMIT 20

@@ -98,15 +98,14 @@ describe('одно правило на все роуты тикетов', () => 
 
   it('в роутах поддержки нет своей проверки роли мимо lib/support/staff', () => {
     // Не только тикеты. Тем же списком requireRole(['admin', 'agent']) роль
-    // `agent` пускали ещё четыре роута: /api/support/feedback (все отзывы с
-    // customer_id и текстом), /api/support/knowledge-base (запись статей
-    // справки, которую GET отдаёт без входа), /api/support/agents и
-    // /api/support/sla.
+    // `agent` пускали ещё четыре роута; из них живёт /api/support/knowledge-base
+    // (запись статей справки, которую GET отдаёт без входа). Отзывы, сотрудники
+    // и сроки ответа сняты 30.12: их не звал ни один экран.
     const dir = join(process.cwd(), 'app/api/support');
     const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true })
       .flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : e.name === 'route.ts' ? [join(d, e.name)] : []));
     const files = walk(dir);
-    expect(files.length).toBeGreaterThanOrEqual(5);
+    expect(files.length).toBeGreaterThanOrEqual(4);
     for (const f of files) {
       const src = readFileSync(f, 'utf8');
       expect(src, f).not.toMatch(/auth\.role === '(agent|admin)'/);
@@ -116,10 +115,7 @@ describe('одно правило на все роуты тикетов', () => 
 
   it('список ролей поддержки — тот же, что у isSupportStaff', () => {
     expect([...SUPPORT_STAFF_ROLES]).toEqual(['admin']);
-    for (const f of [
-      'app/api/support/feedback/route.ts', 'app/api/support/knowledge-base/route.ts',
-      'app/api/support/agents/route.ts', 'app/api/support/sla/route.ts',
-    ]) {
+    for (const f of ['app/api/support/knowledge-base/route.ts']) {
       expect(readFileSync(join(process.cwd(), f), 'utf8'), f).toMatch(/requireRole\(request, \[\.\.\.SUPPORT_STAFF_ROLES\]\)/);
     }
   });

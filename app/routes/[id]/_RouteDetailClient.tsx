@@ -1,5 +1,6 @@
 'use client';
 
+import { photoSrc } from '@/lib/images/variant';
 import type { RouteClosure } from '@/lib/routes/closures';
 import { ClosureNotice } from '@/components/routes/ClosureNotice';
 import { seasonLabel } from '@/lib/routes/season-label';
@@ -388,7 +389,7 @@ function OfferCard({ offer, activityType, onBook }: {
       <div className="relative w-full md:w-40 md:flex-shrink-0 h-48 md:h-auto overflow-hidden">
         {cardImage ? (
           <Image
-            src={cardImage}
+            src={photoSrc(cardImage, 640)}
             alt={offer.tourName}
             fill
             className="object-contain group-hover:scale-110 transition-transform duration-300"
@@ -905,6 +906,9 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   const reliefPoints = reliefPointsAll && reliefPointsAll.length >= 2 ? reliefPointsAll : null;
   const { navWaypoints, trackCoords, mapCenter, cardMapMarkers, track } = mapData;
   const hasTrack = trackCoords != null;
+  // Линии нет — это ответ сервера. Поля track нет вовсе (карточка из старого
+  // кэша) — не знаем, и тогда об отсутствии линии не говорим (§4.0).
+  const lineMissing = !hasTrack && route.track !== undefined;
   const locLabel = locationTypeLabel(route.locationType, 'Маршрут');
   const actLabel = ACTIVITY_TYPE_LABELS[route.activityType ?? 'other'] ?? 'Активный отдых';
 
@@ -1286,7 +1290,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
               врать человеку, который собирается по ним идти.
             */}
             {pathWaypoints.length > 0 && (
-              <section>
+              <section id="route-points" className="scroll-mt-24">
                 <h2 className="text-lg font-playfair font-bold text-[var(--text-primary)] mb-3">
                   Точки маршрута
                 </h2>
@@ -1640,7 +1644,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
           </div>
 
           {/* ── Правый сайдбар — desktop ─────────────────────────────────────── */}
-          <div className={hasTrack || hasGeo ? 'min-w-0' : 'hidden min-w-0 lg:block'}>
+          <div className={hasTrack || hasGeo || lineMissing ? 'min-w-0' : 'hidden min-w-0 lg:block'}>
             {/* На телефоне сайдбар — только «Навигация» и «На карте» (идут после
                 левой колонки); туры, мессенджеры и ссылка оператора — только на
                 десктопе. Один рендер вместо двух копий: карта монтируется ровно
@@ -1824,6 +1828,24 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                     <p className="text-xs" style={{ color: dlState === 'error' ? 'var(--danger)' : 'var(--text-muted)' }}>{dlNote}</p>
                   )}
                 </div>
+              </section>
+            )}
+
+            {/* Без линии кнопок навигации нет — сказано, почему (#4797). */}
+            {lineMissing && (
+              <section data-testid="route-no-line">
+                <h2 className="text-lg font-playfair font-bold text-[var(--text-primary)] mb-3 flex items-center gap-1.5">
+                  <Navigation className="w-3.5 h-3.5 text-[var(--accent)]" /> Навигация
+                </h2>
+                <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
+                  Линии этого маршрута на Ведаре нет. Поэтому нет GPX, навигации и карты для похода без связи.
+                  {pathWaypoints.length > 0 && (
+                    <>
+                      {' '}
+                      <a href="#route-points" className="text-[var(--accent)] underline">Точки маршрута</a>
+                    </>
+                  )}
+                </p>
               </section>
             )}
 

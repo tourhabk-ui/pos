@@ -7,10 +7,11 @@
  * Юнит-проверка текста запроса — tests/unit/routes-catalog-polish.test.tsx;
  * здесь исполняется сам queryCatalog на схеме прода (tests/helpers/pg-schema.ts).
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Pool } from 'pg';
+import { Client, type Pool } from 'pg';
+import { NextRequest } from 'next/server';
 import { createTestDatabase } from '../helpers/pg-schema';
 
 const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
@@ -70,6 +71,78 @@ withPg('каталог маршрутов: порядок, сортировки,
     const { items, meta } = await queryCatalog(schema.parse({ kind: 'route', limit: '2000', ...params }));
     return { titles: items.map((i) => i.title), total: meta.total };
   }
+
+  it('строка маршрута по любому из двух номеров находится без чтения всей таблицы (1640)', async () => {
+    const c = await pool.connect();
+    try {
+      await c.query('BEGIN');
+      // Таблица сцены мала, и без запрета база читала бы её целиком при любом индексе.
+      await c.query('SET LOCAL enable_seqscan = off');
+      const plan = (await c.query<{ 'QUERY PLAN': string }>(
+        `EXPLAIN SELECT 1 FROM kamchatka_routes k WHERE k.id = $1::uuid OR k.ark_id = $1::uuid`,
+        ['00000000-0000-4000-8000-000000000001'],
+      )).rows.map((r) => r['QUERY PLAN']).join('\n');
+      expect(plan).not.toMatch(/Seq Scan/);
+      expect(plan).toContain('kamchatka_routes_pkey');
+    } finally {
+      await c.query('ROLLBACK');
+      c.release();
+    }
+  });
+
+  it('каталог не собирает search_text без нужды, а туры маршрута берёт по индексу (1644)', async () => {
+    const { routeToursKeySql } = await import('@/lib/routes/route-tour-price-sql');
+    const c = await pool.connect();
+    try {
+      await c.query('BEGIN');
+      await c.query('SET LOCAL enable_seqscan = off');
+      const planOf = async (sql: string) =>
+        (await c.query<{ 'QUERY PLAN': string }>(`EXPLAIN (VERBOSE) ${sql}`)).rows.map((r) => r['QUERY PLAN']).join('\n');
+
+      // Обе половины: разбор описания не должен считаться, когда просят один номер.
+      const ids = await planOf('SELECT id FROM agent_route_knowledge');
+      expect(ids).toContain('kamchatka_routes');
+      expect(ids).toContain('places');
+      expect(ids).not.toContain('to_tsvector');
+
+      // Мало назвать индекс: с `OR` база проходит его целиком. Нужен отбор по номеру.
+      const tours = await planOf(
+        `SELECT 1 FROM (SELECT id AS route_id FROM _agent_route_knowledge_legacy) v
+          WHERE ${routeToursKeySql('v', "'00000000-0000-4000-8000-000000000001'::uuid")}`);
+      expect(tours).toMatch(/idx_agent_route_knowledge_legacy_id[\s\S]*Index Cond: \([^\n]*\bid = ANY/);
+    } finally {
+      await c.query('ROLLBACK');
+      c.release();
+    }
+  });
+
+  it('JIT выключен у роли в этой базе (1642), и диагностика каталога это называет', async () => {
+    const jitOfNewConnection = async () => {
+      const c = new Client({ connectionString: process.env.DATABASE_URL });
+      await c.connect();
+      try { return (await c.query<{ jit: string }>('SHOW jit')).rows[0].jit; } finally { await c.end(); }
+    };
+    const migration = readFileSync(join(process.cwd(), 'migrations', '1642_role_jit_off.sql'), 'utf-8');
+    // Настройка роли в базу-копию не переходит, поэтому миграция играется здесь.
+    expect(await jitOfNewConnection()).toBe('on');
+    await pool.query(migration);
+    await pool.query(migration);
+    expect(await jitOfNewConnection()).toBe('off');
+
+    vi.stubEnv('CRON_SECRET', 'diag-pg-secret');
+    try {
+      const { GET } = await import('@/app/api/cron/catalog-diag/route');
+      const res = await GET(new NextRequest('http://x/api/cron/catalog-diag', { headers: { authorization: 'Bearer diag-pg-secret' } }));
+      const body = await res.json() as { steps: Array<{ step: string; ok: boolean; ms?: number; candidates?: Array<Record<string, string>> }> };
+      expect(body.steps.filter((x) => !x.ok)).toEqual([]);
+      const settings = body.steps.find((x) => /настройки базы/.test(x.step))?.candidates ?? [];
+      expect(settings.map((x) => x.name)).toContain('jit');
+      const plan = body.steps.find((x) => /^план/.test(x.step))?.candidates ?? [];
+      expect(plan.map((x) => x['QUERY PLAN']).join('\n')).toMatch(/Execution Time/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   it('статья «Долина гейзеров» (1579): история и правила, без среза цен; сезон — словами посадочной; повтор ничего не меняет', async () => {
     // Статьи заведены на проде загрузчиком: миграции их только правят. Строка своя, текст кладёт 1471.

@@ -9,7 +9,7 @@
  * `composeVolcanoReport` — а разборщик обязан вернуть то, что в них положили.
  * Изменил производитель формат — красный здесь, а не тихий пустой снимок.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -96,6 +96,7 @@ describe('get_tours → факты (тексты делает настоящий
 
 describe('get_tour_availability → даты', () => {
   beforeEach(() => { q.mockReset(); availability.mockReset(); });
+  afterEach(() => { vi.useRealTimers(); });
 
   it('строки дат и мест разбираются, единица сохраняется', async () => {
     q.mockResolvedValueOnce({ rows: [{ id: 27, title: 'Сплав', base_price: 13000, price_unit: 'per_tour' }] });
@@ -113,6 +114,8 @@ describe('get_tour_availability → даты', () => {
   });
 
   it('свободных дат нет — none_free, это не отказ разбора', async () => {
+    // Год у даты пишется, когда он не нынешний, — день вопроса закреплён.
+    vi.setSystemTime(new Date('2026-12-20T00:00:00Z'));
     q.mockResolvedValueOnce({ rows: [{ id: 27, title: 'Сплав', base_price: 13000, price_unit: 'per_person' }] });
     // Расписание у тура есть — значит пусто это именно «мест нет» (29.09).
     q.mockResolvedValueOnce({ rows: [{ has: true }] });

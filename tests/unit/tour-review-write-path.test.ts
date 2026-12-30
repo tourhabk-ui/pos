@@ -141,12 +141,4 @@ describe('кабинет туриста и SDK — та же таблица, ч�
     expect(src).toMatch(/\/api\/reviews\/tour\/\$\{/);
     expect(src).not.toMatch(/fetch\('\/api\/reviews',/);
   });
-
-  it('SDK-инструменты Кузьмича не считают рейтинг по мёртвой таблице', () => {
-    const src = read('lib/agents/sdk/tourist-tools.ts');
-    expect(src).not.toMatch(/FROM reviews\b/);
-    // Рейтинг — денормализованные t.rating/t.review_count, которые
-    // пересчитывает запись отзыва по видимым строкам operator_tour_reviews.
-    expect(src).toMatch(/t\.rating AS avg_rating/);
-  });
 });

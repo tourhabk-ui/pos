@@ -51,7 +51,7 @@ export const LEVELS = {
 /** Каталоги и расширения, которые читаем. */
 export const SCAN_DIRS = ['app', 'components'];
 export const SCAN_EXT = /\.(?:tsx|ts|css)$/;
-const SKIP_DIR = new Set(['node_modules', '.next', '_archive', 'tests', 'test', '__tests__', 'public', 'coverage']);
+const SKIP_DIR = new Set(['node_modules', '.next', 'tests', 'test', '__tests__', 'public', 'coverage']);
 const SKIP_FILE = /\.(?:test|spec)\.[tj]sx?$/;
 
 /**

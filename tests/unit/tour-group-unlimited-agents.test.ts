@@ -22,7 +22,6 @@ import { fetchDocument } from '@/lib/mcp/connector-tools';
 import { buildTourPostText } from '@/lib/notifications/tour-channel-post';
 import { generateYandexYmlFeed } from '@/lib/channels/yandex';
 import { generateAvitoXmlFeed } from '@/lib/channels/avito';
-import { getTouristTools } from '@/lib/agents/sdk/tourist-tools';
 import { GET as toursFeed } from '@/app/api/tours-feed/route';
 import { GET as availabilityDay } from '@/app/api/availability/day/route';
 import type { ChannelTour } from '@/lib/channels/types';
@@ -165,38 +164,6 @@ describe('пост канала и фид Яндекса', () => {
     const xml = generateYandexYmlFeed([{ ...channelTour, group_size_unlimited: false }]);
     expect(xml).toContain('<param name="Размер группы">до 12 чел.</param>');
     expect(xml).toContain('Группа до 12 человек.');
-  });
-});
-
-describe('SDK-инструменты агента: search_tours и get_tour_details', () => {
-  const tools = getTouristTools(null);
-  const run = async (name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
-    const tool = tools.find((t) => t.name === name)!;
-    return JSON.parse(await tool.execute(args)) as Record<string, unknown>;
-  };
-  const ROW = {
-    id: 77, slug: 'zaporozhets-kurilskoe-ozero-3-dnya', title: 'Курильское озеро', description: null, base_price: 95000,
-    activity_type: 'jeep', duration_days: 3, difficulty: 'easy', location_name: 'Курильское озеро', included: null,
-    not_included: null, what_to_bring: null, min_participants: 1, max_participants: 12, available_slots: null,
-    next_available_date: null, season_start: null, season_end: null, tour_image: null, operator_name: 'Андрей Запорожец',
-    operator_phone: null, avg_rating: null, review_count: 0,
-  };
-
-  it('get_tour_details: TRUE — «Группа не ограничена (одна заявка …)», FALSE — прежний диапазон', async () => {
-    query.mockResolvedValueOnce({ rows: [{ ...ROW, group_size_unlimited: true }] });
-    expect((await run('get_tour_details', { tour_id: '77' })).group)
-      .toBe('Группа не ограничена (одна заявка на сайте — до 12 человек)');
-    expect(String(query.mock.calls[0][0])).toContain('t.group_size_unlimited');
-    query.mockResolvedValueOnce({ rows: [{ ...ROW, group_size_unlimited: false }] });
-    expect((await run('get_tour_details', { tour_id: '77' })).group).toBe('1-12 чел.');
-  });
-
-  it('search_tours: строка каталога называет группу тем же правилом', async () => {
-    query.mockResolvedValueOnce({ rows: [{ ...ROW, group_size_unlimited: true }, { ...ROW, id: 79, group_size_unlimited: false }] });
-    const out = await run('search_tours', { query: 'Курильское' });
-    // Порядок строк — правило 1в с жребием дня: сверяем по номеру тура.
-    const groups = Object.fromEntries((out.tours as Array<{ id: number; group: string }>).map((t) => [t.id, t.group]));
-    expect(groups).toEqual({ 77: 'Группа не ограничена (одна заявка на сайте — до 12 человек)', 79: '1-12 чел.' });
   });
 });
 

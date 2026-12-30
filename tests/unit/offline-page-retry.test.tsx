@@ -28,3 +28,12 @@ describe('экран «Связи нет»', () => {
     expect(html.indexOf('href="tel:112"')).toBeLessThan(html.indexOf('data-offline-retry'));
   });
 });
+
+describe('название службы на экране «Связи нет»', () => {
+  it('не обрезается многоточием: длинное имя переносится', () => {
+    const html = renderToStaticMarkup(<OfflinePage />);
+    const rows = [...html.matchAll(/<a href="tel:[^"]+"[\s\S]*?<\/a>/g)].map((m) => m[0]);
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row).not.toMatch(/\btruncate\b|line-clamp/);
+  });
+});

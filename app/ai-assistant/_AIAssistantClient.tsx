@@ -24,6 +24,7 @@ import { useKuzmichWaiting } from '@/hooks/use-kuzmich-waiting';
 import { useLiftAboveConsent } from '@/hooks/useLiftAboveConsent';
 import ChatText from '@/components/kuzmich/ChatText';
 import { readSavedRouteFacts } from '@/lib/offline/route-facts';
+import { photoSrc } from '@/lib/images/variant';
 
 interface TourSuggestion {
   id: number;
@@ -115,7 +116,7 @@ function RouteCard({ route }: { route: RouteRec }) {
       <div className="relative h-36 bg-[var(--bg-hover)]">
         {route.imageUrl ? (
           <Image
-            src={route.imageUrl}
+            src={photoSrc(route.imageUrl, 640)}
             alt={route.title}
             fill
             sizes="(max-width: 600px) 100vw, 480px"
@@ -213,7 +214,7 @@ export function TourCard({ tour }: { tour: TourSuggestion }) {
       <Link href={tourPath(tour)} className="absolute inset-0 z-[1] rounded-lg" aria-label={tour.title} />
       <div className="relative z-[2] pointer-events-none w-16 h-16 rounded-md overflow-hidden shrink-0 bg-[var(--bg-hover)]">
         {tour.tour_image ? (
-          <Image src={tour.tour_image} alt={tour.title} fill sizes="64px" className="object-cover" style={{ objectPosition: tourPhotoPosition(tour.tour_image) }} />
+          <Image src={photoSrc(tour.tour_image, 320)} alt={tour.title} fill sizes="64px" className="object-cover" style={{ objectPosition: tourPhotoPosition(tour.tour_image) }} />
         ) : (
           <div className="w-full h-full flex items-center justify-center">
             <MapPin className="w-5 h-5 text-[var(--text-muted)]" />

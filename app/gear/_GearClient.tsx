@@ -6,6 +6,7 @@ import Image from 'next/image';
 import { Backpack, Star, X } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
 import { GearBookingForm } from '@/components/gear/GearBookingForm';
+import { photoSrc } from '@/lib/images/variant';
 
 /**
  * Публичная витрина аренды снаряжения.
@@ -205,7 +206,7 @@ export default function GearClient() {
                   <div className="relative h-36 bg-[var(--bg-hover)]">
                     {item.images?.[0] ? (
                       <Image
-                        src={item.images[0]}
+                        src={photoSrc(item.images[0], 640)}
                         alt={item.name}
                         fill
                         className="object-cover"

@@ -9,9 +9,20 @@ import { kamchatkaToday } from '@/lib/planner/calendar-days';
 import { buildMovers, compactMovers, mergeSpans } from './daily';
 import type { AiReferralRow, CoverageRow, DailyItemRow, DailySearchRow, DailyStats, ItemDimension, SearchEngineKey } from './daily-types';
 
+/**
+ * Сегодня по Камчатке для проверки строк. Дата проверяется у каждой строки, а их десятки тысяч:
+ * пересчёт на каждой занимал сервер на секунды, поэтому значение живёт одну секунду.
+ */
+let todayMemo = { at: 0, value: '' };
+function todayForRows(): string {
+  const now = Date.now();
+  if (Math.abs(now - todayMemo.at) > 1000) todayMemo = { at: now, value: kamchatkaToday() };
+  return todayMemo.value;
+}
+
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата — в виде ГГГГ-ММ-ДД')
   .refine((s) => !Number.isNaN(Date.parse(s + 'T00:00:00Z')) && new Date(s + 'T00:00:00Z').toISOString().startsWith(s), 'Такой даты нет')
-  .refine((s) => s <= kamchatkaToday(), 'Этот день ещё не наступил');
+  .refine((s) => s <= todayForRows(), 'Этот день ещё не наступил');
 const count = z.number().int().min(0).max(2_000_000_000).nullable();
 const position = z.number().min(0).max(1000).nullable();
 
@@ -37,6 +48,8 @@ export const DailyInput = z.strictObject({
     queries_coverage: Coverage.optional(),
     /** Выгрузка запросов неполная: полученные строки записываются, пропавшие не удаляются. */
     queries_partial: z.boolean().optional(),
+    /** Источник отдаёт не все строки (Google — «top ones»): покрытие расширяется, но сохранённые строки, которых нет в выгрузке, не удаляются. */
+    items_keep_missing: z.boolean().optional(),
   }).optional(),
   ai_referrals: z.strictObject({
     coverage: Coverage,
@@ -166,7 +179,7 @@ export async function recordDaily(input: DailyInput): Promise<DailyWriteResult> 
         result[plural] = uniq.length;
         // Пустая выгрузка страниц или запросов не стирает сохранённые строки.
         const partial = plural === 'pages' ? s.pages_partial === true : s.queries_partial === true;
-        if (uniq.length > 0 && !partial) await client.query(
+        if (uniq.length > 0 && !partial && s.items_keep_missing !== true) await client.query(
           "DELETE FROM seo_geo_search_daily_items i WHERE i.engine = $1 AND i.dimension = $2 AND i.day >= $3::date AND i.day <= $4::date" +
           " AND NOT EXISTS (SELECT 1 FROM unnest($5::text[], $6::text[]) AS k(d, it) WHERE k.d = to_char(i.day, 'YYYY-MM-DD') AND k.it = i.item)",
           [s.engine, dim, cov.from, cov.to, uniq.map((r) => r.day), uniq.map((r) => r.item)],

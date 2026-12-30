@@ -1,65 +1,21 @@
 {
-  "run": 1,
-  "why": "28.12, слово владельца «1»: описания 14 маршрутов пишутся по официальным паспортам. Распознавание через прод ответило 429, у двух маршрутов ссылка на паспорт отвечает 404 — взят паспорт того же маршрута с сайта парка (миграция 1468).",
-  "images": true,
-  "dpi": 90,
-  "maxPages": 6,
+  "run": 7,
+  "why": "29.12, тексты двадцати маршрутов к вулканам: у «Вулкана Ичинская сопка» есть паспорт парка (1468), описание пишется по нему.",
+  "run1_result": "Прогон Actions 52217383974, 28.12: прочитаны 14 паспортов; по ним миграции 1610 (описания) и 1612 (сезон, длина, сложность, ссылка).",
+  "images": false,
+  "dpi": 80,
+  "maxPages": 8,
+  "lists": [],
   "passports": [
     {
-      "slug": "visitkamchatka-5-stroyka",
-      "url": "https://visitkamchatka.ru/upload/route_passports/5_stroyka.pdf"
-    },
-    {
-      "slug": "visitkamchatka-avachin-centre",
-      "url": "https://visitkamchatka.ru/upload/route_passports/avachin_centre.pdf"
-    },
-    {
-      "slug": "visitkamchatka-calm-waterfall",
-      "url": "https://visitkamchatka.ru/upload/route_passports/calm_waterfall.pdf"
-    },
-    {
-      "slug": "visitkamchatka-tolbachik-around",
-      "url": "https://visitkamchatka.ru/upload/route_passports/tolbachik_around.pdf"
-    },
-    {
-      "slug": "visitkamchatka-tolbachik",
-      "url": "https://visitkamchatka.ru/upload/route_passports/tolbachik.pdf"
-    },
-    {
-      "slug": "visitkamchatka-petropavlovsky-light-house-vertical-cape",
-      "url": "https://visitkamchatka.ru/upload/route_passports/petropavlovsky_light_house_vertical_cape.pdf"
-    },
-    {
-      "slug": "visitkamchatka-sem-liman-geyzers",
-      "url": "https://visitkamchatka.ru/upload/route_passports/sem_liman_geyzers.pdf"
-    },
-    {
-      "slug": "visitkamchatka-sem-gluh-uzon",
-      "url": "https://visitkamchatka.ru/upload/route_passports/sem_gluh_uzon.pdf"
-    },
-    {
-      "slug": "vulkan-gorelyy-3d0e808c",
-      "url": "https://visitkamchatka.ru/upload/route_passports/gorel_volcano_summer.pdf"
-    },
-    {
-      "slug": "visitkamchatka-volcano-dygeren",
-      "url": "https://visitkamchatka.ru/upload/route_passports/volcano_dygeren_winter.pdf"
-    },
-    {
-      "slug": "ozero-sinichkino-marshrut",
-      "url": "https://visitkamchatka.ru/upload/route_passports/lake_sinichkino.pdf"
-    },
-    {
-      "slug": "ozero-tolmacheva",
-      "url": "https://visitkamchatka.ru/upload/route_passports/lake_tolmachevo.pdf"
-    },
-    {
-      "slug": "visitkamchatka-radyg-centre",
-      "url": "https://www.vulcanikamchatki.ru/files/pasporta_2024/pasport_4_radygino_-_central_nyj.pdf"
-    },
-    {
-      "slug": "visitkamchatka-talov-ist",
-      "url": "https://www.vulcanikamchatki.ru/files/pasporta_2024/pasport_3_central_nyj_-_talovskie_ist_-_dzendzur.pdf"
+      "slug": "vulkan-ichinskaya-sopka",
+      "url": "https://www.vulcanikamchatki.ru/files/2022/06/7/pasport_13_ichinskij_vulkan.pdf"
     }
-  ]
+  ],
+  "run2_result": "Прогон Actions 52250522111, 28.12: прочитаны 13 паспортов и два списка. Зимний паспорт Верблюда ответил 500. На vulcanikamchatki.ru 53 ссылки на PDF: Ганальских востряков, Диких озерков и сопки Никольской среди них нет. Страница реестра visitkamchatka.ru отдаёт без скриптов только три служебных PDF, списка паспортов в ней нет. По итогам — миграция 1613.",
+  "run3_result": "Прогон Actions 52251237570, 28.12: зимний паспорт Верблюда снова ответил 500 — прочитать его нельзя, пока сайт парка его не отдаёт. Сезон маршрута в 1613 — со страницы парка.",
+  "run4_result": "Прогон Actions 52251602998, 28.12: паспорт восхождения на Авачинский и список маршрутов парка прочитаны; по ним — миграция 1613.",
+  "run5_result": "Прогон Actions 52422474068, 29.12: летние паспорта Димшиканского кордона (10 км в одну сторону, 2–8 часов) и Каньона Сноубордистов (12 км до горы Левая, подъём с 500 до 1600 м) прочитаны. Зимние паспорта обоих ответили 500. На сайте ничего не менялось.",
+  "run6_result": "Прогон Actions 52463470495, 29.12: прочитаны «Синегорье» (43 км, кольцо, 3 дня, июнь — сентябрь) и летний паспорт «На Конические дайки» (6,5 км в одну сторону, 4–8 часов, июль — октябрь). Три зимних паспорта — «Вокруг Вершинской», «На Конические дайки», «Верблюд» на колёсной технике — сайт парка не отдал, HTTP 500.",
+  "run7_result": "Прогон Actions 52466072520, 29.12: паспорт № 13 «Ичинский вулкан» прочитан: Эссо — кордон Дальний, 80 км в одну сторону, 6–8 дней, июнь — сентябрь, три брода до 0,7 м. Адрес по http скрипт не принимает, прочитан по https."
 }

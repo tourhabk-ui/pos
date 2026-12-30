@@ -1,5 +1,6 @@
 import type { TourEditChange } from '@/lib/tours/moderation';
 import { openablePhotoAddress } from '@/lib/tours/photo-address';
+import { photoSrc } from '@/lib/images/variant';
 
 /**
  * Снимки поля — превью; открываются целиком по нажатию.
@@ -29,7 +30,7 @@ export function TourEditPhotos({ urls, label }: { urls: string[]; label: string 
               {/* Адрес страницы проверки чужому серверу не сообщаем: rel на ссылке запрос картинки не покрывает. */}
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={address}
+                src={photoSrc(address, 640)}
                 alt={`${label}, снимок ${i + 1}`}
                 loading="lazy"
                 referrerPolicy="no-referrer"

@@ -59,7 +59,7 @@ describe('форма правки своего тура: программа, с�
     render(<OwnTourForm tour={TOUR} onDone={vi.fn()} onCancel={vi.fn()} />);
     expect((screen.getByLabelText('Шаг 1 — название') as HTMLInputElement).value).toBe('Дорога');
     expect((screen.getByLabelText(/Что взять с собой/) as HTMLTextAreaElement).value).toBe('Ботинки\nКуртка');
-    expect(screen.getByAltText('Главное фото тура').getAttribute('src')).toBe(`${S3}tour_aaa.jpg`);
+    expect(screen.getByAltText('Главное фото тура').getAttribute('src')).toBe('/api/images/s3/images/tours/tour_aaa.640.webp');
   });
 
   it('добавить шаг, поправить список, загрузить фото и сделать его главным — всё уходит одним PATCH', async () => {

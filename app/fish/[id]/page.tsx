@@ -25,6 +25,7 @@ import { DEFAULT_OG_IMAGE, defaultOgImages } from '@/lib/seo/og-image';
 import { fishMetaDescription, fishSearchMeta } from '@/lib/seo/fish-description';
 import { jsonLdHtml } from '@/lib/seo/json-ld-html';
 import { pageContainer } from '@/lib/layout/page-width';
+import { photoSrc } from '@/lib/images/variant';
 
 // Рендер на запросе. Прежде generateStaticParams + revalidate = 3600: двенадцать
 // карточек собирались на сборке Docker без базы, и блок туров на рыбалку
@@ -85,8 +86,8 @@ export default async function FishDetailPage({ params }: Props) {
   if (!species) notFound();
 
   const isCompactHero = Boolean(species.factChips?.length);
-  // Сезон тура совпал с сезоном вида или тур сам называет эту рыбу; видно три.
-  const tours = fishingToursForSpecies(await getFishingTours(ALL_FISHING_TOURS), species).slice(0, FISH_PAGE_TOURS);
+  // Сезон тура совпал с сезоном вида или тур сам называет эту рыбу.
+  const tours = fishingToursForSpecies(await getFishingTours(ALL_FISHING_TOURS), species).slice(0, species.toursShown ?? FISH_PAGE_TOURS);
 
   const search = fishSearchMeta(id);
   const h1Text = species.h1 ?? species.name;
@@ -377,7 +378,7 @@ export default async function FishDetailPage({ params }: Props) {
                 <figure className="mb-6 rounded-lg overflow-hidden bg-[var(--bg-card)] border border-[var(--border)]">
                   {/* eslint-disable-next-line @next/next/no-img-element -- images.unoptimized, статичный файл из public */}
                   <img
-                    src={species.image.src}
+                    src={photoSrc(species.image.src, 1280)}
                     alt={species.image.alt}
                     width={1000}
                     height={500}

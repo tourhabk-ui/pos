@@ -29,6 +29,7 @@ import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadConta
 import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
 import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
 import { LEAD_LOGIN_TEXT, leadLoginHref } from '@/lib/leads/login-gate';
+import { photoSrc } from '@/lib/images/variant';
 
 interface PartnerConfig {
   name: string;
@@ -254,7 +255,7 @@ export default function LeadFormPage() {
       }}>
         {config?.logo && (
           <img
-            src={config.logo}
+            src={photoSrc(config.logo, 320)}
             alt={config.name}
             style={{ width: 28, height: 28, borderRadius: 6, objectFit: 'cover' }}
           />

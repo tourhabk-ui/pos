@@ -171,6 +171,22 @@ describe('создание тура: главное место сразу (1344,
     expect(sql).toMatch(/CASE WHEN \$33::text IS NULL THEN NULL ELSE 'operator' END/);
   });
 
+  it('скрытый или слитый маршрут — 400 словами, тур не создан; живой проверен до записи (ревью #4832)', async () => {
+    const route = '00000000-0000-4000-8000-000000004678';
+    let live = false;
+    clientQuery.mockImplementation(async (sql: string) => {
+      if (/FROM kamchatka_routes/.test(sql)) return { rows: live ? [{ id: route }] : [] };
+      return { rows: [{ id: '99', title: NEW_TOUR.title }] };
+    });
+    const refused = await create({ ...NEW_TOUR, route_id: route });
+    expect(refused.status).toBe(400);
+    expect((await refused.json()).error).toMatch(/Такого маршрута нет или он скрыт/);
+    expect(insertCall()).toBeUndefined();
+    live = true;
+    expect((await create({ ...NEW_TOUR, route_id: route })).status).toBe(201);
+    expect(insertCall()).toBeDefined();
+  });
+
   it('скрытое место — 400 словами, тур не создан', async () => {
     const res = await create({ ...NEW_TOUR, main_place_id: 'skrytoe-mesto' });
     expect(res.status).toBe(400);

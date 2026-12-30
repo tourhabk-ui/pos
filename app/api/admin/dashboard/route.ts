@@ -35,7 +35,7 @@ export async function GET(request: NextRequest) {
   if (adminOrResponse instanceof NextResponse) return adminOrResponse;
 
   const period = Math.min(
-    Math.max(parseInt(request.nextUrl.searchParams.get('period') ?? '30', 10), 7),
+    Math.max(parseInt(request.nextUrl.searchParams.get('period') ?? '30', 10), 1),
     90,
   );
 

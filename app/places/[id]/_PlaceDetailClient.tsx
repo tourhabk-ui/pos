@@ -53,6 +53,7 @@ import PlaceTripsterExcursions from '@/components/places/PlaceTripsterExcursions
 import type { PlaceTripsterBlockData } from '@/lib/integrations/tripster-place-excursions';
 import PlaceSutochnoLodging from '@/components/places/PlaceSutochnoLodging';
 import type { PlaceLodgingBlockData } from '@/lib/lodging/place-nearby';
+import { PlaceHistoryBlock, placeHistoryHeight, placeHistoryTitle } from '@/components/places/PlaceHistory';
 import { PlaceColumns, PlaceColumnItem, PlaceColumnTail, PLACE_FIRST_AREA, PLACE_GRID } from '@/components/places/PlaceColumns';
 import { rowsHeight, textHeight } from '@/lib/places/place-columns';
 import { descriptionLead } from '@/lib/places/description-lead';
@@ -790,6 +791,15 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
           )}
         </Block>
         </PlaceColumnItem>
+
+        {/* История места (#4782) — только одобренные выписки; нет их — нет блока. */}
+        {place.history && place.history.state !== 'empty' && (
+          <PlaceColumnItem height={placeHistoryHeight(place.history)}>
+            <Block title={placeHistoryTitle(place.history)} id="history" testId="history">
+              <PlaceHistoryBlock history={place.history} />
+            </Block>
+          </PlaceColumnItem>
+        )}
 
         {/* Ролик — после опасностей (28.12): рядом со снимком стоят сведения, а не кадр. */}
         {video && (

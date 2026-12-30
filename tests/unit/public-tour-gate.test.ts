@@ -78,10 +78,8 @@ import { GET as toursList } from '@/app/api/tours/route';
 import { GET as tourDetail } from '@/app/api/tours/[id]/route';
 import { GET as tourSlots } from '@/app/api/tours/[id]/slots/route';
 import { GET as toursFeed } from '@/app/api/tours-feed/route';
-import { composeTrip } from '@/lib/planner/compose';
 import { createPlannerCache, fetchContingencyAlternatives } from '@/lib/planner';
 import { getRecommendations } from '@/lib/search/tour-recommend';
-import { getTouristTools } from '@/lib/agents/sdk/tourist-tools';
 
 const TOURS_API = join(process.cwd(), 'app/api/tours');
 
@@ -370,9 +368,7 @@ const KNOWN_HAND_COPIES: Record<string, { n: number; why: string }> = {
   'app/api/admin/ai-assistant/route.ts': { n: 1, why: `${NOT_SHOWCASE}: счёт активных туров в контекст ассистента админки` },
   'app/api/admin/content/tours/route.ts': { n: 1, why: `${NOT_SHOWCASE}: фильтр админки по статусу — видит все состояния намеренно` },
   'app/api/admin/stats/route.ts': { n: 1, why: `${NOT_SHOWCASE}: сводка админки «активных туров»` },
-  'app/api/admin/tours/route.ts': { n: 1, why: `${NOT_SHOWCASE}: фильтр админки по статусу — видит все состояния намеренно` },
   'app/api/cron/channel-readiness/route.ts': { n: 1, why: `${NOT_SHOWCASE}: перепись считает именно «активен, но не опубликован» — обратное условие` },
-  'app/api/cron/digest/route.ts': { n: 2, why: `${NOT_SHOWCASE}: дайджест владельцу, счёт активных туров` },
   'app/api/cron/guide-readiness/route.ts': { n: 1, why: `${NOT_SHOWCASE}: перепись готовности гидов` },
   'app/api/cron/leads-followup/route.ts': { n: 1, why: `${NOT_SHOWCASE}: добивка лидов выбирает партнёра по виду его тура, тур туристу не показывается` },
   'app/api/cron/partner-candidates-census/route.ts': { n: 1, why: `${NOT_SHOWCASE}: перепись кандидатов в партнёры` },
@@ -396,7 +392,6 @@ const KNOWN_HAND_COPIES: Record<string, { n: number; why: string }> = {
   'lib/leads/create.ts': { n: 1, why: `${NOT_SHOWCASE}: атрибуция лида оператору, тур не показывается` },
   'lib/safety/safety-selfcheck.ts': { n: 1, why: `${NOT_SHOWCASE}: самопроверка «есть покупаемый тур», диагностика` },
   'lib/seat-requests/service.ts': { n: 2, why: `${NOT_SHOWCASE}: дверь запроса мест по номеру тура — тур витрины или черновик своего оператора (тестовый стенд 24.10); отбора туров для показа здесь нет` },
-  'lib/services/analytics.service.ts': { n: 1, why: `${NOT_SHOWCASE}: аналитика, счёт` },
   'lib/services/routes/route-description-cache.ts': { n: 1, why: `${NOT_SHOWCASE}: писатель кэша описаний` },
   'lib/services/tours/booking-funnel-stages.ts': { n: 2, why: `${NOT_SHOWCASE}: диагностика воронки, счёт предложения` },
   'lib/telegram/welcome.ts': { n: 1, why: `${NOT_SHOWCASE}: приветствие оператора, свои туры` },
@@ -404,12 +399,10 @@ const KNOWN_HAND_COPIES: Record<string, { n: number; why: string }> = {
 
 /** Читатели, переведённые на шлюз находкой P1-04: в список долга не возвращаются. */
 const MOVED_TO_GATE = [
-  'lib/planner/compose.ts',
   'lib/planner/data.ts',
   'lib/search/tour-recommend.ts',
   'lib/search/tour-search.ts',
   'app/api/tours-feed/route.ts',
-  'lib/agents/sdk/tourist-tools.ts',
   'app/_home/data.ts',
   'lib/operators/list-query.ts',
   // 29.10: «Туры сюда» переехали из карточки места в свой загрузчик.
@@ -533,14 +526,6 @@ describe('переведённые читатели — поведением: в
   const sentPool = () => poolQueryMock.mock.calls.map((c) => String(c[0]));
   const sentQuery = () => queryMock.mock.calls.map((c) => String(c[0]));
 
-  it('план поездки (composeTrip) отбирает туры шлюзом', async () => {
-    poolQueryMock.mockResolvedValue({ rows: [], rowCount: 0 });
-    const plan = await composeTrip({ total_days: 5, budget_total: 100000, interests: ['fishing'], month: 7, group_size: 2 });
-    expect(plan).toBeNull();
-    expect(sentPool()).toHaveLength(1);
-    expect(sentPool()[0]).toContain(publicTourSql('t'));
-  });
-
   it('запасной тур плана (fetchContingencyAlternatives) — тур витрины', async () => {
     poolQueryMock.mockResolvedValue({ rows: [], rowCount: 0 });
     await fetchContingencyAlternatives('1', createPlannerCache());
@@ -573,31 +558,7 @@ describe('переведённые читатели — поведением: в
     expect(sentPool()[0]).toContain(publicTourSql('t'));
   });
 
-  it('инструменты Кузьмича: поиск, подробности, даты, сравнение', async () => {
-    poolQueryMock.mockResolvedValue({ rows: [], rowCount: 0 });
-    const tools = getTouristTools(null);
-    const run = (name: string, args: Record<string, unknown>) => {
-      const t = tools.find((x) => x.name === name);
-      if (!t) throw new Error(`инструмента ${name} нет`);
-      return t.execute(args);
-    };
-    await run('search_tours', {});
-    await run('get_tour_details', { tour_id: '1' });
-    await run('check_availability', { tour_id: '1' });
-    const sent = sentPool();
-    expect(sent).toHaveLength(3);
-    for (const s of sent) expect(s).toContain(publicTourSql('t'));
-    // Сравнение — общее ядро compare_tours (29.10): каждый тур ищет резолвер
-    // Кузьмича со шлюзом витрины, и тур, которого витрина не отдала, назван
-    // «не найден среди активных», а не выброшен молча.
-    poolQueryMock.mockClear();
-    const cmp = JSON.parse(await run('compare_tours', { tour_ids: '1,2' })) as { comparison?: string };
-    const cmpSent = sentPool();
-    expect(cmpSent.length).toBeGreaterThan(0);
-    for (const s of cmpSent.filter((q) => /\b(?:FROM|JOIN)\s+operator_tours\b/.test(q))) expect(s).toContain(publicTourSql('ot'));
-    expect(cmp.comparison).toContain('Тур по запросу "1" не найден среди активных — в сравнение не взят.');
-    expect(cmp.comparison).toContain('Тур по запросу "2" не найден среди активных — в сравнение не взят.');
-  });
+
 });
 
 // ── Ревью #2642: отборы для туриста — реестр, перепись и поведение ─────────
@@ -654,7 +615,6 @@ const TOURIST_SELECTIONS: Record<string, string> = {
   'lib/services/tours/tour.service.ts': 'поиск туров по словам и фильтрам',
   'lib/services/search.service.ts': 'автодополнение, рекомендованные, тренды, теги, похожие',
   // Планер и подбор
-  'lib/planner/compose.ts': 'тур-бандл плана поездки',
   'lib/planner/data.ts': 'туры и запасные туры планера',
   'app/api/planner/partners/route.ts': 'операторы дня планера по их турам',
   'app/api/planner/tours-for-day/route.ts': 'туры на день планера',
@@ -664,7 +624,6 @@ const TOURIST_SELECTIONS: Record<string, string> = {
   'lib/kuzmich/core.ts': 'общий мозг Кузьмича',
   'lib/tours/on-storefront.ts': 'какие туры каталога на витрине сейчас — для блока «Туры по вопросу» Кузьмича',
   'lib/kuzmich/tour-availability-tool.ts': 'инструмент дат Кузьмича',
-  'lib/agents/sdk/tourist-tools.ts': 'инструменты туриста: поиск, подробности, даты, сравнение',
   'lib/kuzmich/tour-compare-tool.ts': 'сравнение 2–4 туров для Кузьмича, MCP и A2A (compare_tours)',
   'lib/ai/booking-intent.ts': 'туры в чате по намерению',
   'lib/telegram/tourist-tours.ts': 'кнопки туров в Telegram-боте туриста',

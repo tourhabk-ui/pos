@@ -12,6 +12,7 @@ import {
 import { readApiResponse } from '@/lib/http/api-response';
 import { TourModerationStatus, type TourModerationView } from '@/components/tours/TourModerationStatus';
 import MainPlacePicker, { asMainPlaceSource, type MainPlaceValue } from '@/components/operator/Tours/MainPlacePicker';
+import TourRouteSelect from '@/components/operator/Tours/TourRouteSelect';
 import TourDateAdd from '@/components/operator/Tours/TourDateAdd';
 import { VEDAR_SEATS_OPERATOR_NOTE, VEDAR_SEATS_OPERATOR_TAG } from '@/lib/tours/seats-origin';
 import TourScheduleKind, { type ScheduleKindValue } from '@/components/operator/Tours/TourScheduleKind';
@@ -21,6 +22,7 @@ import {
   TourProgramSection, TourSafetySection, TourVideosSection, PhotoCreditField, TouristViewLink,
   operatorExtrasOf, operatorExtrasBody, operatorExtrasGaps, photoCaption, type OperatorTourExtras,
 } from '@/components/operator/Tours/TourExtras';
+import { photoSrc } from '@/lib/images/variant';
 
 // ─── Типы ───────────────────────────────────────────────────────────────────
 
@@ -64,6 +66,8 @@ interface TourData {
   main_place_id?: string | null;
   main_place_name?: string | null;
   main_place_source?: string | null;
+  /** Маршрут, на странице которого виден тур; NULL — не указан. */
+  route_id?: string | null;
   /** Программа дня, правила, клипы (с адресами превью) — как у формы гида (08.11). */
   program?: unknown;
   safety_notes?: unknown;
@@ -154,6 +158,7 @@ export default function EditTourClient() {
   });
   // Главное место тура — выбор из справочника (аудит 15.10, TOUR-PLACE).
   const [mainPlace, setMainPlace] = useState<MainPlaceValue | null>(null);
+  const [routeId, setRouteId] = useState<string | null>(null);
   const [photos, setPhotos] = useState<string[]>([]);
   // Программа, правила, видео, подпись снимков: что загружено и что сейчас.
   // В правку уходит только изменённое (components/operator/Tours/TourExtras).
@@ -227,6 +232,7 @@ export default function EditTourClient() {
         const x = operatorExtrasOf(t);
         setExtras(x);
         setExtrasLoaded(x);
+        setRouteId(t.route_id ?? null);
         setMainPlace(t.main_place_id ? { id: t.main_place_id, name: t.main_place_name ?? t.main_place_id } : null);
         setForm({
           title: t.title,
@@ -386,6 +392,7 @@ export default function EditTourClient() {
         photos,
         // Роут пишет только перемену и проверяет, что место живое.
         main_place_id: mainPlace?.id ?? null,
+        route_id: routeId,
         // Программа, правила, видео — только изменённое; подпись снимков —
         // когда автор назван.
         ...operatorExtrasBody(extrasLoaded, extras, photos),
@@ -579,7 +586,7 @@ export default function EditTourClient() {
                 <div className="relative group">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={photo}
+                    src={photoSrc(photo, 640)}
                     alt={`Фото ${idx + 1}`}
                     className="w-full h-24 object-cover rounded-lg border border-[var(--border)]"
                     onError={e => { (e.target as HTMLImageElement).style.opacity = '0.3'; }}
@@ -701,6 +708,7 @@ export default function EditTourClient() {
           savedSource={asMainPlaceSource(tour.main_place_source)}
           onChange={setMainPlace}
         />
+        <TourRouteSelect value={routeId} onChange={setRouteId} />
         <div className="grid grid-cols-2 gap-4">
           <div>
             <label className={lbl}><MapPin className="w-3 h-3 inline mr-1" />Широта</label>

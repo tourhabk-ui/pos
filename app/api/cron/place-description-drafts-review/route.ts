@@ -8,7 +8,7 @@
  * (Zod approve/reject, публикация только из 'pending', только approve пишет
  * `places.description`) — та же логика, второй вход для CRON_SECRET вместо
  * admin-JWT, по прецеденту других `/api/admin/*`-ручек, которые дёргает
- * workflow (`app/api/admin/leads/list/route.ts` и соседи: CRON_SECRET ИЛИ
+ * workflow (`app/api/admin/leads/process-batch/route.ts` и соседи: CRON_SECRET ИЛИ
  * requireAdmin). Здесь отдельный роут, а не тот же файл: `/api/admin/*`
  * закрыт на Edge под CRON_SECRET только в заголовке `Authorization: Bearer`
  * (`middleware.ts`), а секрет пробы (`probe-url.yml`) подставляется

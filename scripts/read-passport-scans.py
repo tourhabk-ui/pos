@@ -9,10 +9,15 @@
 Адреса — из маркера `.github/triggers/passport-scans.json`. Хосты закрытым
 списком: маркер правится в PR, и скачивать по нему что угодно нельзя.
 Не скачалось или не прочиталось — сказано поимённо, и прогон красный.
+
+`lists` в маркере — страницы-реестры тех же сайтов: печатаются все ссылки на
+PDF с подписью, чтобы «паспорта у маршрута нет» было ответом, а не догадкой.
 """
 import base64
+import html
 import json
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -27,7 +32,7 @@ def run(*cmd: str) -> str:
     return subprocess.run(cmd, check=True, capture_output=True, timeout=180).stdout.decode('utf-8', 'replace')
 
 
-def fetch(url: str) -> bytes:
+def fetch(url: str, pdf: bool = True) -> bytes:
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != 'https' or parts.hostname not in HOSTS:
         raise ValueError('адрес вне списка разрешённых сайтов')
@@ -39,7 +44,7 @@ def fetch(url: str) -> bytes:
         data = res.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise ValueError('файл больше 40 МБ')
-    if data[:5] != b'%PDF-':
+    if pdf and data[:5] != b'%PDF-':
         raise ValueError('ответ не PDF')
     return data
 
@@ -69,10 +74,33 @@ def read(slug: str, url: str, images: bool, dpi: int, max_pages: int) -> None:
                     print(f'@@IMG {slug} {i} {b64[k:k + 8000]}')
 
 
+def plain(fragment: str) -> str:
+    return ' '.join(html.unescape(re.sub(r'<[^>]*>', ' ', fragment)).split())
+
+
+def read_list(url: str) -> None:
+    """Строка таблицы или абзац страницы, где есть ссылка на PDF: подпись и адреса."""
+    page = fetch(url, pdf=False).decode('utf-8', 'replace')
+    found = 0
+    for m in re.finditer(r'<a\s[^>]*href=["\']([^"\']+\.pdf[^"\']*)["\'][^>]*>(.*?)</a>', page, re.I | re.S):
+        found += 1
+        print(f'@@PDF {plain(page[max(0, m.start() - 700):m.start()])[-160:]} >> {plain(m.group(2))} | {m.group(1)}')
+    if not found:
+        raise ValueError('на странице нет ссылок на PDF')
+    print(f'ссылок на PDF: {found}')
+
+
 def main(path: str) -> int:
     cfg = json.loads(pathlib.Path(path).read_text(encoding='utf-8'))
     items = cfg['passports']
     failed = []
+    for url in cfg.get('lists', []):
+        print(f'\n===== список · {url}', flush=True)
+        try:
+            read_list(url)
+        except Exception as e:
+            failed.append(url)
+            print(f'НЕ ПРОЧИТАН список {url}: {type(e).__name__}: {e}')
     for it in items:
         print(f'\n===== {it["slug"]} · {it["url"]}', flush=True)
         try:
@@ -81,7 +109,8 @@ def main(path: str) -> int:
             failed.append(it['slug'])
             detail = getattr(e, 'stderr', b'') or b''
             print(f'НЕ ПРОЧИТАН {it["slug"]}: {type(e).__name__}: {e} {detail.decode("utf-8", "replace")[:300]}')
-    print(f'\nИТОГО: прочитано {len(items) - len(failed)} из {len(items)}; не прочитаны: {", ".join(failed) or "нет"}')
+    total = len(items) + len(cfg.get('lists', []))
+    print(f'\nИТОГО: прочитано {total - len(failed)} из {total}; не прочитаны: {", ".join(failed) or "нет"}')
     return 1 if failed or not items else 0
 
 

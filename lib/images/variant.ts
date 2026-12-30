@@ -8,11 +8,15 @@
  * сервер нарезает и кэширует WebP 320/640/1280 на лету через
  * `/api/images/s3/….(320|640|1280).webp` (одобрение владельца 19.12).
  *
- * Незнакомые адреса (прочие загрузки, чужие хосты) возвращаются как есть —
+ * Так же — снимки из форм загрузки и снимки мест (30.12, слово владельца «фото
+ * все должны быть адаптированы»).
+ *
+ * Незнакомые адреса (чужие хосты) возвращаются как есть —
  * молча отдать оригинал, без 404.
  */
 
 import manifest from './photo-variants.json';
+import { isGatedPhotoKey, isUploadPhotoKey } from './photo-key';
 
 const VARIANTS = new Map<string, number[]>(
   (manifest as Array<{ src: string; widths: number[] }>).map((e) => [e.src, e.widths]),
@@ -20,6 +24,11 @@ const VARIANTS = new Map<string, number[]>(
 
 const S3_TOUR_SOURCE = /^https:\/\/s3\.twcstorage\.ru\/[a-z0-9-]+\/(images\/tours\/[a-z0-9][a-z0-9_.-]*)\.jpg$/;
 const S3_POSTER_SOURCE = /^https:\/\/s3\.twcstorage\.ru\/[a-z0-9-]+\/(videos?\/[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_.-]*\.poster)\.jpg$/;
+const S3_ANY_KEY = /^https:\/\/s3\.twcstorage\.ru\/[a-z0-9-]+\/(.+)$/;
+/** Снимок под `photos/`, которого нет в манифесте: копию режет сервер. */
+const OWN_PHOTO = /^\/api\/images\/s3\/(photos\/.+)$/;
+/** Снимок места: адрес по id, ширину называет `w` (карточка `size=card` уже уменьшена). */
+const PLACE_PHOTO = /^\/api\/images\/(?:route\/[0-9a-f-]{36}|place-gallery\/[0-9a-f-]{36}\/\d+)(?:\?v=[\w.-]+)?$/;
 const S3_WEBP_WIDTHS: readonly (320 | 640 | 1280)[] = [320, 640, 1280];
 
 /** Исходник бывает и WebP (снимок в хранилище, 26.12): `x.webp` → `x.640.webp`. */
@@ -30,7 +39,14 @@ function variantPath(src: string, width: number): string {
 function s3WebpBase(src: string): string | null {
   if (src.includes('..')) return null;
   const match = S3_TOUR_SOURCE.exec(src) ?? S3_POSTER_SOURCE.exec(src);
-  return match ? `/api/images/s3/${match[1]!}` : null;
+  if (match) return `/api/images/s3/${match[1]!}`;
+  // Снимок из формы загрузки: расширение исходника остаётся в имени копии.
+  const key = (S3_ANY_KEY.exec(src) ?? OWN_PHOTO.exec(src))?.[1];
+  return key && isUploadPhotoKey(key) && !isGatedPhotoKey(key) ? `/api/images/s3/${key}` : null;
+}
+
+function placePhotoAt(src: string, width: number): string {
+  return `${src}${src.includes('?') ? '&' : '?'}w=${width}`;
 }
 
 /**
@@ -47,7 +63,21 @@ export function photoSrc(src: string | null | undefined, width: 320 | 640 | 1280
   }
   const s3Base = s3WebpBase(src);
   if (s3Base) return `${s3Base}.${width}.webp`;
+  if (PLACE_PHOTO.test(src)) return placePhotoAt(src, width);
   return src;
+}
+
+/**
+ * Снимок для превью ссылки (og:image): JPEG до 1200 px и 280 КБ. Оригиналы туров
+ * весили до 4,6 МБ — такое превью мессенджер не показывает (30.12). Снимок не из
+ * хранилища — как есть.
+ */
+export function ogPhotoSrc(src: string): string {
+  // Полный адрес нашего сайта — тот же снимок, что и путь.
+  const path = src.replace(/^https:\/\/(?:www\.)?vedarai\.ru(?=\/api\/images\/)/, '');
+  const s3Base = s3WebpBase(path);
+  if (s3Base) return `${s3Base}.og.jpg`;
+  return PLACE_PHOTO.test(path) ? `${path}${path.includes('?') ? '&' : '?'}w=og` : src;
 }
 
 /**
@@ -64,5 +94,6 @@ export function photoSrcSet(src: string | null | undefined): string | undefined 
   if (s3Base) {
     return S3_WEBP_WIDTHS.map((w) => `${s3Base}.${w}.webp ${w}w`).join(', ');
   }
+  if (PLACE_PHOTO.test(src)) return S3_WEBP_WIDTHS.map((w) => `${placePhotoAt(src, w)} ${w}w`).join(', ');
   return undefined;
 }

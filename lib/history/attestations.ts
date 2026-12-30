@@ -13,8 +13,8 @@
  *
  * Признаки и статусы — `lib/history/signals.ts`.
  *
- * Наружу (карточка, MCP, разметка) свидетельства пока не идут: блок на
- * карточке — #4782. Читает их только экран проверки в админке.
+ * Наружу (карточка, разметка, MCP) одобренное читает одна функция —
+ * `loadPlaceHistory` (`lib/history/public.ts`, #4782, #4783).
  */
 
 import { historySource, sourceAllowsApproval } from '@/lib/history/sources';
@@ -42,6 +42,18 @@ export function approvalBlocker(row: {
     return `признаков совпадения разного рода ${kinds}, нужно не меньше ${MIN_SIGNAL_KINDS}`;
   }
   return null;
+}
+
+/**
+ * Почему эти выписки нельзя одобрить одной пачкой; null — можно. Извержения из
+ * базы ГВП одобряют пачкой: их род и признаки одни на вулкан. Отрывок книги
+ * читают глазами — речь в нём может идти о другом месте с тем же именем
+ * (#4781), поэтому каждый решается отдельно.
+ */
+export function batchBlocker(rows: ReadonlyArray<{ source_key: string }>): string | null {
+  return rows.length > 1 && rows.some((r) => historySource(r.source_key)?.kind === 'book')
+    ? 'отрывок из книги одобряют отдельно, прочитав его'
+    : null;
 }
 
 /**

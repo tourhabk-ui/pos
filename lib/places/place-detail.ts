@@ -23,11 +23,13 @@ import { shownPhotoSql } from '@/lib/images/origin';
 import { isOwnImageUrl, ownImageUrls } from '@/lib/images/own-image-url';
 import { asProfileSource, crowdsOnScale, honestSafetyFields } from '@/lib/safety/profile-source';
 import { decodeAlertLines, decodeAlertTextOpt } from '@/lib/safety/alert-text';
+import { parkClosureMark } from '@/lib/safety/park-closure-mark';
 import { isoUtcSql } from '@/lib/db/timestamp-iso';
 import { asCoordSource } from '@/lib/places/coord-source';
 import { descriptionWrittenByModel, type LastDescriptionWrite } from '@/lib/places/description-by-model';
 import { isOutsideKraiSources } from '@/lib/safety/kuril-north';
 import { publicReviewerName } from '@/lib/reviews/public-name';
+import { loadPlaceHistory } from '@/lib/history/public';
 import { loadPlaceTours, type PlaceTourOffer } from '@/lib/places/place-tours';
 import { offerOrderDay } from '@/lib/tours/offer-order';
 import { descriptionVoice } from '@/lib/places/description-voice';
@@ -337,8 +339,9 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
     // Туры со свободными датами — на каждый запрос, параллельно со
     // статичными дополнениями (те в кэше на 10 минут). Загрузчик туров сам
     // ловит отказ и отвечает «не смог» (§4.0): сбой не роняет карточку в 500.
-    const [toursResult, extras] = await Promise.all([
+    const [toursResult, history, extras] = await Promise.all([
       loadPlaceTours(String(r.place_pk)),
+      loadPlaceHistory(String(r.place_pk)),
       loadPlaceStaticExtras(
         String(r.place_pk),
         String(r.ark_id),
@@ -581,6 +584,14 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
           linkedVolcanoes: (r.linked_volcanoes as string | null) ?? null,
           updatedAt: r.realtime_updated_at as string | null,
           outsideKraiSources: isOutsideKraiSources(r.zone as string | null),
+          // Та же пометка, что у карты и списка мест (#4807): шторке карты.
+          parkClosure: parkClosureMark({
+            isOpen: null,
+            status: (r.recommender_status as string | null) ?? null,
+            updatedAt: r.realtime_updated_at as string | null,
+            reason: (r.status_reason as string | null) ?? null,
+            activeAlerts: r.active_alerts as string[] | null,
+          }),
         } : null,
 
         routes: routes.map(raw => {
@@ -608,6 +619,7 @@ export async function loadPlaceDetail(id: string, opts: { countView: boolean }):
         // разные слова на карточке. День правила — тот же, по которому
         // загрузчик расставил туры: группировка на экране берёт его же.
         toursState: toursResult.state,
+        history,
         toursDay: toursResult.state === 'failed' ? offerOrderDay() : toursResult.day,
 
         reviewsSummary,

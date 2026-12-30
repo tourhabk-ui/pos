@@ -44,9 +44,9 @@ import { safeRejectCode } from './reject-reason';
 import { toolNameIsQuestion } from '@/lib/mcp/unknown-tool';
 import { nonIdentifierKind } from '@/lib/mcp/call-log';
 import {
-  a2aError, encodeSendMessageResult, encodeTask, readListTasksParams, readSendMessageParams, readTaskIdParams,
+  a2aError, encodeSendMessageResult, encodeTask, invalidParams, readListTasksParams, readSendMessageParams, readTaskIdParams,
   TERMINAL_STATES,
-  type A2AError, type A2AOperation, type A2AVersion, type InboundPart, type OutMessage, type OutPart, type TaskRecord, type TaskState,
+  type A2AError, type A2AOperation, type A2AVersion, type A2AWire, type InboundPart, type OutMessage, type OutPart, type TaskRecord, type TaskState,
 } from './wire';
 
 export interface A2AExecutors {
@@ -57,6 +57,8 @@ export interface A2AExecutors {
 
 export interface A2AContext {
   version: A2AVersion;
+  /** Запрос пришёл по REST: клиенту 0.3 с `content` отвечаем proto-формой. */
+  rest?: boolean;
   now?: () => number;
   newId?: () => string;
 }
@@ -137,12 +139,19 @@ function lookupResult(lookup: TaskLookup, id: string): { ok: true; task: TaskRec
   return { ok: false, error: a2aError('Internal', `Хранилище задач сейчас не читается — это сбой на стороне Ведара, а не «задачи ${id} нет». Повторите позже.`, { taskId: id }) };
 }
 
+/** Форма ответа: proto — только REST-клиенту 0.3, который сам так говорит (lib/a2a/wire). */
+function wireFor(ctx: A2AContext, proto: boolean): A2AWire {
+  return ctx.rest && ctx.version === '0.3' && proto ? '0.3-proto' : ctx.version;
+}
+
 type Deps = { executors: A2AExecutors; store: A2ATaskStore };
 
 async function sendMessage(params: unknown, ctx: A2AContext, deps: Deps): Promise<A2AResult> {
   const read = readSendMessageParams(params);
-  if (!read.ok) return { ok: false, error: a2aError('InvalidParams', read.reason) };
-  const { message, historyLength } = read.params;
+  if (!read.ok) return { ok: false, error: invalidParams(read.code, read.reason) };
+  const { message, historyLength, proto } = read.params;
+  const wire = wireFor(ctx, proto);
+  const mark = proto ? { proto: true as const } : {};
   const ids = ctx.newId ?? randomUUID;
   const now = ctx.now ?? Date.now;
 
@@ -154,7 +163,7 @@ async function sendMessage(params: unknown, ctx: A2AContext, deps: Deps): Promis
     if (!found.ok) return found;
     const prev = found.task;
     if (TERMINAL_STATES.has(prev.state)) {
-      return { ok: false, error: a2aError('InvalidParams', `Задача ${message.taskId} уже завершена (${prev.state}). Отправьте новое сообщение без taskId; contextId можно оставить тот же.`, { taskId: message.taskId, state: prev.state }) };
+      return { ok: false, error: invalidParams('task_finished', `Задача ${message.taskId} уже завершена (${prev.state}). Отправьте новое сообщение без taskId; contextId можно оставить тот же.`, { taskId: message.taskId, state: prev.state }) };
     }
   }
 
@@ -198,15 +207,16 @@ async function sendMessage(params: unknown, ctx: A2AContext, deps: Deps): Promis
         task = makeTask({ ids, now, id: taskId, contextId, state: 'failed', text: outcome.text, metadata });
         break;
     }
+    task = { ...task, ...mark };
     await deps.store.put(task);
-    return { ok: true, result: encodeSendMessageResult(task, ctx.version, historyLength) };
+    return { ok: true, result: encodeSendMessageResult(task, wire, historyLength) };
   }
 
   const plain = readText(message.parts);
   const text = phrase ? [phrase, plain].filter((x, i, xs) => x && xs.indexOf(x) === i).join('\n') : plain;
   if (!text) {
     const hasFile = message.parts.some((p) => p.kind === 'file');
-    return { ok: false, error: a2aError(hasFile ? 'ContentTypeNotSupported' : 'InvalidParams', hasFile ? FILES_NOT_ACCEPTED : EMPTY_MESSAGE) };
+    return { ok: false, error: hasFile ? a2aError('ContentTypeNotSupported', FILES_NOT_ACCEPTED) : invalidParams('empty_message', EMPTY_MESSAGE) };
   }
   const answer = await deps.executors.chat(text, await deps.store.historyFor(contextId), contextId);
   const metadata: Record<string, unknown> = phrase ? { input: 'text', tool_kind: nonIdentifierKind(phrase) } : { input: 'text' };
@@ -225,17 +235,19 @@ async function sendMessage(params: unknown, ctx: A2AContext, deps: Deps): Promis
       artifacts: [],
       history: [],
       metadata: { ...metadata, closed: answer.closed },
+      ...mark,
     };
     await deps.store.remember(contextId, [{ role: 'user', content: text }]);
     await deps.store.put(task);
-    return { ok: true, result: encodeSendMessageResult(task, ctx.version, historyLength) };
+    return { ok: true, result: encodeSendMessageResult(task, wire, historyLength) };
   }
-  const task = answer.ok
+  const made = answer.ok
     ? makeTask({ ids, now, id: taskId, contextId, state: 'completed', text: answer.text, metadata })
     : makeTask({ ids, now, id: taskId, contextId, state: answer.rejected ? 'rejected' : 'failed', text: answer.text, metadata: answer.rejected ? { ...metadata, reason: answer.reason ?? 'rate_limited' } : metadata });
+  const task: TaskRecord = { ...made, ...mark };
   if (answer.ok) await deps.store.remember(contextId, [{ role: 'user', content: text }, { role: 'assistant', content: answer.text }]);
   await deps.store.put(task);
-  return { ok: true, result: encodeSendMessageResult(task, ctx.version, historyLength) };
+  return { ok: true, result: encodeSendMessageResult(task, wire, historyLength) };
 }
 
 export async function handleA2A(
@@ -249,14 +261,14 @@ export async function handleA2A(
       return sendMessage(params, ctx, deps);
     case 'GetTask': {
       const read = readTaskIdParams(params);
-      if (!read.ok) return { ok: false, error: a2aError('InvalidParams', read.reason) };
+      if (!read.ok) return { ok: false, error: invalidParams(read.code, read.reason) };
       const found = lookupResult(await deps.store.get(read.id), read.id);
       if (!found.ok) return found;
-      return { ok: true, result: encodeTask(found.task, ctx.version, read.historyLength) };
+      return { ok: true, result: encodeTask(found.task, wireFor(ctx, found.task.proto === true), read.historyLength) };
     }
     case 'CancelTask': {
       const read = readTaskIdParams(params);
-      if (!read.ok) return { ok: false, error: a2aError('InvalidParams', read.reason) };
+      if (!read.ok) return { ok: false, error: invalidParams(read.code, read.reason) };
       const found = lookupResult(await deps.store.get(read.id), read.id);
       if (!found.ok) return found;
       const { state } = found.task;
@@ -264,7 +276,7 @@ export async function handleA2A(
     }
     case 'ListTasks': {
       const read = readListTasksParams(params);
-      if (!read.ok) return { ok: false, error: a2aError('InvalidParams', read.reason) };
+      if (!read.ok) return { ok: false, error: invalidParams(read.code, read.reason) };
       return { ok: true, result: { tasks: [], nextPageToken: '', pageSize: read.pageSize, totalSize: 0 } };
     }
     case 'SendStreamingMessage':

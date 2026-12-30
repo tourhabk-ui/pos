@@ -192,8 +192,7 @@ export const LANDING_CROSS_LINKS: Readonly<Record<string, { href: string; label:
   '/places/vulkan-avachinskij': { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан: высота, сложность, сезон' },
   '/places/kordon-avachinskij': { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан: как добраться, разрешения и туры' },
   '/routes/voshozhdenie-na-avachinskij-vulkan': { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан: гид, цены 2027, снаряжение и МЧС' },
-  '/routes/odnodnevnyj-pohod-k-avachinskomu-vulkanu': { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан: дорога по Сухой речке и туры' },
-  '/weather/avachinsky': { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан: маршрут 14 км, сезон, снаряжение и туры' },
+  '/weather/avachinsky': { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан: маршрут 15 км туда и обратно, сезон, снаряжение и туры' },
   '/catalog/tours/zaporozhets-avacha-voskhozhdenie': { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Гид по восхождению на Авачинский вулкан: высота, дорога, снаряжение и МЧС' },
   '/routes/vulkan-mutnovskiy-874283be': { href: '/places/vulkan-mutnovskij', label: 'Вулкан Мутновский: открыт ли маршрут, высота, как доехать' },
   // Хабы (21.11).
@@ -362,6 +361,6 @@ export const LANDING_CROSS_LINKS_EXTRA: Readonly<Record<string, ReadonlyArray<{ 
     { href: '/propusk-ustoj-m-vilyuchinskij-pereval', label: 'Пропуск «Устой-М» на Вилючинский перевал для дороги к Горелому' },
   ],
   '/places/avachinskij-pereval': [
-    { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан: маршрут 14 км, цены 2027 и разрешения' },
+    { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан: маршрут 15 км туда и обратно, цены 2027 и разрешения' },
   ],
 };

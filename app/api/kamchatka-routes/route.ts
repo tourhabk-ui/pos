@@ -36,6 +36,8 @@ export async function GET(request: NextRequest) {
     // но живое представление на проде другой формы (в нём нет ни id, ни
     // большинства колонок) — см. tests/unit/route-view-shape.test.ts.
     conditions.push('(is_visible = TRUE OR is_visible IS NULL)');
+    // Слитый дубль остаётся видимым, но выбрать его туру нельзя (ревью #4832).
+    conditions.push('merged_into_id IS NULL');
     const where = `WHERE ${conditions.join(' AND ')}`;
     params.push(limit);
 

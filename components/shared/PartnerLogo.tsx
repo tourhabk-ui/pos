@@ -1,4 +1,5 @@
 import Image from 'next/image';
+import { photoSrc } from '@/lib/images/variant';
 
 /**
  * Логотип партнёра (partners.logo_image) — одной вёрсткой на герой страницы
@@ -30,7 +31,7 @@ export function PartnerLogo({ src, name, size, className = '' }: {
   if (!src) return null;
   return (
     <div className={`relative shrink-0 overflow-hidden rounded-full ${SIZE[size]} ${className}`.trim()}>
-      <Image src={src} alt={`Логотип: ${name}`} fill className="object-contain" sizes="80px" />
+      <Image src={photoSrc(src, 320)} alt={`Логотип: ${name}`} fill className="object-contain" sizes="80px" />
     </div>
   );
 }

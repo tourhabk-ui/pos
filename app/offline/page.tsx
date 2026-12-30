@@ -16,7 +16,8 @@ const REGIONAL_LEAD = VERIFIED_REGIONAL[0] ?? null;   // МЧС Камчатки
 const REGIONAL_REST = VERIFIED_REGIONAL.slice(1);     // резерв СОД, НДС
 
 /**
- * Экран, который service worker отдаёт офлайн вне кэша (caches.match('/offline')).
+ * Запасной экран без сети: с 28.12 вместо непришедшей страницы открывается /sos
+ * (`sosInstead` в public/sw.js), а этот — когда копии /sos в памяти нет.
  * Это худшая минута туриста: связи нет, он в тайге. Приоритет — не «на главную»,
  * а помощь под большим пальцем: звонок работает без интернета, 112 — без баланса
  * и SIM. Ноль сети, ноль JS, ноль БД: только tel:-ссылки и статические номера из
@@ -147,7 +148,7 @@ function TelRow({ entry, icon }: { entry: EmergencyNumber; icon: ReactNode }) {
         {icon}
       </span>
       <span className="flex min-w-0 flex-col">
-        <span className="truncate text-sm font-medium text-[var(--text-primary)]">{entry.name}</span>
+        <span className="text-sm font-medium text-[var(--text-primary)]">{entry.name}</span>
         <span className="text-lg font-semibold tabular-nums text-[var(--text-primary)]">{entry.phone}</span>
       </span>
       <PhoneCall className="ml-auto h-5 w-5 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />

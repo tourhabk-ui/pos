@@ -63,10 +63,6 @@ const BASELINE = new Set<string>([
   "app/api/eco-points/route.ts → eco_points.trees_equivalent",
   "app/api/eco-points/route.ts → eco_points.updated_at",
   "app/api/hub/operator/notifications/route.ts → users.full_name",
-  "app/api/import/asset/route.ts → assets.bytes",
-  "app/api/import/asset/route.ts → assets.key",
-  "app/api/import/asset/route.ts → assets.mime",
-  "app/api/import/asset/route.ts → assets.source_url",
   "app/api/operator/tours/[id]/generate-tags/route.ts → operator_tours.images",
   "app/api/operators/[slug]/route.ts → partners.gallery",
   "app/api/payments/webhook/route.ts → operator_bookings.booking_type",
@@ -79,9 +75,6 @@ const BASELINE = new Set<string>([
   "lib/agents/evo/rescue-agent.ts → partners.is_active",
   "lib/agents/execution/initiative-executor.ts → ai_actions_log.agent_id",
   "lib/agents/execution/initiative-executor.ts → ai_actions_log.details",
-  "lib/agents/sdk/tourist-tools.ts → users.company_name",
-  "lib/agents/tools/board-executor-tools.ts → ai_actions_log.agent_name",
-  "lib/agents/tools/board-executor-tools.ts → ai_actions_log.result",
   "lib/auth/guide-helpers.ts → partners.experience_years",
   "lib/eco/compensation.ts → partners.is_active",
   "lib/events/agent-bus.ts → ai_actions_log.agent_id",
@@ -89,7 +82,6 @@ const BASELINE = new Set<string>([
   "lib/notifications/tour-channel-post.ts → operator_tours.location",
   "lib/octo/service.ts → operator_tours.gallery",
   "lib/octo/service.ts → operator_tours.hero_image",
-  "lib/planner/compose.ts → users.company_name",
   "lib/search/tour-recommend.ts → operator_tours.eco_points_reward",
   "lib/search/tour-recommend.ts → operator_tours.images",
   "lib/services/operators/lead-processor.service.ts → lead_proposals.bear_risks",
@@ -98,9 +90,6 @@ const BASELINE = new Set<string>([
   "lib/services/operators/lead-processor.service.ts → lead_proposals.conversion_prob",
   "lib/services/operators/lead-processor.service.ts → lead_proposals.recommended_action",
   "lib/services/operators/lead-processor.service.ts → lead_proposals.verdict_urgency",
-  "lib/services/operators/support.service.ts → agents.category",
-  "lib/services/operators/support.service.ts → agents.description",
-  "lib/services/operators/support.service.ts → agents.status",
 ]);
 const ALLOWLIST = BASELINE;
 

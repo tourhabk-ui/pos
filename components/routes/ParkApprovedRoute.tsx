@@ -6,8 +6,7 @@
  */
 import { FileText, Route as RouteIcon } from 'lucide-react';
 import {
-  PARK_RULE_QUOTE, variantStatusWords, variantWords, type ApprovedRouteCase, type ApprovedVariant,
-} from '@/lib/parks/approved-routes-words';
+  PARK_RULE_QUOTE, variantStatusWords, variantWords, type ApprovedRouteCase, type ApprovedVariant, passportBrokenWords } from '@/lib/parks/approved-routes-words';
 
 function readOnWords(d: string): string {
   return d.split('-').reverse().join('.');
@@ -55,6 +54,7 @@ export function ParkApprovedRoute({ approved }: { approved: ApprovedRouteCase | 
                     <FileText className="w-3.5 h-3.5" aria-hidden="true" />паспорт{v.passportUrls.length > 1 ? ` ${i + 1}` : ''} (PDF)
                   </a>
                 ))}
+                {v.passportBroken && <span className="ml-2" style={{ color: 'var(--text-muted)' }}>{passportBrokenWords(v)}</span>}
                 {v.trackUrl && (
                   <a className="ml-2 inline-flex items-center gap-1 underline" style={linkStyle} href={v.trackUrl} target="_blank" rel="noopener noreferrer">
                     <RouteIcon className="w-3.5 h-3.5" aria-hidden="true" />трек парка

@@ -42,12 +42,12 @@ export async function generateMetadata(): Promise<Metadata> {
       title,
       description: 'Лосось, кижуч, чавыча — рыбалка на реке Камчатка с профессиональными гидами.',
       type: 'website',
-      images: [{ url: '/images/activities/fishing.jpg', width: 1680, height: 1141, alt: 'Рыбалка на Камчатке' }],
+      images: [{ url: '/images/og/fishing.jpg', width: 1200, height: 815, alt: 'Рыбалка на Камчатке' }],
     },
     twitter: {
       card: 'summary_large_image',
       title,
-      images: ['/images/activities/fishing.jpg'],
+      images: ['/images/og/fishing.jpg'],
     },
   };
 }

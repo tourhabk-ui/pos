@@ -847,7 +847,8 @@ describe('суточный дайджест: окно 09:00–12:00 по Кам�
         const left = (v: unknown) => (typeof v === 'string' ? v.slice(0, Number(params?.[1])) : v);
         return { rows: waitingLeads.map((l) => ({ ...l, route_title: left(l.route_title), comment: left(l.comment) })) };
       }
-      if (/FROM operator_tours ot/.test(sql)) return { rows: toursNoSlots };
+      if (/AS operator_name/.test(sql)) return { rows: toursNoSlots.map((t) => ({ total: toursNoSlots.length, ...t })) };
+      if (/AS robot_views/.test(sql)) return { rows: [{ people: 0, readers: 0, robot_views: 0, own_views: 0 }] };
       if (/COUNT\(\*\)/.test(sql) || /SUM\(/.test(sql)) return { rows: [{ cnt: '0', total: '0' }] };
       return { rows: [] };
     });
@@ -1148,7 +1149,7 @@ describe('суточный дайджест: окно 09:00–12:00 по Кам�
       const [text] = sentTexts();
       expect(text).toContain('Конверсия &lt;5% &amp; &lt;a href=&quot;https://evil.example&quot;&gt;ссылка&lt;/a&gt;');
       expect(text).not.toContain('<a href');
-      expect(text).toContain('Нет слотов (30д): Вулканы &lt;3 дня&gt; &amp; океан');
+      expect(text).toContain('В сезоне, но без свободных дат на 30 дней — 1: Вулканы &lt;3 дня&gt; &amp; океан (Компания)');
       expect(text).toContain('&lt;b&gt;срочно&lt;/b&gt;');
       expect(text).not.toContain('<b>срочно</b>');
     });

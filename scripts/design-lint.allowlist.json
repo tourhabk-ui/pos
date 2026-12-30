@@ -58,7 +58,6 @@
         "app/api/admin/email-test/route.ts": 7,
         "app/api/admin/places/[id]/geocode/route.ts": 1,
         "app/api/cron/safety-ingest/route.ts": 1,
-        "app/api/notifications/tour-reminders/route.ts": 6,
         "app/api/routes/by-region/route.ts": 1,
         "app/api/widget/lead.js/route.ts": 3,
         "app/catalog/tours/[id]/_TourDetailClient.tsx": 2,

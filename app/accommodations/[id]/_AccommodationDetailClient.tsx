@@ -18,6 +18,7 @@ import { formatContactPhone, messengerLinks, type NumberMessenger } from '@/lib/
 import { ROOM_TYPE_LABELS, RoomType } from '@/lib/stay/room-types';
 import { ACCOMMODATION_TYPE_LABELS, AccommodationType } from '@/lib/stay/accommodation-types';
 import { pageContainer } from '@/lib/layout/page-width';
+import { photoSrc } from '@/lib/images/variant';
 
 /**
  * Публичная детальная страница объекта размещения — до неё карточки
@@ -196,7 +197,7 @@ export default function AccommodationDetailClient({ accommodationId, initialData
             aria-label={`Открыть фото 1 из ${data.images.length}`}
           >
             <Image
-              src={data.images[0].url}
+              src={photoSrc(data.images[0].url, 1280)}
               alt={data.images[0].alt ?? data.name}
               fill
               // Первый экран карточки (аудит 27.11): без ленивой загрузки.

@@ -23,6 +23,7 @@ import { ChatLoginNote } from '@/components/kuzmich/ChatLoginNote';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { trackLeadSuccess } from '@/lib/analytics/lead-tracking';
 import { bookingFormToken } from '@/lib/bookings/form-token-client';
+import { photoSrc } from '@/lib/images/variant';
 
 // Страницы где виджет не нужен
 const HIDDEN_PATHS = ['/', '/kuzmich', '/hub/admin', '/hub/operator', '/planning', '/ai-assistant', '/sos', '/register', '/safety/offline'];
@@ -202,7 +203,7 @@ export function WidgetTourCard({ t }: { t: WidgetTour }) {
       className="flex items-center gap-2 p-2 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] hover:border-[var(--accent)] transition-all group">
       {t.tour_image
         ? <div className="relative w-10 h-8 rounded overflow-hidden shrink-0">
-            <Image src={t.tour_image} alt={t.title} fill className="object-contain" />
+            <Image src={photoSrc(t.tour_image, 320)} alt={t.title} fill className="object-contain" />
           </div>
         : <div className="w-10 h-8 rounded bg-[var(--accent)]/10 shrink-0" />
       }

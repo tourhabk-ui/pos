@@ -151,7 +151,7 @@ export function RentalCompanyPage({ data, orderCar }: { data: RentalPageData; or
                 <div className="flex flex-wrap items-center gap-4">
                   <div className="w-14 h-14 rounded-full overflow-hidden shrink-0 relative bg-[var(--bg-hover)] flex items-center justify-center" aria-hidden>
                     {c.logo ? (
-                      <Image src={c.logo} alt="" fill className="object-contain" sizes="56px" />
+                      <Image src={photoSrc(c.logo, 320)} alt="" fill className="object-contain" sizes="56px" />
                     ) : c.photos[0] ? (
                       <Image src={photoSrc(c.photos[0].url, 320)} alt="" fill className="object-cover" sizes="56px" />
                     ) : (

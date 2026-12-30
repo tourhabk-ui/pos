@@ -6,6 +6,7 @@
 import nodemailer, { type Transporter } from 'nodemailer';
 import { decodeHtmlEntities } from '@/lib/html/entities';
 import { stripTags } from '@/lib/html/text';
+import { escapeHtml, safeSubject } from '@/lib/text/escape-html';
 
 export interface EmailOptions {
   to: string;
@@ -151,7 +152,7 @@ class EmailService {
       <tr>
         <td style="padding:32px 32px 0;">
           <p style="margin:0 0 8px;font-size:13px;color:#6B6560;text-transform:uppercase;letter-spacing:0.08em;">Заявка отправлена оператору</p>
-          <h1 style="margin:0 0 24px;font-size:26px;font-weight:700;color:#1A1714;line-height:1.3;">${this.esc(data.tourTitle)}</h1>
+          <h1 style="margin:0 0 24px;font-size:26px;font-weight:700;color:#1A1714;line-height:1.3;">${escapeHtml(data.tourTitle)}</h1>
         </td>
       </tr>
 
@@ -165,7 +166,7 @@ class EmailService {
                 ${this.detailRow('Дата', dateStr)}
                 ${this.detailRow('Участники', String(data.participants))}
                 ${this.detailRow('Сумма', `${amountStr}\u00A0\u20BD`)}
-                ${data.specialRequests ? this.detailRow('Пожелания', this.esc(data.specialRequests)) : ''}
+                ${data.specialRequests ? this.detailRow('Пожелания', escapeHtml(data.specialRequests)) : ''}
               </td>
             </tr>
           </table>
@@ -189,7 +190,7 @@ class EmailService {
       <tr>
         <td style="padding:24px 32px;">
           <p style="margin:0;font-size:14px;color:#6B6560;line-height:1.6;">
-            Здравствуйте, <strong style="color:#1A1714;">${this.esc(data.touristName)}</strong>!<br>
+            Здравствуйте, <strong style="color:#1A1714;">${escapeHtml(data.touristName)}</strong>!<br>
             Спасибо за выбор TourHab. Желаем яркого путешествия на Камчатке.
           </p>
         </td>
@@ -216,7 +217,7 @@ class EmailService {
 
     return this.sendEmail({
       to: data.touristEmail,
-      subject: `Заявка отправлена оператору — ${data.tourTitle}`,
+      subject: safeSubject(`Заявка отправлена оператору — ${data.tourTitle}`),
       html,
     });
   }
@@ -244,7 +245,7 @@ class EmailService {
       <tr>
         <td style="padding:32px 32px 0;">
           <p style="margin:0 0 8px;font-size:13px;color:#6B6560;text-transform:uppercase;letter-spacing:0.08em;">Новое бронирование</p>
-          <h1 style="margin:0 0 24px;font-size:24px;font-weight:700;color:#1A1714;line-height:1.3;">${this.esc(data.tourTitle)}</h1>
+          <h1 style="margin:0 0 24px;font-size:24px;font-weight:700;color:#1A1714;line-height:1.3;">${escapeHtml(data.tourTitle)}</h1>
         </td>
       </tr>
       <tr>
@@ -256,9 +257,9 @@ class EmailService {
                 ${this.detailRow('Дата', dateStr)}
                 ${this.detailRow('Участников', String(data.participants))}
                 ${data.totalAmount > 0 ? this.detailRow('Сумма', `${amountStr}\u00A0\u20BD`) : ''}
-                ${this.detailRow('Турист', this.esc(data.touristName))}
-                ${this.detailRow('Email туриста', this.esc(data.touristEmail))}
-                ${data.specialRequests ? this.detailRow('Комментарий', this.esc(data.specialRequests)) : ''}
+                ${this.detailRow('Турист', escapeHtml(data.touristName))}
+                ${this.detailRow('Email туриста', escapeHtml(data.touristEmail))}
+                ${data.specialRequests ? this.detailRow('Комментарий', escapeHtml(data.specialRequests)) : ''}
               </td>
             </tr>
           </table>
@@ -287,7 +288,7 @@ class EmailService {
 
     return this.sendEmail({
       to: data.operatorEmail,
-      subject: `Новая заявка: ${data.tourTitle} — #${shortId}`,
+      subject: safeSubject(`Новая заявка: ${data.tourTitle} — #${shortId}`),
       html,
     });
   }
@@ -320,10 +321,10 @@ class EmailService {
       </tr>
       <tr>
         <td style="padding:32px 32px 0;">
-          <p style="margin:0 0 8px;font-size:13px;color:#6B6560;text-transform:uppercase;letter-spacing:0.08em;">Здравствуйте, ${this.esc(data.touristName)}</p>
+          <p style="margin:0 0 8px;font-size:13px;color:#6B6560;text-transform:uppercase;letter-spacing:0.08em;">Здравствуйте, ${escapeHtml(data.touristName)}</p>
           <h1 style="margin:0 0 24px;font-size:24px;font-weight:700;color:#1A1714;line-height:1.3;">Заявка отменена</h1>
           <p style="margin:0 0 24px;font-size:14px;color:#6B6560;line-height:1.6;">
-            Заявка <strong>#${shortId}</strong> на тур &laquo;${this.esc(data.tourTitle)}&raquo; отменена.
+            Заявка <strong>#${shortId}</strong> на тур &laquo;${escapeHtml(data.tourTitle)}&raquo; отменена.
           </p>
         </td>
       </tr>
@@ -334,7 +335,7 @@ class EmailService {
             <tr>
               <td style="padding:20px 24px;">
                 ${this.detailRow('Возврат', `${amountStr}\u00A0\u20BD (${data.refundPercent}%)`)}
-                ${data.refundReason ? this.detailRow('Основание', this.esc(data.refundReason)) : ''}
+                ${data.refundReason ? this.detailRow('Основание', escapeHtml(data.refundReason)) : ''}
                 ${this.detailRow('Кто вернёт', 'Администрация платформы, вручную')}
               </td>
             </tr>
@@ -344,7 +345,7 @@ class EmailService {
       <tr>
         <td style="padding:0 32px;">
           <p style="font-size:14px;color:#6B6560;line-height:1.6;">
-            ${data.refundReason ? this.esc(data.refundReason) : 'Оплаты по этой заявке не было — возвращать нечего.'}
+            ${data.refundReason ? escapeHtml(data.refundReason) : 'Оплаты по этой заявке не было — возвращать нечего.'}
           </p>
         </td>
       </tr>`}
@@ -372,7 +373,7 @@ class EmailService {
 
     return this.sendEmail({
       to: data.touristEmail,
-      subject: `Заявка отменена — ${data.tourTitle}`,
+      subject: safeSubject(`Заявка отменена — ${data.tourTitle}`),
       html,
     });
   }
@@ -386,14 +387,6 @@ class EmailService {
     } catch {
       return false;
     }
-  }
-
-  private esc(str: string): string {
-    return str
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
   }
 
   private detailRow(label: string, value: string): string {

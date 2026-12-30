@@ -136,6 +136,18 @@ describe('статьи', () => {
     }
   });
 
+  // 30.12: ярмарки 19–20 и 25–27 декабря стояли на двух страницах как будущие («предварительно», «место объявят позднее»).
+  it.each(['kamchatka-v-dekabre', 'novyj-god-na-kamchatke'])('%s: праздники декабря названы с годом, а не как предстоящие', (slug) => {
+    const l = LANDINGS.find((x) => x.slug === slug)!;
+    const events = `${l.before}\n${l.after}`.split('\n').filter((p) => /^- \*\*(«|Ярмарки|Новогодняя ярмарка)/.test(p));
+    expect(events.length).toBeGreaterThanOrEqual(3);
+    for (const p of events) {
+      expect(p).toContain('в 2026 году');
+      expect(p).not.toMatch(/предварительно|уточняется|объявят|анонсир|будет|пройд[её]т/i);
+    }
+    expect(`${l.description}\n${l.before}\n${l.after}`).not.toMatch(/портал анонсирует|будут в декабре 2026|праздники декабря 2026/);
+  });
+
   it('апрель на странице: число, виды и сезоны туров из каталога', async () => {
     publicTours.mockResolvedValue(ROWS);
     const { container } = render(await LandingPage({ slug: 'kamchatka-v-aprele' }));

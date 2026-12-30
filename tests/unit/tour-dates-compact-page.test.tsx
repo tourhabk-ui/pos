@@ -22,7 +22,7 @@ vi.stubGlobal('fetch', fetchMock);
 import TourDetailClient from '@/app/catalog/tours/[id]/_TourDetailClient';
 import type { CompactDates } from '@/lib/tours/compact-dates';
 
-afterEach(() => { cleanup(); window.history.replaceState(null, '', '/'); });
+afterEach(() => { vi.useRealTimers(); cleanup(); window.history.replaceState(null, '', '/'); });
 
 const TOUR = {
   id: 62, slug: 'gorelyy', title: 'Вулкан Горелый', description: 'Подъём к кратеру.', short_description: 'Короткое описание.',
@@ -95,6 +95,8 @@ describe('страница тура с блоком дат', () => {
   });
 
   it('карточка выбранной даты: «6 декабря, вс · Изменить», Изменить открывает календарь; в форме дата для человека', async () => {
+    // Год дописывается к дате другого года — день просмотра закреплён.
+    vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
     const { container } = render(<TourDetailClient {...props} compactDates={DATES} />);
     expect(container.querySelector('[data-testid="selected-date-card"]')).toBeNull();
     await act(async () => { fireEvent.click(container.querySelector('#dates a[data-date="2026-12-06"]')!); });

@@ -11,6 +11,7 @@ import { loadNearbyPlaceTours } from '@/lib/places/nearby-tours';
 import { LandingContent } from '@/components/landings/LandingContent';
 import { LandingCrossLink } from '@/components/landings/LandingCrossLink';
 import { pageContainer } from '@/lib/layout/page-width';
+import { historyJsonLd } from '@/lib/history/jsonld';
 import { notFound, permanentRedirect } from 'next/navigation';
 import { query } from '@/lib/database';
 import PlaceDetailClient from './_PlaceDetailClient';
@@ -20,6 +21,7 @@ import { JsonLd, BreadcrumbJsonLd } from '@/components/seo/JsonLd';
 import { webPageModifiedJsonLd } from '@/lib/seo/record-modified';
 import { stripTags } from '@/lib/html/text';
 import { shownPhotoSql } from '@/lib/images/origin';
+import { ogPhotoSrc } from '@/lib/images/variant';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { loadPlaceDetail } from '@/lib/places/place-detail';
 import type { PlaceData } from '@/components/places/types';
@@ -144,7 +146,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
         siteName: 'Ведар',
         // Нет снимка места — картинка сайта, а не голая ссылка: openGraph
         // страницы заменяет картинку layout целиком (аудит 01.10).
-        images: imgUrl ? [{ url: imgUrl, alt: r.name as string }] : defaultOgImages(),
+        images: imgUrl ? [{ url: ogPhotoSrc(imgUrl), alt: r.name as string }] : defaultOgImages(),
       },
     };
   } catch (e) {
@@ -368,6 +370,8 @@ export default async function PlaceDetailPage({ params }: Props) {
           hasMap: `https://maps.yandex.ru/?ll=${r.lng},${r.lat}&z=13`,
         } : {}),
         ...(r.altitude_m != null ? { elevation: `${r.altitude_m} м` } : {}),
+        // Те же выписки, что в блоке карточки: чего нет на странице, нет и здесь (#4783).
+        ...historyJsonLd(initialPlace?.history),
         // Ни provider, ни touristType (15.10, §0). provider: TravelAgency
         // «Ведар» объявлял платформу поставщиком самого места — Долины
         // гейзеров, Кроноцкого озера, — а место никто не «предоставляет»,

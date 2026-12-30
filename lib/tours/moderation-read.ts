@@ -12,7 +12,7 @@
 import type { PoolClient } from 'pg';
 import { pool } from '@/lib/db-pool';
 import {
-  MODERATED_TOUR_COLUMNS, isModeratedTourColumn, mainPlaceIdsOf, tourEditChanges,
+  MODERATED_TOUR_COLUMNS, isModeratedTourColumn, mainPlaceIdsOf, routeIdsOf, tourEditChanges,
   type ModeratedTourColumn, type TourContentPatch, type TourEditChange,
 } from '@/lib/tours/moderation';
 import { cleanProposedBy, proposedByWords } from '@/lib/tours/automaton';
@@ -55,6 +55,23 @@ export async function loadPlaceNames(ids: readonly string[], db: Db = pool): Pro
     return out;
   } catch (err) {
     console.error('[tour-edit] имена мест не прочитаны, SQLSTATE', sqlState(err));
+    return null;
+  }
+}
+
+/** Названия маршрутов для диффа — по правилу имён мест: `null` — прочитать не удалось. */
+export async function loadRouteNames(ids: readonly string[], db: Db = pool): Promise<Map<string, string> | null> {
+  const out = new Map<string, string>();
+  if (ids.length === 0) return out;
+  try {
+    const { rows } = await db.query<{ id: string; title: string }>(
+      `SELECT id::text AS id, title FROM kamchatka_routes WHERE id::text = ANY($1::text[])`,
+      [[...ids]],
+    );
+    for (const row of rows) out.set(row.id, row.title);
+    return out;
+  } catch (err) {
+    console.error('[tour-edit] названия маршрутов не прочитаны, SQLSTATE', sqlState(err));
     return null;
   }
 }
@@ -120,13 +137,17 @@ export async function loadOwnTourEdits(
         ORDER BY e.tour_id, e.created_at DESC`,
       [tourIds.map(String)],
     );
-    // Имена мест нужны, только если какая-то правка на проверке меняет главное место.
-    const placeEdits = rows
+    // Имена нужны, только если правка на проверке меняет главное место или маршрут.
+    const pendingEdits = rows
       .filter((row) => row.moderation_status === 'pending')
-      .map((row) => ({ patch: cleanPatch(row.patch), live: live.get(row.tour_id) ?? {} }))
-      .filter((e) => 'main_place_id' in e.patch);
+      .map((row) => ({ patch: cleanPatch(row.patch), live: live.get(row.tour_id) ?? {} }));
+    const placeEdits = pendingEdits.filter((e) => 'main_place_id' in e.patch);
+    const routeEdits = pendingEdits.filter((e) => 'route_id' in e.patch);
     const placeNames = placeEdits.length > 0
       ? await loadPlaceNames(mainPlaceIdsOf(...placeEdits.flatMap((e) => [e.patch, e.live])), db)
+      : undefined;
+    const routeNames = routeEdits.length > 0
+      ? await loadRouteNames(routeIdsOf(...routeEdits.flatMap((e) => [e.patch, e.live])), db)
       : undefined;
     for (const row of rows) {
       const patch = cleanPatch(row.patch);
@@ -136,7 +157,7 @@ export async function loadOwnTourEdits(
             patch,
             wantsPublish: row.wants_publish === true,
             changes: tourEditChanges(live.get(row.tour_id) ?? {}, patch, {
-              placeNames, proposedBy: proposedByWords(cleanProposedBy(row.proposed_by)),
+              placeNames, routeNames, proposedBy: proposedByWords(cleanProposedBy(row.proposed_by)),
             }),
             since: iso(row.updated_at) ?? '',
           },

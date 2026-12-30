@@ -31,7 +31,7 @@ export function LiveFreshnessDot({ state, className }: { state: FreshnessState; 
       {pulse && (
         <motion.i
           aria-hidden="true"
-          style={{ position: 'absolute', inset: 0, borderRadius: '50%', background: color, display: 'block' }}
+          style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, borderRadius: '50%', background: color, display: 'block' }}
           initial={{ scale: 1, opacity: 0.55 }}
           animate={{ scale: 2.4, opacity: 0 }}
           transition={{ duration: 2.2, ease: 'easeOut', repeat: Infinity, repeatDelay: 1.2 }}

@@ -20,7 +20,7 @@
 import type { PoolClient } from 'pg';
 import type { z } from 'zod';
 import type { UpdateTourSchema } from '@/lib/api/operator-tours';
-import { assertLiveMainPlace } from '@/lib/tours/main-place';
+import { assertLiveMainPlace, assertLiveRoute } from '@/lib/tours/main-place';
 import { getColumnTypes, valueForColumn } from '@/lib/db/column-types';
 
 /** Шаг программы дня (operator_tours.program, миграция 809). */
@@ -152,12 +152,22 @@ export async function writeTourPatch(
     values.push(mainPlaceInput === null ? null : 'operator');
   }
 
+  // Маршрут тура (#4678): как и место, пишется только ПЕРЕМЕНА, и только на живой маршрут.
+  const routeInput = rec.route_id as string | null | undefined;
+  const routeChange = routeInput !== undefined && routeInput !== ((current.route_id as string | null | undefined) ?? null);
+  if (routeChange) {
+    fields.push(`route_id = $${idx++}::uuid`);
+    values.push(routeInput);
+  }
+
   // Одни теги без полей — тоже «нечего сохранять», как было у роута.
   if (fields.length === 0) return { outcome: 'empty' };
 
   if (mainPlaceChange && mainPlaceInput !== null && mainPlaceInput !== undefined) {
     await assertLiveMainPlace(client, mainPlaceInput);
   }
+
+  if (routeChange && typeof routeInput === 'string') await assertLiveRoute(client, routeInput);
 
   const tourIdx = idx++;
   const ownerIdx = idx++;

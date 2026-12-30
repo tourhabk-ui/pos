@@ -89,6 +89,8 @@ async function webhook(post: Record<string, unknown>): Promise<{ status: number;
 }
 
 beforeEach(() => {
+  // Каналы Telegram закрыты с 01.01.2027 по Камчатке (telegram-channels-guard): отправку судим датой до срока.
+  vi.setSystemTime(new Date('2026-12-20T00:00:00Z'));
   ownKeys.clear();
   actions.length = 0;
   ownIds = [];

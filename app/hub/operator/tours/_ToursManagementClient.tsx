@@ -7,11 +7,12 @@ import { useRouter } from 'next/navigation';
 import {
   Plus, Upload, Mountain, Star, Users, Clock,
   Eye, EyeOff, Trash2, Edit2, RefreshCw, ChevronLeft, ChevronRight,
-  CalendarDays, Check, X, FileText, Loader2,
+  CalendarDays, Check, X, FileText, Loader2, Route,
 } from 'lucide-react';
 import { storefrontState } from '@/lib/tours/public-visibility';
 import { StorefrontBadge } from '@/components/operator/StorefrontBadge';
 import { TOUR_REVIEW_LABELS, type TourReviewMark } from '@/lib/tours/moderation';
+import { photoSrc } from '@/lib/images/variant';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -30,6 +31,8 @@ interface Tour {
   on_storefront: boolean;
   /** Проверка администратором: ждёт, возвращён или «не прочитано»; нет метки — проверки нет. */
   review?: TourReviewMark | null;
+  /** Маршрут тура; NULL — не указан. Поля нет — не знаем, метки нет. */
+  route_id?: string | null;
   tour_image: string | null;
   photos: string[] | null;
   rating: string | null;
@@ -79,6 +82,7 @@ const LIMIT = 20;
 export default function ToursManagementClient() {
   const [tours, setTours]     = useState<Tour[]>([]);
   const [total, setTotal]     = useState(0);
+  const [noRoute, setNoRoute] = useState<number | null>(null);
   const [page, setPage]       = useState(1);
   const [loading, setLoading] = useState(true);
   const [toggling, setToggling] = useState<string | null>(null);
@@ -183,10 +187,11 @@ export default function ToursManagementClient() {
         offset: String((page - 1) * LIMIT),
       });
       const res = await fetch(`/api/hub/operator/tours?${params}`);
-      const data = await res.json() as { success: boolean; data: Tour[]; pagination: { total: number } };
+      const data = await res.json() as { success: boolean; data: Tour[]; no_route?: number; pagination: { total: number } };
       if (data.success) {
         setTours(data.data);
         setTotal(data.pagination.total);
+        setNoRoute(typeof data.no_route === 'number' ? data.no_route : null);
       }
     } catch { /* non-fatal */ }
     finally { setLoading(false); }
@@ -226,33 +231,40 @@ export default function ToursManagementClient() {
             Всего: {total}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <button onClick={load} className="ds-btn flex items-center gap-1.5 text-sm" disabled={loading}>
+        {/* На телефоне четыре кнопки в ряд не помещаются: «Создать тур» — первой строкой, остальные под ней. */}
+        <div className="flex flex-wrap items-center gap-2">
+          <button onClick={load} className="ds-btn min-w-11 px-2.5 sm:px-4 flex items-center gap-1.5 text-sm" disabled={loading}>
             <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
           <Link
             href="/hub/operator/tours/import"
-            className="ds-btn flex items-center gap-1.5 text-sm"
+            className="ds-btn px-2.5 sm:px-4 flex items-center gap-1.5 text-sm"
           >
             <Upload className="w-4 h-4" />
             Импорт CSV
           </Link>
           <button
             onClick={() => { setPdfOpen(true); setPdfResult(null); setPdfFile(null); setPdfError(null); }}
-            className="ds-btn flex items-center gap-1.5 text-sm"
+            className="ds-btn px-2.5 sm:px-4 flex items-center gap-1.5 text-sm"
           >
             <FileText className="w-4 h-4" />
             Импорт PDF
           </button>
           <Link
             href="/hub/operator/tours/new"
-            className="ds-btn ds-btn-primary flex items-center gap-1.5 text-sm"
+            className="ds-btn ds-btn-primary order-first w-full sm:order-none sm:w-auto flex items-center gap-1.5 text-sm"
           >
             <Plus className="w-4 h-4" />
             Создать тур
           </Link>
         </div>
       </div>
+
+      {noRoute !== null && noRoute > 0 && (
+        <p className="text-sm" style={{ color: 'var(--text-secondary)' }} data-testid="tours-no-route">
+          Без маршрута: {noRoute} из {total}. Укажите маршрут в туре — после проверки тур появится на странице этого маршрута.
+        </p>
+      )}
 
       {/* List */}
       {loading ? (
@@ -285,13 +297,13 @@ export default function ToursManagementClient() {
               <article
                 key={tour.id}
                 aria-label={tour.title}
-                className="ds-card p-4 flex gap-4 items-start"
+                className="ds-card p-4 flex flex-wrap sm:flex-nowrap gap-x-4 gap-y-2 items-start"
                 style={state === 'hidden' ? { opacity: 0.65 } : {}}
               >
                 {/* Thumbnail */}
                 <div className="w-16 h-16 rounded-lg overflow-hidden shrink-0 bg-[var(--bg-hover)] flex items-center justify-center">
                   {img ? (
-                    <Image src={img} alt={tour.title} width={64} height={64} className="w-full h-full object-cover" />
+                    <Image src={photoSrc(img, 320)} alt={tour.title} width={64} height={64} className="w-full h-full object-cover" />
                   ) : (
                     <Mountain className="w-6 h-6" style={{ color: 'var(--text-muted)' }} />
                   )}
@@ -327,7 +339,7 @@ export default function ToursManagementClient() {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    <div className="flex flex-wrap items-center sm:justify-end gap-1.5">
                       {tour.review && (
                         <span className={`ds-badge shrink-0 ${tour.review === 'rejected'
                           ? 'bg-[var(--danger)]/10 text-[var(--danger)]'
@@ -382,10 +394,19 @@ export default function ToursManagementClient() {
                     <CalendarDays className="w-3.5 h-3.5 shrink-0" />
                     Даты и места
                   </Link>
+                  {tour.route_id === null && (
+                    <Link
+                      href={`/hub/operator/tours/${tour.id}#route`}
+                      className="flex items-center gap-1.5 mt-2 w-fit text-xs no-underline hover:underline text-[var(--ocean)]"
+                    >
+                      <Route className="w-3.5 h-3.5 shrink-0" />
+                      Указать маршрут
+                    </Link>
+                  )}
                 </div>
 
                 {/* Actions */}
-                <div className="flex items-center gap-1.5 shrink-0">
+                <div className="flex w-full sm:w-auto justify-end items-center gap-1.5 shrink-0">
                   <Link
                     href={`/hub/operator/tours/${tour.id}`}
                     className="p-2 rounded-lg hover:bg-[var(--bg-hover)] transition-colors"

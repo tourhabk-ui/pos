@@ -113,3 +113,71 @@ describe('экран после включения контроля', () => {
     expect(screen.getByRole('button', { name: /Включить контроль/ })).toBeTruthy();
   });
 });
+
+describe('экран после отправки открывается с начала', () => {
+  it('прокрутка сбрасывается при успехе — и только при нём', async () => {
+    const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    m.submit.mockResolvedValueOnce({ ok: false, error: 'Контроль возвращения не включён. Отправьте ещё раз.' });
+    const submit = await fillForm();
+    scroll.mockClear(); // смена шагов тоже сбрасывает прокрутку — ниже своя проверка
+    fireEvent.click(submit);
+    await waitFor(() => expect(screen.getByText('Контроль возвращения не включён. Отправьте ещё раз.')).toBeTruthy());
+    expect(scroll).not.toHaveBeenCalled();
+
+    m.submit.mockResolvedValueOnce({ ok: true, registrationId: ID, sheet: null });
+    fireEvent.click(screen.getByRole('button', { name: /Включить контроль/ }));
+    await waitFor(() => expect(screen.getByText('Контроль возвращения включён')).toBeTruthy());
+    // Экран виден раньше, чем отработает эффект прокрутки: на загруженной машине проверка
+    // в тот же миг падала (CI на main 29.12). Ждём сам вызов.
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ top: 0 })));
+  });
+});
+
+describe('новый шаг формы открывается с начала', () => {
+  it('сброс — на каждой смене шага вперёд и назад, но не при открытии и не при вводе', async () => {
+    const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => undefined);
+    render(<RegisterRoutePage />);
+    const route = screen.getByPlaceholderText('Авачинский перевал') as HTMLInputElement;
+    await waitFor(() => expect(route.value).toBe('Авачинский перевал'));
+    fireEvent.change(route, { target: { value: 'Авачинский перевал, радиально' } });
+    expect(scroll).not.toHaveBeenCalled();
+
+    for (const [button, step] of [['Далее', 2], ['Далее', 3], ['Назад', 2], ['Назад', 1]] as const) {
+      scroll.mockClear();
+      const all = screen.getAllByRole('button', { name: button });
+      fireEvent.click(all[all.length - 1]!);
+      expect(screen.getByText(`Шаг ${step} из 4`)).toBeTruthy();
+      expect(scroll).toHaveBeenCalledTimes(1);
+      expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ top: 0 }));
+    }
+  });
+});
+
+describe('SOS на /register (слово владельца 28.12)', () => {
+  const sos = () => screen.getAllByRole('link', { name: 'SOS · 112 — экстренная помощь' });
+
+  it('одна кнопка на каждом шаге формы и на экране после отправки', async () => {
+    m.submit.mockResolvedValue({ ok: true, registrationId: ID, sheet: null });
+    window.history.replaceState({}, '', '/register');
+    const { unmount } = render(<RegisterRoutePage />);
+    expect(sos()).toHaveLength(1);
+    expect(sos()[0]!.getAttribute('href')).toBe('/sos');
+    unmount();
+
+    window.history.replaceState({}, '', `${registerFormHref('Авачинский перевал')}&start=2027-07-19&end=2027-07-20`);
+    const submit = await fillForm();
+    expect(screen.getByText('Шаг 4 из 4')).toBeTruthy();
+    expect(sos()).toHaveLength(1);
+    fireEvent.click(submit);
+    await waitFor(() => expect(screen.getByText('Контроль возвращения включён')).toBeTruthy());
+    expect(sos()).toHaveLength(1);
+    expect(sos()[0]!.getAttribute('href')).toBe('/sos');
+  });
+
+  it('без сети ведёт на /emergency, а не на страницу, которую не загрузить', () => {
+    vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    render(<RegisterRoutePage />);
+    fireEvent.click(sos()[0]!);
+    expect(m.push).toHaveBeenCalledWith('/emergency');
+  });
+});

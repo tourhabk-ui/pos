@@ -1,6 +1,6 @@
 # Схема базы данных Ведара
 
-> Снято 2026-12-28 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1612_passport_facts_14_routes.sql`.
+> Снято 2026-12-30 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1644_catalog_view_types_and_legacy_id_index.sql`.
 > Файл порождён `scripts/gen-db-schema.ts` (`npm run db:schema-doc`); править руками бессмысленно — следующий прогон перепишет.
 > Что здесь НЕ учтено: дрейф прода после baseline, не отражённый миграциями. Судья дрейфа — `GET /api/cron/schema-drift` на проде (`lib/db/schema-drift.ts`). Значений данных в файле нет — только имена и типы.
 
@@ -8,7 +8,7 @@
 |---|---:|
 | Таблиц | 365 |
 | Представлений (VIEW) | 13 |
-| Колонок | 4663 |
+| Колонок | 4664 |
 | Внешних ключей | 421 |
 | Таблиц без единого FK в обе стороны | 105 |
 
@@ -378,7 +378,7 @@ SOS пишет `sos_events` (`app/api/safety/sos`, §7). Внешние сигн
 
 `id uuid!=` `zone varchar` `lat float8` `lng float8` `created_at timestamptz!=`
 
-**safety_decision_events** · 14 кол. · PK id · prior_event_id → safety_decision_events.id · индексов 4 · триггеры: trg_safety_decision_events_append_only
+**safety_decision_events** · 14 кол. · PK id · prior_event_id → safety_decision_events.id · индексов 7 · триггеры: trg_safety_decision_events_append_only
 
 `id bigint!=` `entity_type varchar!=` `entity_id text` `event_type varchar!` `occurred_at timestamptz!=` `actor_type varchar!` `actor_id varchar` `source_url text` `source_published_at timestamptz` `payload_hash varchar` `prior_event_id bigint` `decision_reason text` `details jsonb!=` `created_at timestamptz!=`
 
@@ -414,7 +414,7 @@ SOS пишет `sos_events` (`app/api/safety/sos`, §7). Внешние сигн
 
 Три master-сущности: `places` (точка), `kamchatka_routes` (маршрут), связь — `route_waypoints` с родом `link_kind`. Читать маршруты наружу только через `v_kamchatka_routes_api`.
 
-**_agent_route_knowledge_legacy** · 23 кол. · индексов 10
+**_agent_route_knowledge_legacy** · 23 кол. · индексов 11
 
 `id uuid!=` `route_dedupe_key text!` `route_id uuid` `category text!` `title text!` `description text` `lat numeric` `lng numeric` `source_url text` `source_name text` `search_text text!` `payload jsonb!=` `source_hash text!` `source_updated_at timestamptz` `last_synced_at timestamptz!=` `created_at timestamptz!=` `updated_at timestamptz!=` `is_visible boolean!=` `location_type text` `activity_type text` `kuzmich_review text` `zone varchar` `kind varchar!=`
 
@@ -442,7 +442,7 @@ SOS пишет `sos_events` (`app/api/safety/sos`, §7). Внешние сигн
 
 `id bigint!=` `entity_id uuid!` `entity_kind text!` `entity_title text` `written_by text!` `model text` `facts_given jsonb!=` `facts_count integer!=` `chars integer` `previous_chars integer` `written_at timestamptz!=`
 
-**kamchatka_routes** · 57 кол. · PK id · на неё ссылаются: operator_tours, park_approved_route_links, route_geometry_archive, route_passport_ocr, route_track_imports, route_waypoints, tours, transfer_trips, trip_preparation_plans · индексов 7 · триггеры: kamchatka_routes_assign_slug, trg_archive_route_geometry, trg_route_version_geometry
+**kamchatka_routes** · 57 кол. · PK id · на неё ссылаются: operator_tours, park_approved_route_links, route_geometry_archive, route_passport_ocr, route_track_imports, route_waypoints, tours, transfer_trips, trip_preparation_plans · индексов 8 · триггеры: kamchatka_routes_assign_slug, trg_archive_route_geometry, trg_route_version_geometry
 
 `id uuid!=` `category text!` `title text!` `description text` `lat numeric` `lng numeric` `source_url text` `source_name text` `metadata jsonb!=` `dedupe_key text` `created_at timestamptz!=` `updated_at timestamptz!=` `slug text` `ark_id uuid` `activity_type varchar` `zone varchar` `geometry jsonb` `difficulty varchar` `pdf_url text` `season varchar` `route_type varchar` `hazards text[]` `equipment text[]` `registration_required boolean=` `flora_fauna text` `distance_km numeric` `elevation_gain_m integer` `duration_hours numeric` `accessibility text` `mchs_registration_required boolean=` `mchs_phone varchar` `park_name varchar` `park_approval_url text` `search_count integer!=` `is_visible boolean!=` `view_count integer!=` `kuzmich_review text` `embedding jsonb` `official_passport_url text` `passport_agency varchar` `passport_verified_at timestamptz` `surface_types text[]` `elevation_loss_m integer` `elevation_min_m integer` `elevation_max_m integer` `duration_days integer` `route_version integer!=` `merged_into_id text` `merged_at timestamptz` `difficulty_source varchar` `route_kind text` `route_kind_reason text` `description_withdrawn text` `description_withdrawn_reason text` `description_withdrawn_at timestamptz` `distance_note text` `registry_passports jsonb`
 
@@ -470,9 +470,9 @@ SOS пишет `sos_events` (`app/api/safety/sos`, §7). Внешние сигн
 
 `id uuid!=` `ark_id uuid!` `position integer!` `image_data bytea` `s3_url text` `s3_key text` `mime_type varchar!=` `width integer!` `height integer!` `caption text` `author text` `license text` `license_url text` `source_url text` `created_at timestamptz!=` `hidden_reason text` `partner_id uuid`
 
-**place_history_attestations** · 20 кол. · PK id · индексов 4
+**place_history_attestations** · 21 кол. · PK id · индексов 4
 
-`id bigint!=` `place_id text!` `source_key text!` `locator text!` `source_version text` `scan_url text` `original_text text!` `translated_text text` `model text` `data jsonb` `observed_year integer` `published_year integer` `name_in_source text` `match_signals jsonb!=` `status text!=` `reject_reason text` `reviewed_by uuid` `reviewed_at timestamptz` `fetched_at timestamptz!=` `created_at timestamptz!=`
+`id bigint!=` `place_id text!` `source_key text!` `locator text!` `source_version text` `scan_url text` `original_text text!` `translated_text text` `model text` `data jsonb` `observed_year integer` `published_year integer` `name_in_source text` `match_signals jsonb!=` `status text!=` `reject_reason text` `reviewed_by uuid` `reviewed_at timestamptz` `fetched_at timestamptz!=` `created_at timestamptz!=` `old_names text[]!=`
 
 **place_park_links** · 4 кол. · PK place_id, park_slug · park_slug → parks.slug · индексов 2
 

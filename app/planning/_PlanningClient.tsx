@@ -88,6 +88,7 @@ import {
 import { RouteProgressBar } from '@/components/field/RouteProgressBar';
 import { FieldCorridor } from '@/components/field/FieldCorridor';
 import { TrustCard } from '@/components/field/TrustCard';
+import { photoSrc } from '@/lib/images/variant';
 import { RecoveryCard } from '@/components/field/RecoveryCard';
 import { recoveryState } from '@/lib/on-route/recovery';
 import { EmergencyAction } from '@/components/shared/EmergencyAction';
@@ -304,7 +305,7 @@ function RouteCard({ route, onNavigate }: { route: RoutePreview; onNavigate?: (r
       <Link href={`/routes/${route.id}`} className="block">
         <div className="relative h-24 bg-[var(--bg-hover)]">
           {route.imageUrl ? (
-            <Image src={route.imageUrl} alt={route.title} fill sizes="160px" className="object-cover" />
+            <Image src={photoSrc(route.imageUrl, 320)} alt={route.title} fill sizes="160px" className="object-cover" />
           ) : (
             <div className="w-full h-full flex items-center justify-center">
               <MapPin className="w-6 h-6 text-[var(--text-muted)]" />
@@ -551,15 +552,20 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
   /** Маршрут, с которым человек пришёл на экран (ключ при монтировании) — см. подвод кадра к маршруту. */
   const arrivalRouteRef = useRef<string | null>(null);
   /**
-   * Последняя известная точка с диска (lib/offline/last-fix.ts). Нужна одному
-   * решению — какую подложку открыть ПЕРВОЙ, пока нет ни фикса, ни маршрута.
+   * Последняя известная точка с диска (lib/offline/last-fix.ts). Здесь нужна
+   * одному решению — какую подложку открыть ПЕРВОЙ, пока нет ни фикса, ни
+   * маршрута. Её же читают экраны SOS (readLastPlace, 29.12): они открываются
+   * отдельным документом и места, найденного здесь, иначе не знают.
    * `undefined` — ещё не читали (SSR/первый рендер), `null` — читали, нет.
    */
   const [lastFix, setLastFix] = useState<LastFix | null | undefined>(undefined);
   useEffect(() => { setLastFix(readLastFix(window.localStorage)); }, []);
   useEffect(() => {
     if (!coords) return;
-    writeLastFix(window.localStorage, { lat: coords.lat, lng: coords.lng, t: coords.t });
+    // Часы спутника могут спешить на секунды: точку «из будущего» SOS отверг бы.
+    writeLastFix(window.localStorage, {
+      lat: coords.lat, lng: coords.lng, t: Math.min(coords.t, Date.now()), acc: coords.accuracy,
+    });
   }, [coords]);
   const [showRouteModal, setShowRouteModal] = useState(false);
   const [showMap, setShowMap] = useState(false);
@@ -6006,7 +6012,7 @@ function PlanningTab({ onStartTrail, intro }: { onStartTrail?: (routeId: string)
         style={{ background: 'var(--bg-card)', border: '1px solid var(--border)' }}>
         <div className="relative h-40 bg-[var(--bg-hover)]">
           <Image
-            src="/images/hero/bears-kurilskoye.jpg"
+            src={photoSrc('/images/hero/bears-kurilskoye.jpg', 1280)}
             alt="Камчатка"
             fill
             // Единственный снимок первого экрана (аудит 27.11): без ленивой загрузки.

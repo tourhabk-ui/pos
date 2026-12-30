@@ -247,6 +247,27 @@ function fmtUsd(usd) {
   return usd === null ? 'не названа' : `$${usd.toFixed(4)}`;
 }
 
+/** Имя не нашлось или соединение не открылось за срок — до адреса не дошли. */
+const NOT_CONNECTED = new Set(['UND_ERR_CONNECT_TIMEOUT', 'ENOTFOUND', 'EAI_AGAIN']);
+
+/**
+ * Причина `fetch failed`: её код и ответ, было ли соединение вообще. Повтор
+ * безопасен, только если соединения не было: обрыв после отправки мог записать
+ * расход, и второй запрос посчитал бы его дважды. Поэтому код сам по себе не
+ * решает (`ETIMEDOUT` бывает и у открытого соединения) — решает шаг `connect`;
+ * у сайта с несколькими адресами Node складывает отказы в `errors`.
+ * Повод — 30.12: раннер не открыл соединение, а сайт работал.
+ * @param {unknown} e
+ */
+function refusal(e) {
+  const c = /** @type {{ cause?: { code?: unknown, syscall?: unknown, errors?: Array<{ syscall?: unknown }> } } | null} */ (e)?.cause;
+  const code = typeof c?.code === 'string' ? c.code : '';
+  const attempts = Array.isArray(c?.errors) ? c.errors : [];
+  const notConnected = NOT_CONNECTED.has(code) || c?.syscall === 'connect'
+    || (attempts.length > 0 && attempts.every((x) => x?.syscall === 'connect'));
+  return { code, notConnected };
+}
+
 /**
  * Учёт одного прогона руки. Возвращает строки для stdout (команды
  * ::error:: / ::warning:: / ::notice::), сводку markdown и код выхода.
@@ -263,10 +284,11 @@ function fmtUsd(usd) {
  *   env: Record<string, string | undefined>,
  *   fetchImpl?: typeof fetch,
  *   timeoutMs?: number,
+ *   retryDelaysMs?: number[],
  * }} opts
  * @returns {Promise<{ out: string[], summary: string, exitCode: number }>}
  */
-export async function runHandsUsage({ env, fetchImpl = globalThis.fetch, timeoutMs = 15_000 }) {
+export async function runHandsUsage({ env, fetchImpl = globalThis.fetch, timeoutMs = 15_000, retryDelaysMs = [5_000, 15_000] }) {
   /** @type {string[]} */
   const out = [];
   /** @type {string[]} */
@@ -341,16 +363,23 @@ export async function runHandsUsage({ env, fetchImpl = globalThis.fetch, timeout
   }
 
   let res;
-  try {
-    res = await fetchImpl(`${PROD_BASE}${REPORT_PATH}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${secret}` },
-      body: JSON.stringify({ rows }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch (e) {
-    fail(`${agentId}: расход руки не отправлен — ${e instanceof Error ? e.message : String(e)}`);
-    return finish(1);
+  for (let attempt = 0; !res; attempt++) {
+    try {
+      res = await fetchImpl(`${PROD_BASE}${REPORT_PATH}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${secret}` },
+        body: JSON.stringify({ rows }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (e) {
+      const { code, notConnected } = refusal(e);
+      if (notConnected && attempt < retryDelaysMs.length) {
+        await new Promise((r) => setTimeout(r, retryDelaysMs[attempt]));
+        continue;
+      }
+      fail(`${agentId}: расход руки не отправлен — ${e instanceof Error ? e.message : String(e)}${code ? ` (${code})` : ''}, попыток: ${attempt + 1}`);
+      return finish(1);
+    }
   }
 
   const text = await res.text().catch(() => '');

@@ -8,6 +8,7 @@ import { minRentalPrice, rentalPagePath } from '@/lib/rental/rental-format';
 import { rentalJsonLd } from '@/lib/rental/rental-view';
 import { rentalHiddenOnSite } from '@/lib/rental/site-pause';
 import { formatRub } from '@/lib/transfers/charter-format';
+import { ogPhotoSrc } from '@/lib/images/variant';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { brandedTitle, fitTitleRequired, RENTAL_TITLE_TAILS } from '@/lib/seo/title-fit';
 
@@ -57,7 +58,7 @@ export async function generateMetadata({ params }: { params: Promise<Params> }):
       siteName: 'Ведар',
       locale: 'ru_RU',
       type: 'website',
-      images: hero ? [{ url: hero }] : defaultOgImages(),
+      images: hero ? [{ url: ogPhotoSrc(hero) }] : defaultOgImages(),
     },
   };
 }
