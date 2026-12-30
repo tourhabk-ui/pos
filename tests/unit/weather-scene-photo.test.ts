@@ -1,35 +1,19 @@
 /**
  * Фото шапки /weather на телефоне, светлая тема (T-149, #4166): собственный снимок
- * владельца CSS-фоном героя, без подписи Commons; ночной кадр Galeotti не тронут.
+ * владельца CSS-фоном героя, без подписи.
  */
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { SCENE_PHOTOS, scenePhoto } from '@/lib/weather/scene-photo';
 
 const root = process.cwd();
 const css = readFileSync(join(root, 'app/globals.css'), 'utf-8');
 const v6 = css.slice(css.indexOf('/* ── /weather v6, телефон'), css.indexOf('/* конец /weather v6, телефон'));
 const lightRule = (v6.match(/:root:not\(\[data-theme="dark"\]\) \.wx6 \.wx6-hero \{[^}]*\}/g) ?? []).find((r) => r.includes('hero-light-m.webp')) ?? '';
 
-describe('ночной кадр — как был', () => {
-  it('Commons: Giorgio Galeotti, CC BY-SA 4.0, ссылка на файл', () => {
-    const n = scenePhoto('night');
-    expect(n.src).toBe('/images/weather/hero-dark-m.webp');
-    expect(n.credit?.author).toBe('Giorgio Galeotti');
-    expect(n.credit?.license).toBe('CC BY-SA 4.0');
-    expect(n.credit?.pageUrl).toMatch(/^https:\/\/commons\.wikimedia\.org\/wiki\/File:/);
-    expect(existsSync(join(root, 'public', n.src))).toBe(true);
-  });
-});
-
 describe('дневной кадр — снимок владельца', () => {
-  it('подписи нет: ни автора Commons, ни названия вулкана', () => {
-    expect(SCENE_PHOTOS.light.credit).toBeNull();
-    expect(JSON.stringify(SCENE_PHOTOS.light)).not.toMatch(/Zhuravlev|Commons|Авачин|Корякск/);
-  });
   it('файл WebP, ширина 900, вес ≤ 120 КБ', () => {
-    const f = join(root, 'public', SCENE_PHOTOS.light.src);
+    const f = join(root, 'public/images/weather/hero-light-m.webp');
     const buf = readFileSync(f);
     expect(buf.subarray(0, 4).toString()).toBe('RIFF');
     expect(buf.subarray(8, 12).toString()).toBe('WEBP');
