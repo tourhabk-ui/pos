@@ -103,12 +103,11 @@ describe('запреты: клиентское дерево заголовков
     expect(footer).not.toMatch(/export (type|interface) NewsChannel/);
   });
 
-  it('карточка тура не читает заголовки и язык браузера; тип — из модуля канала, не из подвала', () => {
+  it('карточка тура не читает заголовки и язык браузера: подвал с каналом ставит сервер', () => {
     const card = read('app/catalog/tours/[id]/_TourDetailClient.tsx');
     expect(card).not.toMatch(/navigator\.language|next\/headers|CHANNEL_LINK/);
-    expect(card).toContain("import type { NewsChannelLink } from '@/lib/seo/news-channel'");
+    expect(card).not.toMatch(/components\/layout\/Footer'/);
     const page = read('app/catalog/tours/[id]/page.tsx');
-    expect(page).not.toMatch(/from '@\/components\/layout\/Footer'/);
     // Страница динамическая: ближайшие даты и канал подвала не кэшируются.
     expect(page).toMatch(/export const dynamic = 'force-dynamic'/);
     expect(page).not.toMatch(/export const revalidate\b/);
