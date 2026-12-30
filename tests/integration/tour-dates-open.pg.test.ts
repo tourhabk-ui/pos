@@ -1576,7 +1576,7 @@ withPg('общая запись дат тура на настоящем PostgreS
     expect(outAfter.vedar_seats_note).toBeUndefined();
   });
 
-  it('вопрос оператору с формы сайта (этап 6б): заявка — только на дату, закрытую Ведаром; повтор — та же заявка', async () => {
+  it('вопрос оператору с формы сайта (этап 6б): заявка — только на дату, закрытую Ведаром; повтор вошедшего — та же заявка', async () => {
     const { askOperatorAboutDate, tourRequestPrefix } = await import('@/lib/requests/tour-date-question');
     const { PLATFORM_CLOSED_LEAD_NOTE } = await import('@/lib/mcp/booking-closed-date');
     const REASON = 'Закрыто Ведаром: зимой тур по его описанию под вопросом (1421). Если тур ходит — откройте даты.';
@@ -1623,10 +1623,18 @@ withPg('общая запись дат тура на настоящем PostgreS
     });
     expect(sent).toMatchObject({ leadId: lead!.id });
 
-    // Повтор (тот же телефон, тур и дата, другие слова) — прежняя заявка, второй нет.
+    // Повтор (тот же телефон, тур и дата, другие слова) узнаётся у контакта, подтверждённого
+    // мессенджером: прежняя отпущенная заявка, второй нет.
+    const viaMax = { ...input('2027-02-01', '+79005550603'), verifiedVia: 'max' as const };
+    const own = await askOperatorAboutDate(viaMax, { today });
+    expect(own).toMatchObject({ state: 'sent', created: true });
+    expect(await askOperatorAboutDate({ ...viaMax, comment: 'Другие слова' }, { today }))
+      .toMatchObject({ state: 'sent', created: false, leadId: (own as { leadId: string }).leadId });
+    expect(await leadsOf('+79005550603')).toHaveLength(1);
+    // Гость прежнюю заявку по одному телефону не находит: он не секрет (ревью #4902).
     const again = await askOperatorAboutDate({ ...input('2027-02-01'), comment: 'Другие слова' }, { today });
-    expect(again).toMatchObject({ state: 'sent', created: false, leadId: lead!.id });
-    expect(await leadsOf('+79005550601')).toHaveLength(1);
+    expect(again).toMatchObject({ state: 'sent', created: true });
+    expect((again as { leadId: string }).leadId).not.toBe(lead!.id);
 
     // Тур не на витрине — «нет тура», заявки нет.
     const hidden = await addTour(operatorA, 'Тур 6б скрытый', { is_published: false });
