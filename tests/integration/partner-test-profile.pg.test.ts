@@ -139,17 +139,12 @@ withPg('тестовый профиль партнёра — не на витр�
     expect(await feed(TEST.slug)).toEqual([]);
     expect(await feed(LIVE.slug)).toEqual([tourId.live]);
 
-    const { getTouristTools } = await import('@/lib/agents/sdk/tourist-tools');
-    const tools = getTouristTools(null);
-    const run = async (name: string, args: Record<string, unknown>) => {
-      const t = tools.find((x) => x.name === name);
-      if (!t) throw new Error(`инструмента ${name} нет`);
-      return JSON.parse(await t.execute(args)) as Record<string, unknown>;
-    };
-    expect((await run('search_tours', { activity_type: TEST.activity })).found).toBe(0);
-    expect((await run('search_tours', { activity_type: LIVE.activity })).found).toBe(1);
-    expect((await run('get_tour_details', { tour_id: tourId.test })).error).toBe('Тур не найден или снят с публикации');
-    expect((await run('check_availability', { tour_id: tourId.test })).available).toBe(false);
+    const { executeKuzmichTool } = await import('@/lib/kuzmich/core');
+    const title = async (id: string) => (await pool.query<{ title: string }>(`SELECT title FROM operator_tours WHERE id = $1`, [id])).rows[0].title;
+    expect(await executeKuzmichTool('get_tour_details', { name: tourId.live })).toContain(await title(tourId.live));
+    for (const [tool, args] of [['get_tour_details', { name: tourId.test }], ['get_tour_availability', { tour: tourId.test }]] as const) {
+      expect(await executeKuzmichTool(tool, args), tool).not.toContain(await title(tourId.test));
+    }
   });
 
   it('карточку не видят список компаний и общий список заявок без адресата', async () => {

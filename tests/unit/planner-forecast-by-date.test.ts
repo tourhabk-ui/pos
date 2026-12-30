@@ -60,11 +60,6 @@ describe('подключено', () => {
     expect(src).not.toMatch(/forecasts\[idx\]|forecasts\[day\.day - 1\]/);
   });
 
-  it('в compose нет погодного «Плана Б» от сегодняшнего прогноза', () => {
-    const src = read('lib/planner/compose.ts');
-    expect(src).not.toMatch(/addWeatherPlanB|planBReason|forecast\[dayIndex\]/);
-  });
-
   it('загрузчика с нулями вместо пропусков больше нет нигде', () => {
     const hits = execSync(
       "grep -rln 'fetchWeatherForecast' app lib components --include=*.ts --include=*.tsx || true",

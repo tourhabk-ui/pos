@@ -43,7 +43,6 @@ import { executeKuzmichTool, journalToolOutput } from '@/lib/kuzmich/core';
 import { localizeToolArgs } from '@/lib/mcp/query-lang';
 import { GROUP_TOTAL_EXCLUDES } from '@/lib/tours/group-total';
 import { assessGrounding } from '@/lib/agents/eval/grounding';
-import { getTouristTools, SDK_COMPARE_TOOLS_HERE } from '@/lib/agents/sdk/tourist-tools';
 
 /** Слова оценки и ранга: в сравнении их нет никогда (запрет — регуляркой, §13.10). */
 const RANK_WORDS = /лучш|хуже|дешевл|дороже|выгодн|рекоменд|оптимал|идеал|победител|балл|рейтинг|мест[оа] ?№? ?1\b|топ[- ]?\d/i;
@@ -615,21 +614,6 @@ describe('исполнитель: резолвер, витрина, повтор
     const t = await compareToursForKuzmich({ tours: '901, Вулкан Пробный (джип)' });
     expect(t).toMatch(/^Сравнение не собрано: по запятой список названий не делю/);
     expect(resolveMock).not.toHaveBeenCalled();
-  });
-
-  it('SDK-сравнение: criteria и people доходят до ядра, поле tours принимается, рядом — карта инструментов этого чата', async () => {
-    const tool = getTouristTools(null).find((t) => t.name === 'compare_tours');
-    expect(tool).toBeDefined();
-    groupTotalMock.mockResolvedValue({ kind: 'total', total: 36000 });
-    slotMock.mockResolvedValue({ state: 'found', date: '2027-07-19', remaining: 4 });
-    const out = JSON.parse(await tool!.execute({ tour_ids: '901,902', criteria: 'цена', people: '2' })) as { comparison: string; tools_here: string };
-    expect(out.comparison).toContain('Цена за 2 чел.');
-    expect(out.comparison).toMatch(/ID902: итого за 2 чел\.: 36\s000 ₽/);
-    expect(out.comparison).not.toMatch(/^Длительность/m);
-    expect(out.tools_here).toBe(SDK_COMPARE_TOOLS_HERE);
-    expect(out.tools_here).toMatch(/check_availability/);
-    const viaTours = JSON.parse(await tool!.execute({ tours: '901, 902' })) as { comparison: string };
-    expect(viaTours.comparison).toMatch(/^Сравнение 2 туров/);
   });
 
   it('число людей не распознано — сказано, итог не считается', async () => {

@@ -101,8 +101,6 @@ describe('производители канонических ссылок ст�
     // Блок туров справочника рыб (/fish и /fish/[id], 20.11).
     'components/fish/FishingToursBlock.tsx',
     'components/tourist/RecommendationCard.tsx',
-    'lib/agents/sdk/tourist-tools.ts',
-    'lib/planner/compose.ts',
     'lib/notifications/tour-channel-post.ts',
     'lib/kuzmich/engagement.ts',
   ];
@@ -134,7 +132,7 @@ describe('внутренние ссылки не ведут через /marketpl
     for (const f of [
       'lib/tours/top-tour-by-activity.ts', 'app/_home/data.ts', 'lib/ai/booking-intent.ts',
       'app/api/planner/tours-for-day/route.ts', 'lib/fish/fishing-tours.ts', 'lib/search/tour-recommend.ts',
-      'lib/agents/sdk/tourist-tools.ts', 'lib/planner/compose.ts', 'lib/notifications/tour-channel-post.ts',
+      'lib/notifications/tour-channel-post.ts',
       'lib/kuzmich/engagement.ts',
     ]) {
       expect(read(f), f).toMatch(/\b(?:ot|t)\.slug\b|\bslug,/);
