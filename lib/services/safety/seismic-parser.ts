@@ -19,7 +19,7 @@ import { decodeHtmlEntities } from '@/lib/html/entities';
 import { stripTags } from '@/lib/html/text';
 import { appendSafetyEvent, hashPayload } from '@/lib/safety/ledger';
 import { BAN_AUDIENCE, BAN_VERB } from '@/lib/services/safety/tourist-ban';
-import { isMarineHazardOver, isMarineHeadline } from '@/lib/safety/marine-alert';
+import { isMarineHeadline, isMarineWarningLifted, withoutDeniedMarine } from '@/lib/safety/marine-alert';
 import { datedWarningHours, DATED_WARNING_TYPES, namedDayEnded, untilWarningMatch } from '@/lib/safety/dated-warning';
 import { warningSystemTest, warningTestHours } from '@/lib/safety/warning-system-test';
 import { isPastForecast, isWarningEnded } from '@/lib/safety/resolution-notice';
@@ -3056,8 +3056,8 @@ export function isServiceStatistics(text: string): boolean {
   return !forward;
 }
 
-/** Прогноз морского явления: ожидается, прогнозируется, возможно. «Не ожидается» и «невозможно» — не прогноз. */
-const SEA_FORECAST_RE = /(?<!(?:^|[^а-яё])не\s+)(?<![а-яё])(?:прогнозируе|ожидае|сохранит|продолжит|усилит|возможн(?:о|ы|а|ен)(?![а-яё])|предупрежда)/;
+/** Прогноз морского явления: ожидается, возможно, объявлено. «Не ожидается» и «невозможно» — не прогноз. */
+const SEA_FORECAST_RE = /(?<!(?:^|[^а-яё])не\s+)(?<![а-яё])(?:прогнозируе|ожидае|сохранит|продолжит|усилит|возможн(?:о|ы|а|ен)(?![а-яё])|предупрежда|приближае|объявлен)/;
 
 /** Волнение моря, названное не в начале поста: «ветер 15–20 м/с, опасное волнение моря». */
 const SEA_WAVES_RE = /(?:опасн|сильн|штормов)[а-яё]*\s+волнени[а-яё]*\s+мор/;
@@ -3242,12 +3242,12 @@ export function classifyMchsItem(
   const tsunami = stormSurge ? null : tsunamiStatus(text);
   // Предупреждение о море (#4859): начало поста называет морское явление, и это
   // прогноз, а не рассказ о прошедшем.
-  const marineHead = title || description.slice(0, 200);
-  const marineOver = isMarineHazardOver(marineHead);
-  const marineWarning = !marineOver && isMarineHeadline(marineHead)
-    && (/предупрежден/i.test(marineHead) || SEA_FORECAST_RE.test(text));
-  const seaWavesAhead = !marineOver && !isMarineHazardOver(text)
-    && SEA_WAVES_RE.test(text) && SEA_FORECAST_RE.test(text);
+  const marineHead = withoutDeniedMarine(title || description.slice(0, 200));
+  const marineText = withoutDeniedMarine(text);
+  const marineAhead = !isMarineWarningLifted(title || description.slice(0, 200), text)
+    && (/предупрежден/.test(marineHead) || SEA_FORECAST_RE.test(marineText) || addressesTouristsWithBan(text));
+  const marineWarning = marineAhead && isMarineHeadline(marineHead);
+  const seaWavesAhead = marineAhead && SEA_WAVES_RE.test(marineText);
   const parkClosure = detectParkClosure(cased);
   // Сводка об открытии (решение владельца 06.11) — только когда закрытия в
   // тексте нет: смешанное решается в пользу закрытия. Заголовок — отдельным
