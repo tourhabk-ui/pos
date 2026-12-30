@@ -192,7 +192,7 @@ describe('правило надзора (createNextSupervisor из start.js)', (
 
 const GATE_BLOCK = readFileSync(START, 'utf8').match(/\/\/ <nextGate>([\s\S]*?)\/\/ <\/nextGate>/)?.[1] ?? '';
 
-interface Gate { opening(): void; closed(): void; pass(done: (up: boolean) => void): void }
+interface Gate { opening(): void; closed(): void; pass(done: (up: boolean) => void, mayWait: boolean): void; refuseWaiting(): void }
 interface GateDeps {
   probe: (cb: (up: boolean) => void) => void;
   setTimer: Deps['setTimer'];
@@ -218,7 +218,7 @@ describe('дверь к Next (createNextGate из start.js)', () => {
     const { gate, port } = gateRig();
     const done = vi.fn();
     gate.opening();
-    gate.pass(done);
+    gate.pass(done, true);
     vi.advanceTimersByTime(3 * SEC);
     expect(done).not.toHaveBeenCalled();
     port.open = true;
@@ -228,14 +228,14 @@ describe('дверь к Next (createNextGate из start.js)', () => {
     expect(done).toHaveBeenCalledTimes(1);
 
     const next = vi.fn();
-    gate.pass(next);
+    gate.pass(next, true);
     expect(next.mock.calls).toEqual([[true]]);
   });
 
   it('пришёл раньше, чем Next запущен (идёт накат), — тоже ждёт', () => {
     const { gate, port } = gateRig();
     const done = vi.fn();
-    gate.pass(done);
+    gate.pass(done, true);
     port.open = true;
     vi.advanceTimersByTime(SEC);
     expect(done).not.toHaveBeenCalled();
@@ -247,7 +247,7 @@ describe('дверь к Next (createNextGate из start.js)', () => {
     const { gate } = gateRig();
     const done = vi.fn();
     gate.opening();
-    gate.pass(done);
+    gate.pass(done, true);
     vi.advanceTimersByTime(15 * SEC - 1);
     expect(done).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
@@ -260,7 +260,7 @@ describe('дверь к Next (createNextGate из start.js)', () => {
     gate.opening();
     gate.closed();
     const done = vi.fn();
-    gate.pass(done);
+    gate.pass(done, true);
     port.held[0](true);
     expect(done).not.toHaveBeenCalled();
     port.hold = false;
@@ -269,12 +269,38 @@ describe('дверь к Next (createNextGate из start.js)', () => {
     expect(done.mock.calls).toEqual([[true]]);
   });
 
+  it('петля падений: закрытого порта не ждут, а открытый обслуживают', () => {
+    const { gate, port } = gateRig();
+    gate.opening();
+    const shut = vi.fn();
+    gate.pass(shut, false);
+    expect(shut.mock.calls).toEqual([[false]]);
+    // Процесс поднялся: «петля» снимется через минуту, но отвечать он уже может.
+    port.open = true;
+    vi.advanceTimersByTime(200);
+    const open = vi.fn();
+    gate.pass(open, false);
+    expect(open.mock.calls).toEqual([[true]]);
+  });
+
+  it('остановка — ждущим отвечают отказом один раз', () => {
+    const { gate, port } = gateRig();
+    const done = vi.fn();
+    gate.opening();
+    gate.pass(done, true);
+    gate.refuseWaiting();
+    expect(done.mock.calls).toEqual([[false]]);
+    port.open = true;
+    vi.advanceTimersByTime(60 * SEC);
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
   it('очередь не бесконечна: сверх 500 ждущих — отказ сразу', () => {
     const { gate } = gateRig();
     gate.opening();
-    for (let i = 0; i < 500; i++) gate.pass(() => undefined);
+    for (let i = 0; i < 500; i++) gate.pass(() => undefined, true);
     const extra = vi.fn();
-    gate.pass(extra);
+    gate.pass(extra, true);
     expect(extra.mock.calls).toEqual([[false]]);
   });
 });
@@ -470,6 +496,20 @@ describe('настоящий start.js с подставным server.js', () => 
     expect(starts()).toBe(2);
   }, 15_000);
 
+  it('после трёх быстрых падений поднявшийся Next обслуживает посетителя сразу', async () => {
+    const restarts = async () => parseHealth(await get(port, '/api/health')).next.restarts;
+    for (const n of [2, 3]) {
+      await outcome(port, '/die-mid-response', 8000);
+      await waitFor(async () => ((await restarts()) === n ? true : null), 5000, `падение №${n}`);
+      if (n === 2) await waitFor(async () => ((await get(port, '/hello')).status === 200 ? true : null), 10_000, 'Next после падения №2');
+    }
+    const h = await waitFor(async () => {
+      const r = await get(port, '/hello');
+      return r.status === 200 ? parseHealth(await get(port, '/api/health')) : null;
+    }, 15_000, 'Next в петле падений не обслужил посетителя');
+    expect(h.next.state).toBe('crash_loop');
+  }, 40_000);
+
   it('SIGTERM доходит до Next, start.js выходит сам и Next не поднимает', async () => {
     proc?.kill('SIGTERM');
     const end = await Promise.race([
@@ -479,6 +519,21 @@ describe('настоящий start.js с подставным server.js', () => 
     expect(end, `start.js не вышел за 9 с; вывод:\n${output}`).not.toBeNull();
     expect(end).toEqual({ code: 0, signal: null });
     expect(existsSync(join(dir, 'signals.log')) && readFileSync(join(dir, 'signals.log'), 'utf8')).toBe('SIGTERM\n');
-    expect(starts()).toBe(2);
+    expect(starts()).toBe(4);
   }, 15_000);
+
+  it('остановка, пока порт ещё закрыт: ждущий получает 503, а не обрыв', async () => {
+    const again = await freePort();
+    const env: NodeJS.ProcessEnv = { ...process.env, PORT: String(again) };
+    delete env.CRON_SECRET;
+    proc = spawn(process.execPath, ['start.js'], { cwd: dir, env, stdio: 'ignore' });
+    await waitFor(async () => {
+      const r = await get(again, '/api/health');
+      return parseHealth(r).next.state === 'running' ? r : null;
+    }, 10_000, 'второй start.js не поднялся');
+    const waiting = get(again, '/hello', 8000);
+    await new Promise((r) => setTimeout(r, 200));
+    proc.kill('SIGTERM');
+    expect(await waiting).toEqual({ status: 503, body: 'starting' });
+  }, 20_000);
 });

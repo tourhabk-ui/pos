@@ -200,7 +200,7 @@ function createNextSupervisor({ spawnChild, setTimer, clearTimer, now, log, onSt
 // одинаково. Теперь запрос придерживается и уходит в Next, как только тот
 // открыл порт. Тело запроса до этого не читается, поэтому ждать можно и POST.
 // Ожидание ограничено: дольше NEXT_WAIT_MS, сверх NEXT_WAITERS_MAX запросов
-// разом и при петле падений ответ прежний — 503.
+// разом, при петле падений и остановке ответ на закрытый порт прежний — 503.
 // Сторож — tests/unit/next-supervisor.test.ts.
 // <nextGate>
 const NEXT_WAIT_MS = 15000;
@@ -228,10 +228,20 @@ function createNextGate({ probe, setTimer, clearTimer }) {
     opening() { ready = false; round += 1; poll(round); },
     /** Next вышел: пробовать нечего, пока его не поднимут. */
     closed() { ready = false; round += 1; },
-    /** done(true) — можно отправлять; done(false) — не дождались. */
-    pass(done) {
+    /** Контейнер останавливают: ждущим — ответ, а не обрыв соединения. */
+    refuseWaiting() {
+      const all = waiters;
+      waiters = new Set();
+      for (const w of all) { clearTimer(w.timer); w.done(false); }
+    },
+    /**
+     * done(true) — можно отправлять; done(false) — не дождались.
+     * mayWait = false (петля падений, остановка): закрытого порта не ждём, но
+     * открытый — обслуживаем.
+     */
+    pass(done, mayWait) {
       if (ready) { done(true); return; }
-      if (waiters.size >= NEXT_WAITERS_MAX) { done(false); return; }
+      if (!mayWait || waiters.size >= NEXT_WAITERS_MAX) { done(false); return; }
       const w = { done, timer: null };
       w.timer = setTimer(() => { waiters.delete(w); done(false); }, NEXT_WAIT_MS);
       waiters.add(w);
@@ -327,11 +337,10 @@ const proxy = http.createServer((req, res) => {
     return;
   }
   const state = nextSupervisor.health().body.next.state;
-  if (state === 'crash_loop' || state === 'stopping') { refuseStarting(res); return; }
   nextGate.pass((up) => {
     if (res.destroyed) return; // человек ушёл, пока ждал
     if (up) forwardToNext(req, res); else refuseStarting(res);
-  });
+  }, state !== 'crash_loop' && state !== 'stopping');
 });
 
 function refuseStarting(res) { res.writeHead(503); res.end('starting'); }
@@ -532,6 +541,7 @@ const SHUTDOWN_GRACE_MS = 8000;
 for (const sig of ['SIGTERM', 'SIGINT']) {
   process.on(sig, () => {
     console.error(`[next] ${sig}: останавливаю Next и выхожу`);
+    nextGate.refuseWaiting();
     nextSupervisor.stop(sig);
     setTimeout(() => process.exit(0), SHUTDOWN_GRACE_MS).unref();
   });
