@@ -7,10 +7,11 @@
  * Юнит-проверка текста запроса — tests/unit/routes-catalog-polish.test.tsx;
  * здесь исполняется сам queryCatalog на схеме прода (tests/helpers/pg-schema.ts).
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Pool } from 'pg';
+import { Client, type Pool } from 'pg';
+import { NextRequest } from 'next/server';
 import { createTestDatabase } from '../helpers/pg-schema';
 
 const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
@@ -86,6 +87,34 @@ withPg('каталог маршрутов: порядок, сортировки,
     } finally {
       await c.query('ROLLBACK');
       c.release();
+    }
+  });
+
+  it('JIT выключен у роли в этой базе (1642), и диагностика каталога это называет', async () => {
+    const jitOfNewConnection = async () => {
+      const c = new Client({ connectionString: process.env.DATABASE_URL });
+      await c.connect();
+      try { return (await c.query<{ jit: string }>('SHOW jit')).rows[0].jit; } finally { await c.end(); }
+    };
+    const migration = readFileSync(join(process.cwd(), 'migrations', '1642_role_jit_off.sql'), 'utf-8');
+    // Настройка роли в базу-копию не переходит, поэтому миграция играется здесь.
+    expect(await jitOfNewConnection()).toBe('on');
+    await pool.query(migration);
+    await pool.query(migration);
+    expect(await jitOfNewConnection()).toBe('off');
+
+    vi.stubEnv('CRON_SECRET', 'diag-pg-secret');
+    try {
+      const { GET } = await import('@/app/api/cron/catalog-diag/route');
+      const res = await GET(new NextRequest('http://x/api/cron/catalog-diag', { headers: { authorization: 'Bearer diag-pg-secret' } }));
+      const body = await res.json() as { steps: Array<{ step: string; ok: boolean; ms?: number; candidates?: Array<Record<string, string>> }> };
+      expect(body.steps.filter((x) => !x.ok)).toEqual([]);
+      const settings = body.steps.find((x) => /настройки базы/.test(x.step))?.candidates ?? [];
+      expect(settings.map((x) => x.name)).toContain('jit');
+      const plan = body.steps.find((x) => /^план/.test(x.step))?.candidates ?? [];
+      expect(plan.map((x) => x['QUERY PLAN']).join('\n')).toMatch(/Execution Time/);
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 

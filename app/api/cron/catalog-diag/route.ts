@@ -21,6 +21,7 @@ import { pool } from '@/lib/db-pool';
 import { CatalogQuerySchema, queryCatalog } from '@/lib/routes/catalog-query';
 import { bgRoutesUrl } from '@/lib/planner/bg-routes-url';
 import { shownPhotoSql } from '@/lib/images/origin';
+import { routeHasToursSql } from '@/lib/routes/route-tour-price-sql';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -143,6 +144,26 @@ const DETAIL_STEPS: Array<{ name: string; sql: string; showRows?: boolean }> = [
           JOIN location_real_time_status rs ON rs.agent_route_id = p.ark_id
           LIMIT 5`,
   },
+  {
+    // Скорость каталога (30.12): что на самом деле стоит у этого соединения.
+    // Миграция 1642 выключает jit у роли; не дали прав — видно здесь.
+    name: 'настройки базы, от которых зависит скорость',
+    showRows: true,
+    sql: `SELECT name, setting, unit, source FROM pg_settings
+          WHERE name IN ('server_version', 'jit', 'jit_above_cost', 'work_mem', 'shared_buffers',
+                         'effective_cache_size', 'random_page_cost', 'max_parallel_workers_per_gather')
+          ORDER BY name`,
+  },
+  {
+    // План счёта маршрутов с турами — самой тяжёлой части списка: где время,
+    // говорит база, а не догадка. SELECT под ANALYZE только читает.
+    name: 'план: счёт маршрутов с турами',
+    showRows: true,
+    sql: `EXPLAIN (ANALYZE, BUFFERS)
+          SELECT COUNT(*) FILTER (WHERE ${routeHasToursSql('ark')})::int AS n
+          FROM agent_route_knowledge ark
+          WHERE ark.is_visible = TRUE AND ark.kind = 'route'`,
+  },
 ];
 
 /**
@@ -192,10 +213,12 @@ export async function GET(request: NextRequest) {
   // Ветка карточки маршрута — независимо от того, что стало с каталогом.
   for (const step of DETAIL_STEPS) {
     try {
+      const startedAt = Date.now();
       const res = await pool.query(step.sql);
       results.push({
         step: step.name,
         ok: true,
+        ms: Date.now() - startedAt,
         rows: res.rowCount ?? 0,
         // У счётного шага важна сама цифра, а не число строк ответа.
         ...(res.rows[0]?.n != null ? { count: res.rows[0].n } : {}),
@@ -237,8 +260,9 @@ export async function GET(request: NextRequest) {
   for (const call of CATALOG_CALLS) {
     try {
       const filters = typeof call.filters === 'function' ? call.filters() : call.filters;
+      const startedAt = Date.now();
       const res = await queryCatalog(filters as never);
-      results.push({ step: call.name, ok: true, rows: res.items.length });
+      results.push({ step: call.name, ok: true, ms: Date.now() - startedAt, rows: res.items.length });
     } catch (err) {
       results.push({ step: call.name, ok: false, ...pgErrorFields(err) });
       // Не прерываемся: важно знать, падают ли ВСЕ ветки или только одна —
