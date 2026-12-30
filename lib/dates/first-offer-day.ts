@@ -20,9 +20,9 @@ export const LAST_OFFER_HOUR = 18;
 
 const SHIFT_HOURS = 24 - LAST_OFFER_HOUR;
 
-/** Выражением SQL. `now` — для проверки на заданном моменте; снаружи не приходит. */
+/** Выражением SQL: 6 часов — это SHIFT_HOURS, их равенство держит сторож. `now` — для проверки на заданном моменте; снаружи не приходит. */
 export function firstOfferDaySql(now = 'NOW()'): string {
-  return `(${now} AT TIME ZONE 'Asia/Kamchatka' + INTERVAL '${SHIFT_HOURS} hours')::date`;
+  return `(${now} AT TIME ZONE 'Asia/Kamchatka' + INTERVAL '6 hours')::date`;
 }
 
 export const FIRST_OFFER_DAY_SQL = firstOfferDaySql();

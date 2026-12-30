@@ -3,7 +3,7 @@
 import { createElement } from 'react';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { FIRST_OFFER_DAY_SQL, firstOfferDay } from '@/lib/dates/first-offer-day';
+import { FIRST_OFFER_DAY_SQL, LAST_OFFER_HOUR, firstOfferDay } from '@/lib/dates/first-offer-day';
 import {
   FREE_DATES_SQL, NEAR_FREE_DATES_SQL, TOURS_ON_DATE_SQL, maxFreeSpotsSql, nearestFreeDateInWindowSql, nearestFreeDateSql,
 } from '@/lib/tours/nearest-free-date';
@@ -19,6 +19,10 @@ vi.mock('@/lib/db-pool', () => ({ pool: { query } }));
 
 describe('первый предлагаемый день', () => {
   afterEach(() => { vi.useRealTimers(); query.mockReset(); });
+
+  it('час в SQL тот же, что в коде', () => {
+    expect(FIRST_OFFER_DAY_SQL).toContain(`INTERVAL '${24 - LAST_OFFER_HOUR} hours'`);
+  });
 
   it.each([
     ['2026-12-30T05:59:59Z', '2026-12-30', '17:59 — ещё сегодня'],
