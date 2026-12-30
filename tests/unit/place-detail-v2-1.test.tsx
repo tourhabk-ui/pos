@@ -21,7 +21,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { PlaceData, PlaceTour } from '@/components/places/types';
 import { landingByPath } from '@/lib/landings/landings';
-import { placeVisibleHeading, isOpenQuestionHeading } from '@/lib/seo/place-search-meta';
+import { placeVisibleHeading, isOpenQuestionHeading } from '@/lib/seo/place-heading';
 import { placeAreaLabel, PLACE_AREA_LABEL_BY_SLUG } from '@/lib/places/zone-labels';
 import { ALERT_ZONES } from '@/lib/safety/alert-zones';
 import { composeAccessText } from '@/lib/places/access-text';
@@ -125,7 +125,7 @@ describe('3. H1 — чистое имя, вопрос — в <title>', () => {
   it('у посадочной Мутновского title с вопросом, h1 посадочной — тоже вопрос; видимый H1 карточки — имя', async () => {
     expect(landing.title).toMatch(/открыт ли маршрут/);
     expect(isOpenQuestionHeading(landing.h1)).toBe(true);
-    expect(placeVisibleHeading({ slug: 'vulkan-mutnovskij', name: 'Вулкан Мутновский', ooptMain: false, landingHeading: landing.h1 })).toBe('Вулкан Мутновский');
+    expect(placeVisibleHeading({ name: 'Вулкан Мутновский', ooptMain: false, landingHeading: landing.h1 })).toBe('Вулкан Мутновский');
     const { container } = await card(PLACE, { landingHeading: landing.h1 });
     const h1 = container.querySelectorAll('h1');
     expect(h1.length).toBe(1);
@@ -147,8 +147,8 @@ describe('3. H1 — чистое имя, вопрос — в <title>', () => {
     for (const h of ['Вулкан Мутновский: открыт ли маршрут', 'Закрыт ли Мутновский?', 'Горелый: открыта ли тропа']) {
       expect(isOpenQuestionHeading(h), h).toBe(true);
     }
-    expect(placeVisibleHeading({ slug: 'x', name: 'Имя', ooptMain: false, landingHeading: 'Курильское озеро: как добраться' })).toBe('Курильское озеро: как добраться');
-    expect(placeVisibleHeading({ slug: 'x', name: 'Имя', ooptMain: false })).toBe('Имя');
+    expect(placeVisibleHeading({ name: 'Имя', ooptMain: false, landingHeading: 'Курильское озеро: как добраться' })).toBe('Курильское озеро: как добраться');
+    expect(placeVisibleHeading({ name: 'Имя', ooptMain: false })).toBe('Имя');
   });
 });
 

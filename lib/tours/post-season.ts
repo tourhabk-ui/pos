@@ -29,7 +29,7 @@
  * решение оператора, сезон — его даты.
  */
 import { catalogAvailability, type AvailabilityInput } from '@/lib/tours/catalog-availability';
-import { detectFishSpecies } from '@/lib/fish-species';
+import { detectFishSpecies } from '@/lib/fish/species-index';
 
 export type PostSeason = 'in_season' | 'unknown' | 'out_of_season';
 

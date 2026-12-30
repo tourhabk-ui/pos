@@ -5,7 +5,7 @@
  *
  * Владелец 06.08: «у них крутая рыбалка и рыбы много разной — нужно сделать
  * карточки интереснее и по сезонам». Виды и месяцы клёва — из единого
- * справочника lib/fish-species.ts (тот же, что кормит /fish и ссылки в
+ * справочника lib/fish/species-index.ts (тот же, что кормит /fish и ссылки в
  * описаниях); своего списка видов у компонента нет и быть не может.
  *
  * Fail-soft: нет упомянутых видов — компонент не рендерится вовсе.
@@ -13,16 +13,16 @@
 
 import Link from 'next/link';
 import { ScrollFade } from '@/components/shared/ScrollFade';
-import { MONTH_SHORT, speciesOutsideMonths, type FishSpecies } from '@/lib/fish-species';
+import { MONTH_SHORT, speciesOutsideMonths, type FishCore } from '@/lib/fish/species-index';
 
 interface Props {
-  species: FishSpecies[];
+  species: FishCore[];
   /** Месяцы сезона тура (seasonMonthsBetween); null — сезон не записан. */
   tourMonths?: number[] | null;
 }
 
 /** «хариус и кунжа», «хариус, кунжа и голец» — имена в нижнем регистре. */
-function joinNames(list: FishSpecies[]): string {
+function joinNames(list: FishCore[]): string {
   const names = list.map(sp => sp.name.toLowerCase());
   return names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} и ${names[names.length - 1]}`;
 }

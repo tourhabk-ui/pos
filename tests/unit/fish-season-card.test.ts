@@ -10,7 +10,8 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { detectFishSpecies, FISH_SPECIES, MONTH_SHORT } from '@/lib/fish-species';
+import { FISH_SPECIES } from '@/lib/fish-species';
+import { detectFishSpecies, MONTH_SHORT } from '@/lib/fish/species-index';
 
 const ROOT = process.cwd();
 const read = (p: string) => readFileSync(join(ROOT, p), 'utf-8');
@@ -96,7 +97,7 @@ describe('карточка тура', () => {
 
   it('компонент строится из единого справочника, своего списка видов нет', () => {
     const src = read('components/tours/FishSeasonCalendar.tsx');
-    expect(src).toMatch(/from '@\/lib\/fish-species'/);
+    expect(src).toMatch(/from '@\/lib\/fish\/species-index'/);
     // Ни одного своего вида: латинских названий и seasonMonths-литералов нет.
     expect(src).not.toMatch(/Oncorhynchus|seasonMonths:\s*\[/);
     // Сводка текстом — цитируемость (GEO) и доступность, не только заливка.

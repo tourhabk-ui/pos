@@ -5,7 +5,8 @@
  * реестр посадочных, и на каждой странице тура ехали тексты всех посадочных:
  * 933 КБ. А подвал каркаса и подвал главной делили одни клиентские части: Next
  * сводит записи layout и страницы «/» в одну, побеждает «/», и 366 страниц из 370
- * грузили код главной.
+ * грузили код главной. Третья: ради имён и сезонов рыб карточки тура и маршрута
+ * везли полные разборы видов — 109 КБ (лёгкая часть — lib/fish/species-index).
  */
 import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
@@ -63,14 +64,14 @@ function clientParts(entry: string): Set<string> {
 }
 
 describe('браузеру не едет лишнее', () => {
-  it('тексты посадочных недостижимы из файлов с «use client»', () => {
+  it('тексты посадочных, разборы рыб и поисковые тексты мест недостижимы из файлов с «use client»', () => {
     const clients = ['app', 'components', 'lib', 'hooks'].flatMap((d) => files(d)).filter(isClient);
     expect(clients.length).toBeGreaterThan(50);
     const from = new Map<string, string | null>(clients.map((c) => [c, null]));
     const queue = [...clients]; const bad: string[] = [];
     for (let i = 0; i < queue.length; i++) {
       const f = queue[i]!;
-      if (/^lib\/landings\/texts/.test(relative(ROOT, f))) {
+      if (/^lib\/(landings\/texts|fish-species\.ts$|seo\/place-search-meta)/.test(relative(ROOT, f))) {
         const chain: string[] = [];
         for (let x: string | null = f; x; x = from.get(x) ?? null) chain.unshift(relative(ROOT, x));
         bad.push(chain.join(' → '));
@@ -78,6 +79,19 @@ describe('браузеру не едет лишнее', () => {
       for (const n of importsOf(f)) if (n.startsWith(ROOT) && /\.tsx?$/.test(n) && !from.has(n)) { from.set(n, f); queue.push(n); }
     }
     expect(bad).toEqual([]);
+  });
+
+  it('форма брони на карточке маршрута и в календаре — только по нажатию', () => {
+    const reach = (start: string) => {
+      const seen = new Set([join(ROOT, start)]);
+      for (const f of seen) for (const n of importsOf(f)) if (n.startsWith(ROOT) && /\.tsx?$/.test(n)) seen.add(n);
+      return new Set([...seen].map((f) => relative(ROOT, f)));
+    };
+    for (const page of ['app/routes/[id]/_RouteDetailClient.tsx', 'app/calendar/_CalendarClient.tsx']) {
+      const files = reach(page);
+      expect(files, page).toContain('components/booking/TourPaymentModal.tsx');
+      expect(files, page).not.toContain('components/marketplace/BookingFormClient.tsx');
+    }
   });
 
   // Каркас и экран 404 вшиты в каждую страницу; Next записывает их части в одну группу с «/».

@@ -140,11 +140,12 @@ describe('модалка брони на /calendar и /routes/[id] — та же
     open: true, onClose: () => {}, tourId: 77, tourName: 'Курильское озеро, 3 дня', operatorName: 'Андрей Запорожец',
     priceBase: 95000, maxGroupSize: 12, nextDeparture: '2027-07-19',
   };
-  it('TRUE — подсказка под счётчиком; FALSE — нет', () => {
+  it('TRUE — подсказка под счётчиком; FALSE — нет', async () => {
     const { unmount } = render(<TourPaymentModal {...props} groupSizeUnlimited />);
-    expect(screen.getByText(/Больше 12 человек — напишите в пожеланиях/)).toBeInTheDocument();
+    expect(await screen.findByText(/Больше 12 человек — напишите в пожеланиях/)).toBeInTheDocument();
     unmount();
     render(<TourPaymentModal {...props} />);
+    await screen.findByTestId('booking-date-value');
     expect(screen.queryByText(/напишите в пожеланиях/)).toBeNull();
   });
 });
