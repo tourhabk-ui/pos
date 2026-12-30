@@ -54,6 +54,7 @@ const MIGRATION_1630 = readFileSync(join(process.cwd(), 'migrations/1630_five_ro
 const MIGRATION_1631 = readFileSync(join(process.cwd(), 'migrations/1631_route_texts_springs_lakes_islands.sql'), 'utf-8');
 const MIGRATION_1633 = readFileSync(join(process.cwd(), 'migrations/1633_route_texts_passports_volcanoes_parks.sql'), 'utf-8');
 const MIGRATION_1635 = readFileSync(join(process.cwd(), 'migrations/1635_last_route_texts_sourced_or_withdrawn.sql'), 'utf-8');
+const MIGRATION_1639 = readFileSync(join(process.cwd(), 'migrations/1639_route_places_out_of_reach.sql'), 'utf-8');
 const MIGRATION_1637 = readFileSync(join(process.cwd(), 'migrations/1637_route_lines_not_to_goal.sql'), 'utf-8');
 const MIGRATION_1620 = readFileSync(join(process.cwd(), 'migrations/1620_passport_mchs_flag_three_routes.sql'), 'utf-8');
 
@@ -1171,6 +1172,55 @@ withPg('модель не пишет тексты мест (слово влад�
         const names = (await pool.query('SELECT place_id, alias FROM place_aliases WHERE place_id = ANY($1) ORDER BY alias', [[TWIN, KEEP]])).rows;
         expect(names).toEqual(['Термальные источники Налычева', 'Термальные источники Нальчева'].sort().map((alias) => ({ place_id: KEEP, alias })));
       }
+      await clean();
+    });
+
+    it('1639: места вне досягаемости сняты с точек пути, своя точка остаётся; линия парка Налычево снята один раз', async () => {
+      const pairs = [...MIGRATION_1639.matchAll(/^\s+\('([a-z0-9-]+)',\s+'([0-9a-f-]{36})'\)/gm)].map(([, slug, place]) => ({ slug: slug!, place: place! }));
+      expect(pairs).toHaveLength(6);
+      const PARK = 'prirodnyy-park-nalychevo';
+      const OWN = '16390000-0000-4000-8000-000000000001';
+      const slugs = [...new Set(pairs.map((p) => p.slug)), PARK];
+      const ids = [...new Set(pairs.map((p) => p.place)), OWN];
+      const clean = async () => {
+        await pool.query('DELETE FROM route_waypoints WHERE route_id::text IN (SELECT id::text FROM kamchatka_routes WHERE slug = ANY($1))', [slugs]);
+        await pool.query('DELETE FROM kamchatka_routes WHERE slug = ANY($1)', [slugs]);
+        await pool.query(`DELETE FROM places WHERE slug LIKE 'mesto-1639-%'`);
+      };
+      const link = (slug: string, id: string, kind: string) => pool.query(
+        `INSERT INTO route_waypoints (route_id, place_id, position, link_kind) SELECT id, $2::uuid, 1, $3::text FROM kamchatka_routes WHERE slug = $1`, [slug, id, kind]);
+      const links = async (slug: string) => (await pool.query(
+        `SELECT w.place_id::text AS place FROM route_waypoints w JOIN kamchatka_routes kr ON kr.id::text = w.route_id::text WHERE kr.slug = $1`, [slug])).rows.map((r) => r.place);
+      const setLine = (to: number[]) => pool.query(
+        `UPDATE kamchatka_routes SET geometry = $2::jsonb, distance_km = 21.1, elevation_gain_m = 69 WHERE slug = $1`,
+        [PARK, JSON.stringify({ type: 'LineString', source: 'osm', coordinates: [[159.2700474, 53.1899567], to] })]);
+      const park = async () => (await pool.query(
+        `SELECT geometry IS NOT NULL AS line, distance_km::float8 AS km, elevation_gain_m AS gain, lat::float8 AS lat, lng::float8 AS lng, updated_at::text AS stamp FROM kamchatka_routes WHERE slug = $1`, [PARK])).rows[0];
+
+      await clean();
+      for (const slug of slugs) await route(slug, `Маршрут ${slug}`, 'Текст.');
+      for (const id of ids) {
+        await pool.query(`INSERT INTO places (id, ark_id, name, slug, lat, lng, is_visible, location_type)
+                          VALUES ($1::uuid, gen_random_uuid(), $2::text, $2::text, 53, 158, TRUE, 'other') ON CONFLICT DO NOTHING`, [id, `mesto-1639-${id.slice(0, 8)}`]);
+      }
+      for (const p of pairs) await link(p.slug, p.place, 'unknown');
+      for (const slug of new Set(pairs.map((p) => p.slug))) await link(slug, OWN, 'unknown');
+      await setLine([159.440613, 53.2758824]);
+      await pool.query('UPDATE kamchatka_routes SET lat = 53.214421, lng = 159.247224 WHERE slug = $1', [PARK]);
+
+      await pool.query(MIGRATION_1639);
+      for (const slug of new Set(pairs.map((p) => p.slug))) expect(await links(slug), slug).toEqual([OWN]);
+      const after = await park();
+      expect(after).toMatchObject({ line: false, km: null, gain: null, lat: 53.4571927, lng: 158.8887989 });
+      await pool.query(MIGRATION_1639);
+      expect(await park()).toEqual(after);
+
+      // Связь, которую человек разметил точкой пути, и другая линия остаются.
+      await link(pairs[0]!.slug, pairs[0]!.place, 'waypoint');
+      await setLine([158.8887989, 53.4571927]);
+      await pool.query(MIGRATION_1639);
+      expect(await links(pairs[0]!.slug)).toContain(pairs[0]!.place);
+      expect(await park()).toMatchObject({ line: true, km: 21.1, gain: 69 });
       await clean();
     });
 
