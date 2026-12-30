@@ -34,10 +34,20 @@ export interface LastRouteTextWrite {
   facts: unknown;
 }
 
+/** Скобка внутри адреса — его часть («Горелый_(вулкан)»), лишняя закрывающая — конец фразы. */
+function cutAtUnpairedBracket(raw: string): string {
+  let open = 0;
+  for (let i = 0; i < raw.length; i += 1) {
+    if (raw[i] === '(') open += 1;
+    else if (raw[i] === ')' && --open < 0) return raw.slice(0, i);
+  }
+  return raw;
+}
+
 /** Ссылки, названные в фактах журнала: и сами адреса, и адрес внутри фразы. */
 export function linksInFacts(facts: unknown): string[] {
   const text = JSON.stringify(facts ?? null) ?? '';
-  return [...new Set([...text.matchAll(/https?:\/\/[^\s"\\<>()]+/gu)].map((m) => m[0].replace(/[.,;]+$/u, '')))];
+  return [...new Set([...text.matchAll(/https?:\/\/[^\s"\\<>]+/gu)].map((m) => cutAtUnpairedBracket(m[0]).replace(/[.,;(]+$/u, '')))];
 }
 
 export function routeTextSource(last: LastRouteTextWrite | null, currentChars: number): RouteTextSource {
