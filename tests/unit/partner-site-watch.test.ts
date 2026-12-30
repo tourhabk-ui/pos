@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   baselineMessage, cutSnapshotDiff, diffLines, fullPageText, isVolatileLine, legacyReadWasCut, meaningfulDiff, ownerMessages,
-  robotsDisallows, textHash, watchEvent, withoutRollingShifts, LEGACY_BODY_LIMIT, LEGACY_TEXT_CAP, ROLLING_MAX_DAYS,
+  robotsDisallows, sameDepartureTimes, textHash, watchEvent, withoutRollingShifts, LEGACY_BODY_LIMIT, LEGACY_TEXT_CAP, ROLLING_MAX_DAYS,
   SITE_WIDE_MIN_PAGES, TEXT_CAP, WATCH_BODY_LIMIT, WATCH_USER_AGENT, partnerIssues, partnerIssueMarker, toursSharingOnePage,
   type PageReport,
 } from '@/lib/partners/site-watch';
@@ -1079,6 +1079,38 @@ describe('сбились часы сайта (29.12, laguna-expedition.ru)', () 
     const body = partnerIssues(report, TODAY)[0]!.body;
     expect(body).toContain('со сдвигом не сходится выездов: 3');
     expect(body).toContain('Сверить наши карточки: «Тур 2» —');
+  });
+
+  it('часы вернулись (30.12, #4894): владельцу — одна строка, что делать нечего; задачи нет', () => {
+    const back = { ...clock, returned: true } as const;
+    const report = [1, 2].map((n) => changed(n, { removed: [], added: [], clock: back }));
+    const [text, ...more] = ownerMessages(report);
+    expect(more).toEqual([]);
+    expect(text).toContain('время выездов снова прежнее: недавний сдвиг на 12 часов на сайте исправлен. Делать ничего не нужно. Страниц: 2');
+    expect(text).not.toMatch(/Похоже, на сайте сменился|могли устареть/);
+    expect(partnerIssues(report, TODAY)).toEqual([]);
+    // У одной страницы вместе с часами сменилась цена, у другой часы сбились сейчас: обе задачи остаются.
+    const priced = partnerIssues([report[0]!, changed(2, { removed: ['от 9 000 руб.'], added: ['от 9 500 руб.'], clock: back })], TODAY)[0]!.body;
+    expect(priced).toContain('**Время снова прежнее (страниц: 2):**');
+    expect(priced).toContain('Сверить наши карточки: «Тур 2» —');
+    expect(priced).not.toContain('Уточнить у партнёра');
+    expect(partnerIssues([report[0]!, changed(2, { removed: [], added: [], clock })], TODAY)[0]!.body).toContain('Уточнить у партнёра');
+  });
+
+  it('то же время, что до сдвига, — по выездам; прошедший день не мешает, другое время и три выезда — не возврат', () => {
+    expect(sameDepartureTimes(pageText(), pageText({ from: '2026-12-31T09:00', days: 39 }))).toBe(true);
+    // Календарь за неделю прирос семью днями — они не судятся (ревью #4901).
+    expect(sameDepartureTimes(pageText(), pageText({ from: '2027-01-06T09:00' }))).toBe(true);
+    expect(sameDepartureTimes(pageText(), pageText({ from: '2027-03-01T09:00' }))).toBe(false);
+    expect(sameDepartureTimes('Тур', pageText())).toBe(false);
+    expect(sameDepartureTimes(pageText(), pageText({ shift: -12 }))).toBe(false);
+    expect(sameDepartureTimes(pageText(), pageText({ days: 3 }))).toBe(false);
+  });
+
+  it('пункт «тур пропал с сайта» — только когда страница пропала', () => {
+    const body = (r: Parameters<typeof partnerIssues>[0]) => partnerIssues(r, TODAY)[0]!.body;
+    expect(body([changed(1, { removed: [], added: [], clock })])).not.toContain('Тур пропал с сайта партнёра');
+    expect(body([{ page: laguna(1), event: 'gone' }])).toContain('Тур пропал с сайта партнёра');
   });
 
   it('задача: сверять просит только тур со сменой цены, о часах — уточнить у партнёра', () => {
