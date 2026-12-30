@@ -420,6 +420,37 @@ withPg('поиск маршрута по виду места пути', () => {
       expect(cheap).not.toHaveProperty('effectivePrice');
     });
 
+    it('срок в днях из паспорта (колонка) виден на карточке и в каталоге; «1 день» уступает записанным часам (30.12)', async () => {
+      const { loadRouteDetail } = await import('@/lib/routes/route-detail');
+      type Detail = { durationDays?: number | null; durationHours?: number | null };
+      const set = (days: number | null, hours: number | null, meta: number | null) => pool.query(
+        `UPDATE kamchatka_routes
+            SET duration_days = $2::int, duration_hours = $3::numeric,
+                metadata = CASE WHEN $4::int IS NULL THEN COALESCE(metadata, '{}'::jsonb) - 'duration_days'
+                               ELSE COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('duration_days', $4::int) END
+          WHERE ark_id = $1::uuid`, [id.ark, days, hours, meta]);
+      const shown = async () => {
+        const r = (await loadRouteDetail(id.ark, { explain: false, countView: false })) as unknown as { data?: Detail } & Detail;
+        const card = r.data ?? r;
+        const { items } = await queryCatalog(schema.parse({ kind: 'route', limit: '2000' }));
+        const tile = items.find((i) => i.id === id.ark)!;
+        return [[card.durationDays, card.durationHours], [tile.durationDays, tile.durationHours]];
+      };
+      try {
+        await set(2, null, null);
+        expect(await shown()).toEqual([[2, null], [2, null]]);
+        await set(1, 7, null);
+        expect(await shown()).toEqual([[null, 7], [null, 7]]);
+        await set(1, null, null);
+        expect(await shown()).toEqual([[1, null], [1, null]]);
+        await set(5, null, 3);
+        expect(await shown()).toEqual([[3, null], [3, null]]);
+      } finally {
+        await set(null, null, null);
+      }
+      expect(await shown()).toEqual([[null, null], [null, null]]);
+    });
+
     it('карточка маршрута: паспорт реестра, к ней не привязанный, доходит до карточки разобранным (1478, #3568)', async () => {
       const { loadRouteDetail } = await import('@/lib/routes/route-detail');
       const P = 'https://visitkamchatka.ru/upload/route_passports/';

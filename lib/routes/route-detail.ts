@@ -19,6 +19,7 @@
 import { cacheDateText, cacheStaticExtras } from '@/lib/cache/static-extras';
 import { query } from '@/lib/database';
 import { pool } from '@/lib/db-pool';
+import { routeDurationDays } from '@/lib/routes/route-days';
 import { extractTrackpoints, decimateTrackWithScale } from '@/lib/routes/track';
 import { accumulateRelief } from '@/lib/routes/relief';
 import { BORROWED_LINE_JOIN_SQL, OWN_ROUTE_JOIN_SQL } from '@/lib/routes/borrowed-line';
@@ -367,6 +368,7 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
        kr.elevation_max_m,
        kr.surface_types,
        kr.duration_hours AS kr_duration_hours,
+       kr.duration_days AS kr_duration_days,
        kr.pdf_url,
        kr.official_passport_url,
        kr.passport_agency,
@@ -570,7 +572,7 @@ export async function loadRouteDetail(id: string, opts: RouteDetailOptions) {
       // payload — JSONB: season бывает массивом (перепись 13.10) — тип проверяется.
       season:      payloadText(payload.season) ?? payloadText(r.kr_season),
       difficulty:  payloadText(payload.difficulty),
-      durationDays: payload.duration_days != null ? Number(payload.duration_days) : null,
+      durationDays: routeDurationDays(payload.duration_days, r.kr_duration_days, r.kr_duration_hours),
       bestMonths:  payloadStrings(payload.best_months),
       altitude:    payload.altitude != null ? Number(payload.altitude) : null,
       groupSizeMax: payload.group_size_max != null ? Number(payload.group_size_max) : null,

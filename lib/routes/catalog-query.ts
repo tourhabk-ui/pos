@@ -17,6 +17,7 @@ import { fuzzyMatchSql, normRu } from '@/lib/search/fuzzy';
 import { unstable_cache } from 'next/cache';
 import { z } from 'zod';
 import { query } from '@/lib/database';
+import { routeDurationDays } from '@/lib/routes/route-days';
 import { lineGradeForList, type PassportGrade } from '@/lib/routes/passport';
 import { lineRankSql } from '@/lib/map/line-standard';
 import { shownPhotoSql } from '@/lib/images/origin';
@@ -745,6 +746,7 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
          krl.distance_note           AS route_distance_note,
          krl.elevation_gain_m        AS route_elevation_gain_m,
          krl.duration_hours          AS route_duration_hours,
+         krl.duration_days           AS route_duration_days,
          (krl.id IS NOT NULL AND EXISTS (
             SELECT 1 FROM route_waypoints rww WHERE rww.route_id = krl.id
          )) AS has_route_waypoints,
@@ -845,7 +847,7 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
       season:      (r.season as string | null) ?? null,
       // «Лёгкий» при 37–45 км из импорта паспортов — не показываем (12.12).
       difficulty:   shownDifficultyCode(r.difficulty, positiveOrNull(r.route_distance_km), positiveOrNull(r.route_elevation_gain_m)),
-      durationDays: r.duration_days != null ? Number(r.duration_days) : null,
+      durationDays: routeDurationDays(r.duration_days, r.route_duration_days, r.route_duration_hours),
       distanceKm:     positiveOrNull(r.route_distance_km),
       distanceNote:   (r.route_distance_note as string | null) ?? null,
       elevationGainM: positiveOrNull(r.route_elevation_gain_m),
