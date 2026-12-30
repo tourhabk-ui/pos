@@ -89,6 +89,7 @@ describe('превью ссылки', () => {
     expect(ogPhotoSrc('/api/images/s3/photos/a/x.jpg')).toBe('/api/images/s3/photos/a/x.jpg.og.jpg');
     expect(ogPhotoSrc(`/api/images/route/${ARK}?v=17`)).toBe(`/api/images/route/${ARK}?v=17&w=og`);
     expect(ogPhotoSrc('https://vedarai.ru/api/images/s3/photos/a/x.jpg')).toBe('/api/images/s3/photos/a/x.jpg.og.jpg');
+    expect(ogPhotoSrc('/api/images/s3/photos/fishingkam/__.jpeg')).toBe('/api/images/s3/photos/fishingkam/__.jpeg.og.jpg');
     for (const own of ['/images/og/vedar-1200x630.jpg', 'https://example.com/a.jpg']) expect(ogPhotoSrc(own)).toBe(own);
   });
 

@@ -1,4 +1,5 @@
 import { errorsUncached } from '@/lib/images/serve-stored';
+import { webpOfBytes } from '@/lib/images/serve-s3-webp';
 import { NextResponse } from 'next/server';
 import { parseTripsterProxyTarget } from '@/lib/integrations/tripster-photo-url';
 
@@ -150,6 +151,13 @@ async function answer(request: Request): Promise<Response> {
   if (!sniffed) {
     console.error('[images/tripster] байты ответа не являются JPEG/PNG/WebP', { url: target, declaredType: rawType });
     return NextResponse.json({ error: 'Снимок временно недоступен' }, { status: 502 });
+  }
+
+  // Плитка экскурсии — 88 точек, а снимок приходит до 654 КБ (замер 30.12).
+  const small = await webpOfBytes(bytes, 320);
+  if (small) {
+    for (const [name, value] of Object.entries(passthrough)) small.headers.set(name, value);
+    return small;
   }
 
   return new Response(Buffer.from(bytes), {

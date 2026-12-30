@@ -64,7 +64,7 @@ const S3_POSTER_WEBP = /^(videos?\/[a-z0-9][a-z0-9_-]*\/[a-z0-9][a-z0-9_.-]*\.po
  * Готовая копия (`x.640.webp`) исходником не считается: копию с копии не режут.
  */
 const UPLOAD_KEY =
-  /^(?:photos(?:\/[a-z0-9_-]+)*|images\/(?:hero|activities|bento|gallery)|uploads|reviews|(?:tours|partners|places|user-photos)\/[A-Za-z0-9-]+)\/[A-Za-z0-9][A-Za-z0-9_.-]*\.(?:jpe?g|png|webp)$/;
+  /^(?:photos(?:\/[a-z0-9_-]+)*|images\/(?:hero|activities|bento|gallery)|uploads|reviews|(?:tours|partners|places|user-photos)\/[A-Za-z0-9-]+)\/[A-Za-z0-9_][A-Za-z0-9_.-]*\.(?:jpe?g|png|webp)$/;
 const UPLOAD_WEBP = /^(.+)\.(?:(320|640|1280)\.webp|og\.jpg)$/;
 
 /** Копия из строки адреса (`?w=640`, `?w=og`); иное — null. */

@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import sharp from 'sharp';
+import { PHOTO_MAX_BYTES } from '@/lib/images/serve-s3-webp';
 import { GET } from '@/app/api/images/tripster/route';
 import { isPublicApiPath } from '@/lib/auth/public-api-routes';
 import { parseTripsterProxyTarget, tripsterPhotoProxyPath } from '@/lib/integrations/tripster-photo-url';
@@ -55,6 +57,19 @@ describe('GET /api/images/tripster', () => {
       expect(res.status, q).toBe(400);
     }
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('тяжёлый PNG для плитки в 88 точек приходит лёгкой копией (замер 30.12: был 654 КБ)', async () => {
+    const heavy = await sharp({ create: { width: 800, height: 600, channels: 3, background: '#888', noise: { type: 'gaussian', mean: 128, sigma: 40 } } }).png().toBuffer();
+    expect(heavy.length).toBeGreaterThan(300 * 1024);
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(new Uint8Array(heavy), { status: 200, headers: { 'content-type': 'image/png', etag: '"a1"' } }));
+    const res = await GET(new Request('https://vedarai.ru/api/images/tripster?url=https://resize.tripster.ru/x.png'));
+    const body = Buffer.from(await res.arrayBuffer());
+    expect(res.headers.get('content-type')).toBe('image/webp');
+    expect(res.headers.get('etag')).toBe('"a1"');
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(body.length).toBeLessThanOrEqual(PHOTO_MAX_BYTES[320]);
+    expect((await sharp(body).metadata()).width).toBe(320);
   });
 
   it('проксирует валидное фото Tripster с проверкой сигнатуры, cache-control и nosniff, без редиректов', async () => {
