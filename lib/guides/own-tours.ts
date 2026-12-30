@@ -16,6 +16,7 @@
  * открытие дат — общее `openTourDates`.
  */
 import { query } from '@/lib/database';
+import { KAMCHATKA_TODAY_SQL } from '@/lib/dates/kamchatka-today-sql';
 import { LEAD_WAITING_STATUSES } from '@/lib/leads/owner-lead-words';
 import { leadPeopleSql } from '@/lib/leads/lead-people';
 import { publicTourSql } from '@/lib/tours/public-visibility';
@@ -131,7 +132,7 @@ export async function loadOwnTours(partnerId: string): Promise<OwnTour[]> {
             ot.video_clips, p.name AS partner_name, p.gallery_credits AS photo_credits,
             ot.season_start::text AS season_start, ot.season_end::text AS season_end,
             (SELECT count(*)::int FROM tour_availability a
-              WHERE a.operator_tour_id = ot.id AND a.date >= CURRENT_DATE
+              WHERE a.operator_tour_id = ot.id AND a.date >= ${KAMCHATKA_TODAY_SQL}
                 AND COALESCE(a.is_cancelled, FALSE) = FALSE AND a.deleted_at IS NULL
                 AND a.available_slots > 0) AS open_dates,
             ${publicTourSql('ot')} AS on_storefront,

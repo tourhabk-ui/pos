@@ -5,6 +5,7 @@
 
 import { occupiedOnDaySql } from '@/lib/bookings/occupancy';
 import { pool } from '@/lib/db-pool';
+import { KAMCHATKA_TODAY_SQL } from '@/lib/dates/kamchatka-today-sql';
 import { isoUtcSql } from '@/lib/db/timestamp-iso';
 import { placeDayStatus } from '@/lib/safety/place-day-status';
 import { isOutsideKraiSources } from '@/lib/safety/kuril-north';
@@ -641,7 +642,7 @@ export async function fetchActivitiesBookableInMonth(
           WHERE ${publicTourSql('ot')}
             AND ${publicPartnerSql('p')}
             AND ta.available_slots > COALESCE(ta.booked_slots, 0)
-            AND ta.date >= CURRENT_DATE
+            AND ta.date >= ${KAMCHATKA_TODAY_SQL}
             AND EXTRACT(MONTH FROM ta.date) = $1`,
         [month],
       );

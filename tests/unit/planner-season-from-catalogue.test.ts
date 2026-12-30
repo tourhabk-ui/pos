@@ -73,7 +73,7 @@ describe('каталог расширяет сезонное окно', () => {
     const fn = DATA.slice(DATA.indexOf('fetchActivitiesBookableInMonth'));
     expect(fn).toContain('JOIN tour_availability');
     expect(fn).toContain('EXTRACT(MONTH FROM ta.date) = $1');
-    expect(fn).toContain('ta.date >= CURRENT_DATE');
+    expect(fn).toContain('ta.date >= ${KAMCHATKA_TODAY_SQL}');
     expect(fn).toContain('available_slots > COALESCE(ta.booked_slots, 0)');
     // Слово оператора переводится тут же — сравнивать будут с ключами.
     expect(fn).toContain('normalizeActivity');

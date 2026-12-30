@@ -143,7 +143,7 @@ describe('отпечатки', () => {
   });
 
   it('контракт судьи поднят — иначе прогон закоротит дедуп на старом входе', () => {
-    expect(JUDGE_CONTRACT_VERSION).toBe('judge-v2');
+    expect(JUDGE_CONTRACT_VERSION).toBe('judge-v3');
   });
 });
 

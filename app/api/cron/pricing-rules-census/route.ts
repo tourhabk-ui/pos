@@ -51,6 +51,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCronSecret } from '@/lib/auth/cron';
 import { timingSafeCompare } from '@/lib/security/timing-safe';
+import { KAMCHATKA_TODAY_SQL } from '@/lib/dates/kamchatka-today-sql';
 import { pool } from '@/lib/db-pool';
 
 export const dynamic = 'force-dynamic';
@@ -153,7 +154,7 @@ export async function GET(request: NextRequest) {
       `SELECT COUNT(*)::int AS n
          FROM tour_availability
         WHERE base_price_override IS NOT NULL
-          AND date >= CURRENT_DATE
+          AND date >= ${KAMCHATKA_TODAY_SQL}
           AND deleted_at IS NULL`,
       errors,
     ),

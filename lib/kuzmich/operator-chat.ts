@@ -20,6 +20,7 @@
  */
 
 import { pool } from '@/lib/db-pool';
+import { KAMCHATKA_TODAY_SQL } from '@/lib/dates/kamchatka-today-sql';
 import { callAIWaterfallOrNull, callToolsWaterfall } from '@/lib/ai/providers';
 import { withUntrustedRun } from '@/lib/ai/untrusted';
 import { assertDailyLlmBudget, isDailyBudgetStopped, KUZMICH_DAILY_REST_TEXT } from '@/lib/ai/daily-spend-gate';
@@ -239,7 +240,7 @@ export async function buildOperatorContext(
        JOIN operator_tours ot ON ot.id = ob.operator_tour_id
        WHERE ot.operator_id = $1
          AND ob.deleted_at IS NULL
-         AND ob.booking_date >= CURRENT_DATE`,
+         AND ob.booking_date >= ${KAMCHATKA_TODAY_SQL}`,
       [partnerId],
     ),
   ]);

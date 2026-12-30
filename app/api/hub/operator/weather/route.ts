@@ -7,6 +7,7 @@
  * - Auth: operator only (not public)
  */
 
+import { KAMCHATKA_TODAY_SQL } from '@/lib/dates/kamchatka-today-sql';
 import { NextRequest, NextResponse } from 'next/server';
 import { requireOperator } from '@/lib/auth/middleware';
 import { notifyWeatherAlert } from '@/lib/notifications/operator-booking';
@@ -145,7 +146,7 @@ export async function GET(request: NextRequest) {
           `SELECT COALESCE(SUM(participants), 0) as total_participants
            FROM operator_bookings
            WHERE operator_tour_id = $1
-             AND booking_date BETWEEN CURRENT_DATE AND CURRENT_DATE + 7
+             AND booking_date BETWEEN ${KAMCHATKA_TODAY_SQL} AND ${KAMCHATKA_TODAY_SQL} + 7
              AND booking_status NOT IN ('cancelled')
              AND deleted_at IS NULL`,
           [tourId]
