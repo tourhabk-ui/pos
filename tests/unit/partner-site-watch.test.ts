@@ -801,6 +801,11 @@ describe('чужая страница не держит сравнение', () 
       ['С 31 декабря по 2 января', 'С 1 января по 3 января'], ['Старт 31 декабря', 'Старт 14 января'],
     ]) expect(withoutRollingShifts({ removed: [was], added: [now] }), was).toEqual({ removed: [], added: [] });
     expect(withoutRollingShifts({ removed: ['Старт 31 декабря'], added: ['Старт 15 января'] }).removed).toEqual(['Старт 31 декабря']);
+    // Записанный год: через Новый год вперёд — сдвиг, поправленный на год назад — правка (ревью #4898).
+    expect(withoutRollingShifts({ removed: ['Старт 31.12.2026'], added: ['Старт 01.01.2027'] })).toEqual({ removed: [], added: [] });
+    for (const [was, now] of [['Старт 31.12.2027', 'Старт 31.12.2026'], ['С 30.12.2027 по 31.12.2027', 'С 30.12.2026 по 31.12.2026']]) {
+      expect(withoutRollingShifts({ removed: [was], added: [now] }), was).toEqual({ removed: [was], added: [now] });
+    }
     expect(withoutRollingShifts({ removed: ['Старт 3 января'], added: ['Старт 25 декабря'] }).removed).toEqual(['Старт 3 января']);
     // Обе даты строки обязаны уйти вперёд.
     expect(withoutRollingShifts({ removed: ['с 10 ноября по 14 ноября'], added: ['с 11 ноября по 15 ноября'] })).toEqual({ removed: [], added: [] });

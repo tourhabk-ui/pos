@@ -302,6 +302,9 @@ const DATE_RE = new RegExp(
 
 /** Условный 2000 год — високосный: при 365 сдвиг «31 декабря → 1 января» выходил нулевым и читался правкой сайта (31.12). */
 const YEARLESS_DAYS = 366;
+const YEARLESS_START = Date.UTC(2000, 0, 1) / 86_400_000;
+/** Через Новый год переносится только дата без года: у записанного года сдвиг назад — это сдвиг назад. */
+const isYearless = (day: number) => day >= YEARLESS_START && day < YEARLESS_START + YEARLESS_DAYS;
 
 /** Дни от условной эпохи; год, если не указан, — один и тот же условный. */
 function dayNumber(day: number, month: number, year: number | null): number | null {
@@ -334,7 +337,7 @@ function shiftedForward(a: RollingKey, b: RollingKey): boolean {
     const y = b.days[i];
     if (x === null || y === null) return false;
     let delta = y - x;
-    if (delta < 0) delta += YEARLESS_DAYS; // декабрь → январь без года в строке
+    if (delta < 0 && isYearless(x) && isYearless(y)) delta += YEARLESS_DAYS; // декабрь → январь без года в строке
     return delta > 0 && delta <= ROLLING_MAX_DAYS;
   });
 }
@@ -360,7 +363,7 @@ function firstShifted(key: RollingKey, bucket: RollingBucket, addedKeys: Rolling
   let best = -1;
   for (let k = 1; k <= ROLLING_MAX_DAYS; k++) {
     // Сдвиг на k дней; второй вариант — декабрь → январь без года в строке.
-    for (const target of [day + k, day + k - YEARLESS_DAYS]) {
+    for (const target of isYearless(day) ? [day + k, day + k - YEARLESS_DAYS] : [day + k]) {
       const list = bucket.single.get(target);
       if (!list) continue;
       while (list.head < list.rows.length && paired.has(list.rows[list.head])) list.head += 1;
