@@ -512,14 +512,12 @@ describe('настоящий start.js с подставным server.js', () => 
 
   it('SIGTERM доходит до Next, start.js выходит сам и Next не поднимает', async () => {
     proc?.kill('SIGTERM');
-    // Балансировщик ещё шлёт сюда людей: первые секунды сайт обязан отвечать.
-    await new Promise((r) => setTimeout(r, 3000));
-    expect(await get(port, '/hello')).toEqual({ status: 200, body: 'next ok' });
     const end = await Promise.race([
       exited,
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 9000)),
+      // Паузы перед остановкой нет: Timeweb ждёт выхода старого контейнера.
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 4000)),
     ]);
-    expect(end, `start.js не вышел за 9 с; вывод:\n${output}`).not.toBeNull();
+    expect(end, `start.js не вышел за 4 с; вывод:\n${output}`).not.toBeNull();
     expect(end).toEqual({ code: 0, signal: null });
     expect(existsSync(join(dir, 'signals.log')) && readFileSync(join(dir, 'signals.log'), 'utf8')).toBe('SIGTERM\n');
     expect(starts()).toBe(4);
