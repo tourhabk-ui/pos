@@ -23,14 +23,18 @@ const KIND: Readonly<Record<string, string>> = {
 };
 /** Род места, у которого в имени его нет: «Асача» — это вулкан, а не бухта Асача. */
 const KIND_OF_TYPE: Readonly<Record<string, string>> = {
-  volcano: 'гора', mountain: 'гора', hot_spring: 'источник', lake: 'озеро', bay: 'бухта',
+  volcano: 'гора', mountain: 'гора', hot_spring: 'источник', thermal: 'источник', lake: 'озеро', bay: 'бухта',
   waterfall: 'водопад', cape: 'мыс', pass: 'перевал', beach: 'пляж', valley: 'долина',
 };
 /** Слова, которые место не различают. */
 const NEUTRAL = new Set(['термальные', 'горячие', 'минеральные', 'восхождение', 'поход', 'маршрут', 'на', 'к', 'до']);
 
+/** Имя без уточнения в скобках. */
+const plainName = (name: string): string =>
+  name.toLowerCase().replace(/ё/g, 'е').replace(/\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
+
 function nameParts(name: string): { kinds: Set<string>; own: string } {
-  const words = name.toLowerCase().replace(/ё/g, 'е').replace(/\([^)]*\)/g, ' ').match(/[а-яa-z0-9]+/g) ?? [];
+  const words = plainName(name).match(/[а-яa-z0-9]+/g) ?? [];
   const kinds = new Set<string>();
   const own = new Set<string>();
   for (const w of words) {
@@ -40,14 +44,18 @@ function nameParts(name: string): { kinds: Set<string>; own: string } {
   return { kinds, own: [...own].sort().join(' ') };
 }
 
-/** Имя маршрута называет ровно это место: те же собственные слова, род не спорит. */
+/**
+ * Имя маршрута называет ровно это место: имена совпали целиком либо совпали
+ * собственные слова и род известен у обоих и один. Основа слова род стирает
+ * («Вилючинская» и «Вилючинский»), поэтому неизвестный род — не совпадение.
+ */
 export function titleNamesPlace(title: string, placeName: string, locationType?: string | null): boolean {
+  if (plainName(title) !== '' && plainName(title) === plainName(placeName)) return true;
   const t = nameParts(title);
   const p = nameParts(placeName);
   if (!t.own || t.own !== p.own) return false;
   const byType = locationType ? KIND_OF_TYPE[locationType] : undefined;
   const placeKinds = p.kinds.size > 0 || !byType ? p.kinds : new Set([byType]);
-  if (t.kinds.size === 0 || placeKinds.size === 0) return true;
   return [...t.kinds].some((k) => placeKinds.has(k));
 }
 
