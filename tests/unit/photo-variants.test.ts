@@ -18,6 +18,7 @@
 import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import sharp from 'sharp';
 import { photoSrc, photoSrcSet } from '@/lib/images/variant';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -46,7 +47,7 @@ function onDisk(web: string): string {
   return web.startsWith(S3_WEB) ? join(S3, web.slice(S3_WEB.length)) : join(ROOT, 'public', web);
 }
 
-const entries = manifest as Array<{ src: string; widths: number[] }>;
+const entries = manifest as Array<{ src: string; widths: number[]; tall?: true }>;
 const inManifest = new Set(entries.map((e) => e.src));
 
 describe('нарезка покрывает все тяжёлые фото', () => {
@@ -79,6 +80,16 @@ describe('нарезка покрывает все тяжёлые фото', () 
       }
     }
     expect(broken, broken.join('\n')).toEqual([]);
+  });
+
+  it('пометка «кадр стоймя» совпадает с самим снимком', async () => {
+    const wrong = await Promise.all(entries.map(async (e) => {
+      const { width = 0, height = 0, orientation = 1 } = await sharp(onDisk(e.src)).metadata();
+      const [w, h] = orientation >= 5 ? [height, width] : [width, height];
+      return w / h < 0.9 === (e.tall ?? false) ? null : `${e.src} ${w}×${h}`;
+    }));
+    expect(wrong.filter(Boolean)).toEqual([]);
+    expect(entries.some((e) => e.tall)).toBe(true);
   });
 
   it('варианты действительно легче оригиналов', () => {

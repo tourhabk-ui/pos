@@ -138,6 +138,11 @@ async function* sources() {
 }
 
 const manifest = [];
+/** Кадр стоймя: ширина меньше 0,9 высоты, с учётом поворота из EXIF. */
+const isTall = ({ width = 0, height = 0, orientation = 1 }) => {
+  const [w, h] = orientation >= 5 ? [height, width] : [width, height];
+  return h > 0 && w / h < 0.9;
+};
 let made = 0, kept = 0, skipped = 0;
 
 /**
@@ -212,6 +217,7 @@ for (const { file, st } of queue) {
     entry.widths.sort((a, b) => a - b);
   }
 
+  if (isTall(meta)) entry.tall = true;
   if (entry.widths.length > 0) manifest.push(entry);
 }
 

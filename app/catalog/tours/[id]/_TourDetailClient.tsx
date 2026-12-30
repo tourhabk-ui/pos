@@ -24,7 +24,7 @@ import {
 import { shareLink, shareOutcomeMessage } from '@/lib/share';
 import { pickupForCard } from '@/lib/tours/pickup';
 import TourReviewForm from '@/components/marketplace/TourReviewForm';
-import { photoSrc, photoSrcSet } from '@/lib/images/variant';
+import { isTallPhoto, photoSrc, photoSrcSet } from '@/lib/images/variant';
 import BookingFormClient from '@/components/marketplace/BookingFormClient';
 import TourDatesCompact, { scrollToDates } from '@/components/tours/TourDatesCompact';
 import { TourDateProvider, useTourDate } from '@/components/tours/TourDateContext';
@@ -101,6 +101,12 @@ const CRUMB = 'inline-flex items-center min-h-[44px] px-1 text-[var(--text-secon
 
 /** Высота плоской шапки (52 px) — место под фиксированную шапку, пока она не в потоке. */
 const FLAT_HEADER_SPACER = 'calc(env(safe-area-inset-top, 0px) + 52px)';
+/**
+ * Герой высотой clamp(212px, 40vw, 440px), кадр вписан целиком: кадр стоймя
+ * занимает не ширину экрана, а не больше 0,9 высоты. С `100vw` телефон качал
+ * его копией 960 вместо 640 — в среднем вдвое тяжелее (31.12).
+ */
+const TALL_HERO_SIZES = '(max-width: 530px) 191px, 396px';
 
 /* ─── Types ─── */
 
@@ -631,7 +637,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
                 objectPosition 50% 30% (23.08, «чтоб голову не обрезал»): фото
                 операторов сплошь портретные, и центровка оставляла человека
                 без головы. Не шире колонки страницы на мониторе (14.10). */}
-            <HeroPhoto src={heroImg} alt={tour.title} objectPosition="50% 30%" filter="saturate(1.1) contrast(1.03)" fitMobile="contain-blur" />
+            <HeroPhoto src={heroImg} alt={tour.title} objectPosition="50% 30%" filter="saturate(1.1) contrast(1.03)" fitMobile="contain-blur" sizes={isTallPhoto(heroImg) ? TALL_HERO_SIZES : undefined} />
           </button>
           {/* «Фото: автор» — только у записанных кадров (26.10), на кадре в
               углу, как в макете; нет записи об авторе — подписи нет. */}
