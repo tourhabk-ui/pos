@@ -597,7 +597,7 @@ withPg('сайты партнёров: изменения против прош�
     };
     await run(0);
     const broke = await run(-12);
-    expect(broke.clock).toEqual({ hours: 12, departures: 30, unmatched: 0 });
+    expect(broke.clock).toEqual({ hours: 12, departures: 30, unmatched: 0, returned: false });
     expect(broke.issues[0]?.body).toContain('Уточнить у партнёра');
     const back = await run(0);
     expect(back.clock).toEqual({ hours: 12, departures: 30, unmatched: 0, returned: true });
@@ -605,8 +605,17 @@ withPg('сайты партнёров: изменения против прош�
     expect(back.issues).toEqual([]);
     // Новый сбой после возврата — снова сбой, а не «вернулись».
     const again = await run(-12);
-    expect(again.clock).toEqual({ hours: 12, departures: 30, unmatched: 0 });
+    expect(again.clock).toEqual({ hours: 12, departures: 30, unmatched: 0, returned: false });
     expect(again.issues[0]?.body).toContain('**Сбилось время');
+    // Возврат, который не узнали, записан сдвигом; следующий сбой — всё равно сбой, а возврат после него узнан.
+    await run(0);
+    await pool.query(`UPDATE partner_page_snapshots SET diff = jsonb_set(diff, '{clock,returned}', 'false')
+                       WHERE id = (SELECT id FROM partner_page_snapshots WHERE url = $1 ORDER BY checked_at DESC, id DESC LIMIT 1)`, [url]);
+    expect((await run(-12)).clock).toMatchObject({ returned: false });
+    expect((await run(0)).clock).toMatchObject({ returned: true });
+    // Так возврат 30.12 лежит на проде: записан до появления пометки. Опорой он не служит.
+    await pool.query(`UPDATE partner_page_snapshots SET diff = diff #- '{clock,returned}' WHERE url = $1 AND diff ? 'clock'`, [url]);
+    expect((await run(-12)).clock).toMatchObject({ returned: false });
   });
 
   it('крон-роут: без секрета — 401; с секретом — ответ с исходами', async () => {

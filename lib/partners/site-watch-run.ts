@@ -141,14 +141,21 @@ async function history(url: string): Promise<History> {
 /** За сколько дней назад ищется прошлый сдвиг часов: позже второй сдвиг — уже новость, а не возврат. */
 export const CLOCK_RETURN_DAYS = 14;
 
-/** Текст страницы до последнего сдвига часов; сдвига недавно не было — null. */
+/**
+ * Текст страницы до сбоя часов: первого сдвига после последнего возврата.
+ * Первого, а не последнего: возврат, который не узнали, записан сдвигом, и
+ * снимок перед ним — со сбитым временем (ревью #4901). Записи без `returned`
+ * не берутся по той же причине. Сбоя недавно не было — null.
+ */
 async function textBeforeShift(url: string): Promise<string | null> {
   const { rows } = await pool.query<{ text: string }>(
     `SELECT b.text
        FROM (SELECT id, url, checked_at FROM partner_page_snapshots
-              WHERE url = $1 AND event = 'changed' AND diff->'clock' IS NOT NULL AND diff->'clock'->'returned' IS NULL
+              WHERE url = $1 AND event = 'changed' AND diff->'clock'->>'returned' = 'false'
                 AND checked_at > NOW() - make_interval(days => $2::int)
-              ORDER BY checked_at DESC, id DESC LIMIT 1) s
+                AND checked_at > COALESCE((SELECT MAX(r.checked_at) FROM partner_page_snapshots r
+                                            WHERE r.url = $1 AND r.diff->'clock'->>'returned' = 'true'), '-infinity')
+              ORDER BY checked_at, id LIMIT 1) s
        JOIN partner_page_snapshots b
          ON b.url = s.url AND b.outcome = 'ok' AND b.text IS NOT NULL AND (b.checked_at, b.id) < (s.checked_at, s.id)
       ORDER BY b.checked_at DESC, b.id DESC LIMIT 1`,
@@ -256,7 +263,7 @@ export async function runSiteWatch(opts: { sleep?: (ms: number) => Promise<void>
     }
     if (diff?.clock && read.text !== null) {
       const before = await textBeforeShift(page.url);
-      if (before !== null && sameDepartureTimes(before, read.text)) diff = { ...diff, clock: { ...diff.clock, returned: true } };
+      diff = { ...diff, clock: { ...diff.clock, returned: before !== null && sameDepartureTimes(before, read.text) } };
     }
     // Текст — при первом чтении и при смене; одинаковый не копится.
     const keepText = read.outcome === 'ok' && (h.okHash === null || hash !== h.okHash);

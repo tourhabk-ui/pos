@@ -1099,6 +1099,10 @@ describe('сбились часы сайта (29.12, laguna-expedition.ru)', () 
 
   it('то же время, что до сдвига, — по выездам; прошедший день не мешает, другое время и три выезда — не возврат', () => {
     expect(sameDepartureTimes(pageText(), pageText({ from: '2026-12-31T09:00', days: 39 }))).toBe(true);
+    // Календарь за неделю прирос семью днями — они не судятся (ревью #4901).
+    expect(sameDepartureTimes(pageText(), pageText({ from: '2027-01-06T09:00' }))).toBe(true);
+    expect(sameDepartureTimes(pageText(), pageText({ from: '2027-03-01T09:00' }))).toBe(false);
+    expect(sameDepartureTimes('Тур', pageText())).toBe(false);
     expect(sameDepartureTimes(pageText(), pageText({ shift: -12 }))).toBe(false);
     expect(sameDepartureTimes(pageText(), pageText({ days: 3 }))).toBe(false);
   });

@@ -624,8 +624,12 @@ export interface ClockShift {
   departures: number;
   /** Сколько выездов со сдвигом не сходится: сняты, добавлены или стоят на прежнем времени. */
   unmatched: number;
-  /** Часы вернулись: выезды снова стоят на времени, которое было до прошлого сдвига (`sameDepartureTimes`). */
-  returned?: true;
+  /**
+   * Часы вернулись: выезды снова стоят на времени, которое было до прошлого
+   * сдвига (`sameDepartureTimes`). Прогон пишет и false: запись без этого поля
+   * сделана до 30.12, и сдвиг это или возврат, по ней не узнать.
+   */
+  returned?: boolean;
 }
 
 const CLOCK_SHIFTS = [-12, 12, -9, 9] as const;
@@ -669,11 +673,13 @@ function departuresOf(text: string): { starts: Set<number>; lines: Set<string> }
  * Выезды страницы стоят на том же времени, что в прежнем снимке. 30.12 часы
  * «Лагуны» вернулись на место, а сравнение с одним вчерашним снимком назвало
  * это новым сбоем и просило уточнить у партнёра (#4894). Поэтому второй сдвиг
- * сверяется со снимком, снятым до первого.
+ * сверяется со снимком, снятым до первого. Дни, которых в прежнем календаре
+ * ещё не было, не судятся: календарь на два месяца вперёд прирастает каждый день.
  */
 export function sameDepartureTimes(beforeText: string, nextText: string): boolean {
   const before = departuresOf(beforeText).starts;
-  const next = [...departuresOf(nextText).starts];
+  const last = Math.max(...before);
+  const next = [...departuresOf(nextText).starts].filter((at) => at <= last);
   return next.length >= CLOCK_MIN_DEPARTURES && next.filter((at) => before.has(at)).length >= next.length * CLOCK_MIN_SHARE;
 }
 
