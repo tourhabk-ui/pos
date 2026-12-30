@@ -278,8 +278,11 @@ const nextConfig = {
     NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL || '',
   },
 
-  webpack: (config, { isServer }) => {
+  webpack: (config, { isServer, dev }) => {
     config.resolve.fallback = { fs: false, net: false, tls: false };
+    // Общие части сайта — из макета, а не из чужой страницы: иначе каждая
+    // страница тянет скрипты главной (scripts/next-shared-chunks-plugin.js).
+    if (!isServer && !dev) config.plugins.push(new (require('./scripts/next-shared-chunks-plugin').SharedChunksPlugin)());
     if (isServer) {
       config.externals = [
         ...(Array.isArray(config.externals) ? config.externals : []),

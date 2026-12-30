@@ -7,7 +7,6 @@
  * меняет адрес, а скелет списка остаётся мгновенным (navigation-loading).
  */
 import type { Metadata } from 'next';
-import { Suspense } from 'react';
 import RoutesPageClient from '../_RoutesPageClient';
 import { type CatalogFilters } from '@/lib/routes/catalog-query';
 import { queryCatalogWithRouteParty, type RoutePartyCatalogResult } from '@/lib/search/routes-party-query';
@@ -269,20 +268,20 @@ export default async function RoutesPage({ searchParams }: PageProps) {
           dangerouslySetInnerHTML={{ __html: jsonLdHtml(itemListJsonLd) }}
         />
       )}
-      <Suspense>
-        <RoutesPageClient
-          initialItems={withCardExcerpts(initial?.items ?? [])}
-          initialMeta={initial ? { total: initial.meta.total, pages: initial.meta.pages, withToursCount: initial.meta.withToursCount, party: initial.meta.party } : { total: 0, pages: 1, withToursCount: 0 }}
-          initialError={initial === null}
-          initialKey={initialKey}
-          initialPage={page}
-          initialParty={party}
-          initialParks={parks}
-          initialCategories={categories}
-          volcanoNow={volcanoNow}
-          toursSlot={toursState ? <ToursForQuery q={q} state={toursState} collapsed={kind === 'place' && first(sp.radius) === '' && (initial?.items?.length ?? 0) > 0} /> : null}
-        />
-      </Suspense>
+      {/* Без <Suspense>: пустая граница уводит весь список в конец ответа, и первым
+          на экране появляется подвал (30.12, tests/unit/list-pages-not-streamed). */}
+      <RoutesPageClient
+        initialItems={withCardExcerpts(initial?.items ?? [])}
+        initialMeta={initial ? { total: initial.meta.total, pages: initial.meta.pages, withToursCount: initial.meta.withToursCount, party: initial.meta.party } : { total: 0, pages: 1, withToursCount: 0 }}
+        initialError={initial === null}
+        initialKey={initialKey}
+        initialPage={page}
+        initialParty={party}
+        initialParks={parks}
+        initialCategories={categories}
+        volcanoNow={volcanoNow}
+        toursSlot={toursState ? <ToursForQuery q={q} state={toursState} collapsed={kind === 'place' && first(sp.radius) === '' && (initial?.items?.length ?? 0) > 0} /> : null}
+      />
     </>
   );
 }
