@@ -2346,7 +2346,8 @@ withPg('витрина туров: снятый тур не в плане и н�
         await pool.query(sql1578);
         await pool.query(sql1578);
         expect(await main()).toEqual(before);
-        expect((await pool.query(`SELECT COUNT(*)::int AS n FROM operator_tour_places`)).rows[0].n).toBe(16);
+        expect((await pool.query(
+          'SELECT COUNT(*)::int AS n FROM operator_tour_places WHERE place_id = ANY($1)', [Object.values(TOP16)])).rows[0].n).toBe(16);
         const tolbachik = [
           'mestechko-tolbachik-standard', 'mestechko-vertolet-tolbachik', 'volcanoesland-ploskiy-tolbachik',
           'volcanoesland-treking-vokrug-ploskogo-tolbachika', 'zaporozhets-tolbachik-4-dnya',
@@ -2381,6 +2382,85 @@ withPg('витрина туров: снятый тур не в плане и н�
         } finally {
           await pool.query(`DELETE FROM operator_tour_places WHERE place_id = 'uzon'`);
           await pool.query(`DELETE FROM places WHERE id = 'uzon'`);
+        }
+      });
+
+      it('1650: водопад на одной карточке со связями и обоими именами, статья без двойника, каждый тур найден; повтор ничего не меняет', async () => {
+        const sql1650 = readFileSync(join(process.cwd(), 'migrations', '1650_tour_program_places_waterfall_twin.sql'), 'utf8');
+        const wanted = [...sql1650.matchAll(/^ {2}\('([a-z0-9-]+)', '([a-z0-9-]+)', '[^']+'\)/gm)].map((m) => ({ tour: m[1]!, place: m[2]! }));
+        expect(wanted.length).toBeGreaterThan(100);
+        const TWIN = 'vodopad-snezhnyj-bars';
+        const KEEP = 'vodopad-spokojnyj';
+        const HIDDEN = 'kamen-ambon';
+        const KEEP_ID = 'a532f015-d208-48d7-8a26-01345a0e1edc';
+        const NAMES: Record<string, string> = { [TWIN]: 'Водопад Снежный барс', [KEEP]: 'Водопад Спокойный' };
+        const slugs = [...new Set([...wanted.map((w) => w.place), TWIN])];
+        const mine = slugs.filter((x) => x !== TOP16.camel);
+        const idOf = (slug: string) => (slug === KEEP ? KEEP_ID : slug);
+        await pool.query('DELETE FROM places WHERE slug = ANY($1) OR id = $2', [mine, KEEP_ID]);
+        for (const slug of mine) {
+          await pool.query(
+            `INSERT INTO places (id, ark_id, name, slug, lat, lng, is_visible, location_type)
+             VALUES ($1::text, gen_random_uuid(), $2, $3, 55.2, 160.2, $4, 'waterfall')`,
+            [idOf(slug), NAMES[slug] ?? slug, slug, slug !== HIDDEN]);
+        }
+        const route = async (slug: string) => (await pool.query<{ id: string }>(
+          `INSERT INTO kamchatka_routes (category, title, slug, is_visible) VALUES ('trekking', $1, $1, TRUE) RETURNING id::text`, [slug])).rows[0]!.id;
+        const both = await route('t1650-both');
+        const only = await route('t1650-only');
+        const link = (r: string, slug: string, kind: string) => pool.query(
+          'INSERT INTO route_waypoints (route_id, place_id, position, link_kind) VALUES ($1::uuid, $2, 0, $3)', [r, idOf(slug), kind]);
+        await link(both, KEEP, 'nearby');
+        await link(both, TWIN, 'waypoint');
+        await link(only, TWIN, 'nearby');
+        await pool.query(`INSERT INTO articles (slug, title, body) VALUES ('vodopady', 'Водопады', 'прежний текст') ON CONFLICT (slug) DO NOTHING`);
+        await pool.query(readFileSync(join(process.cwd(), 'migrations', '1471_articles_rewritten_texts.sql'), 'utf8'));
+        const body = async () => (await pool.query<{ body: string; updated_at: Date }>(`SELECT body, updated_at FROM articles WHERE slug = 'vodopady'`)).rows[0]!;
+        const linked = async () => (await pool.query<{ tour: string; place: string }>(
+          `SELECT t.slug AS tour, p.slug AS place FROM operator_tour_places tp
+             JOIN operator_tours t ON t.id = tp.tour_id JOIN places p ON p.id = tp.place_id
+            WHERE p.slug = ANY($1) ORDER BY 2, 1`, [mine])).rows;
+        try {
+          expect((await body()).body).toContain(TWIN);
+          await pool.query(sql1650);
+          const first = { links: await linked(), article: await body() };
+          await pool.query(sql1650);
+          expect({ links: await linked(), article: await body() }).toEqual(first);
+
+          // Каждый названный тур найден; скрытое место связи не получает. Два тура заведены
+          // партнёрами на проде, миграций у них нет.
+          const PROD_ONLY = ['mys-mayachnyj-i-halaktyrskij-plyazh', 'splav-bystraya'];
+          const key = (w: { tour: string; place: string }) => `${w.place} <- ${w.tour}`;
+          expect(first.links.map(key).sort())
+            .toEqual(wanted.filter((w) => w.place !== HIDDEN && w.place !== TOP16.camel && !PROD_ONLY.includes(w.tour)).map(key).sort());
+          expect(await slugsAt('kanon-opasnyj')).toEqual(['zaporozhets-kanyon-opasnyy-dachnye']);
+          // Тур Запорожца миграция заводит черновиком — на карточке в тесте его нет, связь выше есть.
+          expect(await slugsAt(KEEP_ID)).toEqual(['mestechko-dachnye-istochniki']);
+
+          const { resolveMergedTarget } = await import('@/lib/places/aliases');
+          expect((await resolveMergedTarget(TWIN))?.canonical).toBe(KEEP);
+          expect((await pool.query('SELECT name, is_visible FROM places WHERE slug = ANY($1) ORDER BY slug', [[TWIN, KEEP]])).rows).toEqual([
+            { name: 'Водопад Снежный барс', is_visible: false }, { name: 'Водопад Спокойный (Снежный барс)', is_visible: true },
+          ]);
+          expect((await pool.query<{ alias: string }>('SELECT alias FROM place_aliases WHERE place_id = $1 ORDER BY alias', [KEEP_ID])).rows.map((r) => r.alias))
+            .toEqual(['Водопад Снежный барс', 'Водопад Спокойный']);
+          const waypoints = await pool.query(
+            'SELECT route_id::text AS r, place_id AS p, link_kind AS k FROM route_waypoints WHERE route_id::text = ANY($1) ORDER BY link_kind DESC', [[both, only]]);
+          expect(waypoints.rows).toEqual([{ r: both, p: KEEP_ID, k: 'waypoint' }, { r: only, p: KEEP_ID, k: 'nearby' }]);
+
+          expect(first.article.body).not.toMatch(/vodopad-snezhnyj-bars|14 (мест|водопад)|64 км, к юго-западу/);
+          expect(first.article.body).toContain('| [Снежный барс (Спокойный)](https://vedarai.ru/places/vodopad-spokojnyj) | 49 км');
+          expect(first.article.body).toMatch(/В подборке Ведара 13 водопадов[^\n]*\n\nВ подборку входят[^\n]*Снежный барс \(Спокойный\), Тахколоч/);
+        } finally {
+          await pool.query('DELETE FROM kamchatka_routes WHERE id::text = ANY($1)', [[both, only]]);
+          await pool.query('DELETE FROM operator_tour_places WHERE place_id = ANY($1)', [mine.map(idOf)]);
+          await pool.query(
+            `DELETE FROM operator_tour_places tp USING operator_tours t
+              WHERE t.id = tp.tour_id AND tp.place_id = $1 AND t.slug = ANY($2)`,
+            [TOP16.camel, wanted.filter((w) => w.place === TOP16.camel).map((w) => w.tour)]);
+          await pool.query('DELETE FROM place_aliases WHERE place_id = $1', [KEEP_ID]);
+          await pool.query('DELETE FROM places WHERE slug = ANY($1)', [mine]);
+          await pool.query(`DELETE FROM articles WHERE slug = 'vodopady'`);
         }
       });
 
