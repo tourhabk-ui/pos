@@ -170,8 +170,8 @@ describe('запасная обложка категории идёт копие
     expect(CATEGORY_FALLBACK_IMAGES.mountains).toBe(VOLCANOES);
     expect(photoSrc(VOLCANOES, 640)).toBe('/api/images/s3/photos/partners/kamchatintour/volcanoes.640.webp');
     expect(photoSrcSet(VOLCANOES)).toBe(
-      [320, 640, 1280]
-        .map((w) => `/api/images/s3/photos/partners/kamchatintour/volcanoes.${w}.webp ${w}w`)
+      ['volcanoes.320.webp 320w', 'volcanoes.640.webp 640w', 'volcanoes.webp.960.webp 960w', 'volcanoes.1280.webp 1280w']
+        .map((copy) => `/api/images/s3/photos/partners/kamchatintour/${copy}`)
         .join(', '),
     );
     const disk = (web: string) => join(REPO, 'media', 's3', web.slice('/api/images/s3/'.length));

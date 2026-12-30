@@ -16,8 +16,11 @@
  * входят: заявку человек оставляет формой на странице, с согласием на ПД, и
  * отправляет сам (атрибуты формы — lib/webmcp/form-attrs).
  *
- * Нет API — нет ничего: ни запроса к серверу, ни ошибки. Обычный посетитель
- * за эту возможность не платит ни байтом сети.
+ * Нет API — нет ничего: ни запроса к серверу, ни ошибки. Но API есть уже и у
+ * обычного посетителя: в Chrome 158 оно включено без всяких настроек (замер
+ * 30.12), и каждое открытие страницы стоило ему 13 КБ и вызова `/api/mcp`.
+ * Поэтому описания спрашиваются один раз на вкладку (`WEBMCP_LIST_TTL_MS`) и
+ * после загрузки страницы (components/shared/WebMcpTools).
  */
 
 /**
@@ -163,6 +166,33 @@ export function toPageTool(tool: McpListedTool, fetchFn: FetchLike): WebMcpToolD
   };
 }
 
+/** Сколько живёт список в хранилище вкладки: описания меняются только выкатом. */
+export const WEBMCP_LIST_TTL_MS = 60 * 60 * 1000;
+export const WEBMCP_LIST_KEY = 'vedar_webmcp_tools';
+
+type ListStorage = Pick<Storage, 'getItem' | 'setItem'>;
+
+/** Список из хранилища вкладки; нет, устарел или испорчен — null, и его даст сервер. */
+function storedList(storage: ListStorage | null, now: number): unknown[] | null {
+  try {
+    const saved = JSON.parse(storage?.getItem(WEBMCP_LIST_KEY) ?? 'null') as { at?: unknown; tools?: unknown } | null;
+    const age = typeof saved?.at === 'number' ? now - saved.at : NaN;
+    return age >= 0 && age < WEBMCP_LIST_TTL_MS && Array.isArray(saved?.tools) ? saved.tools : null;
+  } catch {
+    // Хранилище закрыто или запись не разбирается: то же, что «не сохранено», — список спросят у сервера.
+    return null;
+  }
+}
+
+function storeList(storage: ListStorage | null, tools: McpListedTool[], now: number): void {
+  try {
+    storage?.setItem(WEBMCP_LIST_KEY, JSON.stringify({ at: now, tools }));
+  } catch (err) {
+    // Хранилище закрыто или полно: на следующей странице список снова придёт с сервера.
+    console.error('[webmcp] список инструментов не сохранён во вкладке:', err instanceof Error ? err.name : 'неизвестная ошибка');
+  }
+}
+
 export type RegisterOutcome =
   | { kind: 'no_api' }
   | { kind: 'registered'; names: string[] }
@@ -181,14 +211,22 @@ export async function registerVedarPageTools(opts: {
   ctx: ModelContextLike | null;
   fetchFn: FetchLike;
   signal: AbortSignal;
+  /** Хранилище вкладки; null — его нет, список спрашивается каждый раз. */
+  storage?: ListStorage | null;
+  now?: number;
 }): Promise<RegisterOutcome> {
-  const { ctx, fetchFn, signal } = opts;
+  const { ctx, fetchFn, signal, storage = null, now = Date.now() } = opts;
   if (!ctx) return { kind: 'no_api' };
   try {
-    const listed = await rpc(fetchFn, 'tools/list', {}, signal);
-    const tools = (listed as { tools?: unknown } | null)?.tools;
-    if (!Array.isArray(tools)) return { kind: 'failed', reason: 'tools/list без списка инструментов' };
-    const page = tools.filter(isListedTool).map((t) => toPageTool(t, fetchFn)).filter((t): t is WebMcpToolDescriptor => t !== null);
+    const toPage = (list: unknown[]) => list.filter(isListedTool).map((t) => toPageTool(t, fetchFn)).filter((t): t is WebMcpToolDescriptor => t !== null);
+    let page = toPage(storedList(storage, now) ?? []);
+    if (page.length === 0) {
+      const listed = await rpc(fetchFn, 'tools/list', {}, signal);
+      const tools = (listed as { tools?: unknown } | null)?.tools;
+      if (!Array.isArray(tools)) return { kind: 'failed', reason: 'tools/list без списка инструментов' };
+      page = toPage(tools);
+      if (page.length > 0) storeList(storage, tools.filter(isListedTool).filter((t) => ALLOWED.has(t.name)), now);
+    }
     if (page.length === 0) return { kind: 'failed', reason: 'в tools/list нет ни одного разрешённого инструмента чтения' };
     const names: string[] = [];
     for (const tool of page) {

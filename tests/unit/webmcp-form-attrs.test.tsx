@@ -201,6 +201,8 @@ describe('поиск каталога — инструмент с автоотп
 });
 
 describe('инструменты страницы в корневом макете', () => {
+  beforeEach(() => window.sessionStorage.clear());
+
   it('нет API — ни запроса, ни ошибки', () => {
     render(<WebMcpTools />);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -217,6 +219,28 @@ describe('инструменты страницы в корневом макет
     await waitFor(() => expect(agent.registerTool).toHaveBeenCalledTimes(1));
     expect(fetchMock.mock.calls[0][0]).toBe('/api/mcp');
     expect(agent.registerTool.mock.calls[0][0]).toMatchObject({ name: 'get_weather', annotations: { readOnlyHint: true } });
+  });
+
+  it('список ждёт загрузки страницы, а на следующей странице вкладки сервер не спрашивается', async () => {
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify({ jsonrpc: '2.0', id: 1, result: { tools: [
+      { name: 'get_weather', description: 'Погода', inputSchema: { type: 'object' }, annotations: { readOnlyHint: true } },
+    ] } }), { status: 200 }));
+    const agent = installModelContext();
+    const state = vi.spyOn(document, 'readyState', 'get').mockReturnValue('interactive');
+    try {
+      const { unmount } = render(<WebMcpTools />);
+      await act(async () => { await Promise.resolve(); });
+      expect(fetchMock).not.toHaveBeenCalled();
+      window.dispatchEvent(new Event('load'));
+      await waitFor(() => expect(agent.registerTool).toHaveBeenCalledTimes(1));
+      unmount();
+      state.mockReturnValue('complete');
+      render(<WebMcpTools />);
+      await waitFor(() => expect(agent.registerTool).toHaveBeenCalledTimes(2));
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      state.mockRestore();
+    }
   });
 
   it('виджет в iframe и сайт партнёра — витрина партнёра: инструментов Ведара нет', async () => {

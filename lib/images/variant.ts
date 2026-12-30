@@ -88,7 +88,12 @@ export function photoSrcSet(src: string | null | undefined): string | undefined 
   if (!src) return undefined;
   const widths = VARIANTS.get(src);
   if (widths && widths.length > 0) {
-    return widths.map((w) => `${variantPath(src, w)} ${w}w`).join(', ');
+    // Готовых копий 960 нет: снимку из хранилища её режет сервер из оригинала (30.12) —
+    // без неё телефон с плотным экраном качал обложку тура копией 1280, на треть тяжелее.
+    const s3Base = widths.includes(1280) && !widths.includes(960) ? s3WebpBase(src) : null;
+    const copies = widths.map((w) => ({ w, url: variantPath(src, w) }));
+    if (s3Base) copies.push({ w: 960, url: `${s3Base}.960.webp` });
+    return copies.sort((x, y) => x.w - y.w).map(({ w, url }) => `${url} ${w}w`).join(', ');
   }
   const s3Base = s3WebpBase(src);
   if (s3Base) {

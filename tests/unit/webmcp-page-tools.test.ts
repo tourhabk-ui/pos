@@ -27,7 +27,7 @@ import {
   PUBLIC_MCP_TOOLS, PUBLIC_MCP_TOOL_NAMES, TOOL_ANNOTATIONS, WRITE_TOOL_NAMES, CHANGE_TOOL_NAMES, KEY_ARG_TOOL_NAMES,
 } from '@/lib/mcp/public-tools';
 import {
-  WEBMCP_TOOL_NAMES, WEBMCP_MCP_PATH, getModelContext, registerVedarPageTools, toPageTool, toolResultText, callVedarTool,
+  WEBMCP_TOOL_NAMES, WEBMCP_MCP_PATH, WEBMCP_LIST_KEY, WEBMCP_LIST_TTL_MS, getModelContext, registerVedarPageTools, toPageTool, toolResultText, callVedarTool,
   type ModelContextLike, type WebMcpToolDescriptor, type McpListedTool,
 } from '@/lib/webmcp/page-tools';
 
@@ -135,6 +135,43 @@ describe('регистрация через настоящий роут /api/mcp
     expect(executeTool).toHaveBeenCalledWith('get_weather', expect.objectContaining({ place: 'Мутновский' }));
     const body = JSON.parse(String(routeFetch.mock.calls.at(-1)?.[1].body));
     expect(body).toMatchObject({ method: 'tools/call', params: { name: 'get_weather' } });
+  });
+
+  // Замер 30.12: Chrome 158 включает API всем, и каждая страница спрашивала 13 КБ описаний.
+  it('список спрашивается раз на вкладку: вторая страница берёт его из хранилища, через час — снова сервер', async () => {
+    const box = new Map<string, string>();
+    const storage = { getItem: (k: string) => box.get(k) ?? null, setItem: (k: string, v: string) => { box.set(k, v); } };
+    const open = async (now: number) => {
+      const ctx = fakeContext();
+      const out = await registerVedarPageTools({ ctx, fetchFn: routeFetch, signal: new AbortController().signal, storage, now });
+      expect(out.kind).toBe('registered');
+      return ctx.tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
+    };
+    const first = await open(1_000);
+    expect(routeFetch).toHaveBeenCalledTimes(1);
+    expect(await open(1_000 + WEBMCP_LIST_TTL_MS - 1)).toEqual(first);
+    expect(routeFetch).toHaveBeenCalledTimes(1);
+    await open(1_000 + WEBMCP_LIST_TTL_MS);
+    expect(routeFetch).toHaveBeenCalledTimes(2);
+    // Хранится только то, что страница отдаёт: заявок в записи нет.
+    const saved = JSON.parse(box.get(WEBMCP_LIST_KEY)!) as { tools: { name: string }[] };
+    expect(saved.tools.map((t) => t.name).sort()).toEqual([...WEBMCP_TOOL_NAMES].sort());
+  });
+
+  it('хранилище закрыто, запись испорчена, с заявкой внутри или из будущего — список даёт сервер', async () => {
+    const lead = { name: 'create_lead', description: 'x', inputSchema: {}, annotations: { readOnlyHint: true } };
+    for (const getItem of [
+      () => { throw new Error('SecurityError'); }, () => '{', () => 'null', () => '{"at":5}',
+      () => JSON.stringify({ at: 5, tools: [lead] }), () => JSON.stringify({ at: 9_000, tools: [] }),
+    ]) {
+      routeFetch.mockClear();
+      const ctx = fakeContext();
+      const storage = { getItem, setItem: () => { throw new Error('QuotaExceededError'); } };
+      const out = await registerVedarPageTools({ ctx, fetchFn: routeFetch, signal: new AbortController().signal, storage, now: 10 });
+      expect(out.kind).toBe('registered');
+      expect(routeFetch).toHaveBeenCalledTimes(1);
+      expect(ctx.tools.map((t) => t.name)).not.toContain('create_lead');
+    }
   });
 
   it('страницу покинули до конца — «прервано», а не «зарегистрировано»', async () => {
