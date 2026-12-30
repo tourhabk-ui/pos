@@ -152,7 +152,7 @@ withPg('подтверждение контакта заявки (1551)', () => 
     expect(found).toContain(ids.u2);
   });
 
-  it('заявка гостя на тур без даты: записана оператору, ему не видна; администратор передаёт её один раз (1652)', async () => {
+  it('заявка гостя на тур без даты: записана оператору, ему не видна; администратор передаёт её один раз (1653)', async () => {
     const { sendTourRequest } = await import('@/lib/requests/tour-request');
     const { releaseLeadByAdmin } = await import('@/lib/leads/contact-verify-service');
     const { guestTextNeedsLogin } = await import('@/lib/leads/lead-session');
