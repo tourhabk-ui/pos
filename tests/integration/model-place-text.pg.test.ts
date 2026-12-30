@@ -57,6 +57,7 @@ const MIGRATION_1635 = readFileSync(join(process.cwd(), 'migrations/1635_last_ro
 const MIGRATION_1639 = readFileSync(join(process.cwd(), 'migrations/1639_route_places_out_of_reach.sql'), 'utf-8');
 const MIGRATION_1641 = readFileSync(join(process.cwd(), 'migrations/1641_route_twins_one_card.sql'), 'utf-8');
 const MIGRATION_1643 = readFileSync(join(process.cwd(), 'migrations/1643_routes_named_by_path_drankinskie_point.sql'), 'utf-8');
+const MIGRATION_1645 = readFileSync(join(process.cwd(), 'migrations/1645_place_texts_kamchatka_sources.sql'), 'utf-8');
 const MIGRATION_1637 = readFileSync(join(process.cwd(), 'migrations/1637_route_lines_not_to_goal.sql'), 'utf-8');
 const MIGRATION_1620 = readFileSync(join(process.cwd(), 'migrations/1620_passport_mchs_flag_three_routes.sql'), 'utf-8');
 
@@ -1298,6 +1299,63 @@ withPg('модель не пишет тексты мест (слово влад�
       expect(kept[WINTER].line).toBe(true);
       expect(kept[SUMMER].description).toBe('Написал человек.');
       await clean();
+    });
+
+    it('1645: места без описания получают текст с источником; свой текст и решение владельца остаются; карточка маршрута берёт текст места из своего имени', async () => {
+      const { descriptionVoice } = await import('@/lib/places/description-voice');
+      const { loadRouteDetail } = await import('@/lib/routes/route-detail');
+      const texts = [...MIGRATION_1645.matchAll(/^  \('([a-z0-9-]+)',\n\s+'((?:[^']|'')*)',\n\s+'((?:[^']|'')*)'::jsonb\)/gm)]
+        .map(([, slug, txt, src]) => ({ slug: slug!, txt: txt!, src: JSON.parse(src!) as string[] }));
+      expect(texts).toHaveLength(52);
+      expect(new Set(texts.map((t) => t.slug)).size).toBe(52);
+      for (const t of texts) {
+        expect(descriptionVoice(t.txt).voice, t.slug).toBe('plain');
+        expect(t.txt, t.slug).not.toMatch(/₽|рублей|Показания|лечит|целебн|\[\d+\]|\*\*/);
+        expect(t.src[0], t.slug).toMatch(/^https:\/\/www\.(topkam|kamchatsky-krai)\.ru\//);
+      }
+
+      const SLUGS = ['opala', 'uzon', 'kozelskij', 'konradi'];
+      await pool.query('DELETE FROM places WHERE slug = ANY($1)', [SLUGS]);
+      const OWN = 'Свой текст о кальдере Узон, который написал человек для карточки места.';
+      const ark: Record<string, string> = {};
+      for (const [slug, name, description] of [['opala', 'Опала', null], ['uzon', 'Узон', OWN], ['kozelskij', 'Козельский', null], ['konradi', 'Конради', '']] as const) {
+        const { rows } = await pool.query<{ ark: string }>(
+          `INSERT INTO places (id, ark_id, name, slug, lat, lng, location_type, description, is_visible)
+           VALUES ('p1645-' || $1::text, gen_random_uuid(), $2, $1::text, 52.5, 157.3, 'volcano', $3, TRUE) RETURNING ark_id::text AS ark`, [slug, name, description]);
+        ark[slug] = rows[0].ark;
+      }
+      await pool.query(`INSERT INTO description_provenance (entity_id, entity_kind, written_by, chars) VALUES ($1::uuid, 'place', 'owner-decision', 0)`, [ark.kozelskij]);
+
+      const state = async () => Object.fromEntries((await pool.query<{ slug: string; d: string | null }>(
+        'SELECT slug, description AS d FROM places WHERE slug = ANY($1)', [SLUGS])).rows.map((r) => [r.slug, r.d]));
+      const journal = async () => (await pool.query(
+        `SELECT p.slug, dp.written_by AS by, dp.chars = char_length(p.description) AS whole, dp.facts_given AS facts
+           FROM description_provenance dp JOIN places p ON p.ark_id = dp.entity_id
+          WHERE p.slug = ANY($1) AND dp.written_by <> 'owner-decision' ORDER BY p.slug`, [SLUGS])).rows;
+      await pool.query(MIGRATION_1645);
+      const after = await state();
+      const want = (slug: string) => texts.find((t) => t.slug === slug)!;
+      expect(after).toEqual({ opala: want('opala').txt, konradi: want('konradi').txt, uzon: OWN, kozelskij: null });
+      const wrote = await journal();
+      expect(wrote).toEqual(['konradi', 'opala'].map((slug) => ({ slug, by: 'fact-correction', whole: true, facts: want(slug).src })));
+      await pool.query(MIGRATION_1645);
+      expect(await state()).toEqual(after);
+      expect(await journal()).toEqual(wrote);
+
+      const card = async (title: string, description: string | null, kind: string) => {
+        const { rows } = await pool.query<{ id: string; card: string }>(
+          `INSERT INTO kamchatka_routes (category, title, is_visible, description) VALUES ('trekking', $1::text, TRUE, $2)
+           RETURNING id::text, COALESCE(ark_id, id)::text AS card`, [title, description]);
+        await pool.query(`INSERT INTO route_waypoints (route_id, place_id, position, link_kind) VALUES ($1::uuid, 'p1645-opala', 0, $2)`, [rows[0].id, kind]);
+        const detail = await loadRouteDetail(rows[0].card, { explain: false, countView: false });
+        if (detail.kind !== 'found') throw new Error(`карточка «${title}» не прочиталась`);
+        return (detail.data as { goalPlace: { name: string; slug: string; paragraphs: string[] } | null }).goalPlace;
+      };
+      expect(await card('Вулкан Опала (восхождение)', null, 'unknown'))
+        .toEqual({ name: 'Опала', slug: 'opala', paragraphs: want('opala').txt.split('\n') });
+      expect(await card('Вулкан Опала', 'Описание самого маршрута по паспорту.', 'waypoint')).toBeNull();
+      expect(await card('Вулкан Опала, соседняя тропа', null, 'waypoint')).toBeNull();
+      expect(await card('Вулкан Опала', null, 'nearby')).toBeNull();
     });
 
     it('1643: Дранкинские источники на своём месте; карточки с названиями-лозунгами сведены, скрыты или названы по пути', async () => {

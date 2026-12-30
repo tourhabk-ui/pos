@@ -62,6 +62,15 @@ describe('карточка маршрута: снятое описание', () 
     expect(screen.getByText(/по паспорту маршрута/)).toBeTruthy();
   });
 
+  it('описания нет, место из имени описано — текст о месте; своё описание есть — блока о месте нет', () => {
+    const goalPlace = { name: 'Опала', slug: 'opala', paragraphs: ['Опала — вулкан на юге Камчатки.'] };
+    const { container, unmount } = render(<RouteDetailClient id="r1" initialRoute={route({ description: '', goalPlace })} initialRelated={[]} />);
+    expect(container.querySelector('[data-route-goal-place]')?.textContent).toContain('Опала — вулкан на юге Камчатки.');
+    unmount();
+    const own = render(<RouteDetailClient id="r1" initialRoute={route({ description: 'Подъём по паспорту маршрута.', goalPlace })} initialRelated={[]} />);
+    expect(own.container.querySelector('[data-route-goal-place]')).toBeNull();
+  });
+
   it('не снятое и пустое — без объяснения: молчание тут не наша правка', () => {
     render(<RouteDetailClient id="r1" initialRoute={route({ description: '' })} initialRelated={[]} />);
     expect(screen.queryByText(NOTICE)).toBeNull();
