@@ -36,7 +36,6 @@ interface DetailData {
   /** Опасности из профиля безопасности места (как `get_place_info`). */
   hazards: string[];
   placeStatus: string | null;
-  statusSource: string | null;
   statusUpdatedAt: string | null;
   parkClosure: string | null;
   slug: string | null;
@@ -138,27 +137,21 @@ export function PlaceMapSheet({
 
         // Выделяем конкретное ограничение/статус по точке, если оно есть в realtime
         let placeStatus: string | null = null;
-        let statusSource: string | null = null;
         let statusUpdatedAt: string | null = null;
         if (realtime) {
           const activeAlerts = Array.isArray(realtime.activeAlerts)
             ? (realtime.activeAlerts as unknown[]).filter((a): a is string => typeof a === 'string' && a.trim() !== '')
             : [];
-          const reason = typeof realtime.reason === 'string' && realtime.reason.trim() ? realtime.reason.trim() : null;
           const alertMessage = typeof realtime.alertMessage === 'string' && realtime.alertMessage.trim() ? realtime.alertMessage.trim() : null;
           if (realtime.isOpen === false) {
-            placeStatus = reason ? `Доступ ограничен: ${reason}` : 'Доступ по этому месту ограничен';
+            // realtime.reason — код пересчёта (place_alert), а не слова: причину пишет человек в alertMessage.
+            placeStatus = alertMessage ? `Закрыто: ${alertMessage}` : 'Закрыто. Причина не записана — уточните у МЧС.';
           } else if (activeAlerts.length > 0) {
             placeStatus = activeAlerts[0];
           } else if (alertMessage) {
             placeStatus = alertMessage;
           }
           if (placeStatus) {
-            const rawSource = typeof body.sourceName === 'string' ? body.sourceName.trim() : '';
-            // Внутренняя пометка о координате не для публичной карточки.
-            statusSource = /координата от владельца/i.test(rawSource)
-              ? null
-              : (rawSource || 'МЧС / КГКУ');
             statusUpdatedAt = typeof realtime.updatedAt === 'string' ? realtime.updatedAt : null;
           }
         }
@@ -169,7 +162,6 @@ export function PlaceMapSheet({
           description: typeof body.description === 'string' ? body.description : null,
           hazards,
           placeStatus,
-          statusSource,
           statusUpdatedAt,
           parkClosure: typeof realtime?.parkClosure === 'string' ? realtime.parkClosure : null,
           slug: typeof body.slug === 'string' && body.slug.trim() ? body.slug.trim() : null,
@@ -202,7 +194,8 @@ export function PlaceMapSheet({
   const ownStatus = detail?.placeStatus ?? initialRestriction;
   const safetyStatusText = !ownStatus && parkClosure ? parkClosure : formatPlaceSheetStatus({
     placeStatus: ownStatus,
-    source: detail?.statusSource ?? (initialRestriction ? 'МЧС / КГКУ' : null),
+    // Чьё предупреждение, база не отдаёт; body.sourceName — источник записи о месте, не предупреждения.
+    source: null,
     updatedAt: detail?.statusUpdatedAt ?? initialData.restrictionsAt ?? null,
     regionalAlertCount,
   });

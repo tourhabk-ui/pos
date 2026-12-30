@@ -91,8 +91,8 @@ export function AvachinskyLiveStatus({ status }: { status: AvachinskyStatus }) {
 export function AvachinskyParamsGrid({ tourPriceLabel }: { tourPriceLabel: string | null }) {
   const items: Array<{ label: string; value: string; note: string }> = [
     { label: 'Высота', value: '2751 м', note: 'KVERT · старт ~900 м' },
-    { label: 'Маршрут', value: '14 км · +1 859 м', note: 'склон 30–35°' },
-    { label: 'Время', value: '12,5–13 ч', note: '4–6 ч вверх · 3–5 ч вниз' },
+    { label: 'Маршрут', value: '15 км · +1 859 м', note: 'туда и обратно · склон 30–35°' },
+    { label: 'Время', value: '10–15 ч пешком', note: '6–8 ч вверх · с гидом 4–6 ч' },
     { label: 'Сезон 2027', value: '1 июл — 30 сен', note: 'пешее восхождение' },
     { label: 'Тур на Ведаре', value: tourPriceLabel ?? '18 000 ₽', note: 'однодневный с гидом' },
     { label: 'Разрешение', value: 'парк «Налычево»', note: 'перевал — свободно' },
