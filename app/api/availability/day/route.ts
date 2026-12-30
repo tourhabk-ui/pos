@@ -9,6 +9,7 @@ import { occupiedOnDaySql } from '@/lib/bookings/occupancy';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { pool } from '@/lib/db-pool';
+import { firstOfferDay } from '@/lib/dates/first-offer-day';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { badQueryParam, calendarDay, queryInput, queryText } from '@/lib/api/public-query';
@@ -78,9 +79,8 @@ export async function GET(request: NextRequest) {
   const { date } = parsed.data;
   const activity = parsed.data.activity ?? null;
 
-  // Не показываем прошлое
-  const today = new Date().toISOString().slice(0, 10);
-  if (date < today) {
+  // Не показываем прошлое, а вечером — и сегодняшний день (по Камчатке).
+  if (date < firstOfferDay()) {
     return NextResponse.json({ success: true, date, tours: [] });
   }
 

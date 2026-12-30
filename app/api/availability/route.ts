@@ -17,6 +17,7 @@ import { occupiedOnDaySql } from '@/lib/bookings/occupancy';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { pool } from '@/lib/db-pool';
+import { firstOfferDay } from '@/lib/dates/first-offer-day';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { badQueryParam, calendarMonth, queryInput, queryText } from '@/lib/api/public-query';
@@ -79,19 +80,15 @@ export async function GET(request: NextRequest) {
   const monthParam = parsed.data.month ?? null;
   const activity   = parsed.data.activity ?? null;
 
-  const now = new Date();
-  const [year, month] = monthParam
-    ? monthParam.split('-').map(Number)
-    : [now.getFullYear(), now.getMonth() + 1];
+  const firstDay = firstOfferDay();
+  const [year, month] = (monthParam ?? firstDay.slice(0, 7)).split('-').map(Number);
 
   const dateFrom = `${year}-${String(month).padStart(2, '0')}-01`;
   const lastDay  = new Date(year, month, 0).getDate();
   const dateTo   = `${year}-${String(month).padStart(2, '0')}-${lastDay}`;
 
-  // Не показываем прошлые даты
-  const effectiveFrom = dateFrom < now.toISOString().slice(0, 10)
-    ? now.toISOString().slice(0, 10)
-    : dateFrom;
+  // Не показываем прошлые даты, а вечером — и сегодняшнюю (по Камчатке).
+  const effectiveFrom = dateFrom < firstDay ? firstDay : dateFrom;
 
   const params: unknown[] = [effectiveFrom, dateTo];
   let activityFilter = '';

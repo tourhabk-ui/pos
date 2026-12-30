@@ -9,6 +9,7 @@
  * настоящем PostgreSQL (описание PR); здесь — смысл условия и что движок и
  * отбор передают окно.
  */
+import { FIRST_OFFER_DAY_SQL } from '@/lib/dates/first-offer-day';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const { poolQuery } = vi.hoisted(() => ({ poolQuery: vi.fn() }));
@@ -22,8 +23,8 @@ beforeEach(() => { poolQuery.mockReset(); poolQuery.mockResolvedValue({ rows: []
 describe('ближайший выезд в окне поездки', () => {
   const sql = nearestFreeDateInWindowSql('ot', '$3', '$4');
 
-  it('дата не раньше начала окна и сегодняшнего дня, не позже конца окна, со свободными местами', () => {
-    expect(sql).toMatch(/date >= GREATEST\(\$3::date, \(NOW\(\) AT TIME ZONE 'Asia\/Kamchatka'\)::date\)/);
+  it('дата не раньше начала окна и первого предлагаемого дня, не позже конца окна, со свободными местами', () => {
+    expect(sql).toContain(`date >= GREATEST($3::date, ${FIRST_OFFER_DAY_SQL})`);
     expect(sql).toMatch(/date <= \$4::date/);
     expect(sql).toMatch(/> 0/);
     expect(sql).toMatch(/ORDER BY ta_nw\.date\s+LIMIT 1/);

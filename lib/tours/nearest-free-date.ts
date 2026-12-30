@@ -10,7 +10,9 @@
  * дате теперь строится порядок всех общих витрин (lib/tours/offer-order).
  *
  * Эталон — бывший LATERAL каталога Кузьмича:
- *   - дата не раньше сегодняшней по Камчатке и не позже чем через год;
+ *   - дата не раньше первого дня, который ещё предлагаем (сегодня по
+ *     Камчатке, с 18:00 — завтра: lib/dates/first-offer-day), и не позже чем
+ *     через год;
  *   - строка календаря не отменена и не удалена;
  *   - свободных мест на дату больше нуля: вместимость — меньшее из слотов
  *     даты и `max_participants`, занятость — общее правило броней
@@ -27,6 +29,7 @@
 
 import { pool } from '@/lib/db-pool';
 import { freeSlotsSql, occupiedOnDaySql } from '@/lib/bookings/occupancy';
+import { FIRST_OFFER_DAY_SQL } from '@/lib/dates/first-offer-day';
 import { logText } from '@/lib/log/log-text';
 import { publicTourSql, tourOpenByLinkSql } from '@/lib/tours/public-visibility';
 
@@ -46,7 +49,7 @@ export function nearestFreeDateSql(tourAlias: string): string {
      FROM tour_availability ta_nf
      CROSS JOIN LATERAL (${occupiedOnDaySql({ booking: 'ob_nf', day: 'ta_nf.date', tourId: 'ta_nf.operator_tour_id' })}) occ_nf
     WHERE ta_nf.operator_tour_id = ${a}.id
-      AND ta_nf.date >= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date
+      AND ta_nf.date >= ${FIRST_OFFER_DAY_SQL}
       AND ta_nf.date <= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date + INTERVAL '1 year'
       AND COALESCE(ta_nf.is_cancelled, false) = false
       AND ta_nf.deleted_at IS NULL
@@ -73,7 +76,7 @@ export function maxFreeSpotsSql(tourAlias: string): string {
      FROM tour_availability ta_mf
      CROSS JOIN LATERAL (${occupiedOnDaySql({ booking: 'ob_mf', day: 'ta_mf.date', tourId: 'ta_mf.operator_tour_id' })}) occ_mf
     WHERE ta_mf.operator_tour_id = ${a}.id
-      AND ta_mf.date >= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date
+      AND ta_mf.date >= ${FIRST_OFFER_DAY_SQL}
       AND ta_mf.date <= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date + INTERVAL '1 year'
       AND COALESCE(ta_mf.is_cancelled, false) = false
       AND ta_mf.deleted_at IS NULL
@@ -100,7 +103,7 @@ export function nearestFreeDateInWindowSql(tourAlias: string, fromParam: string,
      FROM tour_availability ta_nw
      CROSS JOIN LATERAL (${occupiedOnDaySql({ booking: 'ob_nw', day: 'ta_nw.date', tourId: 'ta_nw.operator_tour_id' })}) occ_nw
     WHERE ta_nw.operator_tour_id = ${a}.id
-      AND ta_nw.date >= GREATEST(${fromParam}::date, (NOW() AT TIME ZONE 'Asia/Kamchatka')::date)
+      AND ta_nw.date >= GREATEST(${fromParam}::date, ${FIRST_OFFER_DAY_SQL})
       AND ta_nw.date <= ${toParam}::date
       AND COALESCE(ta_nw.is_cancelled, false) = false
       AND ta_nw.deleted_at IS NULL
@@ -231,7 +234,7 @@ export async function loadFreeDatesInWindow(
              FROM tour_availability ta_w
              CROSS JOIN LATERAL (${occupiedOnDaySql({ booking: 'ob_w', day: 'ta_w.date', tourId: 'ta_w.operator_tour_id' })}) occ_w
             WHERE ta_w.operator_tour_id = ot.id
-              AND ta_w.date >= GREATEST($2::date, (NOW() AT TIME ZONE 'Asia/Kamchatka')::date)
+              AND ta_w.date >= GREATEST($2::date, ${FIRST_OFFER_DAY_SQL})
               AND ta_w.date <= $3::date
               AND COALESCE(ta_w.is_cancelled, false) = false
               AND ta_w.deleted_at IS NULL
@@ -288,7 +291,7 @@ export async function loadOpenDateYears(opts: { activityType?: string; tourIds?:
            WHERE ${publicTourSql('ot')}
              AND ($1::text IS NULL OR ot.activity_type::text = $1::text)
              AND ($2::text[] IS NULL OR ot.id::text = ANY($2::text[]))
-             AND ta_y.date >= GREATEST(today.d, make_date(yr.y, 1, 1))
+             AND ta_y.date >= GREATEST(${FIRST_OFFER_DAY_SQL}, make_date(yr.y, 1, 1))
              AND ta_y.date <= LEAST((today.d + INTERVAL '1 year')::date, make_date(yr.y, 12, 31))
              AND COALESCE(ta_y.is_cancelled, false) = false
              AND ta_y.deleted_at IS NULL
@@ -333,7 +336,7 @@ export const FREE_DATES_SQL = `
     JOIN operator_tours ot_fd ON ot_fd.id = ta_fd.operator_tour_id
     CROSS JOIN LATERAL (${occupiedOnDaySql({ booking: 'ob_fd', day: 'ta_fd.date', tourId: 'ta_fd.operator_tour_id' })}) occ_fd
    WHERE ta_fd.operator_tour_id = $1::bigint
-     AND ta_fd.date >= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date
+     AND ta_fd.date >= ${FIRST_OFFER_DAY_SQL}
      AND ta_fd.date <= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date + INTERVAL '1 year'
      AND COALESCE(ta_fd.is_cancelled, false) = false
      AND ta_fd.deleted_at IS NULL
@@ -383,7 +386,7 @@ export const NEAR_FREE_DATES_SQL = `
     CROSS JOIN LATERAL (${occupiedOnDaySql({ booking: 'ob_fd', day: 'ta_fd.date', tourId: 'ta_fd.operator_tour_id' })}) occ_fd
    WHERE ta_fd.operator_tour_id = $1::bigint
      AND ${tourOpenByLinkSql('ot_fd')}
-     AND ta_fd.date >= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date
+     AND ta_fd.date >= ${FIRST_OFFER_DAY_SQL}
      AND ta_fd.date <= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date + INTERVAL '1 year'
      AND COALESCE(ta_fd.is_cancelled, false) = false
      AND ta_fd.deleted_at IS NULL
@@ -413,7 +416,7 @@ export const TOURS_ON_DATE_SQL = `
    WHERE ta_od.operator_tour_id = ANY($1::bigint[])
      AND ${publicTourSql('ot_od')}
      AND ta_od.date = $2::date
-     AND ta_od.date >= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date
+     AND ta_od.date >= ${FIRST_OFFER_DAY_SQL}
      AND ta_od.date <= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date + INTERVAL '1 year'
      AND ta_od.deleted_at IS NULL`;
 

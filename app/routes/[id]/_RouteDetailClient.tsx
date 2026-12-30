@@ -495,7 +495,7 @@ function OfferCard({ offer, activityType, onBook }: {
           {seasonStr && (
             <span className="flex items-center gap-1">
               <Calendar className="w-3.5 h-3.5" style={{ color: accentColor }} />
-              <span className="hidden sm:inline">{seasonStr}</span>
+              <span>{seasonStr}</span>
             </span>
           )}
         </div>

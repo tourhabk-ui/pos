@@ -18,6 +18,7 @@
  * - запрос упал — `null` и строка в логе.
  */
 import { pool } from '@/lib/db-pool';
+import { FIRST_OFFER_DAY_SQL } from '@/lib/dates/first-offer-day';
 import { KAMCHATKA_TODAY_SQL } from '@/lib/dates/kamchatka-today-sql';
 import { occupiedOnDaySql, freeSlotsSql } from '@/lib/bookings/occupancy';
 
@@ -47,7 +48,7 @@ export function calendarDatesWhereSql(ta: string, tourIdExpr: string): string {
     throw new Error(`calendarDatesWhereSql: недопустимое выражение id тура «${tourIdExpr}»`);
   }
   return `${ta}.operator_tour_id = ${tourIdExpr}
-         AND ${ta}.date >= ${KAMCHATKA_TODAY_SQL}
+         AND ${ta}.date >= ${FIRST_OFFER_DAY_SQL}
          AND ${ta}.is_cancelled = false
          AND ${ta}.deleted_at IS NULL
          AND ${ta}.date <= ${KAMCHATKA_TODAY_SQL} + INTERVAL '1 year'`;
