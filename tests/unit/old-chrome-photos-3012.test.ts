@@ -68,7 +68,23 @@ describe('стили для Chrome младше 88', () => {
     expect(one('> svg:only-child:not(.lucide-arrow-right)')).toEqual(['margin-right:var(--gx)']);
     expect(one('> svg.lucide-chevron-right:only-child')).toEqual(['margin-left:var(--gx)']);
     expect(one('.flex-col > :not(:last-child)')).toEqual(['margin-bottom:var(--gy)']);
-    expect(one('.sm\\:flex-row')).toEqual(['margin-right:var(--gx)', 'margin-bottom:0']);
+  });
+
+  it('направление меняется на любой ширине, и раскладка меняется там же', async () => {
+    const sheet = postcss.parse(await build('@tailwind utilities;', 'gap-2 lg:flex-row sm:flex-col max-lg:flex-col sm:flex-row-reverse'));
+    const seen: Record<string, string> = {};
+    sheet.walkRules(/^\[class\*="gap-"\].*flex-(?:row|col)[^ ]* > :not\(:last-child\)/, (r) => {
+      const media = r.parent?.parent as postcss.AtRule;
+      if (media.type !== 'atrule' || r.selector.includes('.flex-wrap')) return;
+      const name = /\.((?:max-)?(?:sm|lg)\\:flex-(?:row-reverse|row|col))/.exec(r.selector)![1]!.replace('\\', '');
+      seen[`${name} ${media.params}`] = r.nodes.map(String).join(';').replace(/\s/g, '');
+    });
+    expect(seen).toEqual({
+      'lg:flex-row (min-width: 1024px)': 'margin-right:var(--gx);margin-bottom:0',
+      'sm:flex-col (min-width: 640px)': 'margin-right:0;margin-bottom:var(--gy)',
+      'max-lg:flex-col not all and (min-width: 1024px)': 'margin-right:0;margin-bottom:var(--gy)',
+      'sm:flex-row-reverse (min-width: 640px)': 'margin-right:0;margin-bottom:0;margin-left:var(--gx)',
+    });
   });
 
   it('своё правило с flex и gap: строка — справа, столбик — снизу, сетка — ничего', async () => {

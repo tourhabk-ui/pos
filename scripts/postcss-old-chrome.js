@@ -42,10 +42,13 @@ const TRAILING = ['arrow-right', 'arrow-up-right', 'chevron-right', 'chevron-dow
 const ICON_FIRST = ` > svg:only-child${TRAILING.map((n) => `:not(.lucide-${n})`).join('')}`;
 const ICON_LAST = TRAILING.map((n) => ` > svg.lucide-${n}:only-child`);
 /** Класс с отступом на строке или столбике flex, но не на сетке. */
-const FLEX_GAP = '[class*="gap-"][class*="flex"]:not([class*="grid"]):not([class*="-reverse"])';
+const FLEX_GAP = '[class*="gap-"][class*="flex"]:not([class*="grid"]):not(.flex-row-reverse):not(.flex-col-reverse)';
 const GAP_CLASS = /^\.(?:[a-z0-9-]+\\:)*gap-(?:\\.|[^\s:>+~.\\])+$/;
-/** Столбик, который с этой ширины становится строкой. */
-const TURNS = [['sm', '640px'], ['md', '768px']];
+/** Класс, который меняет направление с какой-то ширины: `sm:flex-row`, `max-lg:flex-col`. */
+const TURN_CLASS = /^\.(?:[a-z0-9-]+\\:)+flex-(row|col|row-reverse)$/;
+const margins = (right, below, left) => [
+  { prop: 'margin-right', value: right }, { prop: 'margin-bottom', value: below }, ...(left ? [{ prop: 'margin-left', value: left }] : []),
+];
 
 /** Отступы правила: { x, y } — только названные и не нулевые. */
 function gapsOf(rule, list) {
@@ -116,6 +119,23 @@ const plugin = () => ({
 
     const gapRules = new Set();
     root.walkDecls(/^(?:row-|column-)?gap$/, (decl) => { if (decl.parent && decl.parent.type === 'rule') gapRules.add(decl.parent); });
+    // Направление по ширине экрана берётся из самих классов: новую ширину здесь называть не надо.
+    const turns = [];
+    root.walkDecls('flex-direction', (decl) => {
+      const m = decl.parent.type === 'rule' && decl.parent.selectors.length === 1 && TURN_CLASS.exec(decl.parent.selector);
+      if (m) turns.push([decl.parent, m[1]]);
+    });
+    for (const [rule, way] of turns) {
+      const guard = guarded(rule.source);
+      const box = FLEX_GAP + rule.selector;
+      if (way === 'col') put(guard, [box + KIDS], margins('0', 'var(--gy)'));
+      else {
+        put(guard, [box + KIDS], way === 'row' ? margins('var(--gx)', '0') : margins('0', '0', 'var(--gx)'));
+        put(guard, [`${box}.flex-wrap${KIDS}`], [{ prop: 'margin-bottom', value: 'var(--gy)' }]);
+      }
+      rule.after(guard);
+    }
+
     let laidOut = false;
     for (const rule of gapRules) {
       const { x, y } = gapsOf(rule, list);
@@ -128,11 +148,6 @@ const plugin = () => ({
           put(layout, ['[class*="gap-"] > *'], [{ prop: '--gx', value: '0px' }, { prop: '--gy', value: '0px' }]);
           putRow(layout, [`${FLEX_GAP}:not(.flex-col)`], 'var(--gx)', []);
           put(layout, ['.flex-col', '.flex-wrap'].map((c) => FLEX_GAP + c + KIDS), [{ prop: 'margin-bottom', value: 'var(--gy)' }]);
-          for (const [name, width] of TURNS) {
-            const media = new AtRule({ name: 'media', params: `(min-width: ${width})`, source: rule.source });
-            put(media, [`${FLEX_GAP}.flex-col.${name}\\:flex-row${KIDS}`], [{ prop: 'margin-right', value: 'var(--gx)' }, { prop: 'margin-bottom', value: '0' }]);
-            layout.append(media);
-          }
           let top = rule;
           while (top.parent && top.parent !== root) top = top.parent;
           top.before(layout);
