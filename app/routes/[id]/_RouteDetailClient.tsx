@@ -1676,6 +1676,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
               {offers.length > 0 ? (
                 <>
                   <AvailabilityCalendar
+                    loadWhenShown
                     offers={offers.map(o => ({
                       tourId: o.tourId,
                       tourName: o.tourName,

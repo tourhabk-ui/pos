@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { formatDatesSummary } from '@/lib/tours/multi-dates';
 
@@ -68,6 +68,13 @@ import { formatDatesSummary } from '@/lib/tours/multi-dates';
  *     `confirmed: true` — нейтральный, «по запросу»: его можно выбрать, и
  *     оператор подтвердит его в ответ на заявку. Числа мест нигде не
  *     показываются.
+ *
+ * 12. ДАТЫ ГРУЗЯТСЯ ОДИН РАЗ НА НАБОР ТУРОВ (30.12). Загрузка шла по ссылке
+ *     на массив `offers`, а страница маршрута собирает его заново при каждой
+ *     перерисовке: выбор даты перезапускал все запросы, прятал сетку за
+ *     скелет и сбрасывал выбранный день. Теперь повод для загрузки — номера
+ *     туров. `loadWhenShown` ещё и не просит даты, пока календарь скрыт: на
+ *     телефоне страница маршрута его не показывает.
  *
  * Честность: сетка рисует ровно то, что вернул /api/tours/[id]/slots (там
  * занятость считается по реальным броням). Нет дат — говорим прямо и отдаём
@@ -138,6 +145,8 @@ interface AvailabilityCalendarProps {
   perDay?: boolean;
   /** Пояснение после списка выбранных дат при 2+ датах. */
   selectionHint?: string | null;
+  /** Просить даты, только когда календарь попал на экран (п.12 шапки). */
+  loadWhenShown?: boolean;
 }
 
 /** Ключ месяца для сравнения без возни с датами. */
@@ -159,9 +168,10 @@ function isoOf(year: number, monthIdx: number, day: number): string {
   return `${year}-${String(monthIdx + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, value, values, onDateClear, onDateToggle, onLoadState, perDay = false, selectionHint }: AvailabilityCalendarProps) {
+export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, value, values, onDateClear, onDateToggle, onLoadState, perDay = false, selectionHint, loadWhenShown = false }: AvailabilityCalendarProps) {
   const [slots, setSlots] = useState<Set<string>>(new Set());
-  const [slotTours, setSlotTours] = useState<Map<string, number>>(new Map());
+  /** На какой день какие туры есть; который из них назвать — решает текущий порядок `offers`. */
+  const [slotTours, setSlotTours] = useState<Map<string, number[]>>(new Map());
   /** Дни, на которые оператор сам подтвердил места (`confirmed: true` в ответе). */
   const [confirmedDays, setConfirmedDays] = useState<Set<string>>(new Set());
   const [load, setLoad] = useState<CalendarLoadState>('loading');
@@ -180,20 +190,37 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
 
   const today = useMemo(() => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }, []);
 
+  const waitRef = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState(!loadWhenShown);
+  useEffect(() => {
+    if (shown) return;
+    const el = waitRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') { setShown(true); return; }
+    // Скрытый (display: none) блок не пересекает экран никогда — и не грузится.
+    const io = new IntersectionObserver((seen) => { if (seen.some((x) => x.isIntersecting)) setShown(true); }, { rootMargin: '200px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [shown]);
+
+  const told = useRef({ onEmpty, onLoadState });
+  useEffect(() => { told.current = { onEmpty, onLoadState }; });
+  const tourKey = [...new Set(offers.map(o => o.tourId))].sort((a, b) => a - b).join(',');
+
   useEffect(() => {
     let alive = true;
     const settle = (state: CalendarLoadState) => {
       if (!alive) return;
       setLoad(state);
-      onLoadState?.(state);
-      if (state === 'empty') onEmpty?.();
+      told.current.onLoadState?.(state);
+      if (state === 'empty') told.current.onEmpty?.();
     };
     if (!controlled) setOwnDate(null);
-    if (offers.length === 0) { settle('empty'); return; }
+    if (tourKey === '') { settle('empty'); return; }
+    if (!shown) return;
 
-    const tourIds = [...new Set(offers.map(o => o.tourId))];
+    const tourIds = tourKey.split(',').map(Number);
     setLoad('loading');
-    onLoadState?.('loading');
+    told.current.onLoadState?.('loading');
 
     // Повисший запрос отменяется по таймауту и считается «не смогли»: скелет
     // не висит бесконечно (#3990).
@@ -218,7 +245,7 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
       if (!alive) return;
       const merged = new Set<string>();
       const confirmed = new Set<string>();
-      const tourMap = new Map<string, number>();
+      const tourMap = new Map<string, number[]>();
       for (const { id, days } of results) {
         for (const d of days) {
           // В списке — доступна; available: false (если вдруг) не берём.
@@ -226,7 +253,7 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
           if (!d.date || d.available === false) continue;
           merged.add(d.date);
           if (d.confirmed === true) confirmed.add(d.date);
-          if (!tourMap.has(d.date)) tourMap.set(d.date, id);
+          tourMap.set(d.date, [...(tourMap.get(d.date) ?? []), id]);
         }
       }
       setSlots(merged);
@@ -242,7 +269,7 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
     // controlled намеренно не в зависимостях: сброс своей копии нужен только
     // при смене набора туров, а не при каждом выборе даты.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [offers, onEmpty, onLoadState]);
+  }, [tourKey, shown]);
 
   /** Границы доступности — из самих дат, а не из предположений о сезоне. */
   const bounds = useMemo(() => {
@@ -277,7 +304,8 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
 
   const pick = useCallback((iso: string) => {
     if (!slots.has(iso)) return;
-    const tourId = slotTours.get(iso) ?? offers[0]?.tourId;
+    const onDay = slotTours.get(iso) ?? [];
+    const tourId = (offers.find(o => onDay.includes(o.tourId)) ?? offers[0])?.tourId;
     if (multiControlled && onDateToggle) {
       if (tourId !== undefined) onDateToggle(iso, tourId);
       return;
@@ -297,7 +325,7 @@ export default function AvailabilityCalendar({ offers, onDateSelect, onEmpty, va
 
   if (load === 'loading') {
     return (
-      <div className="space-y-2" aria-busy="true" aria-label="Загружаем свободные даты">
+      <div ref={waitRef} className="space-y-2" aria-busy="true" aria-label="Загружаем свободные даты">
         <div className="ds-skeleton" style={{ height: 24, width: '60%', borderRadius: 8 }} />
         <div className="grid grid-cols-7 gap-1.5">
           {Array.from({ length: 35 }).map((_, i) => (

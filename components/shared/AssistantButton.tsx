@@ -104,19 +104,30 @@ export function AssistantButton({ pageContext }: { pageContext?: PageContext }) 
   const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  // Инициализация — только на клиенте (localStorage + восстановление истории)
+  /** История читается один раз — при первом открытии чата. */
+  const startedRef = useRef(false);
+
+  // Инициализация — при первом открытии (localStorage + восстановление истории).
+  // Раньше она шла по `pageContext`, а страницы передают его новым объектом: на
+  // каждой перерисовке история запрашивалась заново и затирала разговор (30.12).
   useEffect(() => {
+    if (!isOpen || startedRef.current) return;
+    startedRef.current = true;
     const STORAGE_KEY = 'th_assistant_session';
     const ctx = getInterestContext();
     setInterestContext(ctx);
+    // Приветствие и подсказки — сразу, ответа сервера не ждут.
+    const contextGreeting = pageContext ? PAGE_GREETINGS[pageContext.type] : '';
+    setMessages([{ role: 'assistant', content: contextGreeting || buildGreeting(ctx) }]);
 
     // Генерируем / восстанавливаем sessionId
-    let sid = localStorage.getItem(STORAGE_KEY) ?? '';
+    let sid = '';
+    try { sid = localStorage.getItem(STORAGE_KEY) ?? ''; } catch { /* хранилища нет — сессия на одно открытие */ }
     if (!sid) {
       sid = typeof crypto !== 'undefined' && crypto.randomUUID
         ? crypto.randomUUID()
         : `anon-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
-      localStorage.setItem(STORAGE_KEY, sid);
+      try { localStorage.setItem(STORAGE_KEY, sid); } catch { /* хранилища нет */ }
     }
     // Начинаем fetch истории ТУТ, параллельно с setSessionId (не ждём)
     fetch(`/api/ai/chat?sessionId=${encodeURIComponent(sid)}`)
@@ -125,23 +136,14 @@ export function AssistantButton({ pageContext }: { pageContext?: PageContext }) 
         const prev = data.data?.messages ?? data.messages ?? [];
         if (data.data?.limitReached) setLimitReached(true);
         if (data.data?.remainingFree != null) setRemainingFree(data.data.remainingFree);
-        if (prev.length > 0) {
-          setMessages(prev);
-        } else {
-          const contextGreeting = pageContext ? PAGE_GREETINGS[pageContext.type] : '';
-          const greeting = contextGreeting || buildGreeting(ctx);
-          setMessages([{ role: 'assistant', content: greeting }]);
-        }
+        // Прежний разговор встаёт на место приветствия; спрошенное за это время остаётся после него.
+        if (prev.length > 0) setMessages((now) => [...prev, ...now.slice(1)]);
       })
-      .catch(() => {
-        const contextGreeting = pageContext ? PAGE_GREETINGS[pageContext.type] : '';
-        const greeting = contextGreeting || buildGreeting(ctx);
-        setMessages([{ role: 'assistant', content: greeting }]);
-      });
+      .catch(() => { /* истории нет — остаётся приветствие */ });
 
     // Устанавливаем sessionId (не блокирует fetch)
     setSessionId(sid);
-  }, [pageContext]);
+  }, [isOpen, pageContext]);
 
   // Автоскролл при новых сообщениях
   useEffect(() => {
