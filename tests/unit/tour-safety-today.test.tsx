@@ -216,7 +216,7 @@ describe('ссылки источников', () => {
 describe('место блока на странице', () => {
   it('H2 «Безопасность маршрута сегодня» — первый заголовок после H1', () => {
     const { container } = render(
-      <TourDetailClient tour={TOUR} reviews={[]} newsChannel={{ href: 'https://t.me/x', label: 'Telegram' } as never} safetyToday={<TourSafetyToday data={DATA} />} />,
+      <TourDetailClient tour={TOUR} reviews={[]} safetyToday={<TourSafetyToday data={DATA} />} />,
     );
     const headings = [...container.querySelectorAll('h1, h2, h3')];
     const h1 = headings.findIndex((h) => h.tagName === 'H1');
@@ -226,7 +226,7 @@ describe('место блока на странице', () => {
   });
 
   it('H1 страницы не тронут: название тура, оператор вторым элементом', () => {
-    const { container } = render(<TourDetailClient tour={TOUR} reviews={[]} newsChannel={{ href: 'https://t.me/x', label: 'Telegram' } as never} />);
+    const { container } = render(<TourDetailClient tour={TOUR} reviews={[]} />);
     expect(container.querySelector('h1')!.textContent).toContain('Вулкан Горелый');
   });
 });
