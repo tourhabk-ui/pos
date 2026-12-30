@@ -59,6 +59,7 @@ const MIGRATION_1641 = readFileSync(join(process.cwd(), 'migrations/1641_route_t
 const MIGRATION_1643 = readFileSync(join(process.cwd(), 'migrations/1643_routes_named_by_path_drankinskie_point.sql'), 'utf-8');
 const MIGRATION_1646 = readFileSync(join(process.cwd(), 'migrations/1646_place_texts_kamchatka_sources_2.sql'), 'utf-8');
 const MIGRATION_1651 = readFileSync(join(process.cwd(), 'migrations/1651_two_route_texts_waterfall_narzany.sql'), 'utf-8');
+const MIGRATION_1652 = readFileSync(join(process.cwd(), 'migrations/1652_seven_route_texts_by_passports.sql'), 'utf-8');
 const MIGRATION_1648 = readFileSync(join(process.cwd(), 'migrations/1648_empty_places_texts_names_twins.sql'), 'utf-8');
 const MIGRATION_1645 = readFileSync(join(process.cwd(), 'migrations/1645_place_texts_kamchatka_sources.sql'), 'utf-8');
 const MIGRATION_1637 = readFileSync(join(process.cwd(), 'migrations/1637_route_lines_not_to_goal.sql'), 'utf-8');
@@ -112,7 +113,7 @@ async function placeTextsOf(sql: string, count: number): Promise<{ slug: string;
   for (const t of texts) {
     expect(descriptionVoice(t.txt).voice, t.slug).toBe('plain');
     expect(t.txt, t.slug).not.toMatch(/₽|рублей|Показания|лечит|целебн|\[\d+\]|\*\*/);
-    expect(t.src[0], t.slug).toMatch(/^https:\/\/(www\.(topkam|kamchatsky-krai)|visitkamchatka)\.ru\//);
+    expect(t.src[0], t.slug).toMatch(/^https:\/\/(www\.(topkam|kamchatsky-krai|vulcanikamchatki)|visitkamchatka)\.ru\//);
   }
   return texts;
 }
@@ -1475,6 +1476,38 @@ describe('очередь Editor', () => {
       await pool.query('UPDATE kamchatka_routes SET description = $2 WHERE id::text = $1', [ids[0], OWN]);
       await pool.query(MIGRATION_1651);
       expect((await pool.query<{ d: string }>('SELECT description AS d FROM kamchatka_routes WHERE id::text = $1', [ids[0]])).rows[0]!.d).toBe(OWN);
+    });
+
+    it('1652: семь описаний по паспортам, МЧС — только где паспорт сказал «да», парк и сезон — где пусто или неверно', async () => {
+      const texts = await placeTextsOf(MIGRATION_1652, 7);
+      const KEPT = 'Описание Белых скал, у которого источник уже записан, миграция не трогает.';
+      const slugs = [...texts.map((t) => t.slug), 'belye-skaly-marshrut', 'vulkan-vilyuchinskij-marshrut', 'vilyuchinskij-pereval-marshrut'];
+      await pool.query('DELETE FROM kamchatka_routes WHERE slug = ANY($1)', [slugs]);
+      for (const slug of slugs) {
+        const winter = slug.startsWith('dimshikanskij') || slug.startsWith('kanon');
+        await pool.query(
+          `INSERT INTO kamchatka_routes (category, title, slug, is_visible, description, season, park_name)
+           VALUES ('trekking', $1::text, $1::text, TRUE, $2, $3, $4)`,
+          [slug, texts.some((t) => t.slug === slug) ? null : KEPT, winter ? 'winter' : null, slug.startsWith('kanon') ? 'Свой парк' : null]);
+      }
+      for (let run = 0; run < 2; run += 1) {
+        await pool.query(MIGRATION_1652);
+        const { rows } = await pool.query<{ slug: string; d: string; f: boolean | null; p: string | null; park: string | null; s: string | null; n: number }>(
+          `SELECT slug, description AS d, mchs_registration_required AS f, mchs_phone AS p, park_name AS park, season AS s,
+                  (SELECT COUNT(*)::int FROM description_provenance WHERE entity_id = COALESCE(kr.ark_id, kr.id)) AS n
+             FROM kamchatka_routes kr WHERE slug = ANY($1)`, [slugs]);
+        const at = Object.fromEntries(rows.map((r) => [r.slug, r]));
+        for (const t of texts) expect(at[t.slug], t.slug).toMatchObject({ d: t.txt, n: 1 });
+        for (const slug of slugs.slice(7)) expect(at[slug], slug).toMatchObject({ d: KEPT, n: 0 });
+        const required = rows.filter((r) => r.f === true);
+        expect(required.map((r) => r.slug).sort()).toEqual(['belye-skaly-marshrut', 'ekstruziya-verblyud-2', 'ozero-ikar-2',
+          'ozero-kotelnoe-marshrut', 'vilyuchinskij-pereval-marshrut', 'vulkan-vilyuchinskij-marshrut']);
+        expect(new Set(required.map((r) => r.p))).toEqual(new Set(['+7 (4152) 30-10-81']));
+        expect(at['ozero-ikar-2']!.park).toBe('Природный парк «Быстринский»');
+        expect(at['ekstruziya-verblyud-2']!.park).toBeNull();
+        expect(at['kanon-snoubordistov-marshrut']).toMatchObject({ park: 'Свой парк', s: 'июнь - октябрь; декабрь - апрель' });
+        expect(at['ozero-ovalnoe-marshrut']!.s).toBeNull();
+      }
     });
 
     it('карточка места без описания берёт текст маршрута своего имени — только с записанным источником (30.12)', async () => {
