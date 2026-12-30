@@ -68,6 +68,10 @@ withPg('повтор прод-ошибки после закрытия нахо�
     expect(Number.isFinite(seen)).toBe(true);
     // Последняя строка — 90 минут назад, не 120.
     expect(Math.abs(Date.now() - 90 * 60_000 - seen)).toBeLessThan(5 * 60_000);
+    // Та же дата — в тексте находки: отчёт печатает его и через неделю.
+    const [y, mo, d] = issue!.last_seen_at!.slice(0, 10).split('-');
+    expect(issue!.description).toContain(`Последняя — ${d}.${mo}.${y} ${issue!.last_seen_at!.slice(11, 16)} UTC: timeout exceeded`);
+    expect(growth.prodErrorTimeWords(null)).toBe('время не записано');
   });
 
   it('первая ошибка заводит находку, повторный прогон — нет', async () => {

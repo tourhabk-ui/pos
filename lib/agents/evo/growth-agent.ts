@@ -673,6 +673,12 @@ export function prodRouteToFile(route: string): string | undefined {
   return `app${route}/route.ts`;
 }
 
+/** «28.12.2026 09:08 UTC» из ISO-времени журнала; нет времени — так и сказано. */
+export function prodErrorTimeWords(iso: string | null): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2})/.exec(iso ?? '');
+  return m ? `${m[3]}.${m[2]}.${m[1]} ${m[4]} UTC` : 'время не записано';
+}
+
 export async function scanProdErrors(): Promise<GrowthIssue[]> {
   const { rows } = await pool.query<{ route: string | null; n: number; last_message: string | null; methods: string | null; last_at: string | null }>(
     `SELECT metadata->>'route' AS route,
@@ -693,8 +699,10 @@ export async function scanProdErrors(): Promise<GrowthIssue[]> {
       file_path: prodRouteToFile(r.route),
       title: `Прод 500: ${r.route}`,
       description:
-        `За сутки ${r.n} серверных ошибок на ${r.route}${r.methods ? ` (${r.methods})` : ''}. ` +
-        `Последняя: ${(r.last_message ?? 'сообщение не записано').slice(0, 200)}. ` +
+        // Время — в тексте: находка живёт в отчёте неделями, и «за сутки» без
+        // даты читалось как «сегодня» (30.12 ошибка от 28.12 сошла за свежую).
+        `За сутки до проверки серверных ошибок на ${r.route}${r.methods ? ` (${r.methods})` : ''}: ${r.n}. ` +
+        `Последняя — ${prodErrorTimeWords(r.last_at)}: ${(r.last_message ?? 'сообщение не записано').slice(0, 200)}. ` +
         `Источник — журнал onRequestError (прод-факт, не чтение кода).`,
       suggestion: 'Воспроизвести по сообщению и починить причину; глушить catch-ем нельзя.',
       model: 'deterministic',
