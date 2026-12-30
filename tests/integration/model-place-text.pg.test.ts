@@ -58,7 +58,7 @@ const MIGRATION_1639 = readFileSync(join(process.cwd(), 'migrations/1639_route_p
 const MIGRATION_1641 = readFileSync(join(process.cwd(), 'migrations/1641_route_twins_one_card.sql'), 'utf-8');
 const MIGRATION_1643 = readFileSync(join(process.cwd(), 'migrations/1643_routes_named_by_path_drankinskie_point.sql'), 'utf-8');
 const MIGRATION_1646 = readFileSync(join(process.cwd(), 'migrations/1646_place_texts_kamchatka_sources_2.sql'), 'utf-8');
-const MIGRATION_1649 = readFileSync(join(process.cwd(), 'migrations/1649_two_route_texts_waterfall_narzany.sql'), 'utf-8');
+const MIGRATION_1651 = readFileSync(join(process.cwd(), 'migrations/1651_two_route_texts_waterfall_narzany.sql'), 'utf-8');
 const MIGRATION_1648 = readFileSync(join(process.cwd(), 'migrations/1648_empty_places_texts_names_twins.sql'), 'utf-8');
 const MIGRATION_1645 = readFileSync(join(process.cwd(), 'migrations/1645_place_texts_kamchatka_sources.sql'), 'utf-8');
 const MIGRATION_1637 = readFileSync(join(process.cwd(), 'migrations/1637_route_lines_not_to_goal.sql'), 'utf-8');
@@ -1451,15 +1451,15 @@ describe('очередь Editor', () => {
         ['Нижнесемячинские горячие источники', 'Чёрное озеро ( Black Lake )', ...TWINS.map(([t]) => t)].sort());
     });
 
-    it('1649: пустые описания водопада и нарзанов получают текст с источником, своё остаётся', async () => {
-      const texts = await placeTextsOf(MIGRATION_1649, 2);
+    it('1651: пустые описания водопада и нарзанов получают текст с источником, своё остаётся', async () => {
+      const texts = await placeTextsOf(MIGRATION_1651, 2);
       const OWN = 'Свой текст о водопаде, который написал человек для карточки маршрута.';
       const route = async (slug: string, d: string | null) => (await pool.query<{ id: string }>(
         `INSERT INTO kamchatka_routes (category, title, slug, is_visible, description) VALUES ('trekking', $1, $1, TRUE, $2) RETURNING id::text`, [slug, d])).rows[0]!.id;
       await pool.query('DELETE FROM kamchatka_routes WHERE slug = ANY($1)', [texts.map((t) => t.slug)]);
       const ids = await Promise.all(texts.map((t) => route(t.slug, null)));
       for (let run = 0; run < 2; run += 1) {
-        await pool.query(MIGRATION_1649);
+        await pool.query(MIGRATION_1651);
         for (const [i, t] of texts.entries()) {
           const { rows } = await pool.query<{ d: string; n: number }>(
             `SELECT description AS d, (SELECT COUNT(*)::int FROM description_provenance WHERE entity_id = COALESCE(kr.ark_id, kr.id)) AS n
@@ -1468,7 +1468,7 @@ describe('очередь Editor', () => {
         }
       }
       await pool.query('UPDATE kamchatka_routes SET description = $2 WHERE id::text = $1', [ids[0], OWN]);
-      await pool.query(MIGRATION_1649);
+      await pool.query(MIGRATION_1651);
       expect((await pool.query<{ d: string }>('SELECT description AS d FROM kamchatka_routes WHERE id::text = $1', [ids[0]])).rows[0]!.d).toBe(OWN);
     });
 
