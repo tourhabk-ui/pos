@@ -22,7 +22,7 @@ import type { FunnelRequestKind } from '@/lib/funnel/steps';
 import { TRIP_MANAGER_LEAD_KIND } from '@/lib/leads/followup-scope';
 import { QUEUE_STATE_KEYS } from '@/lib/leads/followup-state';
 import { noteLeadAdminCard } from '@/lib/leads/admin-card';
-import { contactVerifyForEntry, type LeadContactVerify } from '@/lib/leads/contact-verify';
+import { LEAD_RELEASED_SQL, contactVerifyForEntry, type LeadContactVerify } from '@/lib/leads/contact-verify';
 
 /**
  * Вид заявки для учёта воронки (#3951) — по роду, который лид уже несёт в
@@ -106,7 +106,9 @@ export interface CreateLeadParams {
   contact_verify?: LeadContactVerify;
   /**
    * Заявка — новая, даже если такая же с этого телефона за сутки уже есть:
-   * агент назвал новый idempotency_key (#4466). Повтор по одному ключу сюда не
+   * агент назвал новый idempotency_key (#4466) либо контакт отправителя не
+   * подтверждён (форма без входа, 30.12) — телефон не секрет, и повтор выдал бы
+   * чужой заявке новый ключ подтверждения, погасив прежний. Повтор по одному ключу сюда не
    * доходит — его останавливает черновик (lib/mcp/pending-request).
    */
   distinct?: boolean;
@@ -130,14 +132,15 @@ export interface CreateLeadParams {
  * Спецсимволы LIKE в префиксе (название тура) экранируются здесь — вызывающему
  * об этом думать не надо.
  */
-export async function findRecentLeadByCommentPrefix(phone: string, prefix: string): Promise<string | null> {
+export async function findRecentLeadByCommentPrefix(phone: string, prefix: string, opts: { releasedOnly?: boolean } = {}): Promise<string | null> {
   try {
     const escaped = prefix.replace(/[\\%_]/g, (m) => `\\${m}`);
     const { rows } = await pool.query<{ id: string }>(
       `SELECT id FROM leads
         WHERE phone = $1 AND comment LIKE $2 || '%'
           AND created_at > NOW() - INTERVAL '24 hours'
-          AND ${NOT_CLIENT_CANCELLED_SQL}
+          AND ${NOT_CLIENT_CANCELLED_SQL}${opts.releasedOnly ? `
+          AND ${LEAD_RELEASED_SQL}` : ''}
         LIMIT 1`,
       [phone, escaped],
     );
@@ -231,18 +234,22 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
   // машину, и различает их только комментарий — без него заявка на второй тур
   // вернула бы первую. Заявка из планировщика бывает без комментария: с
   // планом она тоже ловится, без плана — как прежде, нет.
+  // Контакт подтверждён мессенджером — повтором считается только отпущенная
+  // заявка: неподтверждённую с тем же телефоном мог записать кто угодно, и
+  // человек услышал бы «отправлена» о заявке, которую никто не получит.
+  const released = verifyAs === 'max' || verifyAs === 'telegram' ? `AND ${LEAD_RELEASED_SQL}` : '';
   const dup = distinct ? null : phone && fingerprint
     ? { sql: `SELECT id FROM leads
                WHERE phone = $1 AND COALESCE(comment, '') = $2
                  AND source_data->>'plan_fingerprint' = $3
                  AND created_at > NOW() - INTERVAL '24 hours'
-                 AND ${NOT_CLIENT_CANCELLED_SQL}
+                 AND ${NOT_CLIENT_CANCELLED_SQL} ${released}
                LIMIT 1`, values: [phone, comment ?? '', fingerprint] }
     : phone && comment
       ? { sql: `SELECT id FROM leads
                  WHERE phone = $1 AND comment = $2
                    AND created_at > NOW() - INTERVAL '24 hours'
-                   AND ${NOT_CLIENT_CANCELLED_SQL}
+                   AND ${NOT_CLIENT_CANCELLED_SQL} ${released}
                  LIMIT 1`, values: [phone, comment] }
       : null;
   if (dup) {

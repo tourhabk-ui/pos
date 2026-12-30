@@ -109,10 +109,18 @@ describe('заявка без входа: от спама держат два у
 
   it('один текст с двух других телефонов — вход и ни одной записи; с одного — нет', async () => {
     const { guestTextNeedsLogin } = await import('@/lib/leads/lead-session');
-    query.mockResolvedValue({ rows: [{ n: 1 }] });
+    const from = (n: number) => ({ rows: Array.from({ length: n }, (_, i) => ({ phone: `+7914000000${i}`, comment: `[Заявка на тур] Тур "Х" (ID1). ${TEXT}` })) });
+    query.mockResolvedValue(from(1));
     expect(await guestTextNeedsLogin(TEXT, PHONE)).toBe(false);
-    query.mockResolvedValue({ rows: [{ n: 2 }] });
+    // Две заявки одного чужого телефона — один человек, не рассылка.
+    query.mockResolvedValue({ rows: [from(1).rows[0], from(1).rows[0]] });
+    expect(await guestTextNeedsLogin(TEXT, PHONE)).toBe(false);
+    query.mockResolvedValue(from(2));
     expect(await guestTextNeedsLogin(TEXT, PHONE)).toBe(true);
+    // Хвост, регистр, знаки и лишнее слово рассылку не прячут; другой текст — не она.
+    expect(await guestTextNeedsLogin(`${TEXT.toUpperCase()} 17!!`, PHONE)).toBe(true);
+    expect(await guestTextNeedsLogin(`${TEXT.replace(/,? /g, ' - ')} пожалуйста`, PHONE)).toBe(true);
+    expect(await guestTextNeedsLogin('Хотим увидеть медведей и вулканы, едем семьёй с ребёнком в августе', PHONE)).toBe(false);
     // Короткое у разных людей совпадает: его не сверяем вовсе.
     query.mockClear();
     expect(await guestTextNeedsLogin('Вулканы, 2 человека', PHONE)).toBe(false);

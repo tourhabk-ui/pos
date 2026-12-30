@@ -80,28 +80,43 @@ export async function leadVisitor(req: NextRequest): Promise<LeadVisitor | NextR
   return { user: null, messenger: null };
 }
 
-/** Короче — слова из формы («Вулканы, 2 человека»): у разных людей они совпадают. */
-const SPAM_TEXT_MIN = 30;
+/** Меньше слов — выбор из формы («Интересы: вулканы, медведи»): у разных людей он совпадает. */
+const SPAM_MIN_WORDS = 5;
+/** Доля слов нового текста, найденная в прежней заявке: рассылку меняют хвостом, регистром и знаками. */
+const SPAM_SAME_SHARE = 0.8;
 /** Со скольких ДРУГИХ телефонов тот же текст за сутки считается рассылкой. */
 const SPAM_OTHER_PHONES = 2;
+
+/** Слова от четырёх букв: цифры, знаки, регистр и порядок на сверку не влияют. */
+function spamWords(text: string): Set<string> {
+  return new Set(text.toLowerCase().replace(/ё/g, 'е').match(/\p{L}{4,}/gu) ?? []);
+}
 
 /**
  * Тот же текст с разных номеров — ровно тот спам, из-за которого 14.12 ввели
  * вход. Такому гостю отвечают «войдите», а не «спам»: ошибка правила стоит
- * человеку входа, а не потерянной заявки. Проверить не удалось — в лог, и
- * заявка идёт дальше: до подтверждения её всё равно видит один администратор.
+ * человеку входа, а не потерянной заявки. Это отсев простой рассылки, а не
+ * замок: переписанный целиком текст пройдёт, и держит его подтверждение
+ * контакта. Проверить не удалось — в лог, и заявка идёт дальше: до
+ * подтверждения её всё равно видит один администратор.
  */
 export async function guestTextNeedsLogin(text: string | null | undefined, phone: string): Promise<boolean> {
-  const t = text?.trim() ?? '';
-  if (t.length < SPAM_TEXT_MIN) return false;
+  const words = [...spamWords(text ?? '')];
+  if (words.length < SPAM_MIN_WORDS) return false;
   try {
-    const { rows } = await pool.query<{ n: number }>(
-      `SELECT COUNT(DISTINCT phone)::int AS n FROM leads
+    const { rows } = await pool.query<{ phone: string; comment: string }>(
+      `SELECT phone, comment FROM leads
         WHERE created_at > NOW() - INTERVAL '24 hours'
-          AND phone <> $1::text AND strpos(comment, $2::text) > 0`,
-      [phone, t],
+          AND phone <> $1::text AND comment IS NOT NULL
+        ORDER BY created_at DESC LIMIT 500`,
+      [phone],
     );
-    return (rows[0]?.n ?? 0) >= SPAM_OTHER_PHONES;
+    const same = new Set<string>();
+    for (const r of rows) {
+      const seen = spamWords(r.comment);
+      if (words.filter((w) => seen.has(w)).length >= words.length * SPAM_SAME_SHARE) same.add(r.phone);
+    }
+    return same.size >= SPAM_OTHER_PHONES;
   } catch (err) {
     console.error('[leads/session] повтор текста с других телефонов не проверен:', err instanceof Error ? err.message : err);
     return false;

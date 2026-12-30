@@ -169,7 +169,28 @@ withPg('подтверждение контакта заявки (1551)', () => 
     const out = await sendTourRequest({ ...input, date: null });
     expect(out).toMatchObject({ state: 'sent', created: true, operatorId: partnerA });
     const id = (out as { leadId: string }).leadId;
-    expect(await sendTourRequest({ ...input, date: null })).toMatchObject({ leadId: id, created: false });
+    // Второй гость с тем же телефоном получает свою заявку: ссылка первого живёт (ревью #4902).
+    const { issueLeadContactVerify } = await import('@/lib/leads/contact-verify-service');
+    const hashOf = async (lead: string) => (await pool.query('SELECT contact_verify_token_hash AS h FROM leads WHERE id = $1', [lead])).rows[0].h;
+    await issueLeadContactVerify(id);
+    const before = await hashOf(id);
+    const second = await sendTourRequest({ ...input, date: null });
+    expect(second).toMatchObject({ created: true });
+    await issueLeadContactVerify((second as { leadId: string }).leadId);
+    expect((second as { leadId: string }).leadId).not.toBe(id);
+    expect(await hashOf(id)).toBe(before);
+    // Подтверждённый мессенджером не сливается с неподтверждённой — и сливается со своей отпущенной.
+    const viaMax = await sendTourRequest({ ...input, date: null, verifiedVia: 'max' });
+    expect(viaMax).toMatchObject({ created: true });
+    expect(await sendTourRequest({ ...input, date: null, verifiedVia: 'max' })).toMatchObject({ leadId: (viaMax as { leadId: string }).leadId, created: false });
+    // То же — в общем создании заявки: неподтверждённая чужая не повтор, отпущенная своя — повтор.
+    const { createLeadDetailed } = await import('@/lib/leads/create');
+    const form = { name: 'Гость', phone: '+79141112255', comment: 'Хочу к вулкану', pd_consent: input.consent };
+    const open = await createLeadDetailed({ ...form, contact_verify: 'required', distinct: true });
+    const mine = await createLeadDetailed({ ...form, contact_verify: 'max' });
+    expect(mine).toMatchObject({ created: true });
+    expect(mine!.id).not.toBe(open!.id);
+    expect(await createLeadDetailed({ ...form, contact_verify: 'max' })).toMatchObject({ id: mine!.id, created: false });
     // Календаря и сезона у тура нет — дата принимается, места подтвердит оператор.
     const dated = await sendTourRequest({ ...input, date: '2099-07-10' });
     expect(dated).toMatchObject({ state: 'sent', created: true });

@@ -35,7 +35,7 @@ vi.mock('@/lib/leads/create', () => ({ createLeadDetailed: createLeadMock, findR
 vi.mock('@/lib/notifications/lead-notify', () => ({ notifyPartnerNewLeadPersonally: personalMock, notifyOperatorNewLead: managerMock }));
 vi.mock('@/lib/leads/delivery-outcome', () => ({ recordPartnerDelivery: deliveryMock }));
 const VERIFY = { max_link: 'https://max.ru/bot?start=lv_x', telegram_link: 'https://t.me/bot?start=lv_x', code: 'lv_x' };
-vi.mock('@/lib/leads/contact-verify-service', () => ({ issueLeadContactVerify: async () => VERIFY }));
+vi.mock('@/lib/leads/contact-verify-service', () => ({ issueLeadContactVerify: async () => VERIFY, releaseLeadVerifiedAtEntry: async () => undefined }));
 vi.mock('@/lib/analytics/self-visit', () => ({ isSelfVisit: selfMock }));
 vi.mock('@/lib/requests/operator-predraft', () => ({ operatorPredraft: predraftMock }));
 vi.mock('@/lib/mcp/request-status', async (orig) => ({
@@ -49,10 +49,11 @@ import {
 } from '@/lib/requests/tour-date-question';
 import { PLATFORM_CLOSED_LEAD_NOTE } from '@/lib/mcp/booking-closed-date';
 import { POST } from '@/app/api/leads/tour-date-question/route';
-// Заявка — только после входа (слово владельца 14.12): в этих проверках турист вошёл по почте.
+// Вход двери не нужен (30.12): в этих проверках пришёл гость, где не сказано иначе.
+const visitorMock = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/leads/lead-session', async (orig) => ({
   ...(await orig<typeof import('@/lib/leads/lead-session')>()),
-  requireLeadSession: vi.fn(async () => ({ user: { userId: 'u-test', email: 'tourist@example.test', role: 'tourist' }, messenger: null })),
+  leadVisitor: visitorMock,
 }));
 
 
@@ -75,6 +76,7 @@ beforeEach(() => {
   deliveryMock.mockResolvedValue(true);
   issueKeyMock.mockResolvedValue('key_abc');
   selfMock.mockReturnValue(false);
+  visitorMock.mockResolvedValue({ user: null, messenger: null });
   predraftMock.mockResolvedValue(['На дату свободных мест в календаре: 0']);
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
@@ -94,8 +96,9 @@ describe('сервис: вопрос уходит только на дату, з
       source_url: INPUT.sourceUrl, pd_consent: CONSENT, is_self: false,
       source_data: { source: 'tour_page', form: 'tour-date-question', tour_id: '27', date: '2027-02-10', participants: 2, date_closed_by: 'platform' },
     });
-    // Повтор ищется по тому же префиксу и телефону.
-    expect(findRecentMock).toHaveBeenCalledWith('+79001234567', tourRequestPrefix(TOUR.title, '27', '2027-02-10'));
+    // Контакт не подтверждён: прежнюю заявку по телефону не ищем — он не секрет (ревью #4902).
+    expect(findRecentMock).not.toHaveBeenCalled();
+    expect(lead.distinct).toBe(true);
   });
 
   it('префикс заявки на тур на дату — один у формы сайта и у ИИ-агента', () => {
@@ -135,10 +138,12 @@ describe('сервис: вопрос уходит только на дату, з
     expect((await askOperatorAboutDate({ ...INPUT, date: '2026-11-12' }, { today: TODAY })).state).toBe('sent');
   });
 
-  it('повтор (тот же телефон, тур и дата) — прежняя заявка, второй нет', async () => {
+  it('повтор вошедшего через мессенджер — прежняя отпущенная заявка, второй нет; у гостя — своя', async () => {
     findRecentMock.mockResolvedValue('lead-old');
-    expect(await askOperatorAboutDate(INPUT, { today: TODAY })).toMatchObject({ state: 'sent', leadId: 'lead-old', created: false });
+    expect(await askOperatorAboutDate({ ...INPUT, verifiedVia: 'max' }, { today: TODAY })).toMatchObject({ state: 'sent', leadId: 'lead-old', created: false });
+    expect(findRecentMock).toHaveBeenCalledWith('+79001234567', tourRequestPrefix(TOUR.title, '27', '2027-02-10'), { releasedOnly: true });
     expect(createLeadMock).not.toHaveBeenCalled();
+    expect(await askOperatorAboutDate(INPUT, { today: TODAY })).toMatchObject({ leadId: 'lead-1', created: true });
   });
 
   it('заявка не записалась — «не удалось», а не «отправлено»', async () => {
@@ -249,7 +254,15 @@ describe('дверь POST /api/leads/tour-date-question', () => {
     expect(createLeadMock).not.toHaveBeenCalled();
   });
 
-  it('повтор отвечает тем же, что новая заявка, но оператора второй раз не будит и переписку не открывает', async () => {
+  it('ключ подтверждения не создался — человеку сказано, что оператор вопрос не видит', async () => {
+    const { data } = await (await POST(post(BODY, freshIp()))).json();
+    if (data.verify === null) expect(data.message).toMatch(/оператор заявку пока не видит/);
+    expect(dateQuestionSentText(true, true, false)).toMatch(/оператор заявку пока не видит/);
+    expect(dateQuestionSentText(true, true, true)).not.toMatch(/пока не видит/);
+  });
+
+  it('повтор вошедшего отвечает тем же, что новая заявка, но оператора второй раз не будит и переписку не открывает', async () => {
+    visitorMock.mockResolvedValue({ user: { userId: 'u-test' }, messenger: 'max' });
     const first = await (await POST(post(BODY, freshIp()))).json();
     await settle();
     vi.clearAllMocks();

@@ -22,6 +22,7 @@
  */
 import { pool } from '@/lib/db-pool';
 import type { PdConsentRecord } from '@/lib/legal/pd-consent';
+import { LEAD_VERIFY_NOT_ISSUED } from '@/lib/leads/contact-verify';
 import { createLeadDetailed, findRecentLeadByCommentPrefix } from '@/lib/leads/create';
 import { PLATFORM_CLOSED_LEAD_NOTE } from '@/lib/mcp/booking-closed-date';
 import { groupOverSeats, groupOverSeatsLine, loadTourGroupFacts } from '@/lib/mcp/booking-capacity';
@@ -159,7 +160,10 @@ export async function sendTourRequest(input: TourRequestInput): Promise<TourRequ
     state: 'sent', leadId, created, comment, tourTitle: tour.title, operatorId: tour.operator_id, operatorName: tour.operator_name,
   });
 
-  const existing = await findRecentLeadByCommentPrefix(input.phone, prefix);
+  // Повтор узнаётся, только когда контакт подтверждён мессенджером. Гость пишет
+  // телефон сам: по чужому телефону он получил бы ключ чужой заявки. Поэтому у
+  // него каждая отправка — своя заявка со своей ссылкой подтверждения.
+  const existing = input.verifiedVia ? await findRecentLeadByCommentPrefix(input.phone, prefix, { releasedOnly: true }) : null;
   if (existing) return sent(existing, false);
   const saved = await createLeadDetailed({
     name: input.name,
@@ -178,6 +182,7 @@ export async function sendTourRequest(input: TourRequestInput): Promise<TourRequ
     is_self: input.isSelf === true,
     visitor: input.visitor ?? null,
     contact_verify: input.verifiedVia ?? 'required',
+    distinct: !input.verifiedVia,
   });
   return saved ? sent(saved.id, saved.created) : { state: 'failed' };
 }
@@ -203,7 +208,8 @@ export function tourRequestRefusal(o: TourRequestOutcome): { status: number; err
 }
 
 /** Что сказать после отправки. Срок ответа оператора не обещается: система его не держит. */
-export function tourRequestSentText(awaitingContact: boolean): string {
+export function tourRequestSentText(awaitingContact: boolean, hasVerify: boolean): string {
+  if (awaitingContact && !hasVerify) return `Заявка записана. Это не бронь: места не закреплены. ${LEAD_VERIFY_NOT_ISSUED}`;
   return awaitingContact
     ? 'Заявка записана. Оператор получит её, когда вы подтвердите контакт. Это не бронь: места не закреплены.'
     : 'Заявка отправлена оператору. Это не бронь: дату и места подтвердит он.';

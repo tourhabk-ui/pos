@@ -100,6 +100,6 @@ export async function POST(req: NextRequest) {
   const key = await issueRequestKey({ leadId }, LEAD_FORM_KEY_NAME, { opensChat: outcome.created && !isSelf });
   return NextResponse.json({
     success: true, created: true,
-    data: { message: tourRequestSentText(verify !== null), ...requestPageLinks(key), verify },
+    data: { message: tourRequestSentText(!who.messenger, verify !== null), ...requestPageLinks(key), verify },
   }, { status: 201 });
 }

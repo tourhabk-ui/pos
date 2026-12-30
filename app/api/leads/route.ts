@@ -245,6 +245,8 @@ export async function POST(req: NextRequest) {
     // гость и вход по почте — подтверждение кодом в боте, до него заявка только
     // у администратора (1551).
     contact_verify: session.messenger ?? 'required',
+    // Контакт не подтверждён — повтором чужой заявки не считается: телефон не секрет.
+    distinct: !session.messenger,
   });
 
   if (!created) {

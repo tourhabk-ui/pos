@@ -120,6 +120,6 @@ export async function POST(req: NextRequest) {
   const links = requestPageLinks(key);
   return NextResponse.json({
     success: true,
-    data: { message: dateQuestionSentText(links.page !== null, verify !== null), ...links, verify },
+    data: { message: dateQuestionSentText(links.page !== null, !session.messenger, verify !== null), ...links, verify },
   });
 }

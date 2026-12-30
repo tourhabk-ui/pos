@@ -81,11 +81,18 @@ describe('что записано', () => {
   it('с датой: общий с ИИ-агентом префикс — повтор узнаётся между дверями', async () => {
     await sendTourRequest(INPUT);
     expect(lead().comment.startsWith(tourRequestPrefix('Мутновский', '27', DAY))).toBe(true);
-    expect(m.recent).toHaveBeenCalledWith(INPUT.phone, tourRequestPrefix('Мутновский', '27', DAY));
     m.create.mockClear();
     m.recent.mockResolvedValue('l0');
-    expect(await sendTourRequest(INPUT)).toMatchObject({ state: 'sent', leadId: 'l0', created: false });
+    expect(await sendTourRequest({ ...INPUT, verifiedVia: 'max' })).toMatchObject({ state: 'sent', leadId: 'l0', created: false });
+    expect(m.recent).toHaveBeenCalledWith(INPUT.phone, tourRequestPrefix('Мутновский', '27', DAY), { releasedOnly: true });
     expect(m.create).not.toHaveBeenCalled();
+  });
+
+  it('гость чужую заявку по телефону не находит: своя заявка каждый раз', async () => {
+    m.recent.mockResolvedValue('l0');
+    expect(await sendTourRequest(INPUT)).toMatchObject({ leadId: 'l1', created: true });
+    expect(m.recent).not.toHaveBeenCalled();
+    expect(lead().distinct).toBe(true);
   });
 
   it('дату закрыл Ведар — вопрос оператору; календаря нет — заявка; группа больше тура — запрос на всю группу', async () => {
@@ -172,7 +179,17 @@ describe('дверь', () => {
     expect((await res.json() as { data: { message: string } }).data.message).toMatch(/отправлена оператору/);
   });
 
-  it('повтор: ответ тот же, второго уведомления нет, ключ переписку не открывает', async () => {
+  it('ключ подтверждения не создался — «оператор не видит», а не «отправлена»', async () => {
+    m.verify.mockResolvedValue(null);
+    const { data } = await (await send({})).json() as { data: { message: string } };
+    expect(data.message).toMatch(/оператор заявку пока не видит/);
+    expect(data.message).not.toMatch(/отправлена оператору/);
+  });
+
+  it('повтор вошедшего через MAX: ответ тот же, второго уведомления нет, ключ переписку не открывает', async () => {
+    m.user.mockResolvedValue({ userId: 'u1' });
+    m.query.mockImplementation(async (sql: string) => ({ rows: /FROM users/.test(sql) ? [{ mx: true, tg: false }] : [TOUR] }));
+    m.verify.mockResolvedValue(null);
     const first = await (await send({})).json();
     m.notify.mockClear();
     m.recent.mockResolvedValue('l1');
