@@ -10,7 +10,7 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import FishSeasonCalendar from '@/components/tours/FishSeasonCalendar';
-import { detectFishSpecies, seasonMonthsBetween, speciesOutsideMonths } from '@/lib/fish-species';
+import { detectFishSpecies, seasonMonthsBetween, speciesOutsideMonths } from '@/lib/fish/species-index';
 
 // Дословно из описания тура (миграция 1106).
 const WINTER_TEXT = 'Подлёдная рыбалка на реке Камчатке: микижа (радужная форель), хариус, кунжа и голец.';

@@ -8,7 +8,8 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { landingBySlug, LANDING_CROSS_LINKS } from '@/lib/landings/landings';
-import { PLACE_SEARCH_META, placeSearchMeta, placeVisibleHeading } from '@/lib/seo/place-search-meta';
+import { PLACE_SEARCH_META, placeSearchMeta } from '@/lib/seo/place-search-meta';
+import { placeVisibleHeading } from '@/lib/seo/place-heading';
 import { placeHeading } from '@/lib/seo/h1-templates';
 
 const LLMS_SRC = readFileSync(join(process.cwd(), 'lib/mcp/llms-full.ts'), 'utf8');
@@ -50,22 +51,22 @@ describe('H1 карточки /places/zelenovskie-ozerki', () => {
 
   it('placeVisibleHeading подставляет override только для этого слага', () => {
     expect(placeVisibleHeading({
-      slug: 'zelenovskie-ozerki',
+      ownHeading: placeSearchMeta('zelenovskie-ozerki')?.h1,
       name: 'Зеленовские озерки',
       ooptMain: false,
     })).toBe(CARD_H1);
     expect(placeVisibleHeading({
-      slug: 'razdolie-kamchatki',
+      ownHeading: placeSearchMeta('razdolie-kamchatki')?.h1,
       name: 'Раздолье Камчатки',
       ooptMain: false,
     })).toBe('Раздолье Камчатки');
     expect(placeVisibleHeading({
-      slug: 'razdolie-kamchatki',
+      ownHeading: placeSearchMeta('razdolie-kamchatki')?.h1,
       name: 'Раздолье Камчатки',
       ooptMain: false,
     })).toBe(placeHeading('Раздолье Камчатки', false));
     expect(placeVisibleHeading({
-      slug: 'zelenovskie-ozerki',
+      ownHeading: placeSearchMeta('zelenovskie-ozerki')?.h1,
       name: 'Зеленовские озерки',
       ooptMain: true,
       landingHeading: 'Посадочный заголовок',
@@ -75,7 +76,7 @@ describe('H1 карточки /places/zelenovskie-ozerki', () => {
   it('карточка места вызывает placeVisibleHeading, а не голый placeHeading', () => {
     const src = readFileSync(join(process.cwd(), 'app/places/[id]/_PlaceDetailClient.tsx'), 'utf8');
     expect(src).toContain('placeVisibleHeading({');
-    expect(src).toContain('slug');
+    expect(readFileSync(join(process.cwd(), 'app/places/[id]/page.tsx'), 'utf8')).toMatch(/ownHeading=\{placeSearchMeta\(canonicalId\)\?\.h1/);
     expect(src).not.toMatch(/heading=\{landingHeading \?\? placeHeading\(/);
   });
 });

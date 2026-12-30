@@ -1,7 +1,8 @@
 'use client';
 
 import type { RouteClosure } from '@/lib/routes/closures';
-import { placeVisibleHeading, type PlaceSearchMeta } from '@/lib/seo/place-search-meta';
+import { placeVisibleHeading } from '@/lib/seo/place-heading';
+import type { PlaceSearchMeta } from '@/lib/seo/place-search-meta';
 import { RecordModified } from '@/components/seo/RecordModified';
 import { MaxPromoCard } from '@/components/shared/MaxPromoCard';
 import { useState, useEffect } from 'react';
@@ -251,7 +252,7 @@ export function placeFirstFacts(place: Pick<PlaceData, 'id' | 'safety' | 'volcan
  */
 const SVODKA_SOURCE = { label: 'сводка Ведара', url: '/svodka' };
 
-export default function PlaceDetailClient({ id, slug = null, initialPlace = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null, tripster = null, sutochnoLodging = null, video = null, noTours = null, children = null }: { /** Блок вместо «Туры к этому месту», когда их нет. */ noTours?: React.ReactNode; children?: React.ReactNode; id: string; slug?: string | null; initialPlace?: PlaceData | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null; tripster?: PlaceTripsterBlockData | null; sutochnoLodging?: PlaceLodgingBlockData | null; video?: PlaceVideo | null }) {
+export default function PlaceDetailClient({ id, slug = null, initialPlace = null, ownHeading = null, landingHeading = null, closure = null, leadAnswer = null, mapNote = null, mapRef = null, tripster = null, sutochnoLodging = null, video = null, noTours = null, children = null }: { /** Блок вместо «Туры к этому месту», когда их нет. */ noTours?: React.ReactNode; children?: React.ReactNode; id: string; slug?: string | null; initialPlace?: PlaceData | null; /** Свой H1 места (lib/seo/place-search-meta). */ ownHeading?: string | null; landingHeading?: string | null; closure?: RouteClosure | null; leadAnswer?: PlaceSearchMeta['leadAnswer'] | null; mapNote?: PlaceSearchMeta['mapNote'] | null; mapRef?: string | null; tripster?: PlaceTripsterBlockData | null; sutochnoLodging?: PlaceLodgingBlockData | null; video?: PlaceVideo | null }) {
   // Ссылка «назад» — в тот список, откуда пришли (страница, фильтры), не в голый раздел.
   // Только список мест: «← Все места» ведёт на /places, а не в каталог маршрутов (v2.1).
   const savedCatalogHref = useCatalogReturnHref('/places');
@@ -506,7 +507,7 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
               )}
             </nav>
             <h1 className="text-[24px] font-bold leading-[1.2] tracking-[-0.3px] text-[var(--text-primary)]">
-              {placeVisibleHeading({ slug, name: place.name, ooptMain: place.chronicle.some((ch) => ch.ooptMain), landingHeading })}
+              {placeVisibleHeading({ ownHeading, name: place.name, ooptMain: place.chronicle.some((ch) => ch.ooptMain), landingHeading })}
             </h1>
             {factLine.length > 0 && (
               <p className="mt-1.5 text-sm text-[var(--text-secondary)] tabular-nums" data-place-fact-line>{factLine.join(' · ')}</p>

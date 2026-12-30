@@ -120,6 +120,8 @@ import { platePhotoSrc } from '@/lib/images/plate-photo';
 import { BEAR_FALLBACK, shortCredit } from '@/lib/media/wildlife-photos';
 
 const HERO_SRC = '/images/marketplace/hero-marketplace.jpg';
+/** Тот же снимок в копиях главной: телефону 100 КБ вместо 260 (30.12), и он уже в кэше у пришедших с главной. */
+const HERO_PHONE_SRC = '/images/hero/vulkan-osenyu.jpg';
 import { plural } from '@/lib/home/data-freshness';
 import { tourPhotoPosition } from '@/lib/tours/photo-focus';
 import { tourPath } from '@/lib/tours/tour-url';
@@ -252,16 +254,19 @@ function HeroSection({ summary }: { summary: CatalogSummary | null }) {
     <section className="relative overflow-hidden mb-3 sm:mb-8" aria-label="Туры на Камчатку">
       {/* Герой шёл оригиналом JPEG 1280 px, 576 КБ, в клетку 412×151 на телефоне
           (аудит 02.10). srcSet из нарезанных WebP: 640 — 46 КБ, 1280 — 260 КБ. */}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src={photoSrc(HERO_SRC, 1280)}
-        srcSet={photoSrcSet(HERO_SRC)}
-        sizes="100vw"
-        alt="Камчатка — земля вулканов"
-        fetchPriority="high"
-        decoding="async"
-        className="absolute inset-0 w-full h-full object-cover"
-      />
+      <picture>
+        <source media="(max-width: 640px)" srcSet={photoSrcSet(HERO_PHONE_SRC)} sizes="100vw" />
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={photoSrc(HERO_SRC, 1280)}
+          srcSet={photoSrcSet(HERO_SRC)}
+          sizes="100vw"
+          alt="Камчатка — земля вулканов"
+          fetchPriority="high"
+          decoding="async"
+          className="absolute inset-0 w-full h-full object-cover"
+        />
+      </picture>
       <div className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/55 to-black/20" />
       <div className="relative mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 py-3 sm:py-12 lg:py-14">
         {/* «Туры на Камчатку» — ровно запрос, с которым сюда приходят

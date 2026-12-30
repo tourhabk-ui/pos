@@ -3,7 +3,7 @@
  * Перенесено из app/fish/[id]/page.tsx без изменений.
  */
 import { query } from '@/lib/database';
-import { detectFishSpecies } from '@/lib/fish-species';
+import { detectFishSpecies } from '@/lib/fish/species-index';
 import { tourHeroImageSql } from '@/lib/tours/hero-image';
 import { isOwnImageUrl } from '@/lib/images/own-image-url';
 import { publicTourSql } from '@/lib/tours/public-visibility';

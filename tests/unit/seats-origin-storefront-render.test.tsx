@@ -219,9 +219,14 @@ describe('поиск туров агента-партнёра', () => {
 describe('окно заявки (карточка маршрута, календарь): слова о дате доходят до формы', () => {
   // Выше окно подменено, чтобы читать, что ему передают. Здесь — настоящее
   // окно с настоящей формой: правка, которая потеряет слова по дороге, видна.
-  const realModal = async () => (await vi.importActual<typeof import('@/components/booking/TourPaymentModal')>(
-    '@/components/booking/TourPaymentModal',
-  )).default;
+  // Форму окно догружает само: здесь нужен настоящий next/dynamic, а не заглушка файла.
+  const realModal = async () => {
+    vi.doUnmock('next/dynamic');
+    vi.resetModules();
+    return (await vi.importActual<typeof import('@/components/booking/TourPaymentModal')>(
+      '@/components/booking/TourPaymentModal',
+    )).default;
+  };
   const base = {
     open: true, onClose: () => undefined, tourId: 7, tourName: 'Бухты', operatorName: 'Компания',
     priceBase: 9000, priceUnit: 'per_person', maxGroupSize: 6, nextDeparture: '2099-07-18',
@@ -231,6 +236,7 @@ describe('окно заявки (карточка маршрута, календ
     stubFetch(() => null);
     const Modal = await realModal();
     render(<Modal {...base} vedarSeats={{ dateNote: VEDAR_SEATS_DATE_TEXT, dates: ['2099-07-18'] }} />);
+    await screen.findByTestId('booking-date-value');
     expect(document.querySelector('[data-vedar-seats-date]')?.textContent).toBe(VEDAR_SEATS_DATE_TEXT);
   });
 
@@ -238,9 +244,11 @@ describe('окно заявки (карточка маршрута, календ
     stubFetch(() => null);
     const Modal = await realModal();
     render(<Modal {...base} vedarSeats={null} />);
+    await screen.findByTestId('booking-date-value');
     expect(document.querySelector('[data-vedar-seats-date]')).toBeNull();
     cleanup();
     render(<Modal {...base} vedarSeats={{ dateNote: VEDAR_SEATS_DATE_TEXT, dates: ['2099-07-20'] }} />);
+    await screen.findByTestId('booking-date-value');
     expect(document.querySelector('[data-vedar-seats-date]')).toBeNull();
     // Строки нет, потому что выбрана другая дата, а не потому что дата не выбрана.
     expect((document.querySelector('[data-testid="booking-date-value"]') as HTMLInputElement | null)?.value).toBe('2099-07-18');

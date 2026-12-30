@@ -50,7 +50,7 @@ import { Header } from '@/components/layout/Header';
 import { TourKuzmichAsk } from '@/components/tours/TourKuzmichAsk';
 import DescriptionWithFishLinks from '@/components/shared/DescriptionWithFishLinks';
 import FishSeasonCalendar from '@/components/tours/FishSeasonCalendar';
-import { detectFishSpecies, seasonMonthsBetween } from '@/lib/fish-species';
+import { detectFishSpecies, seasonMonthsBetween } from '@/lib/fish/species-index';
 import { plural } from '@/lib/home/data-freshness';
 
 /* ─── Labels ─── */

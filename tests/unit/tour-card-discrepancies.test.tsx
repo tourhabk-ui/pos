@@ -28,7 +28,7 @@ vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404, json: async 
 
 import TourDetailClient from '@/app/catalog/tours/[id]/_TourDetailClient';
 import BookingFormClient from '@/components/marketplace/BookingFormClient';
-import { detectFishSpecies } from '@/lib/fish-species';
+import { detectFishSpecies } from '@/lib/fish/species-index';
 import { tourPhotoCreditLine } from '@/lib/tours/photo-credits';
 
 const TOUR = {

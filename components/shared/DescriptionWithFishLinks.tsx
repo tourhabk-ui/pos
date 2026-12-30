@@ -2,12 +2,12 @@
 
 import React, { useMemo } from 'react';
 import Link from 'next/link';
-import { FISH_SPECIES, type FishSpecies } from '@/lib/fish-species';
+import { FISH_CORE, type FishCore } from '@/lib/fish/species-index';
 import { linkifyText } from '@/lib/text-links';
 
 interface TextChunk {
   text: string;
-  species?: FishSpecies;
+  species?: FishCore;
 }
 
 /**
@@ -20,7 +20,7 @@ interface TextChunk {
  * ссылка на самого себя была бы шумом (страницы /fish/[id], владелец 07.08).
  */
 export function parseTextChunks(text: string, excludeId?: string): TextChunk[] {
-  return linkifyText(text, FISH_SPECIES, excludeId).map(c =>
+  return linkifyText(text, FISH_CORE, excludeId).map(c =>
     c.entry ? { text: c.text, species: c.entry } : { text: c.text },
   );
 }

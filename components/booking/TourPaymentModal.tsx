@@ -21,11 +21,31 @@
  */
 
 import { useRef } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { X, AlertTriangle } from 'lucide-react';
-import BookingFormClient from '@/components/marketplace/BookingFormClient';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { useModalDialog } from '@/hooks/use-modal-dialog';
+
+/**
+ * Форма догружается, когда окно открыли (30.12): карточке маршрута и календарю
+ * она нужна только после нажатия, а весила почти как сама страница. Связь пропала
+ * — окно говорит об этом словами: брошенная ошибка уронила бы всю страницу.
+ */
+const BookingFormClient = dynamic(
+  () => import('@/components/marketplace/BookingFormClient').catch(() => ({ default: FormNotLoaded })),
+  { ssr: false, loading: () => <p role="status" className="text-sm text-[var(--text-muted)]">Открываем форму…</p> },
+);
+
+function FormNotLoaded({ tourId }: { tourId: number }) {
+  return (
+    <p role="alert" className="text-sm text-[var(--text-secondary)]">
+      Форма не загрузилась: похоже, нет связи. Обновите страницу или{' '}
+      {/* Обычная ссылка: переход загружает страницу заново, вместе с формой. */}
+      <a href={`/catalog/tours/${tourId}`} className="text-[var(--ocean)] hover:underline">откройте карточку тура</a>.
+    </p>
+  );
+}
 
 interface TourPaymentModalProps {
   open: boolean;
