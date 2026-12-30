@@ -83,7 +83,7 @@ const PAGE_GREETINGS: Record<string, string> = {
   home:     '',
 };
 
-/** Дольше историю не ждём: вопрос важнее. */
+/** Сколько вопрос ждёт историю; пока вопроса нет, она грузится без предела. */
 const HISTORY_TIMEOUT_MS = 4_000;
 
 export interface PageContext {
@@ -111,6 +111,8 @@ export function AssistantButton({ pageContext }: { pageContext?: PageContext }) 
   const startedRef = useRef(false);
   /** Вопрос уходит после истории: иначе сервер вернул бы его в ней же, и он встал бы дважды. */
   const historyRef = useRef<Promise<void>>(Promise.resolve());
+  const historyAbortRef = useRef<AbortController | null>(null);
+  const askedRef = useRef(false);
 
   // Инициализация — при первом открытии (localStorage + восстановление истории).
   // Раньше она шла по `pageContext`, а страницы передают его новым объектом: на
@@ -136,7 +138,7 @@ export function AssistantButton({ pageContext }: { pageContext?: PageContext }) 
     }
     // Начинаем fetch истории ТУТ, параллельно с setSessionId (не ждём)
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), HISTORY_TIMEOUT_MS);
+    historyAbortRef.current = ctrl;
     historyRef.current = fetch(`/api/ai/chat?sessionId=${encodeURIComponent(sid)}`, { signal: ctrl.signal })
       .then(r => r.json())
       .then((data: { data?: { messages?: Message[]; limitReached?: boolean; remainingFree?: number | null }; messages?: Message[] }) => {
@@ -146,8 +148,10 @@ export function AssistantButton({ pageContext }: { pageContext?: PageContext }) 
         // Прежний разговор встаёт на место приветствия; спрошенное за это время остаётся после него.
         if (prev.length > 0) setMessages((now) => [...prev, ...now.slice(1)]);
       })
-      .catch(() => { /* истории нет — остаётся приветствие */ })
-      .finally(() => clearTimeout(timer));
+      .catch(() => {
+        // Остаётся приветствие. Человек ещё ничего не спросил — при следующем открытии попробуем снова.
+        if (!askedRef.current) startedRef.current = false;
+      });
 
     // Устанавливаем sessionId (не блокирует fetch)
     setSessionId(sid);
@@ -174,7 +178,10 @@ export function AssistantButton({ pageContext }: { pageContext?: PageContext }) 
     setLoading(true);
 
     try {
+      askedRef.current = true;
+      const late = setTimeout(() => historyAbortRef.current?.abort(), HISTORY_TIMEOUT_MS);
       await historyRef.current;
+      clearTimeout(late);
       const res = await fetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

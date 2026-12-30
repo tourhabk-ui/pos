@@ -121,7 +121,31 @@ describe('кнопка Кузьмича', () => {
     expect(posts()).toBe(1);
   });
 
-  it('история не пришла за 4 секунды — вопрос всё равно уходит', async () => {
+  it('медленная история показывается, а сбой повторяется при следующем открытии', async () => {
+    let give: (v: unknown) => void = () => undefined;
+    let fail: (e: Error) => void = () => undefined;
+    fetchMock.mockImplementation((_u: string, init?: RequestInit) => new Promise((ok, no) => {
+      give = ok; fail = no;
+      init?.signal?.addEventListener('abort', () => no(new DOMException('aborted', 'AbortError')));
+    }));
+    vi.useFakeTimers();
+    try {
+      render(page());
+      fireEvent.click(screen.getByRole('button'));
+      await act(async () => { fail(new TypeError('Failed to fetch')); await vi.advanceTimersByTimeAsync(0); });
+      fireEvent.click(screen.getByRole('button', { name: 'Закрыть помощника' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Открыть помощника' }));
+      expect(asked('?sessionId=')).toBe(2);
+      await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
+      await act(async () => {
+        give({ json: async () => ({ data: { messages: [{ role: 'assistant', content: 'Давний ответ' }] } }) });
+        await vi.advanceTimersByTimeAsync(0);
+      });
+      expect(screen.getByText('Давний ответ')).toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('вопрос ждёт историю не дольше 4 секунд', async () => {
     fetchMock.mockImplementation((_u: string, init?: RequestInit) => init?.method === 'POST'
       ? Promise.resolve({ json: async () => ({ data: { answer: 'Новый ответ' } }) })
       : new Promise((_ok, no) => { init?.signal?.addEventListener('abort', () => no(new DOMException('aborted', 'AbortError'))); }));
