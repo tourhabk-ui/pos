@@ -84,7 +84,7 @@ describe('реальный загрузчик места — JSON-круг', () 
       return { rows: [] };
     });
 
-    const result = await loadPlaceStaticExtrasUncached('pk', 'ark', 53.2, 158.6, true);
+    const result = await loadPlaceStaticExtrasUncached('pk', 'ark', 53.2, 158.6);
     expect(jsonUnsafePaths(result)).toEqual([]);
     expect(Array.isArray(result.feedSlugList)).toBe(true);
     expect(result.feedSlugList).toEqual([SLUG]);

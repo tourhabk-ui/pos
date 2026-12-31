@@ -75,6 +75,7 @@ const CASES = [
 const [MESTECHKO, VOLCANOESLAND] = CASES;
 const M1431 = readFileSync(join(process.cwd(), 'migrations/1431_place_gallery_partner_consent.sql'), 'utf-8');
 const M1436 = readFileSync(join(process.cwd(), 'migrations/1436_partner_tour_photos_on_bare_places.sql'), 'utf-8');
+const M1655 = readFileSync(join(process.cwd(), 'migrations/1655_partner_photos_picked_by_eye.sql'), 'utf-8');
 const M1513 = readFileSync(join(process.cwd(), 'migrations/1513_zelenovskie_ozerki_zaporozhets_photos.sql'), 'utf-8');
 const M1515 = readFileSync(join(process.cwd(), 'migrations/1515_zelenovskie_ozerki_winter_first_pools.sql'), 'utf-8');
 const SLUGS = { 'Местечко Камчатка': 'mestechko', 'Край Вулканов': 'volcanoesland' } as const;
@@ -540,6 +541,57 @@ withPg('снимки партнёров без согласия: спрятан�
       // согласия (SET NULL показал бы кадр всем).
       await pool.query(`DELETE FROM partners WHERE id = $1`, [zapId]);
       expect((await rows()).map((r) => r.s3_key)).toEqual(['photos/mestechko/vulkan-gorelyy-05.jpg']);
+    });
+
+    it('1655: снимок тура месту сам не ставится; подобранные вручную встают после своих кадров, партнёры по алфавиту; повтор ничего не добавляет', async () => {
+      const CANYON = { id: 'b1260000-0000-4000-8000-000000000d01', ark: 'a1260000-0000-4000-8000-000000000d01' };
+      const FALLS = { id: 'b1260000-0000-4000-8000-000000000d02', ark: 'a1260000-0000-4000-8000-000000000d02' };
+      await pool.query(`UPDATE places SET slug = slug || '-old' WHERE slug IN ('kanon-opasnyj', 'vodopad-opasnyj-mutnovskij')`);
+      for (const [p, name, slug] of [[CANYON, 'Каньон (тест)', 'kanon-opasnyj'], [FALLS, 'Водопад (тест)', 'vodopad-opasnyj-mutnovskij']] as const) {
+        await pool.query(
+          `INSERT INTO places (id, name, slug, lat, lng, ark_id, location_type, zone, is_visible)
+           VALUES ($1, $2, $3, 52.55, 158.2, $4, 'canyon', 'avachinsky', TRUE)`, [p.id, name, slug, p.ark]);
+      }
+      const ids: Record<string, string> = {};
+      for (const [slug, name] of [['andrey-zaporozhets', 'Андрей Запорожец'], ['laguna-expedition', 'Лагуна Экспедиция']] as const) {
+        await pool.query(
+          `INSERT INTO partners (name, category, contact, slug, is_public)
+           SELECT $1::text, 'operator', '{}', $2::text, TRUE WHERE NOT EXISTS (SELECT 1 FROM partners WHERE slug = $2::text)`, [name, slug]);
+        ids[slug] = (await pool.query<{ id: string }>(`UPDATE partners SET name = $1 WHERE slug = $2 RETURNING id::text`, [name, slug])).rows[0]!.id;
+      }
+      // Как на проде: у каньона уже стоит кадр 1436, к водопаду записан тур со снимками.
+      await pool.query(
+        `INSERT INTO place_gallery_photos (ark_id, position, mime_type, width, height, caption, author, s3_key, partner_id)
+         VALUES ($1, 1, 'image/jpeg', 1280, 1600, 'Каньон', 'Лагуна Экспедиция', 'photos/laguna-expedition/kanon-opasnyj-cover.jpg', $2)`,
+        [CANYON.ark, ids['laguna-expedition']]);
+      await pool.query(
+        `INSERT INTO operator_tours (operator_id, title, slug, activity_type, base_price, price_unit, min_participants, max_participants,
+                                     duration_hours, difficulty, is_active, is_published, photos, main_place_id)
+         VALUES ($1, 'Тур к водопаду (тест)', 'test-1655-falls', 'trekking', 15000, 'per_person', 1, 10, 8, 'medium', TRUE, TRUE,
+                 ARRAY['https://s3.example.test/bucket/images/tours/other-place.jpg'], $2)`,
+        [ids['laguna-expedition'], FALLS.id]);
+      const before = await card(FALLS.id);
+      expect(before.images).toEqual([]);
+      expect(before.photoCredits).toEqual({});
+
+      const rows = async (ark: string) => (await pool.query<{ position: number; s3_key: string; author: string }>(
+        `SELECT position, s3_key, author FROM place_gallery_photos WHERE ark_id = $1 ORDER BY position`, [ark])).rows;
+      await pool.query(M1655);
+      const canyon = await rows(CANYON.ark);
+      expect(canyon).toEqual([
+        { position: 1, s3_key: 'photos/laguna-expedition/kanon-opasnyj-cover.jpg', author: 'Лагуна Экспедиция' },
+        { position: 2, s3_key: 'photos/zaporozhets/opasny-canyon.jpg', author: 'Андрей Запорожец' },
+        { position: 3, s3_key: 'photos/laguna-expedition/kanon-opasnyj-4.jpg', author: 'Лагуна Экспедиция' },
+      ]);
+      const falls = await rows(FALLS.ark);
+      expect(falls.map((r) => r.author)).toEqual(['Андрей Запорожец', 'Лагуна Экспедиция']);
+      await pool.query(M1655);
+      expect(await rows(CANYON.ark)).toEqual(canyon);
+      expect(await rows(FALLS.ark)).toEqual(falls);
+
+      const c = await card(FALLS.id);
+      expect(c.images.map((u) => u.split('?')[0])).toEqual([1, 2].map((n) => `/api/images/place-gallery/${FALLS.ark}/${n}`));
+      expect(Object.values(c.photoCredits)).toEqual(['Андрей Запорожец', 'Лагуна Экспедиция']);
     });
 
     it('1513: два снимка озера Андрея Запорожца ложатся на карточку Зеленовских озерков следом за кадром тура; повтор ничего не добавляет', async () => {

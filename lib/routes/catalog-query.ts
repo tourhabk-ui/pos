@@ -31,7 +31,7 @@ import { parkClosureMark } from '@/lib/safety/park-closure-mark';
 import { loadPlaceTourCounts, placeHasToursSql } from '@/lib/places/place-tours';
 import { allPlacesOrderSql, isAllPlacesFeed } from '@/lib/routes/places-all-order';
 import { loadRouteCardTourPhotos, routeTourLinksSql, tourPhotoAllowedSql } from '@/lib/routes/tour-photos';
-import { loadPlaceCardTourPhotos } from '@/lib/places/tour-photos';
+import { loadPlaceCardPhotos } from '@/lib/places/card-photos';
 import { loadFeedAuthorSlugs } from '@/lib/media/author-feed';
 import type { PhotoCredit } from '@/lib/media/author-credit';
 import { stripFillerLead } from '@/lib/text/filler-lead';
@@ -901,12 +901,12 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
     }
   }
 
-  // Место без главного кадра — обложка из своей галереи (в т.ч. кадр партнёра,
-  // 1431/1436), а без неё — из снимка тура с записанной связью (21.11,
-  // lib/places/tour-photos). Сбой — без фото.
+  // Место без главного кадра — обложка из своей галереи, в том числе кадр
+  // партнёра, подобранный вручную (1436, 1655). Из тура сама не ставится
+  // (31.12, lib/places/card-photos). Сбой — без фото.
   const barePlaces = items.filter((it) => it.kind === 'place' && !it.imageUrl).map((it) => it.id);
   if (barePlaces.length > 0) {
-    const shots = await loadPlaceCardTourPhotos(barePlaces, { feedSlugs: await loadFeedAuthorSlugs() });
+    const shots = await loadPlaceCardPhotos(barePlaces, { feedSlugs: await loadFeedAuthorSlugs() });
     for (const it of items) {
       const shot = it.kind === 'place' && !it.imageUrl ? shots.get(it.id) : undefined;
       if (!shot) continue;
