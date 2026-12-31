@@ -47,8 +47,20 @@ type DetailState = 'loading' | 'ok' | 'failed';
 export const SHEET_HAZARDS_NONE = 'Опасности в карточке места не записаны — это не значит, что их нет.';
 export const SHEET_HAZARDS_FAILED = 'Опасности места не загрузились — откройте карточку места.';
 export const SHEET_HAZARDS_LOADING = 'Опасности места загружаются…';
-/** Карточка прочиталась, а текста о месте нет (#4919): сбой и загрузка этим не называются. */
+/** Карточка прочиталась, и текста на ней нет (#4919): сбой и загрузка этим не называются. */
 export const SHEET_NO_DESCRIPTION = 'Описания этого места пока нет.';
+
+const words = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null);
+
+/** Текст листа — тот же, что откроет карточка: описание, суть, а нет их — слова о пути под именем маршрута. */
+export function sheetPlaceText(body: Record<string, unknown>): string | null {
+  const own = words(body.description) ?? words(body.essence);
+  if (own) return own;
+  const route = typeof body.routeText === 'object' && body.routeText !== null ? body.routeText as Record<string, unknown> : null;
+  const lead = Array.isArray(route?.paragraphs) ? words(route.paragraphs[0]) : null;
+  const title = words(route?.title);
+  return lead && title ? `Из описания маршрута «${title}»: ${lead}` : null;
+}
 
 /** Строка опасностей листа места. */
 export function sheetHazardsLine(state: DetailState, hazards: readonly string[]): string {
@@ -167,7 +179,7 @@ export function PlaceMapSheet({
         settle({
           photoUrl: (body.photoUrl as string | null) ?? null,
           routes,
-          description: typeof body.description === 'string' ? body.description : null,
+          description: sheetPlaceText(body),
           hazards,
           placeStatus,
           statusUpdatedAt,

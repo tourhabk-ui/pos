@@ -115,6 +115,19 @@ describe('PlaceMapSheet — описание догружается с /api/plac
     await waitFor(() => expect(screen.getByText(SHEET_NO_DESCRIPTION)).toBeTruthy());
   });
 
+  it.each([
+    ['суть места', { essence: 'Застывшая лава у моря.' }, 'Застывшая лава у моря.'],
+    ['текст маршрута', { routeText: { title: 'Каменный городок', href: '/routes/x', paragraphs: ['Тропа идёт к останцам.', 'Второй абзац.'] } },
+      'Из описания маршрута «Каменный городок»: Тропа идёт к останцам.'],
+  ])('своего описания нет, но карточка показывает %s — лист говорит то же', async (_name, extra, text) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      json: () => Promise.resolve({ success: true, data: { photoUrl: null, routes: [], description: null, ...extra } }),
+    }));
+    sheet(false);
+    await waitFor(() => expect(screen.getByText(text)).toBeTruthy());
+    expect(screen.queryByText(SHEET_NO_DESCRIPTION)).toBeNull();
+  });
+
   it('сбой и офлайн не выдаются за «описания нет»', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('нет связи')));
     vi.spyOn(console, 'error').mockImplementation(() => {});
