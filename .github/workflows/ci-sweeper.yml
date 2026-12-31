@@ -332,7 +332,7 @@ jobs:
       - name: Run Claude sweeper
         id: hand
         if: steps.branch.outputs.exists == 'true'
-        uses: anthropics/claude-code-action@a1c1ca95b1c7d4bc259239f197fef687e3c00ebf # v1, ставит Claude Code 2.1.358
+        uses: anthropics/claude-code-action@b4703608000d30d6a111cd21abd87d051ab75da9 # v1, ставит Claude Code 2.1.358
         # У агента нет токена GitHub с правом записи (22.12, слово владельца
         # «го»). Экшен сам пишет токен в .git/config (configureGitAuth: origin
         # становится https://x-access-token:…@github.com/…), и агент его видит:
