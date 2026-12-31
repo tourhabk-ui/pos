@@ -14,6 +14,7 @@ import { reachForTour } from '@/lib/partners/reach';
 import TourDetailClient from './_TourDetailClient';
 import { Footer } from '@/components/layout/Footer';
 import TourSafetyToday from '@/components/tours/TourSafetyToday';
+import TourParkVisitNote from '@/components/tours/TourParkVisitNote';
 import { loadTourSafetyToday, safetyFoldSummary, shouldShowSafetyToday } from '@/lib/tours/tour-safety-today';
 import { curatedTourFaq } from '@/lib/tours/tour-faq-curated';
 import { withoutGroupSize } from '@/lib/tours/client-tour';
@@ -262,7 +263,7 @@ export default async function CatalogTourDetailPage({ params }: Props) {
           dangerouslySetInnerHTML={{ __html: jsonLdHtml(structuredData) }}
         />
       )}
-      <TourDetailClient guidePerformer={guidePerformer} compactDates={compactDates} footer={<Footer newsChannel={newsChannel} />} prefill={prefill} tour={clientTour} safetyToday={showSafetyToday ? <TourSafetyToday data={safetyToday} /> : null} curatedFaq={curatedTourFaq({ id: tour.id, slug: (tour as { slug?: string | null }).slug ?? null })} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} datesOnRequest={datesOnRequest} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={await closureWithNow(tourClosure((tour as { slug?: string | null }).slug))} relatedTours={<RelatedTours items={related} />} crossLink={(tour as { slug?: string | null }).slug ? <LandingCrossLink path={`/catalog/tours/${(tour as { slug?: string | null }).slug}`} /> : null} />
+      <TourDetailClient guidePerformer={guidePerformer} compactDates={compactDates} footer={<Footer newsChannel={newsChannel} />} prefill={prefill} tour={clientTour} safetyToday={<><TourParkVisitNote parks={safetyToday.federalParks} />{showSafetyToday && <TourSafetyToday data={safetyToday} />}</>} curatedFaq={curatedTourFaq({ id: tour.id, slug: (tour as { slug?: string | null }).slug ?? null })} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} datesOnRequest={datesOnRequest} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={await closureWithNow(tourClosure((tour as { slug?: string | null }).slug))} relatedTours={<RelatedTours items={related} />} crossLink={(tour as { slug?: string | null }).slug ? <LandingCrossLink path={`/catalog/tours/${(tour as { slug?: string | null }).slug}`} /> : null} />
     </>
   );
 }
