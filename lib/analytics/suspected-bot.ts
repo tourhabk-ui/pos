@@ -287,6 +287,13 @@ export function suspectedCte(fromExpr: string, thresholdParam: string): string {
   )`;
 }
 
+/**
+ * Имя последнего шага suspectedCte: строки окна с признаком автоматики.
+ * Читатель вне этого файла пишет `FROM ${SUSPECTED_ROWS}` — CTE объявлен здесь,
+ * и перепись схемы (lib/db/schema-coverage) не принимает его за таблицу.
+ */
+export const SUSPECTED_ROWS = 'judged';
+
 /** CTE журнала: окно — последние $1 часов, порог повтора — $2. */
 export const SUSPECTED_CTE = suspectedCte('NOW() - make_interval(hours => $1::int)', '$2');
 

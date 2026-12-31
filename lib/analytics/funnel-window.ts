@@ -40,7 +40,7 @@
 
 import { pool } from '@/lib/db-pool';
 import { AI_FAMILY_NAMES } from '@/lib/analytics/bot-detect';
-import { LIVE_TOURIST, SUSPECTED_MIN_REPEATS, suspectedCte } from '@/lib/analytics/suspected-bot';
+import { LIVE_TOURIST, SUSPECTED_MIN_REPEATS, SUSPECTED_ROWS, suspectedCte } from '@/lib/analytics/suspected-bot';
 import { pickFunnelFinding, funnelSampleShortfall, type FunnelCounts } from '@/lib/agents/evo/growth-agent';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { SEAT_ANSWER_BOOKING_SOURCE } from '@/lib/funnel/steps';
@@ -279,7 +279,7 @@ export async function buildFunnelReport(w: FunnelWindow, exec: FunnelExecutor = 
               COUNT(*) FILTER (WHERE ${LIVE_TOURIST} AND ${TOUR_PATH}
                                  AND (from_path LIKE '/trip/%' OR from_path LIKE '/plans/%'))::int AS plan_to_tour,
               COUNT(*) FILTER (WHERE NOT ${LIVE_TOURIST} AND NOT is_self)::int AS bot_views
-         FROM judged
+         FROM ${SUSPECTED_ROWS}
         WHERE ${WINDOW_SQL}`,
       liveParams,
     )).rows[0]),
@@ -319,7 +319,7 @@ export async function buildFunnelReport(w: FunnelWindow, exec: FunnelExecutor = 
        SELECT path,
               COUNT(*)::int                     AS views,
               COUNT(DISTINCT visitor_hash)::int AS visitors
-         FROM judged
+         FROM ${SUSPECTED_ROWS}
         WHERE ${WINDOW_SQL} AND ${LIVE_TOURIST}
         GROUP BY path
         ORDER BY views DESC
@@ -344,7 +344,7 @@ export async function buildFunnelReport(w: FunnelWindow, exec: FunnelExecutor = 
                 END
               ) AS from_path,
               COUNT(*)::int AS views
-         FROM judged
+         FROM ${SUSPECTED_ROWS}
         WHERE ${WINDOW_SQL} AND ${LIVE_TOURIST} AND ${TOUR_PATH}
         GROUP BY 1
         ORDER BY views DESC

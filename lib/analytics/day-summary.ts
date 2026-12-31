@@ -40,7 +40,7 @@ import { A2A_EXTERNAL_PARAMS, a2aExternalSql } from '@/lib/a2a/agent-kind';
 import { A2A_CLIENT_REFUSAL_CODES } from '@/lib/a2a/client-refusal-codes';
 import { KUZMICH_ANSWER_ACTION } from '@/lib/kuzmich/answer-ceiling';
 import { SEAT_ANSWER_BOOKING_SOURCE } from '@/lib/funnel/steps';
-import { LIVE_TOURIST, SUSPECTED_MIN_REPEATS, suspectedCte } from '@/lib/analytics/suspected-bot';
+import { LIVE_TOURIST, SUSPECTED_MIN_REPEATS, SUSPECTED_ROWS, suspectedCte } from '@/lib/analytics/suspected-bot';
 
 export type { Metric, DaySummary } from '@/lib/analytics/day-summary-types';
 import type { Metric, DaySummary, SummaryDays, SummaryKey } from '@/lib/analytics/day-summary-types';
@@ -105,7 +105,7 @@ export const PEOPLE_DAY_SQL = `${suspectedCte('$1::timestamptz', '$4')}
          ${dailyUnique('created_at', 'visitor_hash')} AND ${LIVE_TOURIST})::int AS visitors,
          COUNT(*) FILTER (WHERE ${LIVE_TOURIST})::int                                AS views,
          COUNT(*) FILTER (WHERE NOT ${LIVE_TOURIST} AND NOT is_self)::int            AS bot_views
-    FROM judged
+    FROM ${SUSPECTED_ROWS}
    WHERE created_at >= $1::timestamptz AND created_at <= $3::timestamptz
    GROUP BY 1`;
 

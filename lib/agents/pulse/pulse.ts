@@ -46,7 +46,7 @@ import { PARK_STATUS_FRESH_HOURS } from '@/lib/parks/park-route-status';
 import { DECLINE_REASONS, DECLINE_REASON_LABEL, isDeclineReason } from '@/lib/requests/decline-reasons';
 import { UNATTENDED_LEAD_STATUSES } from '@/lib/types/statuses';
 import { WIDGET_CHAT_PSEUDO_LEAD_SQL } from '@/lib/leads/widget-chat-pseudo';
-import { LIVE_TOURIST, SUSPECTED_MIN_REPEATS, suspectedCte } from '@/lib/analytics/suspected-bot';
+import { LIVE_TOURIST, SUSPECTED_MIN_REPEATS, SUSPECTED_ROWS, suspectedCte } from '@/lib/analytics/suspected-bot';
 
 /** Потолок одного запроса пульса: пул общий с SOS и оплатой. */
 export const PULSE_STATEMENT_TIMEOUT_MS = 3_000;
@@ -229,7 +229,7 @@ export const TRAFFIC_LIVE_CTE = suspectedCte(W14, '$1');
 export const TRAFFIC_SQL = `${TRAFFIC_LIVE_CTE}
 SELECT COUNT(*) FILTER (WHERE created_at > ${W7})::int AS views_7,
        COUNT(*) FILTER (WHERE created_at <= ${W7})::int AS views_prev
-  FROM judged
+  FROM ${SUSPECTED_ROWS}
  WHERE ${LIVE_TOURIST}
    AND created_at > ${W14}`;
 
