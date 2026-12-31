@@ -68,6 +68,13 @@ export type NavigabilityVerdict =
    */
   | 'not_on_foot';
 
+const VERDICTS: readonly NavigabilityVerdict[] = ['navigable', 'orientation_only', 'not_a_route', 'not_on_foot'];
+
+/** Приговор из чужих рук (ответ API, кэш телефона); незнакомое слово — «не знаем». */
+export function navigabilityVerdictOf(v: unknown): NavigabilityVerdict | null {
+  return VERDICTS.find((x) => x === v) ?? null;
+}
+
 export interface Navigability {
   verdict: NavigabilityVerdict;
   /** Можно ли обещать ведение по линии. */

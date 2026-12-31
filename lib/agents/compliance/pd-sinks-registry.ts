@@ -150,6 +150,7 @@ export const DEVICE_STORAGE: readonly DeviceStorageEntry[] = [
   { file: 'app/places/[id]/_PlaceDetailClient.tsx', personal: 'none', holds: 'кэш карточки места' },
   { file: 'app/routes/[id]/_RouteDetailClient.tsx', personal: 'none', holds: 'кэш маршрута и текущий маршрут' },
   { file: 'app/sos/relay/page.tsx', personal: 'none', holds: 'случайный номер устройства' },
+  { file: 'hooks/use-off-route-signal.ts', personal: 'none', keys: ['field_off_route_signal_off_v1'], holds: 'отметка, что сигнал схода с маршрута выключен' },
   { file: 'lib/client-errors/report.ts', personal: 'none', holds: 'очередь отчётов об ошибках: сообщение и адрес без строки запроса' },
   { file: 'lib/legal/consent.ts', personal: 'none', holds: 'выбор в окне согласия на cookie' },
   { file: 'lib/mesh/volcano-mesh.ts', personal: 'none', holds: 'случайный номер устройства' },

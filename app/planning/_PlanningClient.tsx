@@ -65,7 +65,7 @@ import { useSwRegistration } from '@/lib/offline/sw-status';
 import {
   passportGradeLabel, passportGradeNote, type PassportGrade,
 } from '@/lib/routes/passport';
-import { navigabilityCtaLabel, type NavigabilityVerdict } from '@/lib/routes/navigability';
+import { navigabilityCtaLabel, navigabilityVerdictOf, type NavigabilityVerdict } from '@/lib/routes/navigability';
 import {
   groupRoutesByDestination, withLinkedPlace, linkedPlaceFromApi, autoDestination,
   linkedPlaceIdFrom, TRAIL_PLACE_PARAM,
@@ -90,6 +90,9 @@ import { FieldCorridor } from '@/components/field/FieldCorridor';
 import { TrustCard } from '@/components/field/TrustCard';
 import { RouteTodayMark, RouteTodayNotice, RouteTodayStrip, todayNeedsWords } from '@/components/field/RouteTodayNotice';
 import { useRouteToday } from '@/hooks/use-route-today';
+import { useOffRouteSignal } from '@/hooks/use-off-route-signal';
+import { OffRouteSignalRow, OffRouteStrip } from '@/components/field/OffRouteSignal';
+import { lineCanCallBack } from '@/lib/on-route/off-route-signal';
 import { fieldWaypointsFromRoute, trackFromRoute } from '@/lib/on-route/field-waypoints';
 import { photoSrc } from '@/lib/images/variant';
 import { RecoveryCard } from '@/components/field/RecoveryCard';
@@ -535,6 +538,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
   // Без неё положение мерилось по прореженной ломаной, а профиль —
   // по полному треку, и срез рельефа уезжал к началу.
   const [trackDm, setTrackDm] = useState<number[] | null>(null);
+  /** Разрешила ли платформа вести по этой линии (lib/routes/navigability); null — не знаем. */
+  const [navVerdict, setNavVerdict] = useState<NavigabilityVerdict | null>(null);
   // Происхождение линии из данных маршрута. undefined — ответ API ещё не
   // приходил (офлайн-кэш источника не знает), null — API ответил «источник
   // не записан». Разница важна: у trackLine это два разных честных состояния.
@@ -1235,6 +1240,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     // это была ломаная через полуостров у маршрута длиной полтора километра.
     // Смена ключа — честный сброс: старое знание построено по правилам,
     // которых больше нет.
+    const routeChanged = lastRouteIdRef.current !== null && lastRouteIdRef.current !== routeId;
     lastRouteIdRef.current = routeId;
     setRouteLoadError(null);
     const cacheKey = `trail_route_wps_v2_${routeId}`;
@@ -1245,8 +1251,18 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     try {
       const raw = localStorage.getItem(cacheKey);
       if (raw) {
-        const parsed = JSON.parse(raw) as { title: string | null; waypoints: SavedWaypoint[] };
+        const parsed = JSON.parse(raw) as { title: string | null; waypoints: SavedWaypoint[]; navVerdict?: unknown };
         if (Array.isArray(parsed.waypoints) && parsed.waypoints.length > 0) {
+          setNavVerdict(navigabilityVerdictOf(parsed.navVerdict));
+          // Открылся другой маршрут — прежняя линия не его. Без сети и без
+          // пакета она оставалась под новым названием, и сигнал схода звал бы
+          // на чужой путь.
+          if (routeChanged) {
+            setTrack(null);
+            setTrackDm(null);
+            setGeometrySource(undefined);
+            setRelief(null);
+          }
           setWaypoints(parsed.waypoints);
           setActiveRouteTitle(parsed.title);
           hadCache = true;
@@ -1330,7 +1346,9 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         // линии — честные имена, ведение вдоль трека, дистанция по треку.
         const effective: SavedWaypoint[] = fieldWaypointsFromRoute(data);
         setWaypoints(effective);
-        try { localStorage.setItem(cacheKey, JSON.stringify({ title: data.title as string, waypoints: effective })); } catch { /* квота */ }
+        const verdict = navigabilityVerdictOf((data.navigability as { verdict?: unknown } | null | undefined)?.verdict);
+        setNavVerdict(verdict);
+        try { localStorage.setItem(cacheKey, JSON.stringify({ title: data.title as string, waypoints: effective, navVerdict: verdict })); } catch { /* квота */ }
         // Точка-сущность (гора, озеро, источник) не имеет ни route_waypoints,
         // ни трека — effective пустой, и план молча не запрашивался никогда:
         // кнопка «Сохранить полевой пакет» не появлялась для таких мест
@@ -2703,8 +2721,11 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
    * уже имеющихся фактов: род линии, отход от неё, качество фикса, конфликт
    * данных, наличие карты в телефоне. Экран сам ничего про это не решает.
    */
+  // Платформа разрешила вести по линии — карточка зовёт на неё теми же словами,
+  // что на снятый трек: сигнал и карточка не должны спорить.
+  const canCallBack = !!track && track.length >= 2 && lineCanCallBack(lineFidelity, navVerdict);
   const recovery = useMemo(() => recoveryState({
-    fidelity: lineFidelity,
+    fidelity: canCallBack ? 'surveyed' : lineFidelity,
     hasTrack: !!track && track.length >= 2,
     userOffTrack: approach?.userOffTrack === true,
     offTrackKm: approach?.approachKm ?? null,
@@ -2712,7 +2733,22 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     fix,
     mapSaved: savedMap !== null,
     offline: isOffline,
-  }), [lineFidelity, track, approach, fix, savedMap, isOffline]);
+  }), [canCallBack, lineFidelity, track, approach, fix, savedMap, isOffline]);
+
+  // Сигнал схода с маршрута (слово владельца 31.12). Построен путь к другой
+  // точке — человек идёт не по маршруту, и сходить ему не с чего.
+  const offRouteSignal = useOffRouteSignal({
+    coords, track,
+    active: hasRoute && canCallBack && !approach?.dataConflict && !calculatedPreview,
+    muted: mutedRecovery === 'off_track',
+    onReturn: () => setMutedRecovery(m => (m === 'off_track' ? null : m)),
+  });
+  const showReturn = () => {
+    setMapCenter(coords ? [coords.lat, coords.lng] : undefined);
+    setShowMap(true);
+  };
+  /** Подтверждённый сход, о котором экран ещё должен сказать. Мёртвый фикс молчит: где человек, неизвестно. */
+  const departedM = offRouteSignal.departed && mutedRecovery !== 'off_track' && figuresAreLive(fix) ? offRouteSignal.offM : null;
 
   /**
    * Человек ещё не на маршруте (#1847). Решает движок, экран только
@@ -4609,7 +4645,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         // Развёрнутый лист показывает оценку дня целиком — второй раз не пишем.
         // Построен путь к другой точке — запрет маршрута к ней не относится.
         const today = !sheetOpen && !calculatedPreview && todayNeedsWords(activeToday) ? activeToday : undefined;
-        if (!unsaved && !mapGap && !warn && !today) return null;
+        // Сход виден и при развёрнутом листе: его карточка там ниже приборов.
+        if (!unsaved && !mapGap && !warn && !today && departedM === null) return null;
         const downloading = tileDl !== null && tileDl.total > 0;
         return (
           // Стекло (решение владельца 26.09: «сделай всё-таки стекло
@@ -4621,6 +4658,9 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
               border: '1px solid color-mix(in srgb, var(--warning) 55%, transparent)',
               color: 'var(--warning)',
             }}>
+            {departedM !== null && (
+              <OffRouteStrip offM={departedM} onShow={showReturn} onMute={() => setMutedRecovery('off_track')} />
+            )}
             {today && <RouteTodayStrip today={today} onOpen={() => setSheetOpen(true)} />}
             {unsaved && (
               <div className={`flex items-center gap-2 ${mapPlan ? 'min-h-[44px]' : 'min-h-[24px]'}`}>
@@ -5260,6 +5300,10 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           />
         )}
 
+        {hasRoute && !calculatedPreview && track && track.length >= 2 && (
+          <OffRouteSignalRow available={canCallBack && !approach?.dataConflict} signal={offRouteSignal} />
+        )}
+
         {/* Прогресс по маршруту — постоянный второй слой под главной задачей
             (макет FCN): компас отвечает «куда сейчас», этот блок — «сколько
             сделано». При конфликте данных прогресса нет вовсе: считать общий
@@ -5818,7 +5862,13 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           )}
           {/* Слова карты о себе — ниже кнопок, а не слоем под ними; целиком —
               в приборном столбце. */}
-          {fieldBaseMap.kind === 'vedar' && vedarDiag && (
+          {departedM !== null && (
+            <div data-theme="dark" className="fx-glass-dense pointer-events-auto absolute left-16 right-3 rounded-lg px-3 text-sm leading-tight"
+              style={{ top: 84, border: '1px solid color-mix(in srgb, var(--danger) 55%, transparent)' }}>
+              <OffRouteStrip offM={departedM} onShow={showReturn} onMute={() => setMutedRecovery('off_track')} />
+            </div>
+          )}
+          {departedM === null && fieldBaseMap.kind === 'vedar' && vedarDiag && (
             <p role="status" data-theme="dark" className="fx-glass-dense absolute left-16 right-3 rounded-lg px-3 py-2 text-xs line-clamp-3"
               style={{ top: 64, color: 'var(--text-primary)' }}>
               <span title={vedarDiag}>{mapDiagnosticWords(vedarDiag, isOffline)}</span>
