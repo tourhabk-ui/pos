@@ -11,7 +11,7 @@
  * Нажатие на строку ведёт карту к месту и открывает его карточку, страница
  * не меняется.
  */
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
 import type { MapCategoryOption, MapPanelPlace } from '@/components/map/MapDesktopPanel';
@@ -71,6 +71,18 @@ export function MobilePlacesSheet({
 }: MobilePlacesSheetProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   useModalDialog(rootRef, onClose);
+  // На широком экране шторка скрыта стилем (lg:hidden), а замок прокрутки и
+  // фокуса остался бы: планшет повернули — и страница не отвечает. Закрываем.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => { onCloseRef.current = onClose; });
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const wide = window.matchMedia('(min-width: 1024px)');
+    const check = () => { if (wide.matches) onCloseRef.current(); };
+    check();
+    wide.addEventListener?.('change', check);
+    return () => wide.removeEventListener?.('change', check);
+  }, []);
   const [tall, setTall] = useState(false);
   const [withTours, setWithTours] = useState(false);
   const [nearest, setNearest] = useState(false);
@@ -115,7 +127,10 @@ export function MobilePlacesSheet({
 
   const empty = loading && allCount === 0 ? 'Загружаем места…'
     : allCount === 0 ? 'Список мест не загрузился. Проверьте связь и обновите страницу.'
-    : category?.layer ? 'На карте сейчас толчки, а не места. Чтобы вернуть список, нажмите «Сбросить».'
+    : category?.layer ? `${category.pending ? 'Загружаем толчки за сутки…'
+      : category.count === null ? 'Свежая сводка о толчках не загрузилась.'
+      : category.count === 0 ? 'Толчков за сутки в сводке нет.'
+      : 'На карте сейчас толчки, а не места.'} Чтобы вернуть список мест, нажмите «Сбросить».`
     : withTours && places.length > 0 ? 'Среди этих мест нет мест с турами.'
     : query ? `По запросу «${query}» мест не найдено.`
     : 'По этому фильтру мест не найдено.';

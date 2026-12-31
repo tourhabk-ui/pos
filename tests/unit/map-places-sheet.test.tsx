@@ -6,7 +6,7 @@
  */
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 
 // Карточка места грузится лениво: заглушка называет, какое место открыто.
 vi.mock('next/dynamic', () => ({
@@ -17,7 +17,6 @@ vi.mock('next/link', () => ({
     React.createElement('a', { href, ...rest }, children),
 }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ isDark: false, toggleTheme: () => {} }) }));
-vi.mock('@/hooks/useMapQuakes', () => ({ MAP_QUAKE_HOURS: 24, useMapQuakes: () => ({ quakes: [], state: 'ok' }) }));
 vi.mock('@/hooks/use-mesh', () => ({ useMesh: () => ({ peers: [] }) }));
 vi.mock('@/hooks/useGeofence', () => ({ useGeofence: () => ({ breach: null, zonesAgeHours: null }) }));
 vi.mock('@/hooks/usePlaceProximity', () => ({ usePlaceProximity: () => ({ nearbyPlace: null, dismiss: () => {} }) }));
@@ -145,6 +144,32 @@ describe('шторка списка мест', () => {
     const rows = s.getAllByRole('button', { name: /км/ }).map((b) => b.textContent ?? '');
     expect(rows[0]).toMatch(/^Курильское озеро.*5,6 км/);
     expect(rows[1]).toMatch(/^Мутновский/);
+  });
+
+  it('сводка о толчках не загрузилась — так и сказано, а не «на карте толчки»', async () => {
+    const base = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (
+      String(url).startsWith('/api/routes') ? base(url) : new Response('{}', { status: 500 }))));
+    const s = await openSheet();
+    fireEvent.change(s.getByLabelText('Категория мест'), { target: { value: 'quakes' } });
+    expect(await s.findByText(/^Свежая сводка о толчках не загрузилась\. Чтобы вернуть список мест/)).toBeTruthy();
+    expect(s.queryByText(/На карте сейчас толчки/)).toBeNull();
+  });
+
+  it('экран стал широким — шторка закрывается и отпускает прокрутку страницы', async () => {
+    let wide = false;
+    const listeners = new Set<() => void>();
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      get matches() { return wide && query === '(min-width: 1024px)'; },
+      addEventListener: (_: string, fn: () => void) => { listeners.add(fn); },
+      removeEventListener: (_: string, fn: () => void) => { listeners.delete(fn); },
+    }));
+    await openSheet();
+    expect(document.body.style.overflow).toBe('hidden');
+    wide = true;
+    act(() => { listeners.forEach((fn) => fn()); });
+    expect(screen.queryByTestId('mobile-places-sheet')).toBeNull();
+    expect(document.body.style.overflow).toBe('');
   });
 
   it('список разворачивается кнопкой и смахиванием, вниз — уменьшается и закрывается', async () => {
