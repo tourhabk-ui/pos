@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { barePlacesOf, findFor, linesFor, radiusFor, runFailed } from '@/scripts/commons-candidates';
-import { commonsNameQuery, searchCommonsByName, type WikiCandidate } from '@/lib/services/ingest/wikimedia-photos';
+import { commonsNameQueries, searchCommonsByName, type WikiCandidate } from '@/lib/services/ingest/wikimedia-photos';
 
 const cand = (title: string, author: string): WikiCandidate => ({
   title, pageId: 1, distanceM: null, imageUrl: 'https://upload.wikimedia.org/a.jpg', thumbUrl: 'https://upload.wikimedia.org/t.jpg',
@@ -25,7 +25,20 @@ describe('кандидаты фото с Commons', () => {
   });
 
   it('имя для поиска — без скобок и кавычек, с привязкой к краю', () => {
-    expect(commonsNameQuery('Парк «Ключевской» (вид)')).toBe('Парк Ключевской (Камчатка OR Kamchatka)');
+    expect(commonsNameQueries('Парк «Ключевской» (вид)')).toEqual(['Парк Ключевской Камчатка', 'Парк Ключевской Kamchatka']);
+  });
+
+  it('спрашиваются оба написания края, скобок и OR в запросе нет, повтор — один раз', async () => {
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => {
+      const q = new URL(u).searchParams;
+      if (q.get('list') !== 'search') return new Response(JSON.stringify({ query: { pages: { 1: page('File:A.jpg', 'cc0'), 2: page('File:B.jpg', 'cc0') } } }));
+      asked.push(q.get('srsearch') ?? '');
+      return new Response(JSON.stringify({ query: { search: asked.length === 1 ? [{ title: 'File:A.jpg' }] : [{ title: 'File:A.jpg' }, { title: 'File:B.jpg' }] } }));
+    }));
+    expect((await searchCommonsByName('Опала')).map((c) => c.title)).toEqual(['File:A.jpg', 'File:B.jpg']);
+    expect(asked).toEqual(['Опала Камчатка', 'Опала Kamchatka']);
+    expect(asked.join()).not.toMatch(/[()]|\bOR\b/);
   });
 
   it('снимок без автора и повтор в список не попадают', () => {

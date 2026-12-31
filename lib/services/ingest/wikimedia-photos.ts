@@ -214,10 +214,14 @@ async function candidatesOf(
     .filter((c): c is WikiCandidate => c !== null);
 }
 
-/** Слова поиска по имени места: без уточнений в скобках и кавычек, с привязкой к краю. */
-export function commonsNameQuery(placeName: string): string {
+/**
+ * Слова поиска по имени места: без уточнений в скобках и кавычек, с привязкой к краю.
+ * Запроса два: группу «(Камчатка OR Kamchatka)» поиск Commons не понимает и
+ * отвечал общими снимками края на любое имя (прогон 31.12: 9 файлов у 106 мест).
+ */
+export function commonsNameQueries(placeName: string): string[] {
   const name = placeName.replace(/\([^)]*\)/g, ' ').replace(/[«»"—–]/g, ' ').replace(/\s+/g, ' ').trim();
-  return `${name} (Камчатка OR Kamchatka)`;
+  return [`${name} Камчатка`, `${name} Kamchatka`];
 }
 
 /**
@@ -226,10 +230,14 @@ export function commonsNameQuery(placeName: string): string {
  * поэтому расстояние — null, а выбор только глазами.
  */
 export async function searchCommonsByName(placeName: string, opts: Omit<SearchOpts, 'radiusM'> = {}): Promise<WikiCandidate[]> {
-  const found = (await commonsFetch({
-    action: 'query', list: 'search', srnamespace: '6', srlimit: '15', srsearch: commonsNameQuery(placeName),
-  })) as { query?: { search?: Array<{ title: string }> } };
-  const titles = (found.query?.search ?? []).map((h) => h.title);
+  const found = new Set<string>();
+  for (const srsearch of commonsNameQueries(placeName)) {
+    const page = (await commonsFetch({
+      action: 'query', list: 'search', srnamespace: '6', srlimit: '15', srsearch,
+    })) as { query?: { search?: Array<{ title: string }> } };
+    (page.query?.search ?? []).forEach((h) => found.add(h.title));
+  }
+  const titles = [...found];
   if (titles.length === 0) return [];
   const out = await candidatesOf(titles, new Map(), Math.min(Math.max(opts.thumbWidth ?? 480, 120), 2000), opts.minWidth ?? 800);
   // Ответ imageinfo идёт по номеру страницы, а не по порядку поиска.
