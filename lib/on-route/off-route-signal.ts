@@ -41,6 +41,17 @@ export function lineCanCallBack(fidelity: TrackFidelity, verdict: NavigabilityVe
   return verdict === 'navigable' || fidelity === 'surveyed';
 }
 
+/** Почему сигнала на маршруте нет. `null` — сигнал есть. */
+export type SignalGap = 'conflict' | 'not_a_path' | 'unverified' | 'unknown';
+
+export function signalGap(fidelity: TrackFidelity, verdict: NavigabilityVerdict | null, dataConflict: boolean): SignalGap | null {
+  if (dataConflict) return 'conflict';
+  if (lineCanCallBack(fidelity, verdict)) return null;
+  if (verdict === 'not_on_foot' || verdict === 'not_a_route') return 'not_a_path';
+  // Отметки нет: точки сохранены до её появления, а связи не было.
+  return verdict === null ? 'unknown' : 'unverified';
+}
+
 export interface SignalState {
   /** Человек хоть раз был на линии. */
   joined: boolean;

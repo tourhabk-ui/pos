@@ -13,7 +13,7 @@ import React from 'react';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
 import {
-  SIGNAL_IDLE, SIGNAL_REPEAT_MS, SIGNAL_MAX_PER_DEPARTURE, lineCanCallBack, stepSignal, type SignalState,
+  SIGNAL_IDLE, SIGNAL_REPEAT_MS, SIGNAL_MAX_PER_DEPARTURE, lineCanCallBack, signalGap, stepSignal, type SignalState,
 } from '@/lib/on-route/off-route-signal';
 
 vi.mock('next/image', () => ({ default: (p: { alt: string }) => <span role="img" aria-label={p.alt} /> }));
@@ -90,6 +90,14 @@ describe('правило схода', () => {
     // Облёт: с курса вертолёта не сходят.
     expect(lineCanCallBack('surveyed', 'not_on_foot')).toBe(false);
     expect(lineCanCallBack('surveyed', 'not_a_route')).toBe(false);
+  });
+  it('почему сигнала нет — своя причина у каждого случая', () => {
+    expect(signalGap('surveyed', null, false)).toBeNull();
+    // Расхождение данных гасит сигнал и на снятой линии; связь его не вылечит.
+    expect(signalGap('surveyed', null, true)).toBe('conflict');
+    expect(signalGap('surveyed', 'not_a_route', false)).toBe('not_a_path');
+    expect(signalGap('unknown', 'orientation_only', false)).toBe('unverified');
+    expect(signalGap('unknown', null, false)).toBe('unknown');
   });
 });
 
@@ -268,6 +276,18 @@ describe('экран «На маршруте»', () => {
     expect(screen.queryByRole('switch', { name: /Сигнал схода/ })).toBeNull();
     await go(120); await go(120); await go(120);
     expect(vibrate).not.toHaveBeenCalled();
+    expect(screen.getByText(/не подтверждена как пеший путь/)).toBeTruthy();
+    expect(screen.queryByText(/прямыми между точками/)).toBeNull();
+  });
+
+  it('снятая запись, которая не маршрут, — молчат и сигнал, и карточка', { timeout: 30_000 }, async () => {
+    localStorage.setItem('field_sheet_open_v1', '1');
+    await open({ verdict: 'not_a_route' });
+    expect(screen.getByText(/его линия — не пеший путь/)).toBeTruthy();
+    await go(120); await go(120); await go(120);
+    expect(vibrate).not.toHaveBeenCalled();
+    expect(screen.getByText(/Подтверждённой линии рядом нет/)).toBeTruthy();
+    expect(screen.queryByText(/Вернитесь к отмеченной линии/)).toBeNull();
   });
 
   it('платформа разрешила вести — сигнал есть, и карточка зовёт на ту же линию', { timeout: 30_000 }, async () => {

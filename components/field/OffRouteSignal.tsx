@@ -10,6 +10,7 @@
  */
 
 import { BellOff, BellRing, ChevronRight, TriangleAlert } from 'lucide-react';
+import type { SignalGap } from '@/lib/on-route/off-route-signal';
 import type { OffRouteSignal } from '@/hooks/use-off-route-signal';
 
 function metres(m: number): string {
@@ -32,22 +33,22 @@ export function OffRouteStrip({ offM, onShow, onMute }: { offM: number; onShow: 
   );
 }
 
-export function OffRouteSignalRow({ available, known, signal }: {
-  available: boolean;
-  /** Проверена ли линия, известно. Нет — точки сохранены до появления отметки, а связи не было. */
-  known: boolean;
-  signal: OffRouteSignal;
-}) {
+const GAP_WORDS: Record<SignalGap, string> = {
+  conflict: 'Сигнала схода сейчас нет: линия и точки маршрута описывают разное.',
+  not_a_path: 'Сигнала схода на этом маршруте нет: его линия — не пеший путь.',
+  unverified: 'Сигнала схода на этом маршруте нет: его линия не проверена.',
+  unknown: 'Сигнала схода сейчас нет: проверена ли линия, станет известно при связи.',
+};
+
+export function OffRouteSignalRow({ gap, signal }: { gap: SignalGap | null; signal: OffRouteSignal }) {
   const box = 'w-full rounded-lg px-3.5 py-2.5 text-left';
   const boxStyle = { background: 'var(--bg-card)', border: '1px solid var(--border)' };
-  if (!available) {
+  if (gap) {
     return (
       <div className={`${box} flex items-start gap-2.5`} style={boxStyle}>
         <BellOff className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--text-muted)' }} aria-hidden="true" />
         <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-          {known
-            ? 'Сигнала схода на этом маршруте нет: его линия не проверена. Сверяйтесь с местностью.'
-            : 'Сигнала схода сейчас нет: проверена ли линия, станет известно при связи. Сверяйтесь с местностью.'}
+          {GAP_WORDS[gap]} Сверяйтесь с местностью.
         </p>
       </div>
     );

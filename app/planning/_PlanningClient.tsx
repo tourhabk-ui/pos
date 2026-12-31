@@ -92,7 +92,7 @@ import { RouteTodayMark, RouteTodayNotice, RouteTodayStrip, todayNeedsWords } fr
 import { useRouteToday } from '@/hooks/use-route-today';
 import { useOffRouteSignal } from '@/hooks/use-off-route-signal';
 import { OffRouteSignalRow, OffRouteStrip } from '@/components/field/OffRouteSignal';
-import { lineCanCallBack } from '@/lib/on-route/off-route-signal';
+import { lineCanCallBack, signalGap } from '@/lib/on-route/off-route-signal';
 import { fieldWaypointsFromRoute, trackFromRoute } from '@/lib/on-route/field-waypoints';
 import { photoSrc } from '@/lib/images/variant';
 import { RecoveryCard } from '@/components/field/RecoveryCard';
@@ -2732,10 +2732,10 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
    * данных, наличие карты в телефоне. Экран сам ничего про это не решает.
    */
   // Платформа разрешила вести по линии — карточка зовёт на неё теми же словами,
-  // что на снятый трек: сигнал и карточка не должны спорить.
+  // что на снятый трек, и не зовёт туда, куда не зовёт сигнал.
   const canCallBack = !!track && track.length >= 2 && lineCanCallBack(lineFidelity, navVerdict);
   const recovery = useMemo(() => recoveryState({
-    fidelity: canCallBack ? 'surveyed' : lineFidelity,
+    fidelity: canCallBack ? 'surveyed' : lineFidelity === 'surveyed' ? 'unknown' : lineFidelity,
     hasTrack: !!track && track.length >= 2,
     userOffTrack: approach?.userOffTrack === true,
     offTrackKm: approach?.approachKm ?? null,
@@ -5311,7 +5311,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         )}
 
         {hasRoute && !calculatedPreview && track && track.length >= 2 && (
-          <OffRouteSignalRow available={canCallBack && !approach?.dataConflict} known={navVerdict !== null} signal={offRouteSignal} />
+          <OffRouteSignalRow gap={signalGap(lineFidelity, navVerdict, approach?.dataConflict === true)} signal={offRouteSignal} />
         )}
 
         {/* Прогресс по маршруту — постоянный второй слой под главной задачей
