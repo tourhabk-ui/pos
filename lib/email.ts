@@ -4,6 +4,7 @@
  */
 
 import nodemailer from 'nodemailer';
+import { smtpSender } from '@/lib/notifications/smtp-sender';
 
 export interface EmailOptions {
   to: string;
@@ -44,7 +45,7 @@ export async function sendEmail(opts: EmailOptions): Promise<{ success: boolean;
   const port = parseInt(process.env.SMTP_PORT || '587');
   const user = process.env.SMTP_USER;
   const pass = process.env.SMTP_PASS;
-  const from = process.env.SMTP_FROM || 'noreply@tourhab.ru';
+  const from = smtpSender('noreply@tourhab.ru');
 
   if (!host || !user || !pass) {
     return { success: false, error: 'SMTP не настроен' };
