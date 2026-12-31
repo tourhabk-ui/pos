@@ -100,8 +100,14 @@ export function PlaceMapSheet({
   const sheetRef = useRef<HTMLDivElement>(null);
   const dragStartY = useRef<number | null>(null);
 
+  /**
+   * Смахивание вниз закрывает лист, только когда он пролистан к началу.
+   * Иначе то же движение пальца — прокрутка назад к верху: до 31.12 лист на
+   * телефоне закрывался у человека, который вернулся перечитать начало.
+   */
   function onTouchStart(e: React.TouchEvent) {
-    dragStartY.current = e.touches[0].clientY;
+    const atTop = (sheetRef.current?.scrollTop ?? 0) <= 0;
+    dragStartY.current = atTop ? e.touches[0].clientY : null;
   }
   function onTouchEnd(e: React.TouchEvent) {
     if (dragStartY.current === null) return;

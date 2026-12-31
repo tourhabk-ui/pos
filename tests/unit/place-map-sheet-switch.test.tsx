@@ -5,7 +5,7 @@
  * именем нового места не стоит ни статус, ни описание, ни ссылка прежнего.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), back: vi.fn() }), usePathname: () => '/map' }));
 
 import { PlaceMapSheet } from '@/components/map/PlaceMapSheet';
@@ -95,5 +95,33 @@ describe('лист места: закрытое место и предупреж
     const said = await open({ activeAlerts: [AVALANCHE] });
     expect(said).toContain(AVALANCHE);
     expect(said).not.toContain('Википедия');
+  });
+});
+
+describe('лист места: движение пальца вниз', () => {
+  const swipeDown = (scrolledTo: number) => {
+    heldFetch();
+    const onClose = vi.fn();
+    render(
+      <PlaceMapSheet
+        initialData={{ id: 'p1', title: 'Горелый', locationType: 'volcano', lat: 52.5, lng: 158, description: '' }}
+        userPos={null} isOffline={false} onClose={onClose} distLabel={null}
+      />,
+    );
+    const el = screen.getByTestId('place-map-sheet');
+    el.scrollTop = scrolledTo;
+    fireEvent.touchStart(el, { touches: [{ clientY: 500 }] });
+    // Прокрутка доехала до верха, пока палец ещё на экране: лист всё равно открыт.
+    el.scrollTop = 0;
+    fireEvent.touchEnd(el, { changedTouches: [{ clientY: 640 }] });
+    return onClose;
+  };
+
+  it('пролистанный лист возвращается к началу, а не закрывается', () => {
+    expect(swipeDown(200)).not.toHaveBeenCalled();
+  });
+
+  it('лист у начала смахивание вниз закрывает, как и прежде', () => {
+    expect(swipeDown(0)).toHaveBeenCalledTimes(1);
   });
 });
