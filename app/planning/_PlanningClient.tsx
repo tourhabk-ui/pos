@@ -3250,6 +3250,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
   // Тап по варианту — ПРЕВЬЮ на карте, не фиксация (как в навигаторе)
   function openPreview(r: RoutePreview) {
     const seq = ++previewSeqRef.current;
+    setPreviewLoadingId(null); // прежний запрос свою отметку «загружается» уже не снимет
     // Расчётный автопуть открывается ЛОКАЛЬНО (владелец 28.08, план
     // рендеринга calculated_car): вся геометрия и метрики уже лежат в
     // r.calculated, запроса к /api/routes/[id] тут нет и быть не должно —

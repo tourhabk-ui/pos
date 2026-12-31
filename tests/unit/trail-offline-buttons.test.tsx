@@ -200,6 +200,32 @@ describe('сменить цель можно с первого взгляда', 
     expect(screen.getByPlaceholderText(/^Название места/)).toBeTruthy();
   });
 
+  it('пока один маршрут грузится, открыли другой, уже загруженный, — первый не остаётся «загружается»', { timeout: 30_000 }, async () => {
+    localStorage.setItem('field_sheet_open_v1', '0');
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      const u = String(url);
+      if (u.startsWith('/api/routes?')) return Promise.resolve(new Response(JSON.stringify({ success: true, data: [{ id: 'r1', title: 'Первый' }, { id: 'r2', title: 'Второй' }] })));
+      if (u === '/api/routes/r2') return Promise.resolve(new Response(JSON.stringify({ success: true, data: { waypoints: [{ lat: 53.2, lng: 158.7, position: 0, placeName: 'Вулкан' }] } })));
+      if (u === '/api/routes/r1') return new Promise<Response>(() => undefined);
+      return Promise.reject(new TypeError('Failed to fetch'));
+    }));
+    await open();
+    const row = (name: RegExp) => screen.findByRole('button', { name }, { timeout: 10_000 });
+    const reopen = () => {
+      fireEvent.click(within(screen.getByRole('heading', { name: 'Куда хотите пойти?' }).parentElement!).getByRole('button'));
+      fireEvent.click(screen.getByRole('button', { name: 'Сменить цель' }));
+    };
+    fireEvent.click(screen.getByRole('button', { name: 'Сменить цель' }));
+    fireEvent.click(await row(/^Второй/));
+    await waitFor(() => expect(screen.queryByPlaceholderText(/^Название места/)).toBeNull());
+    reopen();
+    fireEvent.click(await row(/^Первый/));
+    expect((await row(/^Первый/)).textContent).toContain('…');
+    fireEvent.click(await row(/^Второй/));
+    fireEvent.click(await screen.findByRole('button', { name: 'К вариантам' }));
+    expect((await row(/^Первый/)).textContent).toContain('На карте');
+  });
+
   it('расчёт с карточки точки, пришедший после «Сменить цель», не встаёт поверх поиска', { timeout: 30_000 }, async () => {
     localStorage.setItem('field_sheet_open_v1', '0');
     allowGeo();
