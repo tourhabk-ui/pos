@@ -1,9 +1,9 @@
 /**
  * Будильник merge-gate и перезапуск прода при выкате.
  *
- * 31.12 запрос дважды за час попал на перезапуск сайта, остался без ответа и
- * покрасил проверку PR, к которому сбой отношения не имел. Обрыв связи
- * повторяется один раз; ответ прода, даже плохой, не повторяется.
+ * 31.12 запрос дважды за час попал на перезапуск сайта и покрасил проверку PR,
+ * к которому сбой отношения не имел. Повторяется только вызов, который до прода
+ * не дошёл; принятый без ответа и любой ответ не повторяются.
  *
  * Сторож исполняет сам шаг workflow в bash с подменёнными curl и sleep.
  */
@@ -23,19 +23,20 @@ const job = (load(readFileSync(FILE, 'utf-8')) as { jobs: { gate: GateJob } }).j
 
 const OK = '{"success":true,"status":"completed","run_logged":true}';
 
-/** Ответы curl по порядку: 'lost' — обрыв (код 28), иначе HTTP-код и тело. */
-function runStep(answers: Array<'lost' | [string, string]>) {
+/** Ответы curl по порядку: 'down' — не подключились, 'hung' — приняли и молчат, иначе HTTP-код и тело. */
+function runStep(answers: Array<'down' | 'hung' | [string, string]>) {
   const dir = mkdtempSync(join(tmpdir(), 'gate-'));
   dirs.push(dir);
-  answers.forEach((a, i) => writeFileSync(join(dir, `answer-${i + 1}`), a === 'lost' ? 'lost' : `${a[0]}\n${a[1]}`));
+  answers.forEach((a, i) => writeFileSync(join(dir, `answer-${i + 1}`), typeof a === 'string' ? a : `${a[0]}\n${a[1]}`));
   writeFileSync(join(dir, 'curl'), `#!/bin/bash
 echo call >> "${dir}/calls"
 N=$(wc -l < "${dir}/calls" | tr -d ' ')
 A="${dir}/answer-$N"
-if [ "$(head -1 "$A")" = "lost" ]; then printf 000; exit 28; fi
+if [ "$(head -1 "$A")" = "down" ]; then printf '000 0.000000'; exit 28; fi
+if [ "$(head -1 "$A")" = "hung" ]; then printf '000 0.041200'; exit 28; fi
 while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then OUT="$2"; fi; shift; done
 tail -n +2 "$A" > "$OUT"
-printf '%s' "$(head -1 "$A")"
+printf '%s 0.041200' "$(head -1 "$A")"
 `);
   writeFileSync(join(dir, 'sleep'), '#!/bin/bash\nexit 0\n');
   for (const f of ['curl', 'sleep']) chmodSync(join(dir, f), 0o755);
@@ -48,21 +49,27 @@ printf '%s' "$(head -1 "$A")"
   return { code: res.status, out: res.stdout, calls: existsSync(log) ? readFileSync(log, 'utf-8').trim().split('\n').length : 0 };
 }
 
-describe('merge-gate: обрыв связи повторяется один раз', () => {
+describe('merge-gate: повторяется только вызов, не дошедший до прода', () => {
   it('ответил с первого раза — вызов один', () => {
     expect(runStep([['200', OK]])).toMatchObject({ code: 0, calls: 1 });
   });
 
-  it('обрыв, затем ответ — зелёный, и обрыв назван', () => {
-    const r = runStep(['lost', ['200', OK]]);
-    expect(r).toMatchObject({ code: 0, calls: 2 });
-    expect(r.out).toContain('Прод не ответил (попытка 1 из 2)');
+  it('прод перезапускался и поднялся — зелёный, и пропуск назван', () => {
+    const r = runStep(['down', 'down', ['200', OK]]);
+    expect(r).toMatchObject({ code: 0, calls: 3 });
+    expect(r.out).toContain('К проду не подключиться (попытка 2 из 4, curl 28)');
   });
 
-  it('два обрыва подряд — красный, третьей попытки нет', () => {
-    const r = runStep(['lost', 'lost', ['200', OK]]);
-    expect(r).toMatchObject({ code: 1, calls: 2 });
-    expect(r.out).toContain('прод не ответил дважды');
+  it('не поднялся за четыре попытки — красный, пятой нет', () => {
+    const r = runStep(['down', 'down', 'down', 'down', ['200', OK]]);
+    expect(r).toMatchObject({ code: 1, calls: 4 });
+    expect(r.out).toContain('к проду не подключиться, 4 попытки');
+  });
+
+  it('принял запрос и молчит — красный без повтора: оценка может ещё идти', () => {
+    const r = runStep(['hung', ['200', OK]]);
+    expect(r).toMatchObject({ code: 1, calls: 1 });
+    expect(r.out).toContain('прод принял запрос и не ответил');
   });
 
   it('плохой ответ прода не повторяется и остаётся красным', () => {
@@ -70,10 +77,10 @@ describe('merge-gate: обрыв связи повторяется один ра
     expect(runStep([['200', '{"success":false,"status":"partial"}'], ['200', OK]])).toMatchObject({ code: 1, calls: 1 });
   });
 
-  it('две попытки с паузой укладываются в предел задачи', () => {
+  it('три неудачных подключения и полный вызов укладываются в предел задачи', () => {
     const run = job.steps[0].run;
-    const max = Number(run.match(/--max-time (\d+)/)?.[1]);
-    const pause = Number(run.match(/sleep (\d+)/)?.[1]);
-    expect(2 * max + pause).toBeLessThan(job['timeout-minutes'] * 60);
+    const num = (re: RegExp) => Number(run.match(re)?.[1]);
+    const worst = 3 * (num(/--connect-timeout (\d+)/) + num(/sleep (\d+)/)) + num(/--max-time (\d+)/);
+    expect(worst).toBeLessThan(job['timeout-minutes'] * 60);
   });
 });

@@ -24,7 +24,7 @@ concurrency:
 jobs:
   gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 6
     steps:
       - name: Notify Volcano OS merge-gate
         env:
@@ -53,26 +53,32 @@ jobs:
             BODY="{}"
           fi
 
-          # Выкат перезапускает прод, и запрос, попавший на этот миг, остаётся
-          # без ответа (31.12 — дважды за час: #4931, #4933). Обрыв связи
-          # повторяем один раз: оценка PR повторный вызов узнаёт по коммиту.
-          # Ответ прода, даже плохой, не повторяется; два обрыва — красный.
+          # Выкат перезапускает прод, и на это время к нему не подключиться
+          # (31.12 — дважды за час: #4931, #4933, по 136–141 с до отказа).
+          # Повторяется только вызов, который до прода не дошёл: time_connect
+          # равен нулю. Соединились и не дождались ответа — оценка может ещё
+          # идти, второй вызов встал бы поверх неё, поэтому это сразу красный.
           HTTP=""
-          for TRY in 1 2; do
-            if HTTP=$(curl -s -o /tmp/gate_resp.json -w "%{http_code}" \
-              --max-time 130 -X POST \
+          for TRY in 1 2 3 4; do
+            RC=0
+            OUT=$(curl -s -o /tmp/gate_resp.json -w "%{http_code} %{time_connect}" \
+              --connect-timeout 20 --max-time 150 -X POST \
               "https://vedarai.ru/api/cron/volcano-merge-gate" \
               -H "Authorization: Bearer $CRON_SECRET" \
               -H "Content-Type: application/json" \
-              -d "$BODY"); then
+              -d "$BODY") || RC=$?
+            if [ "$RC" = "0" ]; then
+              HTTP="${OUT%% *}"
               break
             fi
-            echo "::warning::Прод не ответил (попытка $TRY из 2)"
-            HTTP=""
-            if [ "$TRY" = "1" ]; then sleep 10; fi
+            case "${OUT##* }" in
+              0|0.000000) echo "::warning::К проду не подключиться (попытка $TRY из 4, curl $RC)" ;;
+              *) echo "Merge gate failed: прод принял запрос и не ответил (curl $RC)"; exit 1 ;;
+            esac
+            if [ "$TRY" != "4" ]; then sleep 20; fi
           done
           if [ -z "$HTTP" ]; then
-            echo "Merge gate failed: прод не ответил дважды"
+            echo "Merge gate failed: к проду не подключиться, 4 попытки"
             exit 1
           fi
 
