@@ -209,6 +209,7 @@ const RAW_ALLOWED: Readonly<Record<string, string>> = {
   'components/places/PlaceTripsterExcursions.tsx': 'снимок с сайта партнёра (Трипстер)',
   'components/field/ObservationSheet.tsx': 'снимок с телефона до отправки (data:)',
   'components/field/QueueRefusals.tsx': 'снимок с телефона до отправки (data:)',
+  'components/map/PlaceThumb.tsx': 'копию 320 готовит страница карты; значок вида — data:',
   'components/places/PhotoUpload.tsx': 'превью файла до загрузки',
   'components/marketplace/SbpQrPayment.tsx': 'QR-код (data:)',
   'components/operator/MessengerConnectCard.tsx': 'QR-код',
