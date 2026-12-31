@@ -232,6 +232,8 @@ export async function searchCommonsByName(placeName: string, opts: Omit<SearchOp
   const titles = (found.query?.search ?? []).map((h) => h.title);
   if (titles.length === 0) return [];
   const out = await candidatesOf(titles, new Map(), Math.min(Math.max(opts.thumbWidth ?? 480, 120), 2000), opts.minWidth ?? 800);
+  // Ответ imageinfo идёт по номеру страницы, а не по порядку поиска.
+  out.sort((a, b) => titles.indexOf(a.title) - titles.indexOf(b.title));
   return out.slice(0, opts.limit ?? 12);
 }
 

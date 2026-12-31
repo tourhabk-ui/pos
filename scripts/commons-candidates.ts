@@ -47,6 +47,28 @@ export function linesFor(place: BarePlace, near: readonly WikiCandidate[], named
   return lines;
 }
 
+/** Оба поиска по месту; отказ одного не выбрасывает найденное другим. */
+export async function findFor(p: BarePlace, pauseMs = PAUSE_MS): Promise<{ lines: string[]; errors: string[] }> {
+  const errors: string[] = [];
+  const attempt = async (kind: string, run: () => Promise<WikiCandidate[]>): Promise<WikiCandidate[]> => {
+    try {
+      return await run();
+    } catch (err) {
+      errors.push(`${kind}: ${err instanceof Error ? err.message : String(err)}`);
+      return [];
+    }
+  };
+  const near = await attempt('рядом', () => searchCommonsPhotos(p.lat, p.lng, { radiusM: radiusFor(p.type), limit: 10, thumbWidth: 640 }));
+  await sleep(pauseMs);
+  const named = await attempt('по имени', () => searchCommonsByName(p.title, { limit: 8, thumbWidth: 640 }));
+  return { lines: linesFor(p, near, named), errors };
+}
+
+/** Каталог пуст или без полного ответа половина мест и больше — отказ, а не «фото нет». */
+export function runFailed(total: number, incomplete: number): boolean {
+  return total === 0 || incomplete * 2 >= total;
+}
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function catalog(): Promise<unknown[]> {
@@ -69,22 +91,17 @@ async function main(): Promise<void> {
   let withPhoto = 0;
   const failed: string[] = [];
   for (const p of places) {
-    try {
-      const near = await searchCommonsPhotos(p.lat, p.lng, { radiusM: radiusFor(p.type), limit: 10, thumbWidth: 640 });
-      await sleep(PAUSE_MS);
-      const named = await searchCommonsByName(p.title, { limit: 8, thumbWidth: 640 });
-      const lines = linesFor(p, near, named);
-      if (lines.length > 0) withPhoto++;
-      lines.forEach(out);
-    } catch (err) {
+    const { lines, errors } = await findFor(p);
+    if (lines.length > 0) withPhoto++;
+    lines.forEach(out);
+    if (errors.length > 0) {
       failed.push(p.slug);
-      out(`FAIL ${p.slug}: ${err instanceof Error ? err.message : String(err)}`);
+      out(`FAIL ${p.slug}: ${errors.join('; ')}`);
     }
     await sleep(PAUSE_MS);
   }
-  out(`итог: спрошено ${places.length - failed.length} из ${places.length}, есть кандидаты у ${withPhoto}, не ответили ${failed.length}`);
-  // Каталог пуст или молчит половина — это отказ, а не «фото нет».
-  if (places.length === 0 || failed.length * 2 > places.length) process.exitCode = 1;
+  out(`итог: полностью спрошено ${places.length - failed.length} из ${places.length}, есть кандидаты у ${withPhoto}, с отказом поиска ${failed.length}`);
+  if (runFailed(places.length, failed.length)) process.exitCode = 1;
 }
 
 if (process.argv[1]?.endsWith('commons-candidates.ts')) {
