@@ -193,26 +193,48 @@ export async function searchCommonsPhotos(
   const distByTitle = new Map<string, number>();
   for (const h of hits) distByTitle.set(h.title, Math.round(h.dist ?? 0));
 
-  // imageinfo батчами до 50 заголовков
-  const titles = hits.map((h) => h.title).slice(0, 50);
+  const candidates = await candidatesOf(hits.map((h) => h.title), distByTitle, thumbWidth, minWidth);
+  candidates.sort((a, b) => (a.distanceM ?? 1e9) - (b.distanceM ?? 1e9));
+  return candidates.slice(0, limit);
+}
+
+/** Имена файлов → свободные снимки с автором и лицензией (imageinfo, до 50 за раз). */
+async function candidatesOf(
+  titles: readonly string[], distByTitle: ReadonlyMap<string, number>, thumbWidth: number, minWidth: number,
+): Promise<WikiCandidate[]> {
   const info = (await commonsFetch({
     action: 'query',
     prop: 'imageinfo',
     iiprop: 'url|extmetadata|size|mime',
     iiurlwidth: String(thumbWidth),
-    titles: titles.join('|'),
+    titles: titles.slice(0, 50).join('|'),
   })) as { query?: { pages?: Record<string, ImageInfoPage> } };
+  return Object.values(info.query?.pages ?? {})
+    .map((page) => buildCandidate(page, page.title ? distByTitle.get(page.title) ?? null : null, minWidth))
+    .filter((c): c is WikiCandidate => c !== null);
+}
 
-  const pages = Object.values(info.query?.pages ?? {});
-  const candidates: WikiCandidate[] = [];
-  for (const page of pages) {
-    const dist = page.title ? distByTitle.get(page.title) ?? null : null;
-    const c = buildCandidate(page, dist, minWidth);
-    if (c) candidates.push(c);
-  }
+/** Слова поиска по имени места: без уточнений в скобках и кавычек, с привязкой к краю. */
+export function commonsNameQuery(placeName: string): string {
+  const name = placeName.replace(/\([^)]*\)/g, ' ').replace(/[«»"—–]/g, ' ').replace(/\s+/g, ' ').trim();
+  return `${name} (Камчатка OR Kamchatka)`;
+}
 
-  candidates.sort((a, b) => (a.distanceM ?? 1e9) - (b.distanceM ?? 1e9));
-  return candidates.slice(0, limit);
+/**
+ * Свободные фото по ИМЕНИ места: у многих снимков Commons координат нет, и
+ * поиск рядом с точкой их не видит. Имя — не доказательство места (тёзки),
+ * поэтому расстояние — null, а выбор только глазами.
+ */
+export async function searchCommonsByName(placeName: string, opts: Omit<SearchOpts, 'radiusM'> = {}): Promise<WikiCandidate[]> {
+  const found = (await commonsFetch({
+    action: 'query', list: 'search', srnamespace: '6', srlimit: '15', srsearch: commonsNameQuery(placeName),
+  })) as { query?: { search?: Array<{ title: string }> } };
+  const titles = (found.query?.search ?? []).map((h) => h.title);
+  if (titles.length === 0) return [];
+  const out = await candidatesOf(titles, new Map(), Math.min(Math.max(opts.thumbWidth ?? 480, 120), 2000), opts.minWidth ?? 800);
+  // Ответ imageinfo идёт по номеру страницы, а не по порядку поиска.
+  out.sort((a, b) => titles.indexOf(a.title) - titles.indexOf(b.title));
+  return out.slice(0, opts.limit ?? 12);
 }
 
 /** Скачивает байты выбранного фото (для последующей обработки sharp). */

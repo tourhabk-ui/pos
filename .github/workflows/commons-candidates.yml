@@ -1,0 +1,38 @@
+name: Фото Commons для мест без снимка — список кандидатов (по маркеру)
+
+# Только чтение (31.12): каталог vedarai.ru и API Wikimedia Commons. Ничего не
+# скачивает, в базу и в репозиторий не пишет; секретов не нужно. Снимок
+# выбирают глазами и кладут миграцией (образцы — 1271, 1655).
+#
+# Где исполняется (§8): раннер. Из контейнера сессии API Commons отвечает 429.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/triggers/commons-candidates.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: commons-candidates
+  cancel-in-progress: false
+
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '20'
+
+      - name: Зависимости
+        run: npm ci --ignore-scripts
+
+      - name: Список кандидатов
+        run: npx tsx scripts/commons-candidates.ts
