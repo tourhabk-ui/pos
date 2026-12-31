@@ -30,7 +30,7 @@ vi.mock('@/hooks/use-wishlist', async (importOriginal) => ({
   useWishlist: () => ({ on: false, busy: false, error: null, localOnly: false, toggle: vi.fn() }),
 }));
 
-import { PlaceMapSheet } from '@/components/map/PlaceMapSheet';
+import { PlaceMapSheet, SHEET_HAZARDS_FAILED, SHEET_NO_DESCRIPTION } from '@/components/map/PlaceMapSheet';
 
 afterEach(() => {
   cleanup();
@@ -94,5 +94,49 @@ describe('PlaceMapSheet — описание догружается с /api/plac
 
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(screen.getByText(/Офлайн-описание/)).toBeTruthy();
+  });
+
+  const sheet = (isOffline: boolean) => render(
+    <PlaceMapSheet
+      initialData={{ id: 'p4', title: 'Пруд', locationType: 'lake', lat: 53.0, lng: 158.0, description: '' }}
+      userPos={null}
+      isOffline={isOffline}
+      onClose={() => {}}
+      distLabel={null}
+    />
+  );
+
+  it('карточка прочиталась без текста — так и сказано; пока грузится — нет', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      json: () => Promise.resolve({ success: true, data: { photoUrl: null, routes: [], description: null } }),
+    }));
+    sheet(false);
+    expect(screen.queryByText(SHEET_NO_DESCRIPTION)).toBeNull();
+    await waitFor(() => expect(screen.getByText(SHEET_NO_DESCRIPTION)).toBeTruthy());
+  });
+
+  it.each([
+    ['суть места', { essence: 'Застывшая лава у моря.' }, 'Застывшая лава у моря.'],
+    ['суть раньше описания', { essence: 'Застывшая лава у моря.', description: 'Длинное описание.' }, 'Застывшая лава у моря.'],
+    ['текст маршрута', { routeText: { title: 'Каменный городок', href: '/routes/x', paragraphs: ['Тропа идёт к останцам.', 'Второй абзац.'] } },
+      'Из описания маршрута «Каменный городок»: Тропа идёт к останцам.'],
+  ])('карточка открывается так: %s — лист говорит то же', async (_name, extra, text) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      json: () => Promise.resolve({ success: true, data: { photoUrl: null, routes: [], description: null, ...extra } }),
+    }));
+    sheet(false);
+    await waitFor(() => expect(screen.getByText(text)).toBeTruthy());
+    expect(screen.queryByText(SHEET_NO_DESCRIPTION)).toBeNull();
+  });
+
+  it('сбой и офлайн не выдаются за «описания нет»', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('нет связи')));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    sheet(false);
+    await waitFor(() => expect(screen.getByText(SHEET_HAZARDS_FAILED)).toBeTruthy());
+    expect(screen.queryByText(SHEET_NO_DESCRIPTION)).toBeNull();
+    cleanup();
+    sheet(true);
+    expect(screen.queryByText(SHEET_NO_DESCRIPTION)).toBeNull();
   });
 });

@@ -4,6 +4,7 @@ import { useWishlist, wishlistLabel, WISHLIST_LOCAL_ONLY_HINT } from '@/hooks/us
 import { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
+import { descriptionLead } from '@/lib/places/description-lead';
 import { X, Navigation, Bookmark, Share2, Download, Sparkles, MapPin } from 'lucide-react';
 import { shareLink, shareOutcomeMessage } from '@/lib/share';
 import { hazardLabelLower } from '@/lib/safety/hazard-labels';
@@ -47,6 +48,20 @@ type DetailState = 'loading' | 'ok' | 'failed';
 export const SHEET_HAZARDS_NONE = 'Опасности в карточке места не записаны — это не значит, что их нет.';
 export const SHEET_HAZARDS_FAILED = 'Опасности места не загрузились — откройте карточку места.';
 export const SHEET_HAZARDS_LOADING = 'Опасности места загружаются…';
+/** Карточка прочиталась, и текста на ней нет (#4919): сбой и загрузка этим не называются. */
+export const SHEET_NO_DESCRIPTION = 'Описания этого места пока нет.';
+
+const words = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null);
+
+/** Текст листа — тот же, которым открывается карточка: суть, за ней описание, а нет их — слова о пути под именем маршрута. */
+export function sheetPlaceText(body: Record<string, unknown>): string | null {
+  const own = descriptionLead(words(body.essence), words(body.description)).lead;
+  if (own) return own;
+  const route = typeof body.routeText === 'object' && body.routeText !== null ? body.routeText as Record<string, unknown> : null;
+  const lead = Array.isArray(route?.paragraphs) ? words(route.paragraphs[0]) : null;
+  const title = words(route?.title);
+  return lead && title ? `Из описания маршрута «${title}»: ${lead}` : null;
+}
 
 /** Строка опасностей листа места. */
 export function sheetHazardsLine(state: DetailState, hazards: readonly string[]): string {
@@ -165,7 +180,7 @@ export function PlaceMapSheet({
         settle({
           photoUrl: (body.photoUrl as string | null) ?? null,
           routes,
-          description: typeof body.description === 'string' ? body.description : null,
+          description: sheetPlaceText(body),
           hazards,
           placeStatus,
           statusUpdatedAt,
@@ -315,6 +330,9 @@ export function PlaceMapSheet({
             <p className="text-xs text-[var(--text-secondary)] leading-relaxed line-clamp-2 mb-2.5">
               {description.split('\n')[0]}
             </p>
+          )}
+          {!description && detailState === 'ok' && (
+            <p className="text-xs text-[var(--text-secondary)] leading-relaxed mb-2.5">{SHEET_NO_DESCRIPTION}</p>
           )}
 
           {/* Статус безопасности по месту (без слова «проверенным», текст от Гло) */}
