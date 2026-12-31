@@ -1557,19 +1557,22 @@ describe('очередь Editor', () => {
       const LIGHT = '0aa97c3c-c4d7-496d-a879-7fa065d7f8de';
       const OLD = 'c1657000-0000-4000-8000-000000000001';
       const ids = [CAPE, LIGHT, OLD];
+      // ark_id нарочно не равен id: отзывы и снимки ссылаются на него, связи и слияние — на id.
+      const ark = (id: string) => `a${id.slice(1)}`;
+      const arks = ids.map(ark);
       const clean = async () => {
         await pool.query(`DELETE FROM kamchatka_routes WHERE slug = ANY($1)`, [['t1657a', 't1657b']]);
-        await pool.query('DELETE FROM reviews WHERE place_id::text = ANY($1)', [ids]);
+        await pool.query('DELETE FROM reviews WHERE place_id::text = ANY($1)', [arks]);
         await pool.query('DELETE FROM place_aliases WHERE place_id = ANY($1)', [ids]);
-        await pool.query('DELETE FROM place_gallery_photos WHERE ark_id::text = ANY($1)', [ids]);
-        await pool.query('DELETE FROM ai_route_images WHERE route_id::text = ANY($1)', [ids]);
+        await pool.query('DELETE FROM place_gallery_photos WHERE ark_id::text = ANY($1)', [arks]);
+        await pool.query('DELETE FROM ai_route_images WHERE route_id::text = ANY($1)', [arks]);
         await pool.query('DELETE FROM places WHERE id = ANY($1) OR slug = ANY($2)', [ids, ['mys-mayachnyj', 'mayak-petropavlovskij', 'staryj-mayak-1657']]);
       };
       await clean();
       try {
         for (const [id, name, slug] of [[CAPE, 'Мыс Маячный', 'mys-mayachnyj'], [LIGHT, 'Маяк Петропавловский', 'mayak-petropavlovskij'], [OLD, 'Старый маяк', 'staryj-mayak-1657']] as const) {
           await pool.query(
-            `INSERT INTO places (id, ark_id, name, slug, lat, lng, location_type, is_visible) VALUES ($1::text, $1::uuid, $2, $3, 52.887866, 158.709018, 'cape', TRUE)`, [id, name, slug]);
+            `INSERT INTO places (id, ark_id, name, slug, lat, lng, location_type, is_visible) VALUES ($1::text, $4::uuid, $2, $3, 52.887866, 158.709018, 'cape', TRUE)`, [id, name, slug, ark(id)]);
         }
         await pool.query('UPDATE places SET is_visible = FALSE, merged_into_id = $1::uuid WHERE id = $2', [LIGHT, OLD]);
         const route = async (slug: string) => (await pool.query<{ id: string }>(
@@ -1580,17 +1583,17 @@ describe('очередь Editor', () => {
         await link(a, LIGHT, 'waypoint');
         await link(b, CAPE, 'nearby');
         await link(b, LIGHT, 'waypoint');
-        await pool.query(`INSERT INTO reviews (place_id, rating, comment) VALUES ($1::uuid, 5, 'отзыв 1657')`, [LIGHT]);
+        await pool.query(`INSERT INTO reviews (place_id, rating, comment) VALUES ($1::uuid, 5, 'отзыв 1657')`, [ark(LIGHT)]);
         await pool.query(readFileSync(join(process.cwd(), 'migrations/977_lighthouse_owner_photos.sql'), 'utf-8'));
         await pool.query(
-          `INSERT INTO place_gallery_photos (ark_id, position, width, height, caption, s3_key) VALUES ($1::uuid, 6, 1, 1, 'кадр мыса', 'k1657')`, [CAPE]);
+          `INSERT INTO place_gallery_photos (ark_id, position, width, height, caption, s3_key) VALUES ($1::uuid, 6, 1, 1, 'кадр мыса', 'k1657')`, [ark(CAPE)]);
 
         const read = async () => ({
           places: (await pool.query('SELECT slug, is_visible AS v, merged_into_id::text AS m, updated_at::text AS u FROM places WHERE id = ANY($1) ORDER BY slug', [ids])).rows,
           links: (await pool.query('SELECT place_id AS p, link_kind AS k FROM route_waypoints WHERE route_id::text = ANY($1) ORDER BY route_id::text = $2', [[a, b], b])).rows,
-          reviews: (await pool.query('SELECT place_id::text AS p FROM reviews WHERE place_id::text = ANY($1)', [ids])).rows,
+          reviews: (await pool.query('SELECT place_id::text AS p FROM reviews WHERE place_id::text = ANY($1)', [arks])).rows,
           aliases: (await pool.query('SELECT place_id AS p, alias AS a FROM place_aliases WHERE place_id = ANY($1)', [ids])).rows,
-          photos: (await pool.query('SELECT position AS n, caption AS c, s3_key AS k FROM place_gallery_photos WHERE ark_id = $1::uuid ORDER BY 1', [CAPE])).rows,
+          photos: (await pool.query('SELECT position AS n, caption AS c, s3_key AS k FROM place_gallery_photos WHERE ark_id = $1::uuid ORDER BY 1', [ark(CAPE)])).rows,
         });
         await pool.query(sql);
         const first = await read();
@@ -1598,7 +1601,7 @@ describe('очередь Editor', () => {
           { slug: 'mayak-petropavlovskij', v: false, m: CAPE }, { slug: 'mys-mayachnyj', v: true, m: null }, { slug: 'staryj-mayak-1657', v: false, m: CAPE }]);
         expect((await resolveMergedTarget('mayak-petropavlovskij'))?.canonical).toBe('mys-mayachnyj');
         expect(first.links).toEqual([{ p: CAPE, k: 'waypoint' }, { p: CAPE, k: 'waypoint' }]);
-        expect(first.reviews).toEqual([{ p: CAPE }]);
+        expect(first.reviews).toEqual([{ p: ark(CAPE) }]);
         expect(first.aliases).toEqual([{ p: CAPE, a: 'Маяк Петропавловский' }]);
         expect(first.photos).toEqual([
           { n: 6, c: 'кадр мыса', k: 'k1657' },

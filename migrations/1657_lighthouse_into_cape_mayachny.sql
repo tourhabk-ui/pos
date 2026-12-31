@@ -50,7 +50,8 @@ ON CONFLICT (tour_id, place_id) DO NOTHING;
 
 DELETE FROM operator_tour_places tp USING _twin_1657 v WHERE tp.place_id::text = v.twin_id::text;
 
-UPDATE reviews r SET place_id = v.keep FROM _twin_1657 v WHERE r.place_id::text = v.twin_id::text;
+-- Отзыв ссылается на places.ark_id, а не на id (162).
+UPDATE reviews r SET place_id = v.keep_ark FROM _twin_1657 v WHERE r.place_id::text = v.twin_ark::text;
 UPDATE user_place_photos u SET place_id = v.keep_id FROM _twin_1657 v WHERE u.place_id::text = v.twin_id::text;
 
 INSERT INTO place_aliases (place_id, alias, source_name)
