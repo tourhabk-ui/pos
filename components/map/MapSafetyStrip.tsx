@@ -53,6 +53,8 @@ export function MapSafetyStrip({ defaultOpen = false, onAlertCountChange, overMa
   // Сводка МЧС закрывается по Escape (живая проверка PR 1, десктоп) — через
   // общую стопку слоёв: одно нажатие закрывает только верхний слой.
   useOverlayEscape(open, closeSummary);
+  // Плашки спрятаны — спрятанная сводка не перехватывает Escape у списка.
+  if (open && overMap === 'hidden') setOpen(false);
   const [selectedZone, setSelectedZone] = useState<string>('all');
   const panelId = useId();
   const riskAsked = useRef(false);

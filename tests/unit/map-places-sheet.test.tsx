@@ -10,8 +10,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 
 // Карточка места грузится лениво: заглушка называет, какое место открыто.
+// Запасная карта — кнопкой: нажатие на точку.
 vi.mock('next/dynamic', () => ({
-  default: () => (p: { initialData?: { title: string } }) => (p.initialData ? <div data-testid="place-card">{p.initialData.title}</div> : null),
+  default: () => (p: { initialData?: { title: string }; onMarkerClick?: (id: string) => void }) => (
+    p.initialData ? <div data-testid="place-card">{p.initialData.title}</div>
+      : p.onMarkerClick ? <button type="button" onClick={() => p.onMarkerClick!('kurilskoe')}>точка на карте</button> : null
+  ),
 }));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) =>
@@ -240,6 +244,39 @@ describe('шторка списка мест', () => {
     act(() => { window.dispatchEvent(new Event('offline')); });
     const row = within(screen.getByTestId('mobile-places-sheet')).getByRole('button', { name: /^Авачинский/ });
     expect(row.querySelector('img')!.dataset.thumb).toBe('kind');
+  });
+
+  it('обрыв сети при открытом списке: список остаётся, запись «Назад» одна и та же', async () => {
+    await openSheet();
+    await waitFor(() => expect(window.history.state?.mapPlacesSheet).toBe(true));
+    const push = vi.spyOn(window.history, 'pushState');
+    const back = vi.spyOn(window.history, 'back');
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 60)); });
+    expect(screen.getByTestId('mobile-places-sheet')).toBeTruthy();
+    expect([push.mock.calls.length, back.mock.calls.length]).toEqual([0, 0]);
+    expect(window.history.state?.mapPlacesSheet).toBe(true);
+  });
+
+  it('нажали точку на живой карте — вместо списка её карточка; открыли список — карточки нет', async () => {
+    await openSheet();
+    fireEvent.click(screen.getByRole('button', { name: 'точка на карте' }));
+    expect(screen.getByTestId('place-card').textContent).toBe('Курильское озеро');
+    expect(screen.queryByTestId('mobile-places-sheet')).toBeNull();
+    await waitFor(() => expect(window.history.state?.mapPlacesSheet).toBeUndefined());
+    fireEvent.click(screen.getByTestId('mobile-list-pill'));
+    expect(screen.getByTestId('mobile-places-sheet')).toBeTruthy();
+    expect(screen.queryByTestId('place-card')).toBeNull();
+  });
+
+  it('спрятанная сводка МЧС Escape не перехватывает: закрывается список', async () => {
+    const s = await openSheet();
+    fireEvent.click(screen.getByTestId('mchs-summary-toggle'));
+    expect(screen.getByTestId('mchs-summary-dropdown')).toBeTruthy();
+    fireEvent.click(s.getByRole('button', { name: 'Развернуть список' }));
+    expect(screen.queryByTestId('mchs-summary-dropdown')).toBeNull();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByTestId('mobile-places-sheet')).toBeNull();
   });
 
   it('порядок: сначала с маршрутом или турами, и это сказано; ссылки «Все N мест списком» нет', async () => {

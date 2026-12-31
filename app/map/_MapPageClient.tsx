@@ -67,6 +67,7 @@ import type { MapFocus } from '@/lib/map/map-target';
 import { MapFocusNotice } from '@/components/map/MapFocusNotice';
 import { MapFallbackNotice, type MapUnavailableReason } from '@/components/map/MapFallbackNotice';
 import { MapCategoryOptions } from '@/components/map/MapCategoryOptions';
+import { useBackToClose } from '@/hooks/use-back-to-close';
 import { MobilePlacesSheet, type SheetSize } from '@/components/map/MobilePlacesSheet';
 import type { VedarMapHandle } from '@/components/shared/VedarMap';
 import type { LeafletZoomHandle } from '@/components/shared/LeafletMap';
@@ -328,7 +329,6 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   const [mobileListOpen, setMobileListOpen] = useState(false);
   const [listSize, setListSize] = useState<SheetSize>('half');
   const [listHeight, setListHeight] = useState(0);
-  const openMobileList = useCallback(() => { setListSize('half'); setMobileListOpen(true); }, []);
   const [layersOpen, setLayersOpen] = useState(false);
   const [baseLayer, setBaseLayer] = useState<MapBaseLayer>(DEFAULT_BASE_LAYER);
   const lastWorkingBaseRef = useRef<MapBaseLayer>(DEFAULT_BASE_LAYER);
@@ -542,6 +542,18 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   const SOS_CONTACTS = EMERGENCY_NUMBERS;
 
   const selectedPlaceData = selectedPlaceId ? allRoutes.find(r => r.id === selectedPlaceId) ?? null : null;
+
+  // Список и карточка места или толчка — один низ экрана: открылось одно, другое закрыто.
+  const openMobileList = useCallback(() => {
+    setSelectedPlaceId(null);
+    setVedarPlaceHit(null);
+    setQuakeHit(null);
+    setListSize('half');
+    setMobileListOpen(true);
+  }, []);
+  const closeMobileList = useCallback(() => setMobileListOpen(false), []);
+  if (mobileListOpen && (selectedPlaceData || vedarPlaceHit || quakeHit)) setMobileListOpen(false);
+  useBackToClose(mobileListOpen, closeMobileList, 'mapPlacesSheet');
 
   // Владелец 10.09: «никаких активностей маршрутов и туров на этой карте» —
   // /map зовёт /api/routes?kind=place, значит каждая точка здесь ЕСТЬ место
@@ -943,7 +955,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       onSelectCategory={handleSelectCategory}
       distanceTo={distanceTo}
       onPick={handlePickFound}
-      onClose={() => setMobileListOpen(false)}
+      onClose={closeMobileList}
       size={listSize}
       onSize={setListSize}
       onHeight={setListHeight}

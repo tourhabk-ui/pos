@@ -24,7 +24,6 @@ import { MapSearchStart, type MapSearchStartProps } from '@/components/map/MapSe
 import { MapVoiceButton } from '@/components/map/MapVoiceButton';
 import { PlaceThumb } from '@/components/map/PlaceThumb';
 import { FoundTitle, PlaceFacts, PlacesNotFound, SearchReadingNote } from '@/components/map/MapSearchText';
-import { useBackToClose } from '@/hooks/use-back-to-close';
 import { useOverlayEscape } from '@/hooks/use-modal-dialog';
 import { plural } from '@/lib/home/data-freshness';
 import { offersFirst } from '@/lib/map/place-list-order';
@@ -104,7 +103,6 @@ export function MobilePlacesSheet({
 }: MobilePlacesSheetProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   useOverlayEscape(true, onClose, rootRef);
-  useBackToClose(onClose, 'mapPlacesSheet');
   // Диктор читает открывшийся список; Tab после него свободен — карта живая.
   useEffect(() => { rootRef.current?.focus({ preventScroll: true }); }, []);
   const onHeightRef = useRef(onHeight);

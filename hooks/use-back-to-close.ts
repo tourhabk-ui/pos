@@ -5,13 +5,16 @@
  * просмотра снимков (components/shared/PhotoLightbox): пока слой на экране, в
  * истории лежит своя запись; закрыли иначе — запись снимается, чтобы «Назад»
  * потом не стоял на месте. Ушли по ссылке — верхняя запись уже чужая, её не трогаем.
+ * Зовёт хук тот, кто держит «открыт»: слой, пересобранный при обрыве сети, снял бы
+ * запись и положил новую наперегонки.
  */
 import { useEffect, useRef } from 'react';
 
-export function useBackToClose(onClose: () => void, mark: string): void {
+export function useBackToClose(open: boolean, onClose: () => void, mark: string): void {
   const onCloseRef = useRef(onClose);
   useEffect(() => { onCloseRef.current = onClose; });
   useEffect(() => {
+    if (!open) return;
     let pushed = false;
     let popped = false;
     const onPop = () => { popped = true; onCloseRef.current(); };
@@ -26,5 +29,5 @@ export function useBackToClose(onClose: () => void, mark: string): void {
       window.removeEventListener('popstate', onPop);
       if (pushed && !popped && window.history.state?.[mark]) window.history.back();
     };
-  }, [mark]);
+  }, [open, mark]);
 }
