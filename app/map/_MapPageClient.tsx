@@ -19,6 +19,7 @@ import EmergencyAction, { EmergencyMiniAppLine } from '@/components/shared/Emerg
 import { AssistantButton } from '@/components/shared/AssistantButton';
 import { MarkerType, type MapMarkerGeometry } from '@/components/shared/leaflet-types';
 import { PLACE_KIND_COLOR } from '@/lib/map/place-marker-icons';
+import { photoSrc } from '@/lib/images/variant';
 import { PLACE_GROUPS, placeMatchesFilter } from '@/lib/map/place-filter';
 import type { VedarMapPlaceHit, VedarMapQuake } from '@/components/shared/VedarMap';
 import { useMapQuakes, MAP_QUAKE_HOURS } from '@/hooks/useMapQuakes';
@@ -66,7 +67,7 @@ import type { MapFocus } from '@/lib/map/map-target';
 import { MapFocusNotice } from '@/components/map/MapFocusNotice';
 import { MapFallbackNotice, type MapUnavailableReason } from '@/components/map/MapFallbackNotice';
 import { MapCategoryOptions } from '@/components/map/MapCategoryOptions';
-import { MobilePlacesSheet } from '@/components/map/MobilePlacesSheet';
+import { MobilePlacesSheet, type SheetSize } from '@/components/map/MobilePlacesSheet';
 import type { VedarMapHandle } from '@/components/shared/VedarMap';
 import type { LeafletZoomHandle } from '@/components/shared/LeafletMap';
 import { MapSafetyStrip } from '@/components/map/MapSafetyStrip';
@@ -185,6 +186,8 @@ interface RoutePoint {
   aliases?: string[] | null;
   /** places.slug — для списка «Топ-16 МЧС» (T-346). */
   urlSlug?: string | null;
+  /** Уменьшенный снимок для строки списка; null — снимка нет, undefined — офлайн-кэш. */
+  thumbUrl?: string | null;
 }
 
 const VOLCANO_STATUS_COLOR: Record<string, string> = {
@@ -323,6 +326,9 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   const [desktopPanelCollapsed, setDesktopPanelCollapsed] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [mobileListOpen, setMobileListOpen] = useState(false);
+  const [listSize, setListSize] = useState<SheetSize>('half');
+  const [listHeight, setListHeight] = useState(0);
+  const openMobileList = useCallback(() => { setListSize('half'); setMobileListOpen(true); }, []);
   const [layersOpen, setLayersOpen] = useState(false);
   const [baseLayer, setBaseLayer] = useState<MapBaseLayer>(DEFAULT_BASE_LAYER);
   const lastWorkingBaseRef = useRef<MapBaseLayer>(DEFAULT_BASE_LAYER);
@@ -627,7 +633,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
         if (!data.success) return;
         const points: RoutePoint[] = (data.data ?? [])
           .filter((r: { lat: number | null; lng: number | null }) => r.lat != null && r.lng != null)
-          .map((r: { id: string; title: string; locationType: string | null; activityType: string | null; lat: number; lng: number; description: string; volcanoStatus?: string | null; geometry?: MapMarkerGeometry | null; isOpen?: boolean | null; parkClosure?: string | null; onRoute?: boolean | null; urlSlug?: string | null; placeTours?: number | null; aliases?: string[] | null }) => ({
+          .map((r: { id: string; title: string; locationType: string | null; activityType: string | null; lat: number; lng: number; description: string; volcanoStatus?: string | null; geometry?: MapMarkerGeometry | null; isOpen?: boolean | null; parkClosure?: string | null; onRoute?: boolean | null; urlSlug?: string | null; placeTours?: number | null; aliases?: string[] | null; imageUrl?: string | null }) => ({
             id:           r.id,
             title:         r.title,
             locationType:  r.locationType ?? 'other',
@@ -645,6 +651,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             urlSlug:       r.urlSlug ?? null,
             placeTours:    r.placeTours ?? null,
             aliases:       r.aliases ?? null,
+            // `size=card` — копия для плитки каталога; строке списка хватает 320 px.
+            thumbUrl:      r.imageUrl ? photoSrc(r.imageUrl.replace(/\?size=card$/, ''), 320) : null,
           }));
         setAllRoutes(byPlaceName(points, (p) => p.title));
       } catch {
@@ -765,6 +773,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
 
   const handleFocusPanelPlace = useCallback((pt: MapPanelPlace) => {
     setMobileListOpen(false);
+    // Ждать карту остаётся последнему выбору, а не прежнему.
+    pendingCenterRef.current = null;
     if (vedarReady && !isOffline) {
       setSelectedPlaceId(null);
       setVedarPlaceHit({ id: pt.id, name: pt.title, kind: pt.locationType, lat: pt.lat, lng: pt.lng });
@@ -807,7 +817,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
         .map(({ place, m }) => ({ place, distance: formatDistanceLabel(m) })),
       onPickRecent: (id) => { const p = byId.get(id); if (p) handlePickFound(p); },
       onRemoveRecent: (id) => setRecentPlaces(removeRecentPlace(readRecentPlaces(), id)),
-      onPickKind: (id) => { handleSelectCategory(id); setSearchOpen(false); setMobileListOpen(true); },
+      onPickKind: (id) => { handleSelectCategory(id); setSearchOpen(false); openMobileList(); },
       onPick: handlePickFound,
     };
   }, [allRoutes, recentPlaces, countFor, distanceTo, handlePickFound, handleSelectCategory]);
@@ -907,6 +917,11 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
 
   const showEarthquakesOverlay = overlays.earthquakes || quakesMode;
 
+  // Открыт список — полоса безопасности лежит на карте плашками, и карта занимает её место.
+  const mapHeight = mobileListOpen ? `calc(${FULL_BLEED_MAP_HEIGHT} + ${MAP_SAFETY_STRIP_PX}px)` : FULL_BLEED_MAP_HEIGHT;
+  /** Над открытым списком: его высота плюс выступ контейнера карты ниже экрана. */
+  const aboveList = (gap: number) => `calc(${listHeight + gap}px + var(--sheet-overhang, 0px))`;
+
   // Один список на оба экрана карты — с сетью и без неё (#4932).
   const placesSheet = !compact && mobileListOpen && (
     <MobilePlacesSheet
@@ -929,6 +944,9 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       distanceTo={distanceTo}
       onPick={handlePickFound}
       onClose={() => setMobileListOpen(false)}
+      size={listSize}
+      onSize={setListSize}
+      onHeight={setListHeight}
     />
   );
 
@@ -1009,7 +1027,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               {!compact && allRoutes.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setMobileListOpen(true)}
+                  onClick={openMobileList}
                   className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-bold whitespace-nowrap min-h-[44px] bg-[var(--bg-card)] text-[var(--accent)] border border-[var(--border)]"
                 >
                   <Search className="w-4 h-4" aria-hidden="true" />
@@ -1251,6 +1269,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
         <MapSafetyStrip
           defaultOpen={openSafety}
           onAlertCountChange={setRegionalAlertCount}
+          overMap={mobileListOpen ? (listSize === 'full' ? 'hidden' : 'float') : null}
         />
       )}
       </div>
@@ -1384,7 +1403,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             aria-label="Интерактивная карта Камчатки"
             data-testid="map-v2-shell"
             className="relative flex w-full bg-[var(--bg-secondary)]"
-            style={{ height: consentReserve > 0 ? `calc(${FULL_BLEED_MAP_HEIGHT} - ${consentReserve}px)` : FULL_BLEED_MAP_HEIGHT }}
+            style={{ height: consentReserve > 0 ? `calc(${mapHeight} - ${consentReserve}px)` : mapHeight }}
           >
             {/* Десктоп 1440 px: левая панель 380 px со сворачивающим ярлыком ◀/▶ */}
             <MapDesktopPanel
@@ -1445,7 +1464,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                       } : null}
                       center={focusCenter ?? OVERVIEW_CENTER}
                       zoom={focusCenter ? PLACE_FOCUS_ZOOM : OVERVIEW_ZOOM}
-                      height={FULL_BLEED_MAP_HEIGHT}
+                      height={mapHeight}
                       showUserLocation={showMyLocation}
                       showZoomButtons={false}
                       packs={regionPacks}
@@ -1475,7 +1494,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                     zoom={focusCenter ? PLACE_FOCUS_ZOOM_LEAFLET : OVERVIEW_ZOOM_LEAFLET}
                     keepView={focusCenter !== null}
                     markers={allMarkers}
-                    height={FULL_BLEED_MAP_HEIGHT}
+                    height={mapHeight}
                     onMarkerClick={handleMarkerClick}
                     onZoomHandle={handleLeafletZoom}
                     clusterVariant={compact ? 'default' : 'ocean'}
@@ -1490,7 +1509,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                     showUserLocation={showMyLocation}
                     locationPriority="highAccuracy"
                     topInset={gpsButtonInset}
-                    bottomInset={counterInset}
+                    // Подпись источника — над списком и рядом кнопок (44px), а не под ними.
+                    bottomInset={mobileListOpen ? listHeight + (listSize === 'full' ? 0 : 56) : counterInset}
                   />
                 )}
               </MapErrorBoundary>
@@ -1554,7 +1574,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                     onPick={handlePickFound}
                     onClose={() => setSearchOpen(false)}
                     searchRef={mobileSearchRef}
-                    onShowAll={() => { setSearchOpen(false); setMobileListOpen(true); }}
+                    onShowAll={() => { setSearchOpen(false); openMobileList(); }}
                   />
                 )}
 
@@ -1681,8 +1701,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                   безопасный отступ над атрибуцией, BottomNav и куки-плашкой */}
               <div
                 data-testid="map-thumb-controls"
-                className={`absolute right-3 flex gap-2 ${selectedPlaceData || vedarPlaceHit ? `z-[685] max-lg:flex-row max-lg:items-center ${THUMB_ABOVE_SHEET_BOTTOM}` : 'z-[520] flex-col items-end'} ${!(selectedPlaceData || vedarPlaceHit) ? (baseLayer === 'satellite' ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+52px)]' : 'bottom-[calc(env(safe-area-inset-bottom,0px)+32px)]') : 'lg:bottom-20'} lg:flex-col lg:items-end lg:bottom-20`}
-                style={consentLift > 0 ? { bottom: consentLift + 26 } : undefined}
+                className={`absolute right-3 gap-2 ${mobileListOpen && listSize === 'full' ? 'hidden' : 'flex'} ${selectedPlaceData || vedarPlaceHit ? `z-[685] max-lg:flex-row max-lg:items-center ${THUMB_ABOVE_SHEET_BOTTOM}` : mobileListOpen ? 'z-[520] items-center' : 'z-[520] flex-col items-end'} ${!(selectedPlaceData || vedarPlaceHit) ? (baseLayer === 'satellite' ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+52px)]' : 'bottom-[calc(env(safe-area-inset-bottom,0px)+32px)]') : 'lg:bottom-20'} lg:flex-col lg:items-end lg:bottom-20`}
+                style={mobileListOpen ? { bottom: aboveList(8) } : consentLift > 0 ? { bottom: consentLift + 26 } : undefined}
               >
                 <button
                   type="button"
@@ -1733,13 +1753,14 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               {/* Мобилка 390 px: плавающая пилюля «Список · N» вместо постоянной шторки */}
               <div
                 ref={vedarReady ? undefined : counterRef}
+                hidden={mobileListOpen}
                 className={`lg:hidden absolute left-1/2 -translate-x-1/2 z-[520] ${baseLayer === 'satellite' ? 'bottom-[calc(env(safe-area-inset-bottom,0px)+52px)]' : 'bottom-[calc(env(safe-area-inset-bottom,0px)+32px)]'}`}
                 style={consentLift > 0 ? { bottom: consentLift + 26 } : undefined}
               >
                 <button
                   type="button"
                   data-testid="mobile-list-pill"
-                  onClick={() => { setMobileListOpen(true); }}
+                  onClick={openMobileList}
                   className="inline-flex items-center gap-2 min-h-[44px] px-5 rounded-full border border-[var(--border)] bg-[var(--bg-card)] text-sm font-semibold text-[var(--text-primary)] shadow-lg tabular-nums hover:bg-[var(--bg-hover)] transition-colors"
                 >
                   <List className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
@@ -1762,7 +1783,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                 <p
                   data-testid="map-attribution"
                   className={`absolute right-3 ${selectedPlaceData || vedarPlaceHit ? `z-[685] ${ATTRIBUTION_ABOVE_SHEET_BOTTOM}` : 'z-[510]'} bottom-[calc(env(safe-area-inset-bottom,0px)+6px)] lg:bottom-4 max-w-[calc(100%-24px)] ${baseLayer === 'satellite' ? 'whitespace-normal text-right' : 'truncate'} ${(selectedPlaceData || vedarPlaceHit) && baseLayer === 'satellite' ? 'lg:max-w-[min(calc(100%-24px),calc((100vw-36rem)/2-24px))]' : ''} rounded px-2 py-0.5 text-[11px] leading-tight border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-muted)]`}
-                  style={consentLift > 0 ? { bottom: consentLift } : undefined}
+                  style={mobileListOpen ? { bottom: aboveList(listSize === 'full' ? 6 : 60) } : consentLift > 0 ? { bottom: consentLift } : undefined}
                 >
                   {baseLayer === 'satellite' && (
                     <>

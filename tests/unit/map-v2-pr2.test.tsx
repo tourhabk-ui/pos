@@ -135,12 +135,12 @@ describe('фикс 4: мелочи 390 px и высота шапки', () => {
     expect(onRoute.className).not.toContain('truncate');
   });
 
-  it('ссылки внизу мобильной шторки — тап-зона не ниже 44 px', async () => {
+  it('ссылка на Кузьмича внизу мобильной шторки — тап-зона не ниже 44 px', async () => {
     await showMap();
     fireEvent.click(screen.getByTestId('mobile-list-pill'));
     const sheet = screen.getByTestId('mobile-places-sheet');
     const links = Array.from(sheet.querySelectorAll('a')).filter((a) => !(a.getAttribute('href') ?? '').startsWith('/places/'));
-    expect(links.length).toBe(2);
+    expect(links.length).toBe(1);
     for (const a of links) expect(a.className).toContain('min-h-[44px]');
   });
 

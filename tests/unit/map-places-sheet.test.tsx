@@ -2,7 +2,8 @@
 /**
  * Список мест карты на телефоне — с поиском и фильтрами в самой шторке (#4926,
  * слово владельца 31.12: «список на карте должен быть с поиском и фильтрами а
- * не списком»). Судит рендер настоящей страницы карты.
+ * не списком»). Судит рендер настоящей страницы карты. С #4938 карта под
+ * шторкой живая, высот три, в строке — снимок места, виды мест — кнопками.
  */
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -35,7 +36,7 @@ const place = (id: string, title: string, locationType: string, lat: number, ext
   id, title, locationType, activityType: null, lat, lng: 158.6, description: '', onRoute: false, urlSlug: id, placeTours: 0, ...extra,
 });
 const PLACES = [
-  place('avacha', 'Авачинский вулкан', 'volcano', 53.25, { placeTours: 3, onRoute: true }),
+  place('avacha', 'Авачинский вулкан', 'volcano', 53.25, { placeTours: 3, onRoute: true, imageUrl: '/api/images/route/5428e795-f9d3-44cd-9b12-b7787386d0ba?size=card' }),
   place('kurilskoe', 'Курильское озеро', 'lake', 51.45, { placeTours: 1, parkClosure: 'Маршруты парка закрыты' }),
   place('mutnovsky', 'Мутновский вулкан', 'volcano', 52.45),
 ];
@@ -72,8 +73,7 @@ describe('шторка списка мест', () => {
     const s = await openSheet();
     fireEvent.change(s.getByRole('searchbox'), { target: { value: 'мутнов' } });
     expect(titles(s)).toEqual(['Мутновский вулкан']);
-    expect(heading(s)).toBe('Места на карте · 1');
-    expect(s.getByRole('status').textContent).toBe('Поиск «мутнов» по всем местам');
+    expect(heading(s)).toBe('Поиск «мутнов» по всем местам · 1 место');
     const top = screen.getAllByLabelText<HTMLInputElement>('Поиск места на карте').find((el) => el.placeholder === 'Место или вулкан')!;
     expect(top.value).toBe('мутнов');
     // Второго поля поиска на экране нет, пока открыт список.
@@ -87,10 +87,9 @@ describe('шторка списка мест', () => {
     const s = await openSheet();
     fireEvent.click(s.getByRole('button', { name: 'С турами · 2' }));
     expect(titles(s)).toEqual(['Авачинский вулкан', 'Курильское озеро']);
-    fireEvent.change(s.getByLabelText('Категория мест'), { target: { value: 'volcano' } });
+    fireEvent.click(s.getByRole('button', { name: 'Вулканы · 2' }));
     expect(titles(s)).toEqual(['Авачинский вулкан']);
-    expect(heading(s)).toBe('Места на карте · 1');
-    expect(s.getByRole('status').textContent).toBe('Вулканы · только с турами');
+    expect(heading(s)).toBe('Вулканы · только с турами · 1 место');
     fireEvent.click(s.getByRole('button', { name: 'Все · 3' }));
     expect(titles(s)).toHaveLength(3);
     expect(s.getByRole('button', { name: 'Все · 3' }).getAttribute('aria-pressed')).toBe('true');
@@ -151,12 +150,13 @@ describe('шторка списка мест', () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => (
       String(url).startsWith('/api/routes') ? base(url) : new Response('{}', { status: 500 }))));
     const s = await openSheet();
-    fireEvent.change(s.getByLabelText('Категория мест'), { target: { value: 'quakes' } });
+    fireEvent.click(s.getByRole('button', { name: 'Ещё' }));
+    fireEvent.click(await s.findByRole('button', { name: 'Землетрясения за сутки · не прочитаны' }));
     expect(await s.findByText(/^Свежая сводка о толчках не загрузилась\. Чтобы вернуть список мест/)).toBeTruthy();
     expect(s.queryByText(/На карте сейчас толчки/)).toBeNull();
   });
 
-  it('экран стал широким — шторка закрывается и отпускает прокрутку страницы', async () => {
+  it('экран стал широким — шторка закрывается', async () => {
     let wide = false;
     const listeners = new Set<() => void>();
     vi.stubGlobal('matchMedia', (query: string) => ({
@@ -165,14 +165,12 @@ describe('шторка списка мест', () => {
       removeEventListener: (_: string, fn: () => void) => { listeners.delete(fn); },
     }));
     await openSheet();
-    expect(document.body.style.overflow).toBe('hidden');
     wide = true;
     act(() => { listeners.forEach((fn) => fn()); });
     expect(screen.queryByTestId('mobile-places-sheet')).toBeNull();
-    expect(document.body.style.overflow).toBe('');
   });
 
-  it('список разворачивается кнопкой и смахиванием, вниз — уменьшается и закрывается', async () => {
+  it('список разворачивается кнопкой и смахиванием, вниз — уменьшается до низкой и закрывается с неё', async () => {
     const s = await openSheet();
     const sheet = screen.getByTestId('mobile-places-sheet');
     const swipe = (from: number, to: number) => {
@@ -187,6 +185,98 @@ describe('шторка списка мест', () => {
     expect(sheet.dataset.size).toBe('full');
     swipe(200, 400);
     swipe(200, 400);
+    // С половины список не закрывается: остаются поиск, фильтры и счётчик.
+    expect(sheet.dataset.size).toBe('low');
+    expect(titles(s)).toEqual([]);
+    expect(heading(s)).toBe('3 места');
+    expect(s.getByRole('searchbox')).toBeTruthy();
+    swipe(200, 400);
     expect(screen.queryByTestId('mobile-places-sheet')).toBeNull();
+  });
+
+  it('карта под списком живая: затемнения, ловушки фокуса и замка прокрутки нет; Escape закрывает', async () => {
+    await openSheet();
+    const sheet = screen.getByTestId('mobile-places-sheet');
+    expect(sheet.getAttribute('aria-modal')).toBeNull();
+    expect(document.body.style.overflow).toBe('');
+    // Затемнение — слой во весь экран рядом со шторкой.
+    expect([...sheet.parentElement!.children].filter((el) => el !== sheet && /\binset-0\b/.test(el.className))).toEqual([]);
+    expect(document.activeElement).toBe(sheet);
+    // Tab с последнего элемента не возвращается в начало шторки: ловушки нет.
+    const last = [...sheet.querySelectorAll<HTMLElement>('a, button')].at(-1)!;
+    last.focus();
+    expect(fireEvent.keyDown(last, { key: 'Tab' })).toBe(true);
+    fireEvent.keyDown(last, { key: 'Escape' });
+    expect(screen.queryByTestId('mobile-places-sheet')).toBeNull();
+  });
+
+  it('«Назад» закрывает список и оставляет на карте; закрыли крестиком — своей записи в истории не остаётся', async () => {
+    const s = await openSheet();
+    await waitFor(() => expect(window.history.state?.mapPlacesSheet).toBe(true));
+    act(() => { window.history.back(); });
+    await waitFor(() => expect(screen.queryByTestId('mobile-places-sheet')).toBeNull());
+    expect(s).toBeTruthy();
+    fireEvent.click(screen.getByTestId('mobile-list-pill'));
+    await waitFor(() => expect(window.history.state?.mapPlacesSheet).toBe(true));
+    fireEvent.click(screen.getByRole('button', { name: 'Закрыть список мест' }));
+    await waitFor(() => expect(window.history.state?.mapPlacesSheet).toBeUndefined());
+  });
+
+  it('в строке — уменьшенный снимок; нет его, не загрузился или пропала сеть — значок вида', async () => {
+    const s = await openSheet();
+    const thumb = (title: RegExp) => s.getByRole('button', { name: title }).querySelector('img')!;
+    const photo = thumb(/^Авачинский/);
+    expect(photo.getAttribute('src')).toBe('/api/images/route/5428e795-f9d3-44cd-9b12-b7787386d0ba?w=320');
+    expect(thumb(/^Мутновский/).dataset.thumb).toBe('kind');
+    expect(thumb(/^Мутновский/).getAttribute('src')).toMatch(/^data:image\/svg/);
+    // Вулкан и озеро — разные значки.
+    expect(thumb(/^Мутновский/).getAttribute('src')).not.toBe(thumb(/^Курильское/).getAttribute('src'));
+    fireEvent.error(photo);
+    expect(thumb(/^Авачинский/).dataset.thumb).toBe('kind');
+  });
+
+  it('пропала сеть — вместо снимка значок вида', async () => {
+    await openSheet();
+    act(() => { window.dispatchEvent(new Event('offline')); });
+    const row = within(screen.getByTestId('mobile-places-sheet')).getByRole('button', { name: /^Авачинский/ });
+    expect(row.querySelector('img')!.dataset.thumb).toBe('kind');
+  });
+
+  it('порядок: сначала с маршрутом или турами, и это сказано; ссылки «Все N мест списком» нет', async () => {
+    PLACES.unshift(place('asacha', 'Асача', 'volcano', 52.3));
+    try {
+      render(<MapPageClient mapPackBaseUrl={null} />);
+      await waitFor(() => expect(screen.getByTestId('mobile-list-pill').textContent).toContain('Список · 4'));
+      fireEvent.click(screen.getByTestId('mobile-list-pill'));
+      const sheet = screen.getByTestId('mobile-places-sheet');
+      const at = ['Авачинский вулкан', 'Курильское озеро', 'Асача', 'Мутновский вулкан'].map((t) => sheet.textContent!.indexOf(t));
+      expect(at.every((i) => i >= 0)).toBe(true);
+      expect(at).toEqual([...at].sort((a, b) => a - b));
+      expect(within(sheet).getByText('Сначала с маршрутом или турами, внутри — по алфавиту')).toBeTruthy();
+      expect(sheet.textContent).not.toMatch(/мест списком/);
+      // У Топ-16 — порядок отчёта МЧС, а не наш.
+      fireEvent.click(within(sheet).getByRole('button', { name: /^Топ-16 МЧС · популярные маршруты/ }));
+      expect(within(sheet).getByRole('heading').textContent).toContain('популярные маршруты Камчатки по данным МЧС за 2026 год');
+    } finally { PLACES.shift(); }
+  });
+
+  it('виды мест — кнопками, выпадающего списка нет; второе нажатие снимает вид', async () => {
+    const s = await openSheet();
+    expect(s.queryByRole('combobox')).toBeNull();
+    const volcano = s.getByRole('button', { name: 'Вулканы · 2' });
+    fireEvent.click(volcano);
+    expect(volcano.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(volcano);
+    expect(titles(s)).toHaveLength(3);
+  });
+
+  it('сводка МЧС и «Я вернулся» — плашками над картой, на почти полном экране их нет; закрыли — полоса прежняя', async () => {
+    const s = await openSheet();
+    const strip = screen.getByTestId('map-safety-strip');
+    expect(strip.dataset.overMap).toBe('float');
+    fireEvent.click(s.getByRole('button', { name: 'Развернуть список' }));
+    expect(strip.dataset.overMap).toBe('hidden');
+    fireEvent.click(s.getByRole('button', { name: 'Закрыть список мест' }));
+    expect(strip.dataset.overMap).toBeUndefined();
   });
 });

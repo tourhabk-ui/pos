@@ -174,7 +174,7 @@ describe('пустое поле', () => {
     expect(start().queryByRole('region', { name: 'Недавние места' })).toBeNull();
     expect(within(start().getByRole('region', { name: 'Виды мест' })).getAllByRole('button').map((b) => b.textContent)).toEqual(['Вулканы · 2', 'Озёра · 1']);
     fireEvent.click(start().getByRole('button', { name: 'Озёра · 1' }));
-    expect(within(screen.getByTestId('mobile-places-sheet')).getByRole('heading').textContent).toBe('Места на карте · 1');
+    expect(within(screen.getByTestId('mobile-places-sheet')).getByRole('heading').textContent).toBe('Озёра · 1 место');
     fireEvent.click(screen.getByLabelText('Закрыть список мест'));
 
     type('мутновский');

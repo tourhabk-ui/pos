@@ -81,7 +81,7 @@ describe('список мест по алфавиту (#4936)', () => {
     routes.body = { success: true, data: ['Асача', 'Воямпольский', 'Вулкан Авачинский', 'Вулкан Горелый'].map((t) => place(t, t, 'volcano')) };
     await showMap();
     fireEvent.click(screen.getByTestId('mobile-list-pill'));
-    const text = screen.getByRole('dialog').textContent ?? '';
+    const text = screen.getByTestId('mobile-places-sheet').textContent ?? '';
     const at = ['Вулкан Авачинский', 'Асача', 'Воямпольский', 'Вулкан Горелый'].map((t) => text.indexOf(t));
     expect(at.every((i) => i >= 0)).toBe(true);
     expect(at).toEqual([...at].sort((a, b) => a - b));

@@ -10,21 +10,29 @@
  * и «Ближе ко мне» живут только в списке: в слое карты числа туров нет.
  * Нажатие на строку ведёт карту к месту и открывает его карточку, страница
  * не меняется.
+ *
+ * Карта под шторкой живая (#4938): затемнения и захвата фокуса нет, высот три —
+ * низкая (поиск, фильтры, счётчик), половина экрана и почти весь. Закрывают
+ * крестиком, «Назад», Escape и смахиванием вниз с низкой высоты.
  */
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Navigation, Search, X } from 'lucide-react';
 import { PLACES_BEFORE_CATALOG, type MapCategoryOption, type MapPanelPlace, type MapSearchState } from '@/components/map/MapDesktopPanel';
 import { MapSearchCatalog } from '@/components/map/MapSearchCatalog';
 import { MapSearchStart, type MapSearchStartProps } from '@/components/map/MapSearchStart';
 import { MapVoiceButton } from '@/components/map/MapVoiceButton';
-import { MapCategoryOptions } from '@/components/map/MapCategoryOptions';
+import { PlaceThumb } from '@/components/map/PlaceThumb';
 import { FoundTitle, PlaceFacts, PlacesNotFound, SearchReadingNote } from '@/components/map/MapSearchText';
-import { useModalDialog } from '@/hooks/use-modal-dialog';
+import { useBackToClose } from '@/hooks/use-back-to-close';
+import { useOverlayEscape } from '@/hooks/use-modal-dialog';
+import { plural } from '@/lib/home/data-freshness';
+import { offersFirst } from '@/lib/map/place-list-order';
 import {
-  MAP_LIST_BATCH_SIZE, MAP_PLACES_INDEX_ANCHOR, MCHS_TOP16_CAPTION,
-  buildKuzmichAreaHref, formatAllPlacesAnchorLabel, formatPresetLabels, formatShowMoreLabel,
+  MAP_LIST_BATCH_SIZE, MCHS_TOP16_CAPTION,
+  buildKuzmichAreaHref, formatPresetLabels, formatShowMoreLabel,
 } from '@/lib/map/v2-helpers';
+import { OTHER_PLACES } from '@/lib/map/place-filter';
 import { ON_ROUTE_FILTER } from '@/lib/places/on-route';
 
 export interface SheetPlace extends MapPanelPlace {
@@ -34,7 +42,11 @@ export interface SheetPlace extends MapPanelPlace {
   onRoute?: boolean | null;
   /** Закрытие или предупреждение места — готовыми словами. */
   notice?: string | null;
+  /** Уменьшенный снимок места; null — снимка нет или список офлайн. */
+  thumbUrl?: string | null;
 }
+
+export type SheetSize = 'low' | 'half' | 'full';
 
 export interface MobilePlacesSheetProps {
   /** Места под общим запросом и фильтром карты. */
@@ -61,9 +73,22 @@ export interface MobilePlacesSheetProps {
   distanceTo: ((p: MapPanelPlace) => number) | null;
   onPick: (p: MapPanelPlace) => void;
   onClose: () => void;
+  size: SheetSize;
+  onSize: (size: SheetSize) => void;
+  /** Высота шторки: на неё карта поднимает кнопки и подпись источника. */
+  onHeight?: (px: number) => void;
 }
 
 const SWIPE_PX = 60;
+/** Видов мест кнопками сразу; остальные — под «Ещё». */
+const CATEGORY_CHIPS = 4;
+const SIZES: readonly SheetSize[] = ['low', 'half', 'full'];
+const SHEET_HEIGHT: Record<SheetSize, string> = {
+  low: 'auto',
+  half: '50dvh',
+  // Сверху остаётся полоска карты под шапкой.
+  full: 'calc(100dvh - var(--bottom-nav-h, 0px) - 132px)',
+};
 
 function chipClass(on: boolean): string {
   return `shrink-0 min-h-[44px] px-3 rounded-full border text-xs font-semibold whitespace-nowrap tabular-nums ${
@@ -75,12 +100,27 @@ function chipClass(on: boolean): string {
 
 export function MobilePlacesSheet({
   places, allCount, onRouteCount, loading, search, start, onSearchFocus, routesKnown, anyWidth = false, searchQuery, onSearchChange, activeFilter, top16Active,
-  categoryOptions, onSelectPreset, onSelectCategory, distanceTo, onPick, onClose,
+  categoryOptions, onSelectPreset, onSelectCategory, distanceTo, onPick, onClose, size, onSize, onHeight,
 }: MobilePlacesSheetProps) {
   const rootRef = useRef<HTMLDivElement>(null);
-  useModalDialog(rootRef, onClose);
-  // На широком экране шторка скрыта стилем (lg:hidden), а замок прокрутки и
-  // фокуса остался бы: планшет повернули — и страница не отвечает. Закрываем.
+  useOverlayEscape(true, onClose, rootRef);
+  useBackToClose(onClose, 'mapPlacesSheet');
+  // Диктор читает открывшийся список; Tab после него свободен — карта живая.
+  useEffect(() => { rootRef.current?.focus({ preventScroll: true }); }, []);
+  const onHeightRef = useRef(onHeight);
+  useEffect(() => { onHeightRef.current = onHeight; });
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const tell = () => onHeightRef.current?.(el.offsetHeight);
+    tell();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(tell);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [size]);
+  // На широком экране шторка скрыта стилем (lg:hidden): планшет повернули —
+  // закрываем, иначе «Назад» и Escape доставались бы невидимому списку.
   const onCloseRef = useRef(onClose);
   useEffect(() => { onCloseRef.current = onClose; });
   useEffect(() => {
@@ -91,7 +131,7 @@ export function MobilePlacesSheet({
     wide.addEventListener?.('change', check);
     return () => wide.removeEventListener?.('change', check);
   }, [anyWidth]);
-  const [tall, setTall] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   // Курсор в пустом поле: вместо списка — недавние, виды и ближайшие.
   const [starting, setStarting] = useState(false);
   const [withTours, setWithTours] = useState(false);
@@ -105,11 +145,16 @@ export function MobilePlacesSheet({
   const shown = batch.key === listKey ? batch.count : MAP_LIST_BATCH_SIZE;
 
   const toursCount = useMemo(() => places.filter((p) => (p.placeTours ?? 0) > 0).length, [places]);
-  const list = useMemo(() => {
+  const { list, order } = useMemo<{ list: readonly SheetPlace[]; order: string }>(() => {
     const kept = withTours ? places.filter((p) => (p.placeTours ?? 0) > 0) : places;
-    if (!sortNear || !distanceTo) return kept;
-    return kept.map((p) => ({ p, d: distanceTo(p) })).sort((a, b) => a.d - b.d).map((x) => x.p);
-  }, [places, withTours, sortNear, distanceTo]);
+    if (sortNear && distanceTo) {
+      return { list: kept.map((p) => ({ p, d: distanceTo(p) })).sort((a, b) => a.d - b.d).map((x) => x.p), order: 'Ближайшие к вам — первыми' };
+    }
+    if (query) return { list: kept, order: 'По совпадению с запросом' };
+    if (top16Active) return { list: kept, order: 'В порядке отчёта МЧС' };
+    const { list: ordered, note } = offersFirst(kept);
+    return { list: ordered, order: note };
+  }, [places, withTours, sortNear, distanceTo, query, top16Active]);
 
   const presets = formatPresetLabels({ onRoute: onRouteCount, all: allCount, loading });
   // При запросе фильтр не действует: поиск идёт по всем местам. Нажатый фильтр
@@ -123,7 +168,28 @@ export function MobilePlacesSheet({
     const already = id === 'top16' && top16Active;
     if (!query || !already) onSelectPreset(id);
   };
+  // Виды мест — кнопками, самые частые сразу. Выбранный из-под «Ещё» остаётся на виду.
+  const { chips, rest } = useMemo(() => {
+    // «Другие места» — не вид, а остаток; толчки — обстановка: оба в конце.
+    const tail = (c: MapCategoryOption) => (c.layer ? 2 : c.id === OTHER_PLACES ? 1 : 0);
+    const all = [...categoryOptions].sort((a, b) => tail(a) - tail(b) || (b.count ?? 0) - (a.count ?? 0));
+    const top = all.filter((c, i) => (i < CATEGORY_CHIPS && tail(c) === 0) || c.id === category?.id);
+    return { chips: top, rest: all.filter((c) => !top.includes(c)) };
+  }, [categoryOptions, category]);
+  const pickCategory = (id: string) => {
+    setStarting(false);
+    setMoreOpen(false);
+    if (query) onSearchChange('');
+    // Второе нажатие снимает вид — но только если он сейчас действует.
+    onSelectCategory(category?.id === id ? 'all' : id);
+  };
+  const categoryChip = (c: MapCategoryOption) => (
+    <button key={c.id} type="button" aria-pressed={category?.id === c.id} onClick={() => pickCategory(c.id)} className={chipClass(category?.id === c.id)}>
+      {`${c.label} · ${c.count === null ? 'не прочитаны' : (c.layer ? c.pending : loading) ? '…' : c.count}`}
+    </button>
+  );
   const reset = () => {
+    setMoreOpen(false);
     setStarting(false);
     onSearchChange('');
     setWithTours(false);
@@ -152,111 +218,116 @@ export function MobilePlacesSheet({
     const from = dragFrom.current;
     dragFrom.current = null;
     if (from === null) return;
-    if (y - from > SWIPE_PX) { if (tall) setTall(false); else onClose(); }
-    else if (from - y > SWIPE_PX) setTall(true);
+    const at = SIZES.indexOf(size);
+    if (y - from > SWIPE_PX) { if (at === 0) onClose(); else onSize(SIZES[at - 1]!); }
+    else if (from - y > SWIPE_PX && at < SIZES.length - 1) onSize(SIZES[at + 1]!);
   };
+  const placesWord = `${list.length} ${plural(list.length, 'место', 'места', 'мест')}`;
 
   return (
-    <>
-      <div className={`${anyWidth ? '' : 'lg:hidden '}fixed inset-0 z-[675] bg-black/25`} onClick={onClose} />
+    <div
+      ref={rootRef}
+      role="region"
+      tabIndex={-1}
+      aria-labelledby="mobile-places-title"
+      data-testid="mobile-places-sheet"
+      data-size={size}
+      className={`${anyWidth ? 'lg:left-4 lg:right-auto lg:w-[420px]' : 'lg:hidden'} fixed left-0 right-0 z-[680] rounded-t-2xl border border-[var(--border)] bg-[var(--bg-card)] shadow-2xl flex flex-col outline-none`}
+      style={{ bottom: 'var(--bottom-nav-h, 0px)', height: SHEET_HEIGHT[size] }}
+    >
       <div
-        ref={rootRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="mobile-places-title"
-        data-testid="mobile-places-sheet"
-        data-size={tall ? 'full' : 'half'}
-        className={`${anyWidth ? 'lg:left-4 lg:right-auto lg:w-[420px]' : 'lg:hidden'} fixed left-0 right-0 z-[680] rounded-t-2xl border border-[var(--border)] bg-[var(--bg-card)] shadow-2xl flex flex-col`}
-        style={{
-          bottom: 'var(--bottom-nav-h, 0px)',
-          height: tall ? 'calc(100dvh - var(--bottom-nav-h, 0px) - 132px)' : '62dvh',
-        }}
+        data-testid="mobile-places-grip"
+        className="shrink-0 pt-2"
+        style={{ touchAction: 'pan-x' }}
+        onTouchStart={(e) => { dragFrom.current = e.touches[0].clientY; }}
+        onTouchEnd={(e) => onTouchEnd(e.changedTouches[0].clientY)}
       >
-        <div
-          className="shrink-0"
-          onTouchStart={(e) => { dragFrom.current = e.touches[0].clientY; }}
-          onTouchEnd={(e) => onTouchEnd(e.changedTouches[0].clientY)}
-        >
-          <div className="flex items-center justify-between pl-4 pr-2 pt-1">
-            <h2 id="mobile-places-title" className="text-sm font-semibold text-[var(--text-primary)] tabular-nums">
-              {loading && allCount === 0 ? 'Места на карте' : `Места на карте · ${list.length}`}
-            </h2>
-            <div className="flex items-center">
-              <button
-                type="button"
-                onClick={() => setTall((v) => !v)}
-                aria-expanded={tall}
-                aria-label={tall ? 'Уменьшить список' : 'Развернуть список'}
-                className="w-11 h-11 flex items-center justify-center rounded-lg text-[var(--text-secondary)]"
-              >
-                {tall ? <ChevronDown className="w-5 h-5" /> : <ChevronUp className="w-5 h-5" />}
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="Закрыть список мест"
-                className="w-11 h-11 flex items-center justify-center rounded-lg text-[var(--text-secondary)]"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-          <div className="px-3 relative flex items-center">
-            <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-6 pointer-events-none" aria-hidden="true" />
+        <span aria-hidden="true" className="block mx-auto mb-1 h-1 w-9 rounded-full bg-[var(--border-strong,var(--border))]" />
+        <div className="flex items-center pl-3 pr-1">
+          <div className="relative flex-1 min-w-0 flex items-center">
+            <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 pointer-events-none" aria-hidden="true" />
             <input
               type="search"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
               // Клавиатура закрывает низ экрана — список уходит вверх.
-              onFocus={() => { setTall(true); setStarting(true); onSearchFocus(); }}
+              onFocus={() => { onSize('full'); setMoreOpen(false); setStarting(true); onSearchFocus(); }}
               placeholder="Место или вулкан"
               aria-label="Поиск в списке мест"
               className="[&::-webkit-search-cancel-button]:hidden w-full min-h-[44px] pl-9 pr-11 rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] text-base text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
             />
-            {!searchQuery && <MapVoiceButton onText={(t) => { onSearchChange(t); }} className="absolute right-3" />}
+            {!searchQuery && <MapVoiceButton onText={(t) => { onSearchChange(t); }} className="absolute right-0" />}
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => onSearchChange('')}
                 aria-label="Очистить поиск"
-                className="absolute right-3 w-11 h-11 flex items-center justify-center text-[var(--text-muted)]"
+                className="absolute right-0 w-11 h-11 flex items-center justify-center text-[var(--text-muted)]"
               >
                 <X className="w-4 h-4" />
               </button>
             )}
           </div>
+          <button
+            type="button"
+            onClick={() => onSize(size === 'half' ? 'full' : 'half')}
+            aria-label={size === 'full' ? 'Уменьшить список' : 'Развернуть список'}
+            className="shrink-0 w-11 h-11 flex items-center justify-center rounded-lg text-[var(--text-secondary)]"
+          >
+            {size === 'full' ? <ChevronDown className="w-5 h-5" /> : <ChevronUp className="w-5 h-5" />}
+          </button>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Закрыть список мест"
+            className="shrink-0 w-11 h-11 flex items-center justify-center rounded-lg text-[var(--text-secondary)]"
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
-        <div role="group" aria-label="Фильтры списка" className="shrink-0 flex gap-1.5 overflow-x-auto px-3 py-2">
+        <div role="group" aria-label="Фильтры списка" className="flex gap-1.5 overflow-x-auto scrollbar-hide px-3 py-2">
           <button type="button" aria-pressed={isOn('all') && !withTours} onClick={reset} className={chipClass(isOn('all') && !withTours)}>{presets.all}</button>
+          {routesKnown && <button type="button" aria-pressed={isOn('on_route')} onClick={() => pickPreset('on_route')} className={chipClass(isOn('on_route'))}>{presets.onRoute}</button>}
           {(toursCount > 0 || withTours) && (
             <button type="button" aria-pressed={withTours} onClick={() => { setStarting(false); setWithTours((v) => !v); }} className={chipClass(withTours)}>
               {`С турами · ${toursCount}`}
             </button>
           )}
-          <select
-            aria-label="Категория мест"
-            value={category ? category.id : 'all'}
-            onChange={(e) => { setStarting(false); if (query) onSearchChange(''); onSelectCategory(e.target.value); }}
-            className={`${chipClass(category !== null)} max-w-[46vw]`}
-          >
-            <MapCategoryOptions options={categoryOptions} loading={loading} />
-          </select>
-          {distanceTo !== null && (
-            <button type="button" aria-pressed={sortNear} onClick={() => { setStarting(false); setNearest((v) => !v); }} className={chipClass(sortNear)}>Ближе ко мне</button>
+          {chips.map(categoryChip)}
+          {routesKnown && <button type="button" aria-pressed={isOn('top16')} onClick={() => pickPreset('top16')} className={chipClass(isOn('top16'))}>{`${presets.top16} · популярные маршруты`}</button>}
+          {rest.length > 0 && (
+            <button type="button" aria-expanded={moreOpen} onClick={() => { if (!moreOpen && size === 'low') onSize('half'); setMoreOpen((v) => !v); }} className={chipClass(false)}>Ещё</button>
           )}
-          {routesKnown && <>
-          <button type="button" aria-pressed={isOn('on_route')} onClick={() => pickPreset('on_route')} className={chipClass(isOn('on_route'))}>{presets.onRoute}</button>
-          <button type="button" aria-pressed={isOn('top16')} onClick={() => pickPreset('top16')} className={chipClass(isOn('top16'))}>{presets.top16}</button>
-          </>}
         </div>
-        {active && (
-          <div className="shrink-0 flex items-center justify-between gap-2 pl-4 pr-2 border-b border-[var(--border)]">
-            <p role="status" className="min-w-0 text-xs text-[var(--text-secondary)]">{active}</p>
-            <button type="button" onClick={reset} className="shrink-0 min-h-[44px] px-2 text-xs font-semibold text-[var(--accent)]">Сбросить</button>
+        <div className="flex items-center gap-1 min-h-[44px] pl-4 pr-1 border-b border-[var(--border)]">
+          <div role="status" className="flex-1 min-w-0 py-1">
+            <h2 id="mobile-places-title" className="text-sm font-semibold text-[var(--text-primary)] tabular-nums">
+              {loading && allCount === 0 ? 'Места на карте' : active ? `${active} · ${placesWord}` : placesWord}
+            </h2>
+            {list.length > 1 && <p className="text-xs text-[var(--text-secondary)]">{order}</p>}
           </div>
-        )}
+          {active && <button type="button" onClick={reset} className="shrink-0 min-h-[44px] px-2 text-xs font-semibold text-[var(--accent)]">Сбросить</button>}
+          {distanceTo !== null && (
+            <button
+              type="button"
+              aria-pressed={sortNear}
+              onClick={() => { setStarting(false); setNearest((v) => !v); }}
+              className={`shrink-0 inline-flex items-center gap-1 min-h-[44px] px-2 rounded-lg text-xs font-semibold ${sortNear ? 'text-[var(--accent)] bg-[var(--bg-secondary)]' : 'text-[var(--text-secondary)]'}`}
+            >
+              <Navigation className="w-3.5 h-3.5" aria-hidden="true" />
+              Ближе ко мне
+            </button>
+          )}
+        </div>
+      </div>
 
-        <div className="flex-1 overflow-y-auto overscroll-contain p-3 space-y-2">
+      {size !== 'low' && (
+        <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-3">
+          {moreOpen && (
+            <div role="group" aria-label="Другие виды мест" className="flex flex-wrap gap-1.5 py-3 border-b border-[var(--border)]">
+              {rest.map(categoryChip)}
+            </div>
+          )}
           {starting && !query ? (
             <MapSearchStart {...start} onPickKind={(id) => { setStarting(false); start.onPickKind(id); }} />
           ) : (
@@ -270,10 +341,13 @@ export function MobilePlacesSheet({
             <button
               type="button"
               onClick={() => onPick(place)}
-              className="block w-full min-h-[44px] rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] px-3 py-2 text-left"
+              className="flex w-full items-center gap-3 border-b border-[var(--border)] py-2 text-left"
             >
-              <span className="block text-sm font-semibold text-[var(--text-primary)]"><FoundTitle title={place.title} foundAs={place.foundAs} query={search.mark} /></span>
-              <PlaceFacts place={place} metres={distanceTo ? distanceTo(place) : null} />
+              <PlaceThumb src={routesKnown ? place.thumbUrl ?? null : null} kind={place.locationType} />
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-[var(--text-primary)]"><FoundTitle title={place.title} foundAs={place.foundAs} query={search.mark} /></span>
+                <PlaceFacts place={place} metres={distanceTo ? distanceTo(place) : null} />
+              </span>
             </button>
             {query && i === Math.min(PLACES_BEFORE_CATALOG, list.length) - 1 && <MapSearchCatalog catalog={search.catalog} />}
             </Fragment>
@@ -282,31 +356,21 @@ export function MobilePlacesSheet({
             <button
               type="button"
               onClick={() => setBatch({ key: listKey, count: shown + MAP_LIST_BATCH_SIZE })}
-              className="w-full min-h-[44px] rounded-lg border border-[var(--border)] bg-[var(--bg-secondary)] text-xs font-semibold text-[var(--text-primary)]"
+              className="mt-3 w-full min-h-[44px] rounded-lg border border-[var(--border)] bg-[var(--bg-secondary)] text-xs font-semibold text-[var(--text-primary)]"
             >
               {formatShowMoreLabel(list.length - shown)}
             </button>
           )}
           </>
           )}
-          <div className="flex flex-wrap items-center justify-between gap-x-3">
-            <Link
-              href={buildKuzmichAreaHref(query || category?.label || null)}
-              className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--accent)] hover:underline"
-            >
-              Спросить Кузьмича про этот район
-            </Link>
-            {/* Указателя под картой на экране без сети нет. */}
-            {routesKnown && <a
-              href={MAP_PLACES_INDEX_ANCHOR}
-              onClick={onClose}
-              className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--text-secondary)] hover:underline"
-            >
-              {formatAllPlacesAnchorLabel(allCount)}
-            </a>}
-          </div>
+          <Link
+            href={buildKuzmichAreaHref(query || category?.label || null)}
+            className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--accent)] hover:underline"
+          >
+            Спросить Кузьмича про этот район
+          </Link>
         </div>
-      </div>
-    </>
+      )}
+    </div>
   );
 }

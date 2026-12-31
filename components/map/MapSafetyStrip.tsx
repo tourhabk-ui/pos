@@ -37,9 +37,14 @@ interface Known<T> { data: T | null; ageMs: number | null; pending?: boolean }
 export interface MapSafetyStripProps {
   defaultOpen?: boolean;
   onAlertCountChange?: (count: number | null) => void;
+  /**
+   * Телефон, открыт список мест (#4938): 'float' — кнопки лежат плашками поверх
+   * карты, 'hidden' — список почти во весь экран, места им нет. SOS — в шапке, всегда.
+   */
+  overMap?: 'float' | 'hidden' | null;
 }
 
-export function MapSafetyStrip({ defaultOpen = false, onAlertCountChange }: MapSafetyStripProps) {
+export function MapSafetyStrip({ defaultOpen = false, onAlertCountChange, overMap = null }: MapSafetyStripProps) {
   const [feed, setFeed] = useState<Known<SafetyStatusPayload>>({ data: null, ageMs: null, pending: true });
   const [risk, setRisk] = useState<Known<DangerSummaryPayload> | null>(null);
   const [open, setOpen] = useState(defaultOpen);
@@ -156,7 +161,10 @@ export function MapSafetyStrip({ defaultOpen = false, onAlertCountChange }: MapS
   return (
     <div
       data-testid="map-safety-strip"
-      className="relative z-[650] h-12 min-h-[48px] w-full bg-[var(--bg-primary)] border-b border-[var(--border)] px-3 sm:px-4 flex items-center justify-between gap-2"
+      data-over-map={overMap ?? undefined}
+      className={`relative z-[650] h-12 min-h-[48px] w-full bg-[var(--bg-primary)] border-b border-[var(--border)] px-3 sm:px-4 flex items-center justify-between gap-2 ${
+        overMap === null ? '' : 'max-lg:absolute max-lg:top-full max-lg:left-0 max-lg:mt-1 max-lg:bg-transparent max-lg:border-transparent max-lg:pointer-events-none max-lg:*:pointer-events-auto max-lg:*:shadow-md'
+      } ${overMap === 'hidden' ? 'max-lg:hidden' : ''}`}
     >
       {/* Слева: Сводка МЧС · N ▾ */}
       <div className="relative min-w-0">
