@@ -8,7 +8,9 @@
 import Link from 'next/link';
 import { Sparkles } from 'lucide-react';
 import { matchedParts, type QueryReading } from '@/lib/map/place-search';
-import { buildKuzmichAreaHref } from '@/lib/map/v2-helpers';
+import type { SheetPlace } from '@/components/map/MobilePlacesSheet';
+import { buildKuzmichAreaHref, formatDistanceLabel, mapCategoryLabel } from '@/lib/map/v2-helpers';
+import { placeToursShort } from '@/lib/places/place-tours-line';
 
 const TYPED_IN: Record<'en' | 'ru', string> = { en: 'английской', ru: 'русской' };
 
@@ -56,6 +58,23 @@ export function FoundTitle({ title, foundAs, query }: { title: string; foundAs?:
     <>
       <Marked text={title} query={query} />
       {foundAs && <span className="font-normal text-[var(--text-secondary)]"> · также <Marked text={foundAs} query={query} /></span>}
+    </>
+  );
+}
+
+/** Вид места и записанные о нём факты одной строкой, ниже — предупреждение. */
+export function PlaceFacts({ place, metres }: { place: SheetPlace; metres: number | null }) {
+  return (
+    <>
+      <span className="block text-xs text-[var(--text-muted)]">
+        {[
+          mapCategoryLabel(place.locationType),
+          place.onRoute ? 'есть маршрут' : null,
+          placeToursShort(place.placeTours),
+          metres === null ? null : formatDistanceLabel(metres),
+        ].filter(Boolean).join(' · ')}
+      </span>
+      {place.notice && <span className="block text-xs font-semibold text-[var(--warning)]">{place.notice}</span>}
     </>
   );
 }

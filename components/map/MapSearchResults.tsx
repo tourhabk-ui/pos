@@ -13,20 +13,27 @@
  */
 import { useEffect, useRef, type RefObject } from 'react';
 import { MapPin } from 'lucide-react';
-import { FoundTitle, PlacesNotFound, SearchReadingNote } from '@/components/map/MapSearchText';
+import { FoundTitle, PlaceFacts, PlacesNotFound, SearchReadingNote } from '@/components/map/MapSearchText';
+import { MapSearchCatalog } from '@/components/map/MapSearchCatalog';
+import { MapSearchStart, type MapSearchStartProps } from '@/components/map/MapSearchStart';
 import type { MapPanelPlace, MapSearchState } from '@/components/map/MapDesktopPanel';
-import { mapCategoryLabel } from '@/lib/map/v2-helpers';
+import type { SheetPlace } from '@/components/map/MobilePlacesSheet';
+import { PLACE_KIND_COLOR } from '@/lib/map/place-marker-icons';
 import { pushOverlay } from '@/lib/ui/overlay-stack';
 
-export const MAP_SEARCH_SHOWN = 6;
+/** Мест под строкой — немного: ниже должны быть видны туры и маршруты. */
+export const MAP_SEARCH_SHOWN = 4;
 
 export interface MapSearchResultsProps {
   query: string;
-  places: readonly MapPanelPlace[];
+  places: readonly SheetPlace[];
+  distanceTo: ((p: MapPanelPlace) => number) | null;
   /** Мест в списке карты до поиска: ноль после загрузки — список не пришёл. */
   total: number;
   loading: boolean;
   search: MapSearchState;
+  /** Пустое поле: недавние, виды, ближайшие. */
+  start: MapSearchStartProps;
   onPick: (place: MapPanelPlace) => void;
   onShowAll: () => void;
   onClose: () => void;
@@ -34,7 +41,7 @@ export interface MapSearchResultsProps {
   searchRef: RefObject<HTMLElement | null>;
 }
 
-export function MapSearchResults({ query, places, total, loading, search, onPick, onShowAll, onClose, searchRef }: MapSearchResultsProps) {
+export function MapSearchResults({ query, places, distanceTo, total, loading, search, start, onPick, onShowAll, onClose, searchRef }: MapSearchResultsProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   useEffect(() => { onCloseRef.current = onClose; });
@@ -57,7 +64,8 @@ export function MapSearchResults({ query, places, total, loading, search, onPick
     };
   }, [searchRef]);
 
-  const message = places.length > 0 ? null
+  const empty = !query.trim();
+  const message = places.length > 0 || (empty && total > 0) ? null
     : loading ? 'Загружаем места…'
     : total === 0 ? 'Список мест не загрузился. Проверьте связь и обновите страницу.'
     : null;
@@ -70,8 +78,10 @@ export function MapSearchResults({ query, places, total, loading, search, onPick
     >
       {message ? (
         <p role="status" className="px-4 py-3 text-sm text-[var(--text-secondary)]">{message}</p>
+      ) : empty ? (
+        <div className="p-3"><MapSearchStart {...start} /></div>
       ) : places.length === 0 ? (
-        <div className="px-3 py-1"><PlacesNotFound query={query} asTyped={search.asTyped} /></div>
+        <div className="px-3 py-1"><PlacesNotFound query={query} asTyped={search.asTyped} /><MapSearchCatalog catalog={search.catalog} /></div>
       ) : (
         <>
         {search.reading && <div className="px-3 pt-2"><SearchReadingNote query={query} reading={search.reading} onAsTyped={search.onAsTyped} /></div>}
@@ -83,10 +93,10 @@ export function MapSearchResults({ query, places, total, loading, search, onPick
                 onClick={() => onPick(place)}
                 className="flex w-full min-h-[44px] items-center gap-3 px-4 py-2 text-left hover:bg-[var(--bg-hover)]"
               >
-                <MapPin className="w-4 h-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
+                <MapPin className="w-4 h-4 shrink-0" style={{ color: PLACE_KIND_COLOR[place.locationType ?? 'other'] ?? PLACE_KIND_COLOR.other }} aria-hidden="true" />
                 <span className="min-w-0">
                   <span className="block text-sm font-semibold text-[var(--text-primary)]"><FoundTitle title={place.title} foundAs={place.foundAs} query={search.mark} /></span>
-                  <span className="block text-xs text-[var(--text-muted)]">{mapCategoryLabel(place.locationType)}</span>
+                  <PlaceFacts place={place} metres={distanceTo ? distanceTo(place) : null} />
                 </span>
               </button>
             </li>
@@ -103,6 +113,7 @@ export function MapSearchResults({ query, places, total, loading, search, onPick
             </li>
           )}
         </ul>
+        <div className="px-3"><MapSearchCatalog catalog={search.catalog} /></div>
         </>
       )}
     </div>

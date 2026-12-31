@@ -7,7 +7,7 @@
  * - карточки мест — настоящие <Link href="/places/..."> с порционной подгрузкой;
  * - якорь «Все N мест списком ↓» к #map-places-index в самом низу панели.
  */
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ChevronLeft, ChevronRight, MapPin, Search, Sparkles, X } from 'lucide-react';
 import {
@@ -22,6 +22,8 @@ import {
 } from '@/lib/map/v2-helpers';
 import { MapCategoryOptions } from '@/components/map/MapCategoryOptions';
 import { FoundTitle, PlacesNotFound, SearchReadingNote } from '@/components/map/MapSearchText';
+import { MapSearchCatalog } from '@/components/map/MapSearchCatalog';
+import type { CatalogSearch } from '@/hooks/use-map-catalog-search';
 import type { QueryReading } from '@/lib/map/place-search';
 import { ON_ROUTE_FILTER } from '@/lib/places/on-route';
 
@@ -55,7 +57,12 @@ export interface MapSearchState {
   onAsTyped: () => void;
   /** Что выделять в названиях; null — нечего. */
   mark: string | null;
+  /** Туры и маршруты к тому же запросу. */
+  catalog: CatalogSearch;
 }
+
+/** Столько мест стоит в списке до туров и маршрутов: ниже — остальные места. */
+export const PLACES_BEFORE_CATALOG = 5;
 
 export interface MapDesktopPanelProps {
   collapsed: boolean;
@@ -253,7 +260,10 @@ export function MapDesktopPanel({
               {loading && places.length === 0 ? (
                 <p className="text-sm text-[var(--text-muted)] py-4 text-center">Загружаем места…</p>
               ) : places.length === 0 && searchQuery.trim() && allCount > 0 ? (
-                <PlacesNotFound query={searchQuery} asTyped={search.asTyped} />
+                <>
+                  <PlacesNotFound query={searchQuery} asTyped={search.asTyped} />
+                  <MapSearchCatalog catalog={search.catalog} />
+                </>
               ) : places.length === 0 ? (
                 <p className="text-sm text-[var(--text-muted)] py-4 text-center">
                   {allCount > 0
@@ -263,13 +273,13 @@ export function MapDesktopPanel({
               ) : (
                 <>
                   <SearchReadingNote query={searchQuery} reading={search.reading} onAsTyped={search.onAsTyped} />
-                  {visiblePlaces.map((place) => {
+                  {visiblePlaces.map((place, i) => {
                     const href = `/places/${place.urlSlug ?? place.id}`;
                     const isSelected = selectedPlaceId === place.id;
                     const isHovered = !isSelected && hoveredPlaceId === place.id;
                     return (
+                      <Fragment key={place.id}>
                       <div
-                        key={place.id}
                         data-hovered={isHovered ? 'true' : undefined}
                         onMouseEnter={() => onHoverPlace?.(place.id)}
                         onMouseLeave={() => onHoverPlace?.(null)}
@@ -303,6 +313,8 @@ export function MapDesktopPanel({
                           <MapPin className="w-4 h-4" />
                         </button>
                       </div>
+                      {searchQuery.trim() && i === Math.min(PLACES_BEFORE_CATALOG, places.length) - 1 && <MapSearchCatalog catalog={search.catalog} />}
+                      </Fragment>
                     );
                   })}
 

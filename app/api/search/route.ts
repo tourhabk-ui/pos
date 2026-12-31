@@ -24,6 +24,7 @@ import { findToursForQuery, tourPriceFrom } from '@/lib/search/tour-query-match'
 import { activityLabel } from '@/lib/tours/labels';
 import { isOldName, oldNameWords } from '@/lib/history/words';
 import { tourPath } from '@/lib/tours/tour-url';
+import { swapLayout, translitToRu } from '@/lib/search/keyboard';
 import { parkKindLabel } from '@/lib/parks/park-kind';
 
 export const dynamic = 'force-dynamic';
@@ -31,6 +32,8 @@ export const dynamic = 'force-dynamic';
 const QuerySchema = z.object({
   q:     z.string().max(120).min(1),
   limit: z.coerce.number().int().min(1).max(20).default(8),
+  /** `1` — искать только как набрано, раскладку не менять (#4932). */
+  as_typed: z.literal('1').optional(),
 });
 
 const LOCATION_LABELS: Record<string, string> = {
@@ -59,6 +62,17 @@ const STATIC_PAGES = [
   { id: 'catalog', title: 'Туры', subtitle: 'Все туры в продаже', href: '/catalog' },
 ];
 
+type Settled = [
+  PromiseSettledResult<readonly unknown[]>,
+  PromiseSettledResult<{ placesResult: { rows: unknown[] }; routeRows: unknown[]; parksResult: { rows: unknown[] }; failed: readonly string[] }>,
+];
+const countFound = ([tours, geo]: Settled): number =>
+  (tours.status === 'fulfilled' ? tours.value.length : 0)
+  + (geo.status === 'fulfilled' ? geo.value.placesResult.rows.length + geo.value.routeRows.length + geo.value.parksResult.rows.length : 0);
+const foundSomething = (r: Settled): boolean => countFound(r) > 0;
+const foundNothing = (r: Settled): boolean =>
+  r[0].status === 'fulfilled' && r[1].status === 'fulfilled' && r[1].value.failed.length === 0 && countFound(r) === 0;
+
 /** Общая причина для клиента; подробность отказа модели пишется только в лог. */
 const SEMANTIC_UNAVAILABLE_REASON = 'поиск по смыслу временно недоступен — маршруты найдены по совпадению слов';
 
@@ -70,7 +84,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ success: false, error: 'Неверные параметры' }, { status: 400 });
   }
 
-  const { q, limit } = parsed.data;
+  const { q: asked, limit } = parsed.data;
   const perType = Math.ceil(limit / 2);
   // Семантика могла не сработать (нет модели, нет эмбеддингов, упала БД) —
   // тогда маршруты ищутся ILIKE, и ответ ОБЯЗАН это сказать (§4.0):
@@ -84,7 +98,7 @@ export async function GET(request: NextRequest) {
   // Маршруты: сначала семантика (embeddings — «где увидеть медведей» находит
   // релевантное, а не только совпадение букв), при ошибке/пустоте — ILIKE.
   // Порядок сохраняется по убыванию схожести.
-  async function findRoutes(): Promise<Array<Record<string, unknown>>> {
+  async function findRoutes(q: string): Promise<Array<Record<string, unknown>>> {
     if (q.length >= 3 && !semanticOn) noteSemanticSearchOff('search');
     if (q.length >= 3 && semanticOn) {
       try {
@@ -129,7 +143,7 @@ export async function GET(request: NextRequest) {
   }
 
   // Туры — отдельной веткой: их отказ не должен ронять места, и наоборот.
-  async function findTours(): Promise<Array<{ id: string; type: 'tour'; title: string; subtitle: string; href: string }>> {
+  async function findTours(q: string): Promise<Array<{ id: string; type: 'tour'; title: string; subtitle: string; href: string }>> {
     const tours = await findToursForQuery(q, limit);
     return tours.map(t => {
       const price = tourPriceFrom(t.base_price);
@@ -149,7 +163,7 @@ export async function GET(request: NextRequest) {
   // ронял всю географию из-за одного запроса маршрутов, и места пропадали
   // из выдачи, хотя их запрос отвечал. Отказ одной части называется в
   // `unavailable` ('places' | 'routes'), отказ обеих — прежним 'geo'.
-  async function findGeo() {
+  async function findGeo(q: string) {
     const placesQ = placesSearchQuery(q, perType);
     const parksQ = parksSearchQuery(q);
     const [placesSettled, routesSettled, parksResult] = await Promise.allSettled([
@@ -157,7 +171,7 @@ export async function GET(request: NextRequest) {
       // «Вулкан Авачинский»), по каждому слову запроса, только видимые и не
       // слитые (lib/search/geo-query, 05.11).
       query(placesQ.sql, placesQ.params),
-      findRoutes(),
+      findRoutes(q),
       // Парки — справочник маленький (единицы строк), ошибка не роняет поиск
       query(parksQ.sql, parksQ.params).catch((err: unknown) => {
         console.error('[search] парки недоступны:', err instanceof Error ? err.message : String(err));
@@ -187,7 +201,22 @@ export async function GET(request: NextRequest) {
     };
   }
 
-  const [toursSettled, geoSettled] = await Promise.allSettled([findTours(), findGeo()]);
+  const searchAs = (text: string) => Promise.allSettled([findTours(text), findGeo(text)]);
+  let q = asked;
+  let settled = await searchAs(asked);
+  // Как набрано не нашлось ничего и всё ответило — читаем в другой раскладке,
+  // затем латиницу русскими буквами (#4932). Отказ источника — не «не нашлось».
+  let reading: { kind: 'layout'; typed: 'en' | 'ru'; text: string } | { kind: 'translit'; text: string } | null = null;
+  if (!parsed.data.as_typed && foundNothing(settled)) {
+    const layout = swapLayout(asked);
+    const ru = translitToRu(asked);
+    for (const next of [layout && { kind: 'layout' as const, ...layout }, ru && { kind: 'translit' as const, text: ru }]) {
+      if (!next) continue;
+      const again = await searchAs(next.text);
+      if (foundSomething(again)) { settled = again; reading = next; q = next.text; break; }
+    }
+  }
+  const [toursSettled, geoSettled] = settled;
   const unavailable: Array<'tours' | 'geo' | 'places' | 'routes'> = [];
   if (toursSettled.status === 'rejected') {
     unavailable.push('tours');
@@ -251,6 +280,8 @@ export async function GET(request: NextRequest) {
     const response = NextResponse.json({
       success: true,
       data: results,
+      // Прочитано не так, как набрано: клиент говорит об этом словами.
+      ...(reading ? { reading } : {}),
       // Третье состояние: маршруты найдены без семантики. Клиент решает сам,
       // показать ли «поиск по смыслу временно недоступен».
       // 'disabled' — не сбой, а флаг SEMANTIC_SEARCH (A21): кэшируется как

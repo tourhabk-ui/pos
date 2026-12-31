@@ -11,23 +11,27 @@
  * Нажатие на строку ведёт карту к месту и открывает его карточку, страница
  * не меняется.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
-import type { MapCategoryOption, MapPanelPlace, MapSearchState } from '@/components/map/MapDesktopPanel';
+import { PLACES_BEFORE_CATALOG, type MapCategoryOption, type MapPanelPlace, type MapSearchState } from '@/components/map/MapDesktopPanel';
+import { MapSearchCatalog } from '@/components/map/MapSearchCatalog';
+import { MapSearchStart, type MapSearchStartProps } from '@/components/map/MapSearchStart';
+import { MapVoiceButton } from '@/components/map/MapVoiceButton';
 import { MapCategoryOptions } from '@/components/map/MapCategoryOptions';
-import { FoundTitle, PlacesNotFound, SearchReadingNote } from '@/components/map/MapSearchText';
+import { FoundTitle, PlaceFacts, PlacesNotFound, SearchReadingNote } from '@/components/map/MapSearchText';
 import { useModalDialog } from '@/hooks/use-modal-dialog';
 import {
   MAP_LIST_BATCH_SIZE, MAP_PLACES_INDEX_ANCHOR, MCHS_TOP16_CAPTION,
-  buildKuzmichAreaHref, formatAllPlacesAnchorLabel, formatPresetLabels, formatShowMoreLabel, mapCategoryLabel,
+  buildKuzmichAreaHref, formatAllPlacesAnchorLabel, formatPresetLabels, formatShowMoreLabel,
 } from '@/lib/map/v2-helpers';
 import { ON_ROUTE_FILTER } from '@/lib/places/on-route';
-import { placeToursShort } from '@/lib/places/place-tours-line';
 
 export interface SheetPlace extends MapPanelPlace {
   /** Туров к месту; null — не прочиталось или офлайн-список. */
   placeTours?: number | null;
+  /** Через место идёт живой маршрут; null — не знаем. */
+  onRoute?: boolean | null;
   /** Закрытие или предупреждение места — готовыми словами. */
   notice?: string | null;
 }
@@ -39,6 +43,11 @@ export interface MobilePlacesSheetProps {
   onRouteCount: number;
   loading: boolean;
   search: MapSearchState;
+  /** Что показать в пустом поле, пока в нём стоит курсор. */
+  start: MapSearchStartProps;
+  onSearchFocus: () => void;
+  /** Знаем, какие места на маршрутах; в скачанном пакете этого нет — фильтров по маршрутам тоже. */
+  routesKnown: boolean;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   activeFilter: string;
@@ -54,11 +63,6 @@ export interface MobilePlacesSheetProps {
 
 const SWIPE_PX = 60;
 
-function distanceLabel(m: number): string {
-  if (m < 1000) return `${Math.round(m)} м`;
-  return `${(m / 1000).toLocaleString('ru-RU', { maximumFractionDigits: m < 10_000 ? 1 : 0 })} км`;
-}
-
 function chipClass(on: boolean): string {
   return `shrink-0 min-h-[44px] px-3 rounded-full border text-xs font-semibold whitespace-nowrap tabular-nums ${
     on
@@ -68,7 +72,7 @@ function chipClass(on: boolean): string {
 }
 
 export function MobilePlacesSheet({
-  places, allCount, onRouteCount, loading, search, searchQuery, onSearchChange, activeFilter, top16Active,
+  places, allCount, onRouteCount, loading, search, start, onSearchFocus, routesKnown, searchQuery, onSearchChange, activeFilter, top16Active,
   categoryOptions, onSelectPreset, onSelectCategory, distanceTo, onPick, onClose,
 }: MobilePlacesSheetProps) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -86,6 +90,8 @@ export function MobilePlacesSheet({
     return () => wide.removeEventListener?.('change', check);
   }, []);
   const [tall, setTall] = useState(false);
+  // Курсор в пустом поле: вместо списка — недавние, виды и ближайшие.
+  const [starting, setStarting] = useState(false);
   const [withTours, setWithTours] = useState(false);
   const [nearest, setNearest] = useState(false);
 
@@ -110,11 +116,13 @@ export function MobilePlacesSheet({
     id === 'top16' ? top16Active : !top16Active && activeFilter === (id === 'on_route' ? ON_ROUTE_FILTER : 'all')
   );
   const pickPreset = (id: 'on_route' | 'top16') => {
+    setStarting(false);
     if (query) onSearchChange('');
     const already = id === 'top16' && top16Active;
     if (!query || !already) onSelectPreset(id);
   };
   const reset = () => {
+    setStarting(false);
     onSearchChange('');
     setWithTours(false);
     onSelectPreset('all');
@@ -198,11 +206,12 @@ export function MobilePlacesSheet({
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
               // Клавиатура закрывает низ экрана — список уходит вверх.
-              onFocus={() => setTall(true)}
-              placeholder="Поиск места или вулкана"
+              onFocus={() => { setTall(true); setStarting(true); onSearchFocus(); }}
+              placeholder="Место или вулкан"
               aria-label="Поиск в списке мест"
               className="[&::-webkit-search-cancel-button]:hidden w-full min-h-[44px] pl-9 pr-11 rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] text-base text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
             />
+            {!searchQuery && <MapVoiceButton onText={(t) => { onSearchChange(t); }} className="absolute right-3" />}
             {searchQuery && (
               <button
                 type="button"
@@ -218,23 +227,25 @@ export function MobilePlacesSheet({
         <div role="group" aria-label="Фильтры списка" className="shrink-0 flex gap-1.5 overflow-x-auto px-3 py-2">
           <button type="button" aria-pressed={isOn('all') && !withTours} onClick={reset} className={chipClass(isOn('all') && !withTours)}>{presets.all}</button>
           {(toursCount > 0 || withTours) && (
-            <button type="button" aria-pressed={withTours} onClick={() => setWithTours((v) => !v)} className={chipClass(withTours)}>
+            <button type="button" aria-pressed={withTours} onClick={() => { setStarting(false); setWithTours((v) => !v); }} className={chipClass(withTours)}>
               {`С турами · ${toursCount}`}
             </button>
           )}
           <select
             aria-label="Категория мест"
             value={category ? category.id : 'all'}
-            onChange={(e) => { if (query) onSearchChange(''); onSelectCategory(e.target.value); }}
+            onChange={(e) => { setStarting(false); if (query) onSearchChange(''); onSelectCategory(e.target.value); }}
             className={`${chipClass(category !== null)} max-w-[46vw]`}
           >
             <MapCategoryOptions options={categoryOptions} loading={loading} />
           </select>
           {distanceTo !== null && (
-            <button type="button" aria-pressed={sortNear} onClick={() => setNearest((v) => !v)} className={chipClass(sortNear)}>Ближе ко мне</button>
+            <button type="button" aria-pressed={sortNear} onClick={() => { setStarting(false); setNearest((v) => !v); }} className={chipClass(sortNear)}>Ближе ко мне</button>
           )}
+          {routesKnown && <>
           <button type="button" aria-pressed={isOn('on_route')} onClick={() => pickPreset('on_route')} className={chipClass(isOn('on_route'))}>{presets.onRoute}</button>
           <button type="button" aria-pressed={isOn('top16')} onClick={() => pickPreset('top16')} className={chipClass(isOn('top16'))}>{presets.top16}</button>
+          </>}
         </div>
         {active && (
           <div className="shrink-0 flex items-center justify-between gap-2 pl-4 pr-2 border-b border-[var(--border)]">
@@ -244,24 +255,26 @@ export function MobilePlacesSheet({
         )}
 
         <div className="flex-1 overflow-y-auto overscroll-contain p-3 space-y-2">
+          {starting && !query ? (
+            <MapSearchStart {...start} onPickKind={(id) => { setStarting(false); start.onPickKind(id); }} />
+          ) : (
+          <>
           <SearchReadingNote query={searchQuery} reading={search.reading} onAsTyped={search.onAsTyped} />
           {list.length === 0 && (empty === null
-            ? <PlacesNotFound query={searchQuery} asTyped={search.asTyped} />
+            ? <><PlacesNotFound query={searchQuery} asTyped={search.asTyped} /><MapSearchCatalog catalog={search.catalog} /></>
             : <p role="status" className="py-4 text-center text-sm text-[var(--text-secondary)]">{empty}</p>)}
-          {list.slice(0, shown).map((place) => (
+          {list.slice(0, shown).map((place, i) => (
+            <Fragment key={place.id}>
             <button
-              key={place.id}
               type="button"
               onClick={() => onPick(place)}
               className="block w-full min-h-[44px] rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] px-3 py-2 text-left"
             >
               <span className="block text-sm font-semibold text-[var(--text-primary)]"><FoundTitle title={place.title} foundAs={place.foundAs} query={search.mark} /></span>
-              <span className="block text-xs text-[var(--text-muted)]">
-                {[mapCategoryLabel(place.locationType), placeToursShort(place.placeTours), distanceTo ? distanceLabel(distanceTo(place)) : null]
-                  .filter(Boolean).join(' · ')}
-              </span>
-              {place.notice && <span className="block text-xs font-semibold text-[var(--warning)]">{place.notice}</span>}
+              <PlaceFacts place={place} metres={distanceTo ? distanceTo(place) : null} />
             </button>
+            {query && i === Math.min(PLACES_BEFORE_CATALOG, list.length) - 1 && <MapSearchCatalog catalog={search.catalog} />}
+            </Fragment>
           ))}
           {list.length > shown && (
             <button
@@ -272,6 +285,8 @@ export function MobilePlacesSheet({
               {formatShowMoreLabel(list.length - shown)}
             </button>
           )}
+          </>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-x-3">
             <Link
               href={buildKuzmichAreaHref(query || category?.label || null)}
@@ -279,13 +294,14 @@ export function MobilePlacesSheet({
             >
               Спросить Кузьмича про этот район
             </Link>
-            <a
+            {/* Указателя под картой на экране без сети нет. */}
+            {routesKnown && <a
               href={MAP_PLACES_INDEX_ANCHOR}
               onClick={onClose}
               className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--text-secondary)] hover:underline"
             >
               {formatAllPlacesAnchorLabel(allCount)}
-            </a>
+            </a>}
           </div>
         </div>
       </div>

@@ -69,7 +69,7 @@ async function showMap() {
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 }
 const field = () => screen.getAllByLabelText('Поиск места на карте')
-  .find((el) => el.getAttribute('placeholder') === 'Поиск места или вулкана') as HTMLInputElement;
+  .find((el) => el.getAttribute('placeholder') === 'Место или вулкан') as HTMLInputElement;
 const type = (value: string) => fireEvent.change(field(), { target: { value } });
 const filterOnRoute = () => {
   fireEvent.click(screen.getByTestId('mobile-filters-toggle'));

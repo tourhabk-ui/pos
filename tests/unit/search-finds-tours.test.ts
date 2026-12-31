@@ -209,3 +209,34 @@ describe('/routes — блок «Туры по запросу»', () => {
     expect(search).toBeLessThan(slot);
   });
 });
+
+describe('запрос в чужой раскладке и латиницей (#4932)', () => {
+  const ask = async (q: string, extra = '') => {
+    const res = await GET(new Request(`http://x/api/search?q=${encodeURIComponent(q)}${extra}`) as NextRequest);
+    return (await res.json()) as { data: Array<{ type: string }>; reading?: { kind: string; text: string }; unavailable?: string[] };
+  };
+  const onlyFor = (word: string) => toursMock.mockImplementation((f: { search?: string }) =>
+    Promise.resolve({ tours: f.search === word ? FISHING.slice(0, 1) : [], total: 0 }));
+
+  it('как набрано ничего нет — ищет в другой раскладке и говорит об этом', async () => {
+    onlyFor('рыбалка');
+    const got = await ask('hs,fkrf');
+    expect(got.reading).toEqual({ kind: 'layout', typed: 'en', text: 'рыбалка' });
+    expect(got.data.map((d) => d.type)).toEqual(['tour']);
+    onlyFor('жупановский');
+    expect((await ask('zhupanovsky')).reading).toEqual({ kind: 'translit', text: 'жупановский' });
+  });
+
+  it('as_typed и отказ источника замену выключают', async () => {
+    onlyFor('рыбалка');
+    const typed = await ask('hs,fkrf', '&as_typed=1');
+    expect(typed.reading).toBeUndefined();
+    expect(typed.data).toEqual([]);
+    toursMock.mockImplementation((f: { search?: string; activity_type?: string }) => (f.search === 'рыбалка' || f.activity_type
+      ? Promise.resolve({ tours: FISHING.slice(0, 1), total: 0 }) : Promise.reject(new Error('нет базы'))));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const down = await ask('hs,fkrf');
+    expect(down.reading).toBeUndefined();
+    expect(down.unavailable).toEqual(['tours']);
+  });
+});

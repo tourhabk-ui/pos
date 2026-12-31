@@ -7,6 +7,7 @@ import {
   Mic, MicOff, Star, Clock, Ruler, AlertTriangle,
   Car, Bookmark, RefreshCw,
 } from 'lucide-react';
+import { useVoiceInput } from '@/hooks/use-voice-input';
 import { Header } from '@/components/layout/Header';
 import BottomNav from '@/components/shared/BottomNav';
 import EmergencyAction from '@/components/shared/EmergencyAction';
@@ -244,7 +245,7 @@ function AIAssistantContent({ initialQuery }: { initialQuery: string | null }) {
   });
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const [listening, setListening] = useState(false);
+  const { listening, start: startVoice, stop: stopVoice } = useVoiceInput(setInput);
   const [isOffline, setIsOffline] = useState(false);
   const [sessionId] = useState(() => {
     if (typeof window === 'undefined') return '';
@@ -261,7 +262,6 @@ function AIAssistantContent({ initialQuery }: { initialQuery: string | null }) {
   const endRef = useRef<HTMLDivElement>(null);
   const inputBarRef = useRef<HTMLDivElement>(null);
   const inputLift = useLiftAboveConsent(inputBarRef, true, LIFT_INPUT_ABOVE_CONSENT);
-  const recognitionRef = useRef<{ stop(): void } | null>(null);
   // Вопросы без сети (шаг 3): ждут во вкладке и уходят по признаку связи.
   const waitingApi = useKuzmichWaiting('ai-assistant', sessionId, !loading && !limitReached,
     (text, asked) => { void sendMessage(text, asked); });
@@ -305,31 +305,6 @@ function AIAssistantContent({ initialQuery }: { initialQuery: string | null }) {
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  function startVoice() {
-    const w = window as unknown as Record<string, unknown>;
-    type RecognitionLike = {
-      lang: string; interimResults: boolean; maxAlternatives: number;
-      onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
-      onerror: (() => void) | null; onend: (() => void) | null;
-      start(): void; stop(): void;
-    };
-    const Ctor = (w['SpeechRecognition'] || w['webkitSpeechRecognition']) as (new () => RecognitionLike) | undefined;
-    if (!Ctor) return;
-    const rec = new Ctor();
-    rec.lang = 'ru-RU'; rec.interimResults = false; rec.maxAlternatives = 1;
-    rec.onresult = (e) => { setInput(e.results[0][0].transcript); setListening(false); };
-    rec.onerror = () => setListening(false);
-    rec.onend = () => setListening(false);
-    rec.start();
-    recognitionRef.current = rec;
-    setListening(true);
-  }
-
-  function stopVoice() {
-    recognitionRef.current?.stop();
-    setListening(false);
-  }
 
   // Ответ без сети: памятка, факты маршрута — или вопрос встаёт ждать связи.
   function offlineReply(text: string, earlier: readonly string[], asked?: AskedOffline): string {

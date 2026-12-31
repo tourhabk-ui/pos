@@ -45,7 +45,7 @@ describe('Permissions-Policy', () => {
 
   it('то, чем сайт пользуется, разрешено своему сайту — и только ему', async () => {
     const used: Array<[string, string, RegExp]> = [
-      ['microphone', 'app/ai-assistant/_AIAssistantClient.tsx', /SpeechRecognition/],
+      ['microphone', 'hooks/use-voice-input.ts', /SpeechRecognition/],
       ['camera', 'components/safety/SosQrScanner.tsx', /getUserMedia/],
       ['accelerometer', 'app/planning/_PlanningClient.tsx', /DeviceOrientationEvent/],
       ['gyroscope', 'app/planning/_PlanningClient.tsx', /DeviceOrientationEvent/],

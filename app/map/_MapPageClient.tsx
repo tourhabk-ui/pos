@@ -73,10 +73,15 @@ import { MapSafetyStrip } from '@/components/map/MapSafetyStrip';
 import { MapDesktopPanel, type MapCategoryOption, type MapPanelPlace, type MapSearchState } from '@/components/map/MapDesktopPanel';
 import { MapSearchResults } from '@/components/map/MapSearchResults';
 import { findMapPlaces } from '@/lib/map/place-search';
+import { addRecentPlace, readRecentPlaces, removeRecentPlace, type RecentPlace } from '@/lib/map/recent-places';
+import type { MapSearchStartProps } from '@/components/map/MapSearchStart';
+import { MapVoiceButton } from '@/components/map/MapVoiceButton';
+import { useMapCatalogSearch } from '@/hooks/use-map-catalog-search';
 import { isImeKeyEvent } from '@/lib/ui/ime';
 import { MCHS_TOP16_PLACES } from '@/lib/mchs-top16';
 import {
   MCHS_TOP16_CAPTION,
+  formatDistanceLabel,
   formatPresetLabels,
   mapCategoryLabel,
 } from '@/lib/map/v2-helpers';
@@ -116,6 +121,16 @@ const LOCATION_FILTERS = [
   { id: QUAKES_FILTER,          label: 'Землетрясения' },
   { id: 'activity:esoteric',    label: 'Места силы' },
   ...PLACE_GROUPS.map(({ id, label }) => ({ id, label })),
+];
+
+/** Виды мест в пустом поле поиска — короткими словами, фильтры те же. */
+const SEARCH_KINDS = [
+  { id: 'volcano', label: 'Вулканы' },
+  { id: 'hot_spring', label: 'Источники' },
+  { id: 'lake', label: 'Озёра' },
+  { id: 'waterfall', label: 'Водопады' },
+  { id: 'bay', label: 'Бухты' },
+  { id: 'geyser', label: 'Гейзеры' },
 ];
 
 // Фильтры для офлайн-режима (только критичные для безопасности)
@@ -300,7 +315,10 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   // Запрос, который человек попросил искать как набран.
+  // Место, найденное на карте без сети: Leaflet ведут центром, ручки у него нет.
+  const [offlineFocus, setOfflineFocus] = useState<[number, number] | null>(null);
   const [asTypedQuery, setAsTypedQuery] = useState<string | null>(null);
+  const [recentPlaces, setRecentPlaces] = useState<RecentPlace[]>([]);
   const mobileSearchRef = useRef<HTMLDivElement>(null);
   const [desktopPanelCollapsed, setDesktopPanelCollapsed] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
@@ -693,12 +711,14 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   }, [allRoutes, filtered, top16Open, found]);
 
   const reading = found?.reading ?? null;
+  const catalog = useMapCatalogSearch(reading?.text ?? searchQuery, isOffline, asTyped);
   const search = useMemo<MapSearchState>(() => ({
     reading,
+    catalog,
     asTyped,
     onAsTyped: () => setAsTypedQuery(searchQuery),
     mark: reading === null ? searchQuery : reading.kind === 'typo' ? null : reading.text,
-  }), [reading, asTyped, searchQuery]);
+  }), [reading, catalog, asTyped, searchQuery]);
 
   const sheetPlaces = useMemo(
     () => visibleListPlaces.map((p) => ({ ...p, notice: p.restrictions?.[0] ?? p.parkClosure ?? null })),
@@ -737,7 +757,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
 
   const handleFocusPanelPlace = useCallback((pt: MapPanelPlace) => {
     setMobileListOpen(false);
-    if (vedarReady) {
+    if (vedarReady && !isOffline) {
       setSelectedPlaceId(null);
       setVedarPlaceHit({ id: pt.id, name: pt.title, kind: pt.locationType, lat: pt.lat, lng: pt.lng });
       const h = mapHandleRef.current;
@@ -746,15 +766,40 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     } else {
       setVedarPlaceHit(null);
       setSelectedPlaceId(pt.id);
+      if (isOffline) setOfflineFocus([pt.lat, pt.lng]);
     }
-  }, [vedarReady]);
+  }, [vedarReady, isOffline]);
 
   // Находку фильтр прятать не должен: он снимается, если места в нём нет.
   const handlePickFound = useCallback((pt: MapPanelPlace) => {
     setSearchOpen(false);
     if (!filtered.some((p) => p.id === pt.id)) setActiveFilter('all');
+    setRecentPlaces(addRecentPlace(readRecentPlaces(), pt));
     handleFocusPanelPlace(pt);
   }, [filtered, handleFocusPanelPlace]);
+
+  const showSearch = useCallback(() => {
+    setRecentPlaces(readRecentPlaces());
+    setSearchOpen(true);
+    setMobileFiltersOpen(false);
+    // Карточка прежнего места закрывала бы низ находок.
+    setSelectedPlaceId(null);
+    setVedarPlaceHit(null);
+  }, []);
+  // Недавнее место могли слить или скрыть — показываем только то, что на карте.
+  const searchStart = useMemo<MapSearchStartProps>(() => {
+    const byId = new Map(allRoutes.map((p) => [p.id, p]));
+    return {
+      recent: recentPlaces.flatMap((r) => { const p = byId.get(r.id); return p ? [{ id: p.id, title: p.title }] : []; }),
+      kinds: SEARCH_KINDS.map((k) => ({ ...k, count: countFor(k.id) })).filter((k) => k.count > 0),
+      near: distanceTo && allRoutes.map((place) => ({ place, m: distanceTo(place) })).sort((a, b) => a.m - b.m).slice(0, 3)
+        .map(({ place, m }) => ({ place, distance: formatDistanceLabel(m) })),
+      onPickRecent: (id) => { const p = byId.get(id); if (p) handlePickFound(p); },
+      onRemoveRecent: (id) => setRecentPlaces(removeRecentPlace(readRecentPlaces(), id)),
+      onPickKind: (id) => { handleSelectCategory(id); setSearchOpen(false); setMobileListOpen(true); },
+      onPick: handlePickFound,
+    };
+  }, [allRoutes, recentPlaces, countFor, distanceTo, handlePickFound, handleSelectCategory]);
 
   const mobilePresets = useMemo(
     () => formatPresetLabels({ onRoute: countFor(ON_ROUTE_FILTER), all: allRoutes.length, loading }),
@@ -851,6 +896,30 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
 
   const showEarthquakesOverlay = overlays.earthquakes || quakesMode;
 
+  // Один список на оба экрана карты — с сетью и без неё (#4932).
+  const placesSheet = !compact && mobileListOpen && (
+    <MobilePlacesSheet
+      places={sheetPlaces}
+      search={search}
+      start={searchStart}
+      routesKnown={!isOffline}
+      onSearchFocus={() => setRecentPlaces(readRecentPlaces())}
+      allCount={allRoutes.length}
+      onRouteCount={countFor(ON_ROUTE_FILTER)}
+      loading={loading}
+      searchQuery={searchQuery}
+      onSearchChange={setSearchQuery}
+      activeFilter={filterNow}
+      top16Active={top16Open}
+      categoryOptions={categoryOptions}
+      onSelectPreset={handleSelectPreset}
+      onSelectCategory={handleSelectCategory}
+      distanceTo={distanceTo}
+      onPick={handlePickFound}
+      onClose={() => setMobileListOpen(false)}
+    />
+  );
+
   // ── ОФЛАЙН-РЕЖИМ ──────────────────────────────────────────────────
   if (isOffline) {
     // Между полосой «Офлайн» и нижним меню: экран во весь телефон прятал
@@ -885,11 +954,12 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
 
         {/* Кнопка «Скачать регионы» — доступ к офлайн-управлению. Не в узком
             входе: офлайн-пакеты — полевой контур (docs/CHAT_MINIAPPS_PLAN.md §14). */}
-        <div ref={offlineTopRef} className="absolute top-16 right-3 z-[500] flex flex-col items-end gap-2">
+        {/* Открыт список мест — SOS остаётся над его затемнением. */}
+        <div ref={offlineTopRef} className={`absolute top-16 right-3 ${mobileListOpen ? 'z-[690]' : 'z-[500]'} flex flex-col items-end gap-2`}>
           {/* Та же кнопка, что в шапке. Шапки на этом экране нет, и до 28.12
               SOS на карте без связи не было вовсе. */}
           <EmergencyAction light onOfflineFallback={() => setShowSos(true)} />
-          {!compact && <a
+          {!compact && !mobileListOpen && <a
             href="/offline/manage"
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-black/60  border border-white/20 text-white text-xs font-medium hover:bg-black/80 transition-all"
           >
@@ -901,9 +971,9 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
         {/* Карта на весь экран */}
         <MapErrorBoundary>
         <LeafletMap
-          center={focusCenter ?? MAP_CENTER}
-          zoom={focusCenter ? PLACE_FOCUS_ZOOM_LEAFLET : MAP_ZOOM_ONLINE}
-          keepView={focusCenter !== null}
+          center={offlineFocus ?? focusCenter ?? MAP_CENTER}
+          zoom={offlineFocus || focusCenter ? PLACE_FOCUS_ZOOM_LEAFLET : MAP_ZOOM_ONLINE}
+          keepView={(offlineFocus ?? focusCenter) !== null}
           markers={allMarkers}
           height="100%"
           onMarkerClick={handleMarkerClick}
@@ -924,6 +994,16 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
         <div ref={offlineBottomRef} className="absolute bottom-0 left-0 right-0 z-[500]">
           <div className="bg-black/60  border-t border-white/10 px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-1">
+              {!compact && allRoutes.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setMobileListOpen(true)}
+                  className="lg:hidden flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-bold whitespace-nowrap min-h-[44px] bg-[var(--bg-card)] text-[var(--accent)] border border-[var(--border)]"
+                >
+                  <Search className="w-4 h-4" aria-hidden="true" />
+                  Найти место
+                </button>
+              )}
               {OFFLINE_FILTERS.map(f => {
                 const cnt = countFor(f.id);
                 if (f.id !== 'all' && cnt === 0) return null;
@@ -1055,6 +1135,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             </div>
           </div>
         )}
+
+        {placesSheet}
 
         {/* PlaceMapSheet — offline mode */}
         {selectedPlaceData && (
@@ -1409,22 +1491,23 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                   <input
                     type="search"
                     value={searchQuery}
-                    onChange={(e) => { setSearchQuery(e.target.value); setSearchOpen(true); setMobileFiltersOpen(false); }}
-                    onClick={() => { setSearchOpen(true); setMobileFiltersOpen(false); }}
+                    onChange={(e) => { setSearchQuery(e.target.value); showSearch(); }}
+                    onClick={showSearch}
                     onKeyDown={(e) => {
                       if (isImeKeyEvent(e.nativeEvent)) return;
                       // Закрытый список с клавиатуры возвращает стрелка вниз.
-                      if (e.key === 'ArrowDown') { e.preventDefault(); setSearchOpen(true); setMobileFiltersOpen(false); return; }
+                      if (e.key === 'ArrowDown') { e.preventDefault(); showSearch(); return; }
                       if (e.key !== 'Enter') return;
                       const first = searchQuery.trim() ? visibleListPlaces[0] : undefined;
                       if (!first) return;
                       e.currentTarget.blur();
                       handlePickFound(first);
                     }}
-                    placeholder="Поиск места или вулкана"
+                    placeholder="Место или вулкан"
                     aria-label="Поиск места на карте"
                     className="[&::-webkit-search-cancel-button]:hidden flex-1 min-w-0 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
                   />
+                  {!searchQuery && <MapVoiceButton onText={(t) => { setSearchQuery(t); showSearch(); }} />}
                   {searchQuery && (
                     <button
                       type="button"
@@ -1447,11 +1530,13 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                   </button>
                 </div>
 
-                {searchOpen && searchQuery.trim() && (
+                {searchOpen && (
                   <MapSearchResults
                     query={searchQuery}
-                    places={visibleListPlaces}
+                    places={sheetPlaces}
+                    distanceTo={distanceTo}
                     search={search}
+                    start={searchStart}
                     total={allRoutes.length}
                     loading={loading}
                     onPick={handlePickFound}
@@ -1689,25 +1774,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
         )}
 
         {/* Мобильная шторка списка мест (открывается по тапу на пилюлю «Список · N») */}
-        {!compact && mobileListOpen && (
-          <MobilePlacesSheet
-            places={sheetPlaces}
-            search={search}
-            allCount={allRoutes.length}
-            onRouteCount={countFor(ON_ROUTE_FILTER)}
-            loading={loading}
-            searchQuery={searchQuery}
-            onSearchChange={setSearchQuery}
-            activeFilter={filterNow}
-            top16Active={top16Open}
-            categoryOptions={categoryOptions}
-            onSelectPreset={handleSelectPreset}
-            onSelectCategory={handleSelectCategory}
-            distanceTo={distanceTo}
-            onPick={handlePickFound}
-            onClose={() => setMobileListOpen(false)}
-          />
-        )}
+        {placesSheet}
 
         {/* ── PlaceMapSheet (LeafletMap) ─────────────────────── */}
         {selectedPlaceData && (

@@ -131,3 +131,9 @@ export function formatAllPlacesAnchorLabel(total: number): string {
   const word = plural(total, 'место', 'места', 'мест');
   return `Все ${total} ${word} списком ↓`;
 }
+
+/** «350 м», «4,2 км», «120 км» — расстояние по прямой. */
+export function formatDistanceLabel(m: number): string {
+  if (m < 1000) return `${Math.round(m)} м`;
+  return `${(m / 1000).toLocaleString('ru-RU', { maximumFractionDigits: m < 10_000 ? 1 : 0 })} км`;
+}
