@@ -72,6 +72,11 @@ describe('merge-gate: повторяется только вызов, не до�
     expect(r.out).toContain('прод принял запрос и не ответил');
   });
 
+  it('«не дошёл» судится по готовности соединения вместе с TLS: до неё запрос не отправлен', () => {
+    // Настоящий curl при обрыве на TLS даёт time_connect > 0 и time_pretransfer = 0.
+    expect(job.steps[0].run).toContain('-w "%{http_code} %{time_pretransfer}"');
+  });
+
   it('плохой ответ прода не повторяется и остаётся красным', () => {
     expect(runStep([['500', '{}'], ['200', OK]])).toMatchObject({ code: 1, calls: 1 });
     expect(runStep([['200', '{"success":false,"status":"partial"}'], ['200', OK]])).toMatchObject({ code: 1, calls: 1 });
