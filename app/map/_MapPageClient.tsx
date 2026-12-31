@@ -72,7 +72,7 @@ import type { LeafletZoomHandle } from '@/components/shared/LeafletMap';
 import { MapSafetyStrip } from '@/components/map/MapSafetyStrip';
 import { MapDesktopPanel, type MapCategoryOption, type MapPanelPlace, type MapSearchState } from '@/components/map/MapDesktopPanel';
 import { MapSearchResults } from '@/components/map/MapSearchResults';
-import { findMapPlaces } from '@/lib/map/place-search';
+import { byPlaceName, findMapPlaces } from '@/lib/map/place-search';
 import { addRecentPlace, readRecentPlaces, removeRecentPlace, type RecentPlace } from '@/lib/map/recent-places';
 import type { MapSearchStartProps } from '@/components/map/MapSearchStart';
 import { MapVoiceButton } from '@/components/map/MapVoiceButton';
@@ -604,7 +604,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               restrictionsAt: r.alertsAt ?? null,
               aliases:        r.aliases ?? null,
             }));
-          setAllRoutes(points);
+          setAllRoutes(byPlaceName(points, (p) => p.title));
         } catch {
           // IndexedDB недоступен
         } finally {
@@ -640,7 +640,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             placeTours:    r.placeTours ?? null,
             aliases:       r.aliases ?? null,
           }));
-        setAllRoutes(points);
+        setAllRoutes(byPlaceName(points, (p) => p.title));
       } catch {
         // silent
       } finally {
@@ -769,6 +769,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       setVedarPlaceHit(null);
       setSelectedPlaceId(pt.id);
       if (isOffline) setOfflineFocus([pt.lat, pt.lng]);
+      // Запасная карта в сети: без этого карточка открывалась, а карта стояла (#4935).
+      else leafletZoomRef.current?.centerOn(pt.lat, pt.lng, PLACE_FOCUS_ZOOM_LEAFLET);
     }
   }, [vedarReady, isOffline]);
 

@@ -11,7 +11,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-const h = vi.hoisted(() => ({ reason: null as 'webgl' | 'error' | null, ctorError: 'GPU' }));
+const h = vi.hoisted(() => ({ reason: null as 'webgl' | 'error' | null, ctorError: 'GPU', centerOn: vi.fn() }));
 
 vi.mock('maplibre-gl', () => ({
   addProtocol: () => {}, setWorkerUrl: () => {}, getWorkerUrl: () => '',
@@ -22,7 +22,8 @@ vi.mock('next/image', () => ({ default: (p: { alt: string }) => <span role="img"
 vi.mock('next/dynamic', () => ({
   default: (load: () => unknown) => {
     const map = /LeafletMap|VedarMap/.exec(String(load))?.[0];
-    return function DynamicStub(props: { onUnavailable?: (r: string) => void }) {
+    return function DynamicStub(props: { onUnavailable?: (r: string) => void; onZoomHandle?: (x: unknown) => void }) {
+      React.useEffect(() => { if (map === 'LeafletMap') props.onZoomHandle?.({ centerOn: h.centerOn, zoomIn() {}, zoomOut() {}, getZoom: () => 9, onZoom: () => () => {} }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
       React.useEffect(() => { if (map === 'VedarMap' && h.reason) props.onUnavailable?.(h.reason); }, []); // eslint-disable-line react-hooks/exhaustive-deps
       return map ? <div data-testid={map} /> : null;
     };
@@ -86,6 +87,19 @@ describe('/map ставит запасную карту', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Скрыть сообщение о простой карте' }));
     expect(screen.queryByTestId('map-fallback-notice')).toBeNull();
     expect(screen.getByTestId('LeafletMap')).toBeTruthy();
+  });
+
+  it('место из списка: запасная карта едет к нему и в сети (#4935)', async () => {
+    h.reason = 'webgl';
+    h.centerOn.mockReset();
+    const avacha = { id: 'avacha', title: 'Вулкан Авачинский', locationType: 'volcano', lat: 53.25, lng: 158.83, description: '', onRoute: false, urlSlug: 'avacha' };
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ success: true, data: [avacha] }))));
+    render(<MapPageClient mapPackBaseUrl={PACKS} />);
+    await screen.findByTestId('LeafletMap');
+    await waitFor(() => expect(screen.getByTestId('mobile-list-pill').textContent).toContain('1'));
+    fireEvent.click(screen.getByTestId('mobile-list-pill'));
+    fireEvent.click(screen.getAllByRole('button', { name: /Вулкан Авачинский/ })[0]);
+    expect(h.centerOn).toHaveBeenCalledWith(53.25, 158.83, 11);
   });
 
   it('своя карта работает — ни запасной, ни сообщения', async () => {

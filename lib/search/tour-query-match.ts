@@ -25,7 +25,8 @@
 
 import { ACTIVITY_LABELS, ACTIVITY_SHORT } from '@/lib/tours/labels';
 // Основа — общая с фильтром get_tours и search коннектора (29.10).
-import { stemRu } from './query-words';
+import { normRu } from './fuzzy';
+import { searchTerms, stemRu } from './query-words';
 import {
   MarketplaceToursQuerySchema,
   queryMarketplaceTours,
@@ -61,12 +62,25 @@ export function activityTypesForQuery(q: string): string[] {
 }
 
 /**
- * Живые туры витрины по строке запроса: сначала совпавшие текстом, затем
- * совпавшие видом активности. Отказ БД не глушится — бросает вызывающему,
+ * Живые туры витрины по строке запроса: сначала названные запросом (название
+ * или главное место), затем упомянувшие его в описании, затем совпавшие видом
+ * активности. Отказ БД не глушится — бросает вызывающему,
  * и тот обязан назвать его (§4.0), а не показать «туров нет».
  */
 export async function findToursForQuery(q: string, limit: number): Promise<MarketplaceTourRow[]> {
   return (await findToursForQueryCounted(q, limit)).tours;
+}
+
+/**
+ * Запрос нашёлся только в описании: ни название тура, ни его главное место его
+ * не называют (#4937). По «авач» первым стоял тур на Мыс Маячный — Авачинская
+ * бухта у него в тексте. Опечатку в описании не ищут, поэтому тур, найденный
+ * похожим словом в названии, сюда не попадает.
+ */
+function onlyMentioned(t: MarketplaceTourRow, text: string): boolean {
+  const named = normRu(`${t.title} ${t.main_place_name ?? ''}`);
+  if (named.includes(normRu(text)) || searchTerms(text).every((w) => named.includes(normRu(w)))) return false;
+  return (t.description ?? '').toLowerCase().includes(text.toLowerCase());
 }
 
 /** Потолок одного запроса витрины (MarketplaceToursQuerySchema.limit). */
@@ -92,7 +106,11 @@ export async function findToursForQueryCounted(
       queryMarketplaceTours(MarketplaceToursQuerySchema.parse({ ...base, activity_type })),
     ),
   ];
-  const results = await Promise.all(calls);
+  const [byText, ...byKind] = await Promise.all(calls);
+  // Внутри каждой группы порядок витрины прежний: он пришёл из запроса.
+  const mentioned = byText.tours.filter((t) => onlyMentioned(t, text));
+  const named = byText.tours.filter((t) => !mentioned.includes(t));
+  const results = [{ ...byText, tours: [...named, ...mentioned] }, ...byKind];
   const seen = new Set<string>();
   const out: MarketplaceTourRow[] = [];
   let capped = false;

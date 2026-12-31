@@ -13,6 +13,7 @@
 import { pool } from '@/lib/db-pool';
 import { NOT_MERGED } from '@/lib/places/aliases';
 import { OTHER_PLACES, placeGroupOf } from '@/lib/map/place-filter';
+import { byPlaceName } from '@/lib/map/place-search';
 
 export interface MapIndexPlace {
   name: string;
@@ -37,7 +38,7 @@ export interface MapIndexRow {
   location_type: string | null;
 }
 
-/** Группы — те же, что в фильтре карты (lib/map/place-filter): больше мест — выше, «Другие места» — в конце; внутри — по алфавиту. */
+/** Группы — те же, что в фильтре карты (lib/map/place-filter): больше мест — выше, «Другие места» — в конце; внутри — по алфавиту имени без родового слова. */
 export function groupPlaces(rows: readonly MapIndexRow[]): MapPlacesIndex {
   const byGroup = new Map<string, MapIndexGroup>();
   for (const r of rows) {
@@ -49,7 +50,7 @@ export function groupPlaces(rows: readonly MapIndexRow[]): MapPlacesIndex {
     byGroup.set(id, group);
   }
   const groups = [...byGroup.values()];
-  for (const g of groups) g.places.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+  for (const g of groups) g.places = byPlaceName(g.places, (p) => p.name);
   groups.sort((a, b) => {
     if ((a.type === OTHER_PLACES) !== (b.type === OTHER_PLACES)) return a.type === OTHER_PLACES ? 1 : -1;
     return b.places.length - a.places.length || a.label.localeCompare(b.label, 'ru');

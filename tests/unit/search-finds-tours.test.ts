@@ -75,6 +75,23 @@ describe('findToursForQuery', () => {
     const got = await findToursForQuery('рыбалка', 10);
     expect(got.map(t => t.id)).toEqual([4, 6, 5, 9, 11, 10, 7]);
   });
+  it('названное запросом — раньше упомянутого в описании, порядок внутри группы прежний (#4937)', async () => {
+    const rows = [
+      { ...tour(1, 'На край света (мыс Маячный)', 'jeep'), description: 'Едем вдоль Авачинской бухты.', main_place_name: 'Мыс Маячный' },
+      { ...tour(2, 'Два вулкана (Авачинский перевал)', 'snowmobile'), description: null, main_place_name: null },
+      { ...tour(3, 'Первый рассвет', 'jeep'), description: 'Авачинский — на рассвете.', main_place_name: 'Вулкан Авачинский' },
+      { ...tour(4, 'Восхождение на Авачу', 'hiking'), description: 'Авача за день.' },
+    ];
+    toursMock.mockImplementation((f: { search?: string }) => Promise.resolve({ tours: f.search ? rows : [], total: f.search ? 4 : 0 }));
+    const found = await findToursForQueryCounted('авач', 10);
+    expect(found.tours.map((t) => t.id)).toEqual([2, 3, 4, 1]);
+    expect(found.total).toBe(4);
+  });
+  it('тур, найденный по опечатке в названии, вниз не уходит', async () => {
+    const rows = [{ ...tour(1, 'Вулкан Мутновский', 'hiking'), description: null }, { ...tour(2, 'Мутновкий', 'hiking'), description: null }];
+    toursMock.mockImplementation((f: { search?: string }) => Promise.resolve({ tours: f.search ? rows : [], total: f.search ? 2 : 0 }));
+    expect((await findToursForQuery('мутновкий', 10)).map((t) => t.id)).toEqual([1, 2]);
+  });
   it('сколько совпало всего — без повторов текста и вида; выдача упёрлась в потолок — «не знаем», а не меньше', async () => {
     toursMock.mockImplementation((f: { search?: string; activity_type?: string }) =>
       Promise.resolve({ tours: f.search ? FISHING.slice(0, 3) : FISHING, total: f.search ? 3 : FISHING.length }),
