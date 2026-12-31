@@ -99,14 +99,16 @@ export function searchMapPlaces<T extends SearchablePlace>(
   return exactHits(places, query, kindLabel).map((h) => h.place);
 }
 
-/** Похожие по написанию — только с наименьшим числом ошибок, иначе хвост случайный. */
-function typoHits<T extends SearchablePlace>(places: readonly T[], query: string): PlaceHit<T>[] {
+/** Похожие по написанию — только с наименьшим числом ошибок, иначе хвост случайный. `queries` — прочтения одного запроса. */
+function typoHits<T extends SearchablePlace>(places: readonly T[], queries: readonly string[]): PlaceHit<T>[] {
+  const distance = (name: string): number | null =>
+    queries.map((q) => typoDistance(q, name)).reduce((a, b) => (a === null || (b !== null && b < a) ? b : a), null);
   const found: Array<PlaceHit<T> & { d: number }> = [];
   for (const place of places) {
-    let d = typoDistance(query, place.title);
+    let d = distance(place.title);
     let alias: string | null = null;
     for (const other of place.aliases ?? []) {
-      const o = typoDistance(query, other);
+      const o = distance(other);
       if (o !== null && (d === null || o < d)) { d = o; alias = other; }
     }
     if (d !== null) found.push({ place, alias, d });
@@ -159,7 +161,9 @@ export function findMapPlaces<T extends SearchablePlace>(
     const hits = exactHits(places, ru, kindLabel);
     if (hits.length > 0) return { hits, reading: { kind: 'translit', text: ru } };
   }
-  const near = typoHits(places, ru ?? query);
+  // Латиница с опечаткой — это и чужая раскладка, и русское слово латиницей:
+  // верно то прочтение, где ошибок меньше.
+  const near = typoHits(places, [ru, layout?.typed === 'en' ? layout.text : null].filter((t) => t !== null).concat(ru ? [] : query));
   if (near.length > 0) return { hits: near, reading: { kind: 'typo', text: near[0]!.alias ?? near[0]!.place.title } };
   return { hits: [], reading: null };
 }

@@ -8,6 +8,7 @@
 import Link from 'next/link';
 import { Sparkles } from 'lucide-react';
 import { matchedParts, type QueryReading } from '@/lib/map/place-search';
+import type { MapSearchState } from '@/components/map/MapDesktopPanel';
 import type { SheetPlace } from '@/components/map/MobilePlacesSheet';
 import { buildKuzmichAreaHref, formatDistanceLabel, mapCategoryLabel } from '@/lib/map/v2-helpers';
 import { placeToursShort } from '@/lib/places/place-tours-line';
@@ -35,14 +36,15 @@ export function SearchReadingNote({ query, reading, onAsTyped }: { query: string
   );
 }
 
-export function PlacesNotFound({ query, asTyped }: { query: string; asTyped: boolean }) {
+export function PlacesNotFound({ query, search }: { query: string; search: Pick<MapSearchState, 'asTyped' | 'aliasesKnown'> }) {
   const q = query.trim();
+  const where = search.aliasesKnown ? 'названиям, другим именам и описаниям' : 'названиям и описаниям';
   return (
     <div className="px-1 py-2 space-y-1 text-sm text-[var(--text-secondary)]">
       <p role="status">
-        По запросу «{q}» мест не найдено. {asTyped
-          ? 'Искали как набрано: по названиям, другим именам и описаниям мест карты.'
-          : 'Искали по названиям, другим именам и описаниям мест карты, с другой раскладкой и с опечатками.'}
+        По запросу «{q}» мест не найдено. {search.asTyped
+          ? `Искали как набрано: по ${where} мест карты.`
+          : `Искали по ${where} мест карты, с другой раскладкой и с опечатками.`}
       </p>
       <Link href={buildKuzmichAreaHref(q)} className="inline-flex min-h-[44px] items-center gap-2 text-sm font-semibold text-[var(--accent)]">
         <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />

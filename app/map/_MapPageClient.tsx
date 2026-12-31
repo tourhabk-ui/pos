@@ -711,14 +711,16 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   }, [allRoutes, filtered, top16Open, found]);
 
   const reading = found?.reading ?? null;
+  const aliasesKnown = useMemo(() => allRoutes.some((r) => (r.aliases?.length ?? 0) > 0), [allRoutes]);
   const catalog = useMapCatalogSearch(reading?.text ?? searchQuery, isOffline, asTyped);
   const search = useMemo<MapSearchState>(() => ({
     reading,
     catalog,
     asTyped,
+    aliasesKnown,
     onAsTyped: () => setAsTypedQuery(searchQuery),
     mark: reading === null ? searchQuery : reading.kind === 'typo' ? null : reading.text,
-  }), [reading, catalog, asTyped, searchQuery]);
+  }), [reading, catalog, asTyped, aliasesKnown, searchQuery]);
 
   const sheetPlaces = useMemo(
     () => visibleListPlaces.map((p) => ({ ...p, notice: p.restrictions?.[0] ?? p.parkClosure ?? null })),
@@ -903,6 +905,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       search={search}
       start={searchStart}
       routesKnown={!isOffline}
+      anyWidth={isOffline}
       onSearchFocus={() => setRecentPlaces(readRecentPlaces())}
       allCount={allRoutes.length}
       onRouteCount={countFor(ON_ROUTE_FILTER)}
@@ -998,7 +1001,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                 <button
                   type="button"
                   onClick={() => setMobileListOpen(true)}
-                  className="lg:hidden flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-bold whitespace-nowrap min-h-[44px] bg-[var(--bg-card)] text-[var(--accent)] border border-[var(--border)]"
+                  className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-bold whitespace-nowrap min-h-[44px] bg-[var(--bg-card)] text-[var(--accent)] border border-[var(--border)]"
                 >
                   <Search className="w-4 h-4" aria-hidden="true" />
                   Найти место

@@ -62,13 +62,24 @@ const STATIC_PAGES = [
   { id: 'catalog', title: 'Туры', subtitle: 'Все туры в продаже', href: '/catalog' },
 ];
 
+const staticMatches = <T extends { title: string; subtitle: string }>(items: readonly T[], q: string): T[] => {
+  const lq = q.toLowerCase();
+  return items.filter((i) => i.title.toLowerCase().includes(lq) || i.subtitle.toLowerCase().includes(lq));
+};
+
+/** Как прошёл поиск по смыслу у ОДНОГО прочтения запроса: у каждого своё. */
+interface SenseNote { down: string | null; routesBySense: boolean }
+
 type Settled = [
   PromiseSettledResult<readonly unknown[]>,
-  PromiseSettledResult<{ placesResult: { rows: unknown[] }; routeRows: unknown[]; parksResult: { rows: unknown[] }; failed: readonly string[] }>,
+  PromiseSettledResult<{ placesResult: { rows: unknown[] }; routeRows: unknown[]; parksResult: { rows: unknown[] }; failed: readonly string[]; sense: SenseNote }>,
 ];
+/** Найденное по словам. «Похожее по смыслу» есть и у бессмыслицы — прочтения оно не судит. */
 const countFound = ([tours, geo]: Settled): number =>
   (tours.status === 'fulfilled' ? tours.value.length : 0)
-  + (geo.status === 'fulfilled' ? geo.value.placesResult.rows.length + geo.value.routeRows.length + geo.value.parksResult.rows.length : 0);
+  + (geo.status === 'fulfilled'
+    ? geo.value.placesResult.rows.length + (geo.value.sense.routesBySense ? 0 : geo.value.routeRows.length) + geo.value.parksResult.rows.length
+    : 0);
 const foundSomething = (r: Settled): boolean => countFound(r) > 0;
 const foundNothing = (r: Settled): boolean =>
   r[0].status === 'fulfilled' && r[1].status === 'fulfilled' && r[1].value.failed.length === 0 && countFound(r) === 0;
@@ -86,10 +97,6 @@ export async function GET(request: NextRequest) {
 
   const { q: asked, limit } = parsed.data;
   const perType = Math.ceil(limit / 2);
-  // Семантика могла не сработать (нет модели, нет эмбеддингов, упала БД) —
-  // тогда маршруты ищутся ILIKE, и ответ ОБЯЗАН это сказать (§4.0):
-  // «нашли ноль по смыслу» и «смысл не искали» — разные ответы туристу.
-  let semanticDown: string | null = null;
   // Флаг SEMANTIC_SEARCH выключен (аудит 15.10, A21) — модель не трогаем,
   // маршруты ищутся ILIKE, и ответ говорит об этом полем degraded: решение
   // владельца выглядит для клиента так же, как отказ, но называется иначе.
@@ -98,7 +105,7 @@ export async function GET(request: NextRequest) {
   // Маршруты: сначала семантика (embeddings — «где увидеть медведей» находит
   // релевантное, а не только совпадение букв), при ошибке/пустоте — ILIKE.
   // Порядок сохраняется по убыванию схожести.
-  async function findRoutes(q: string): Promise<Array<Record<string, unknown>>> {
+  async function findRoutes(q: string, sense: SenseNote): Promise<Array<Record<string, unknown>>> {
     if (q.length >= 3 && !semanticOn) noteSemanticSearchOff('search');
     if (q.length >= 3 && semanticOn) {
       try {
@@ -115,14 +122,14 @@ export async function GET(request: NextRequest) {
             .filter(h => byId[h.id] && (byId[h.id].kind as string) === 'route')
             .slice(0, perType)
             .map(h => byId[h.id]);
-          if (semanticRoutes.length > 0) return semanticRoutes;
+          if (semanticRoutes.length > 0) { sense.routesBySense = true; return semanticRoutes; }
         }
       } catch (err) {
         // Семантика недоступна → ILIKE ниже. Причина — в лог и в ответ, не в
         // пустоту: до 04.09 этот catch молчал, и отказ модели был неотличим
         // от «по смыслу ничего не нашлось».
-        semanticDown = (err instanceof Error ? err.message : String(err)).slice(0, 160);
-        console.error('[search] семантический поиск недоступен, идёт ILIKE:', semanticDown);
+        sense.down = (err instanceof Error ? err.message : String(err)).slice(0, 160);
+        console.error('[search] семантический поиск недоступен, идёт ILIKE:', sense.down);
       }
     }
     // id — в пространстве VIEW agent_route_knowledge (COALESCE(ark_id, id)),
@@ -163,7 +170,7 @@ export async function GET(request: NextRequest) {
   // ронял всю географию из-за одного запроса маршрутов, и места пропадали
   // из выдачи, хотя их запрос отвечал. Отказ одной части называется в
   // `unavailable` ('places' | 'routes'), отказ обеих — прежним 'geo'.
-  async function findGeo(q: string) {
+  async function findGeo(q: string, sense: SenseNote) {
     const placesQ = placesSearchQuery(q, perType);
     const parksQ = parksSearchQuery(q);
     const [placesSettled, routesSettled, parksResult] = await Promise.allSettled([
@@ -171,7 +178,7 @@ export async function GET(request: NextRequest) {
       // «Вулкан Авачинский»), по каждому слову запроса, только видимые и не
       // слитые (lib/search/geo-query, 05.11).
       query(placesQ.sql, placesQ.params),
-      findRoutes(q),
+      findRoutes(q, sense),
       // Парки — справочник маленький (единицы строк), ошибка не роняет поиск
       query(parksQ.sql, parksQ.params).catch((err: unknown) => {
         console.error('[search] парки недоступны:', err instanceof Error ? err.message : String(err));
@@ -198,22 +205,28 @@ export async function GET(request: NextRequest) {
       // Парки ловят свою ошибку сами — rejected здесь не бывает.
       parksResult: parksResult.status === 'fulfilled' ? parksResult.value : { rows: [] as Array<Record<string, unknown>> },
       failed,
+      sense,
     };
   }
 
-  const searchAs = (text: string) => Promise.allSettled([findTours(text), findGeo(text)]);
+  const searchAs = async (text: string) => {
+    const sense: SenseNote = { down: null, routesBySense: false };
+    return { sense, settled: await Promise.allSettled([findTours(text), findGeo(text, sense)]) };
+  };
   let q = asked;
-  let settled = await searchAs(asked);
+  let { settled, sense } = await searchAs(asked);
   // Как набрано не нашлось ничего и всё ответило — читаем в другой раскладке,
-  // затем латиницу русскими буквами (#4932). Отказ источника — не «не нашлось».
+  // затем латиницу русскими буквами (#4932). Отказ источника — не «не нашлось»;
+  // страница или инструмент по запросу — уже находка («карта»).
   let reading: { kind: 'layout'; typed: 'en' | 'ru'; text: string } | { kind: 'translit'; text: string } | null = null;
-  if (!parsed.data.as_typed && foundNothing(settled)) {
+  const ownPages = staticMatches([...STATIC_TOOLS, ...STATIC_PAGES], asked).length > 0;
+  if (!parsed.data.as_typed && !ownPages && foundNothing(settled)) {
     const layout = swapLayout(asked);
     const ru = translitToRu(asked);
     for (const next of [layout && { kind: 'layout' as const, ...layout }, ru && { kind: 'translit' as const, text: ru }]) {
       if (!next) continue;
       const again = await searchAs(next.text);
-      if (foundSomething(again)) { settled = again; reading = next; q = next.text; break; }
+      if (foundSomething(again.settled)) { ({ settled, sense } = again); reading = next; q = next.text; break; }
     }
   }
   const [toursSettled, geoSettled] = settled;
@@ -237,13 +250,12 @@ export async function GET(request: NextRequest) {
       : { placesResult: { rows: [] as Array<Record<string, unknown>> }, routeRows: [] as Array<Record<string, unknown>>, parksResult: { rows: [] as Array<Record<string, unknown>> } };
     if (geoSettled.status === 'fulfilled') unavailable.push(...geoSettled.value.failed);
 
-    const lq = q.toLowerCase();
-    const matchingTools = STATIC_TOOLS.filter(t =>
-      t.title.toLowerCase().includes(lq) || t.subtitle.toLowerCase().includes(lq)
-    );
-    const matchingPages = STATIC_PAGES.filter(p =>
-      p.title.toLowerCase().includes(lq) || p.subtitle.toLowerCase().includes(lq)
-    );
+    // Семантика могла не сработать (нет модели, нет эмбеддингов, упала БД) —
+    // тогда маршруты найдены ILIKE, и ответ ОБЯЗАН это сказать (§4.0):
+    // «нашли ноль по смыслу» и «смысл не искали» — разные ответы туристу.
+    const semanticDown = sense.down;
+    const matchingTools = staticMatches(STATIC_TOOLS, q);
+    const matchingPages = staticMatches(STATIC_PAGES, q);
 
     const results = [
       ...tourItems,

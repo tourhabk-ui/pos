@@ -15,7 +15,7 @@
  *      показан как «Поиск сейчас не работает», Enter открывает первый;
  *   4. /routes при непустом q рисует блок «Туры по запросу» через lib/search.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { NextRequest } from 'next/server';
@@ -40,6 +40,7 @@ vi.mock('@/lib/search/tour-search', async () => {
 
 import { activityTypesForQuery, findToursForQuery, findToursForQueryCounted, tourPriceFrom } from '@/lib/search/tour-query-match';
 import { GET } from '@/app/api/search/route';
+import { semanticSearch } from '@/lib/ai/embeddings';
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf-8');
 
@@ -238,5 +239,53 @@ describe('запрос в чужой раскладке и латиницей (#
     const down = await ask('hs,fkrf');
     expect(down.reading).toBeUndefined();
     expect(down.unavailable).toEqual(['tours']);
+  });
+
+  it('страница сайта по запросу — находка: на другое прочтение её не меняют', async () => {
+    // «карта» в английской раскладке — «rfhnf»; пусть по ней что-то нашлось бы.
+    onlyFor('rfhnf');
+    const got = await ask('карта');
+    expect(got.reading).toBeUndefined();
+    expect(got.data.map((d) => d.type)).toEqual(['page']);
+  });
+
+  describe('поиск по смыслу включён', () => {
+    beforeEach(() => { vi.stubEnv('SEMANTIC_SEARCH', '1'); });
+    afterEach(() => { vi.unstubAllEnvs(); vi.mocked(semanticSearch).mockReset().mockResolvedValue([]); });
+    const bySense = () => {
+      vi.mocked(semanticSearch).mockResolvedValue([{ id: 'r1', similarity: 0.31 }] as never);
+      queryMock.mockImplementation(async (sql: string) => ({ rows: /ANY\(\$1::uuid\[\]\)/.test(sql) ? [{ id: 'r1', title: 'Похожий маршрут', category: null, kind: 'route' }] : [] }));
+    };
+
+    it('«похожее по смыслу» не мешает прочитать другую раскладку и само её не выбирает', async () => {
+      bySense();
+      onlyFor('рыбалка');
+      expect((await ask('hs,fkrf')).reading?.text).toBe('рыбалка');
+      onlyFor('такого нет');
+      const kept = await ask('где увидеть медведей');
+      expect(kept.reading).toBeUndefined();
+      expect(kept.data.map((d) => d.type)).toEqual(['route']);
+    });
+
+    it('смысл отказал как набрано, а в другой раскладке ответил — отказа в ответе нет', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.mocked(semanticSearch).mockRejectedValueOnce(new Error('/srv/model.onnx'));
+      onlyFor('рыбалка');
+      const got = await ask('hs,fkrf') as { reading?: unknown; degraded?: unknown };
+      expect(got.reading).toBeDefined();
+      expect(got.degraded).toBeUndefined();
+    });
+
+    it('отказ смысла назван общими словами, внутренний текст — только в лог, ответ не кэшируется', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.mocked(semanticSearch).mockRejectedValue(new Error('/srv/model.onnx'));
+      onlyFor('рыбалка');
+      const res = await GET(new Request(`http://x/api/search?q=${encodeURIComponent('рыбалка')}`) as NextRequest);
+      const text = await res.text();
+      expect(JSON.parse(text).degraded.semantic).toBe('unavailable');
+      expect(text).not.toContain('/srv/model.onnx');
+      expect(JSON.stringify(log.mock.calls)).toContain('/srv/model.onnx');
+      expect(res.headers.get('Cache-Control')).toBe('no-store');
+    });
   });
 });

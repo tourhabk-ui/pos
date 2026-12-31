@@ -81,7 +81,7 @@ export function MapSearchResults({ query, places, distanceTo, total, loading, se
       ) : empty ? (
         <div className="p-3"><MapSearchStart {...start} /></div>
       ) : places.length === 0 ? (
-        <div className="px-3 py-1"><PlacesNotFound query={query} asTyped={search.asTyped} /><MapSearchCatalog catalog={search.catalog} /></div>
+        <div className="px-3 py-1"><PlacesNotFound query={query} search={search} /><MapSearchCatalog catalog={search.catalog} /></div>
       ) : (
         <>
         {search.reading && <div className="px-3 pt-2"><SearchReadingNote query={query} reading={search.reading} onAsTyped={search.onAsTyped} /></div>}

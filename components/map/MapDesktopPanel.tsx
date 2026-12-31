@@ -54,6 +54,8 @@ export interface MapCategoryOption {
 export interface MapSearchState {
   reading: QueryReading | null;
   asTyped: boolean;
+  /** Другие имена мест пришли; в старом пакете и при сбое их нет — и искать по ним нечем. */
+  aliasesKnown: boolean;
   onAsTyped: () => void;
   /** Что выделять в названиях; null — нечего. */
   mark: string | null;
@@ -261,7 +263,7 @@ export function MapDesktopPanel({
                 <p className="text-sm text-[var(--text-muted)] py-4 text-center">Загружаем места…</p>
               ) : places.length === 0 && searchQuery.trim() && allCount > 0 ? (
                 <>
-                  <PlacesNotFound query={searchQuery} asTyped={search.asTyped} />
+                  <PlacesNotFound query={searchQuery} search={search} />
                   <MapSearchCatalog catalog={search.catalog} />
                 </>
               ) : places.length === 0 ? (

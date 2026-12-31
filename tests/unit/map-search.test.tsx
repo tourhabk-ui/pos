@@ -176,6 +176,8 @@ describe('запрос не той раскладкой, с опечаткой, 
     ['zhupanovsky', 'zhup', { kind: 'translit', text: 'жупановский' }],
     ['мутновкий', 'mutn', { kind: 'typo', text: 'Вулкан Мутновский' }],
     ['долина гезеров', 'dol', { kind: 'typo', text: 'Долина гейзеров' }],
+    ['vennjdcrbq', 'mutn', { kind: 'typo', text: 'Вулкан Мутновский' }],
+    ['mutnovkiy', 'mutn', { kind: 'typo', text: 'Вулкан Мутновский' }],
     ['Avachinsky', 'avacha', null],
     ['Авача', 'avacha', null],
   ])('«%s» → %s, и сказано, как прочитано', (q, id, reading) => {

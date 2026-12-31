@@ -48,6 +48,8 @@ export interface MobilePlacesSheetProps {
   onSearchFocus: () => void;
   /** Знаем, какие места на маршрутах; в скачанном пакете этого нет — фильтров по маршрутам тоже. */
   routesKnown: boolean;
+  /** Экран без сети: левой панели там нет, и список нужен и на широком экране. */
+  anyWidth?: boolean;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   activeFilter: string;
@@ -72,7 +74,7 @@ function chipClass(on: boolean): string {
 }
 
 export function MobilePlacesSheet({
-  places, allCount, onRouteCount, loading, search, start, onSearchFocus, routesKnown, searchQuery, onSearchChange, activeFilter, top16Active,
+  places, allCount, onRouteCount, loading, search, start, onSearchFocus, routesKnown, anyWidth = false, searchQuery, onSearchChange, activeFilter, top16Active,
   categoryOptions, onSelectPreset, onSelectCategory, distanceTo, onPick, onClose,
 }: MobilePlacesSheetProps) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -82,13 +84,13 @@ export function MobilePlacesSheet({
   const onCloseRef = useRef(onClose);
   useEffect(() => { onCloseRef.current = onClose; });
   useEffect(() => {
-    if (typeof window.matchMedia !== 'function') return;
+    if (anyWidth || typeof window.matchMedia !== 'function') return;
     const wide = window.matchMedia('(min-width: 1024px)');
     const check = () => { if (wide.matches) onCloseRef.current(); };
     check();
     wide.addEventListener?.('change', check);
     return () => wide.removeEventListener?.('change', check);
-  }, []);
+  }, [anyWidth]);
   const [tall, setTall] = useState(false);
   // Курсор в пустом поле: вместо списка — недавние, виды и ближайшие.
   const [starting, setStarting] = useState(false);
@@ -156,7 +158,7 @@ export function MobilePlacesSheet({
 
   return (
     <>
-      <div className="lg:hidden fixed inset-0 z-[675] bg-black/25" onClick={onClose} />
+      <div className={`${anyWidth ? '' : 'lg:hidden '}fixed inset-0 z-[675] bg-black/25`} onClick={onClose} />
       <div
         ref={rootRef}
         role="dialog"
@@ -164,7 +166,7 @@ export function MobilePlacesSheet({
         aria-labelledby="mobile-places-title"
         data-testid="mobile-places-sheet"
         data-size={tall ? 'full' : 'half'}
-        className="lg:hidden fixed left-0 right-0 z-[680] rounded-t-2xl border border-[var(--border)] bg-[var(--bg-card)] shadow-2xl flex flex-col"
+        className={`${anyWidth ? 'lg:left-4 lg:right-auto lg:w-[420px]' : 'lg:hidden'} fixed left-0 right-0 z-[680] rounded-t-2xl border border-[var(--border)] bg-[var(--bg-card)] shadow-2xl flex flex-col`}
         style={{
           bottom: 'var(--bottom-nav-h, 0px)',
           height: tall ? 'calc(100dvh - var(--bottom-nav-h, 0px) - 132px)' : '62dvh',
@@ -261,7 +263,7 @@ export function MobilePlacesSheet({
           <>
           <SearchReadingNote query={searchQuery} reading={search.reading} onAsTyped={search.onAsTyped} />
           {list.length === 0 && (empty === null
-            ? <><PlacesNotFound query={searchQuery} asTyped={search.asTyped} /><MapSearchCatalog catalog={search.catalog} /></>
+            ? <><PlacesNotFound query={searchQuery} search={search} /><MapSearchCatalog catalog={search.catalog} /></>
             : <p role="status" className="py-4 text-center text-sm text-[var(--text-secondary)]">{empty}</p>)}
           {list.slice(0, shown).map((place, i) => (
             <Fragment key={place.id}>

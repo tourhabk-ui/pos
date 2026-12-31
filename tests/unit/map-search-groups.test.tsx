@@ -135,6 +135,26 @@ describe('туры и маршруты к запросу', () => {
     expect(maps.at(-1)).toMatchObject({ center: [53.2, 158.8], keepView: true });
   });
 
+  it('без интернета список открыт и на широком экране, а «искали по другим именам» сказано, только если они есть', async () => {
+    online = false;
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(min-width: 1024px)', addEventListener: () => {}, removeEventListener: () => {} }));
+    await showMap();
+    const open = await screen.findByRole('button', { name: 'Найти место' });
+    expect(open.className).not.toContain('lg:hidden');
+    fireEvent.click(open);
+    const sheet = screen.getByTestId('mobile-places-sheet');
+    expect(sheet.className).not.toContain('lg:hidden');
+    fireEvent.change(within(sheet).getByRole('searchbox'), { target: { value: 'щщщ' } });
+    expect(sheet.textContent).toContain('Искали по названиям, другим именам и описаниям');
+    cleanup();
+
+    online = true;
+    vi.stubGlobal('matchMedia', undefined);
+    await showMap();
+    type('щщщ');
+    expect(list().getByText(/Искали по названиям и описаниям мест карты/)).toBeTruthy();
+  });
+
   it('в шторке: туры не теряются под длинным списком и видны при нуле мест', async () => {
     await showMap();
     fireEvent.click(screen.getByTestId('mobile-list-pill'));
