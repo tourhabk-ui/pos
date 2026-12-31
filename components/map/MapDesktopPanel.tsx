@@ -38,6 +38,8 @@ export interface MapCategoryOption {
   label: string;
   /** null — не прочиталось. */
   count: number | null;
+  /** Данные ещё идут — число пока не известно. */
+  pending?: boolean;
   /** Слой обстановки, а не вид места. */
   layer?: boolean;
 }

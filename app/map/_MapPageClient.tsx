@@ -687,7 +687,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     return LOCATION_FILTERS
       .filter((f) => f.id !== ON_ROUTE_FILTER && f.id !== 'all')
       .map((f): MapCategoryOption => (f.id === QUAKES_FILTER
-        ? { id: f.id, label: 'Землетрясения за сутки', count: quakesState === 'failed' ? null : countFor(f.id), layer: true }
+        ? { id: f.id, label: 'Землетрясения за сутки', count: quakesState === 'failed' ? null : countFor(f.id), layer: true, pending: quakesState === 'loading' }
         : { id: f.id, label: f.label, count: countFor(f.id) }))
       .filter((c) => c.layer || c.count !== 0);
   }, [countFor, quakesState]);

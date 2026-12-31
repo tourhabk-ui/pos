@@ -9,7 +9,7 @@ import type { MapCategoryOption } from '@/components/map/MapDesktopPanel';
 export function MapCategoryOptions({ options, loading }: { options: readonly MapCategoryOption[]; loading: boolean }) {
   const row = (c: MapCategoryOption) => (
     <option key={c.id} value={c.id}>
-      {c.label} ({c.count === null ? 'не прочитаны' : loading && !c.layer ? '…' : c.count})
+      {c.label} ({c.count === null ? 'не прочитаны' : (c.layer ? c.pending : loading) ? '…' : c.count})
     </option>
   );
   const layers = options.filter((c) => c.layer);

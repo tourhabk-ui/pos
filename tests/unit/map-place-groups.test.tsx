@@ -53,6 +53,11 @@ describe('левая панель', () => {
     expect(within(screen.getByRole('group', { name: 'Обстановка' })).getByRole('option').textContent).toBe('Землетрясения за сутки (1)');
   });
 
+  it('толчки ещё грузятся — многоточие, а не ноль', () => {
+    show([{ id: 'quakes', label: 'Землетрясения за сутки', count: 0, layer: true, pending: true }]);
+    expect(screen.getByRole('option', { name: /Землетрясения/ }).textContent).toBe('Землетрясения за сутки (…)');
+  });
+
   it('толчки не прочитались — «не прочитаны», а не ноль', () => {
     show([{ id: 'quakes', label: 'Землетрясения за сутки', count: null, layer: true }]);
     expect(screen.getByRole('option', { name: /Землетрясения/ }).textContent).toBe('Землетрясения за сутки (не прочитаны)');
