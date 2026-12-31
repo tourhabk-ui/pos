@@ -47,6 +47,7 @@ import {
   KRONOKI_ORDER_RU,
   FEDERAL_PERMIT_UNKNOWN_RU,
   VOLCANOES_NP_KRONOKI_NEWS,
+  VOLCANOES_NP_VISIT_NOTICE,
 } from '@/lib/safety/park-permit';
 import {
   permitCardWording,
@@ -393,6 +394,10 @@ export default function ParkPermitAction({
             ). {FEDERAL_PERMIT_UNKNOWN_RU}{' '}
             <a href={VOLCANOES_NP_KRONOKI_NEWS.url} target="_blank" rel="noopener noreferrer" className="underline hover:text-[var(--ocean)]">
               {VOLCANOES_NP_KRONOKI_NEWS.title}
+            </a>
+            {'; '}
+            <a href={VOLCANOES_NP_VISIT_NOTICE.url} target="_blank" rel="noopener noreferrer" className="underline hover:text-[var(--ocean)]">
+              {VOLCANOES_NP_VISIT_NOTICE.title}
             </a>
           </p>
         )}

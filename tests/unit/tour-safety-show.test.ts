@@ -88,10 +88,8 @@ describe('shouldShowSafetyToday', () => {
     expect(shouldShowSafetyToday(data([calm, noPlace(), buildVolcanoRow([], NOW), buildWeatherRow(null, true)]))).toBe(true);
   });
 
-  it('страница тура решает через shouldShowSafetyToday, а строка «Перед выездом» остаётся', () => {
-    const page = readFileSync(join(process.cwd(), 'app/catalog/tours/[id]/page.tsx'), 'utf8');
-    expect(page).toContain('shouldShowSafetyToday(safetyToday, safetyFold)');
-    expect(page).toContain('safetyToday={showSafetyToday ? <TourSafetyToday data={safetyToday} /> : null}');
+  // Что страница тура слушается этого правила, судит вызов страницы — tour-any-date-page.
+  it('строка «Перед выездом» остаётся на карточке', () => {
     const client = readFileSync(join(process.cwd(), 'app/catalog/tours/[id]/_TourDetailClient.tsx'), 'utf8');
     expect(client).toContain('data-testid="tour-pre-trip"');
   });
