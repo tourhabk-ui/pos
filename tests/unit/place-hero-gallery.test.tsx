@@ -259,6 +259,19 @@ describe('пустая обложка зовёт добавить снимок (
     expect(scroll).toHaveBeenCalled();
   });
 
+  // jsdom раскладки не знает: 31.12 ссылка на сайте была видна, но нажатие
+  // забирала заглушка с z-10. Слой ссылки сравнивается со всеми слоями заглушки.
+  it('ссылка лежит выше любого слоя заглушки', () => {
+    const { container } = render(<PlaceHero {...BASE} compact images={[]} photoCount={0} />);
+    const z = (el: Element) => Number(/(?:^|\s)z-\[?(\d+)/.exec(el.getAttribute('class') ?? '')?.[1] ?? 0);
+    const layer = link()!.parentElement!;
+    const placeholder = container.querySelector('.bg-gradient-to-br')!;
+    expect(placeholder).not.toBeNull();
+    const highest = Math.max(z(placeholder), ...[...placeholder.querySelectorAll('*')].map(z));
+    expect(highest).toBeGreaterThan(0);
+    expect(z(layer)).toBeGreaterThan(highest);
+  });
+
   it('снимок есть — на обложке только он', () => {
     render(<PlaceHero {...BASE} compact />);
     expect(link()).toBeNull();
