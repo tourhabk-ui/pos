@@ -16,6 +16,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fieldWaypointsFromRoute } from '@/lib/on-route/field-waypoints';
 
 const src = readFileSync(join(process.cwd(), 'app/planning/_PlanningClient.tsx'), 'utf-8');
 
@@ -29,8 +30,8 @@ describe('пустой список путевых точек — результ
   });
 
   it('при нуле точек ход ведут начало и конец снятой линии', () => {
-    expect(src).toContain("name: 'Начало трека'");
-    expect(src).toContain("name: 'Конец трека'");
+    const wps = fieldWaypointsFromRoute({ waypoints: [], track: [[53, 158], [53.1, 158.1], [53.2, 158.2]] });
+    expect(wps.map(w => [w.name, w.lat, w.lng])).toEqual([['Начало трека', 53, 158], ['Конец трека', 53.2, 158.2]]);
   });
 });
 
