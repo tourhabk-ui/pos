@@ -45,7 +45,7 @@ describe('группировка: те же места, что на карте, 
   it('больше мест — выше, равные — по названию типа, «Другие места» — в конце', () => {
     const index = groupPlaces(ROWS);
     expect(index.groups.map((g) => [g.label, g.places.length])).toEqual([
-      ['Вулкан', 2], ['Термальный источник', 2], ['Пляж', 1], ['Другие места', 2],
+      ['Вулканы', 2], ['Термальные источники', 2], ['Пляжи', 1], ['Другие места', 2],
     ]);
     expect(index.total).toBe(7);
   });
@@ -87,7 +87,7 @@ describe('блок под картой', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Места на карте Камчатки' })).toBeTruthy();
     expect(container.textContent).toContain('На карте — 7 мест.');
     const summaries = [...container.querySelectorAll('details > summary')];
-    expect(summaries.map((s) => s.querySelector('h3')?.textContent)).toEqual(['Вулкан', 'Термальный источник', 'Пляж', 'Другие места']);
+    expect(summaries.map((s) => s.querySelector('h3')?.textContent)).toEqual(['Вулканы', 'Термальные источники', 'Пляжи', 'Другие места']);
     const links = [...container.querySelectorAll('a[href]')].map((a) => [a.textContent, a.getAttribute('href')]);
     expect(links).toHaveLength(7);
     expect(links).toContainEqual(['Халактырский пляж', '/places/a3']);

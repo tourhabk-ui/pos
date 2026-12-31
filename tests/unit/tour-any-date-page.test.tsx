@@ -130,7 +130,7 @@ describe('форма заявки рисует строку', () => {
     expect([input.min, input.max]).toEqual(['2030-07-01', '2030-09-30']);
     expect(container.textContent).not.toContain('Выбрать дату выше');
     expect(container.textContent).not.toContain('Ввести дату вручную');
-    expect(container.querySelector('[data-season-window]')!.textContent).toContain('сезон 1 июля 2030 — 30 сентября 2030');
+    expect(container.querySelector('[data-season-window]')!.textContent).toBe('Заявки принимаются только на сезон 1 июля 2030 — 30 сентября 2030.');
     expect(fetchSpy.mock.calls.filter(([u]) => String(u).includes('/slots'))).toEqual([]);
   });
 

@@ -10,10 +10,10 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { PLACE_GROUPS } from '@/lib/map/place-filter';
 import { placeMarkerSvg, PLACE_MARKER_KINDS, PLACE_MARKER_SIZE, PLACE_KIND_COLOR } from '@/lib/map/place-marker-icons';
 
 const LEAFLET = readFileSync(join(process.cwd(), 'components/shared/LeafletMap.tsx'), 'utf-8');
-const MAP_CLIENT = readFileSync(join(process.cwd(), 'app/map/_MapPageClient.tsx'), 'utf-8');
 const PLACE_SHEET = readFileSync(join(process.cwd(), 'components/map/PlaceMapSheet.tsx'), 'utf-8');
 
 describe('placeMarkerSvg', () => {
@@ -62,18 +62,12 @@ describe('placeMarkerSvg', () => {
    *
    * LOCATION_TYPE_CONFIG (/map) убран 10.09 — стал мёртвым кодом после
    * удаления панели «Маршрут», которая была единственным его читателем.
-   * Реестр категорий фильтра теперь только один — LOCATION_FILTERS.
+   * Реестр категорий фильтра теперь только один — PLACE_GROUPS (lib/map/place-filter).
    */
-  it('каждый location_type-фильтр LOCATION_FILTERS (/map) имеет свою форму', () => {
-    const block = MAP_CLIENT.slice(
-      MAP_CLIENT.indexOf('const LOCATION_FILTERS'),
-      MAP_CLIENT.indexOf('];', MAP_CLIENT.indexOf('const LOCATION_FILTERS')),
-    );
-    const ids = [...block.matchAll(/id:\s*'([\w:]+)',\s*label:/g)]
-      .map((m) => m[1])
-      .filter((id) => id !== 'all' && !id.startsWith('activity:'));
-    expect(ids.length).toBeGreaterThan(10);
-    for (const kind of ids) {
+  it('каждый род места из групп фильтра (/map) имеет свою форму', () => {
+    const kinds = PLACE_GROUPS.flatMap((g) => g.kinds);
+    expect(kinds.length).toBeGreaterThan(10);
+    for (const kind of kinds) {
       expect(PLACE_MARKER_KINDS, kind).toContain(kind);
     }
   });

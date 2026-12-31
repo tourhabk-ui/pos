@@ -769,7 +769,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
           inputOnly={dateOnRequest}
         />
         {dateOnRequest && seasonWindow && (
-          <p data-season-window className="mt-2 text-sm text-[var(--text-primary)] leading-relaxed">Заявки — только по сезону: {seasonWindow.label}.</p>
+          <p data-season-window className="mt-2 text-sm text-[var(--text-primary)] leading-relaxed">Заявки принимаются только на {seasonWindow.label}.</p>
         )}
         {vedarSeats && activeDates.some((d) => vedarSeats.dates.includes(d)) && (
           <p data-vedar-seats-date className="mt-2 text-sm text-[var(--text-primary)] leading-relaxed">{vedarSeats.dateNote}</p>

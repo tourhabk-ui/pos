@@ -12,7 +12,7 @@
  */
 import { pool } from '@/lib/db-pool';
 import { NOT_MERGED } from '@/lib/places/aliases';
-import { locationTypeLabel } from '@/lib/places/location-types';
+import { OTHER_PLACES, placeGroupOf } from '@/lib/map/place-filter';
 
 export interface MapIndexPlace {
   name: string;
@@ -37,28 +37,21 @@ export interface MapIndexRow {
   location_type: string | null;
 }
 
-/** Места без типа и с типом `other` — одной группой, в конце списка. */
-const OTHER = 'other';
-const OTHER_LABEL = 'Другие места';
-
-/** Группы по типу: больше мест — выше; внутри группы — по алфавиту. */
+/** Группы — те же, что в фильтре карты (lib/map/place-filter): больше мест — выше, «Другие места» — в конце; внутри — по алфавиту. */
 export function groupPlaces(rows: readonly MapIndexRow[]): MapPlacesIndex {
-  const byType = new Map<string, MapIndexPlace[]>();
+  const byGroup = new Map<string, MapIndexGroup>();
   for (const r of rows) {
     const name = r.name.trim();
     if (!name) continue;
-    const type = r.location_type || OTHER;
-    const list = byType.get(type) ?? [];
-    list.push({ name, href: `/places/${r.slug ?? r.ark_id}` });
-    byType.set(type, list);
+    const { id, label } = placeGroupOf(r.location_type);
+    const group = byGroup.get(id) ?? { type: id, label, places: [] };
+    group.places.push({ name, href: `/places/${r.slug ?? r.ark_id}` });
+    byGroup.set(id, group);
   }
-  const groups = [...byType.entries()].map(([type, places]) => ({
-    type,
-    label: type === OTHER ? OTHER_LABEL : locationTypeLabel(type),
-    places: places.sort((a, b) => a.name.localeCompare(b.name, 'ru')),
-  }));
+  const groups = [...byGroup.values()];
+  for (const g of groups) g.places.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
   groups.sort((a, b) => {
-    if ((a.type === OTHER) !== (b.type === OTHER)) return a.type === OTHER ? 1 : -1;
+    if ((a.type === OTHER_PLACES) !== (b.type === OTHER_PLACES)) return a.type === OTHER_PLACES ? 1 : -1;
     return b.places.length - a.places.length || a.label.localeCompare(b.label, 'ru');
   });
   return { total: groups.reduce((s, g) => s + g.places.length, 0), groups };

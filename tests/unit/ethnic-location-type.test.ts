@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { locationTypeLabel } from '@/lib/places/location-types';
 import { PLACE_MARKER_KINDS, PLACE_KIND_COLOR } from '@/lib/map/place-marker-icons';
+import { OTHER_PLACES, PLACE_GROUPS, placeGroupOf, placeMatchesFilter } from '@/lib/map/place-filter';
 import { EXCLUDED_TYPES } from '@/lib/stats/element-groups';
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
@@ -27,7 +28,11 @@ describe('ethnic — объявлен вместе с производителе
 
   it('находится фильтром каталога и /map', () => {
     expect(read('app/routes/_RoutesPageClient.tsx')).toContain("value: 'ethnic'");
-    expect(read('app/map/_MapPageClient.tsx')).toContain("id: 'ethnic'");
+    const group = placeGroupOf('ethnic');
+    expect(group.id).not.toBe(OTHER_PLACES);
+    expect(PLACE_GROUPS).toContain(group);
+    expect(placeMatchesFilter('ethnic', group.id)).toBe(true);
+    expect(placeMatchesFilter('volcano', group.id)).toBe(false);
   });
 
   it('миграция выдаёт тип по имени места и прежнему типу, без угадывания', () => {
