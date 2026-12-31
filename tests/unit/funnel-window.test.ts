@@ -204,7 +204,9 @@ describe('границы окна в SQL: сутки не пересекаютс
 
   it('в тексты запросов подставляются только готовые фрагменты, но не значения', () => {
     // Всё, что меняется от запроса к запросу (границы, дни), идёт параметрами.
-    const allowed = new Set(['WINDOW_SQL', 'TOUR_PATH', 'FROM']);
+    // LIVE_CTE, LIVE_TOURIST и SUSPECTED_ROWS — постоянные фрагменты правила
+    // «живой турист» (#4944): порог повтора в них идёт параметром $3.
+    const allowed = new Set(['WINDOW_SQL', 'TOUR_PATH', 'FROM', 'LIVE_CTE', 'LIVE_TOURIST', 'SUSPECTED_ROWS']);
     const sqlStrings = [...LIB.matchAll(/exec\.query<[^`]*?>\(\s*`([^`]*)`/g)].map((m) => m[1]);
     expect(sqlStrings.length, 'запросы не найдены — сторож ослеп').toBeGreaterThan(8);
     for (const sql of sqlStrings) {

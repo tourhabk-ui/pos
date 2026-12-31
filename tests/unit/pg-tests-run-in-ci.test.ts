@@ -826,7 +826,13 @@ describe('pg-тесты доходят до CI', () => {
     // (42702, 42703, 08P01) — мок ответил бы на любую форму. Своя база
     // `visit_journal_sql_test` через createTestDatabase, четыре теста; размен
     // ещё честен.
-    const SEQUENTIAL_BUDGET = 89;
+    // Девяностый (01.01, #4944) — `live-tourist-rule`: одно правило людей в
+    // дайджесте, сводке, Пульсе, журнале и воронке. Признак автоматики считают
+    // оконные функции CTE на сервере — мок ответил бы на любую форму (мутация
+    // правила без подозрения краснит пять сцен из шести). Своя база
+    // `live_tourist_rule_test`, шесть сцен; локальный прогон на PostgreSQL 16 —
+    // 1,2 с вместе с подъёмом базы: размен честен.
+    const SEQUENTIAL_BUDGET = 90;
     const count = readdirSync(INTEGRATION).filter((f) => f.endsWith('.pg.test.ts')).length;
     expect(
       count,
