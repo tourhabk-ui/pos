@@ -74,7 +74,7 @@ describe('шторка списка мест', () => {
     expect(titles(s)).toEqual(['Мутновский вулкан']);
     expect(heading(s)).toBe('Места на карте · 1');
     expect(s.getByRole('status').textContent).toBe('Поиск «мутнов» по всем местам');
-    const top = screen.getAllByLabelText<HTMLInputElement>('Поиск места на карте').find((el) => el.placeholder === 'Поиск места или вулкана')!;
+    const top = screen.getAllByLabelText<HTMLInputElement>('Поиск места на карте').find((el) => el.placeholder === 'Место или вулкан')!;
     expect(top.value).toBe('мутнов');
     // Второго поля поиска на экране нет, пока открыт список.
     expect(top.closest('[hidden]')).not.toBeNull();
@@ -107,7 +107,7 @@ describe('шторка списка мест', () => {
   it('ничего не нашлось — сказано словами', async () => {
     const s = await openSheet();
     fireEvent.change(s.getByRole('searchbox'), { target: { value: 'щщщ' } });
-    expect(s.getByText('По запросу «щщщ» мест не найдено.')).toBeTruthy();
+    expect(s.getByText(/^По запросу «щщщ» мест не найдено\. Искали по названиям/)).toBeTruthy();
   });
 
   it('в строке — туры и закрытие парка; нажатие открывает карточку места и не уводит со страницы', async () => {

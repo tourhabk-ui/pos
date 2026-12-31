@@ -7,7 +7,7 @@
  * - карточки мест — настоящие <Link href="/places/..."> с порционной подгрузкой;
  * - якорь «Все N мест списком ↓» к #map-places-index в самом низу панели.
  */
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ChevronLeft, ChevronRight, MapPin, Search, Sparkles, X } from 'lucide-react';
 import {
@@ -21,6 +21,10 @@ import {
   mapCategoryLabel,
 } from '@/lib/map/v2-helpers';
 import { MapCategoryOptions } from '@/components/map/MapCategoryOptions';
+import { FoundTitle, PlacesNotFound, SearchReadingNote } from '@/components/map/MapSearchText';
+import { MapSearchCatalog } from '@/components/map/MapSearchCatalog';
+import type { CatalogSearch } from '@/hooks/use-map-catalog-search';
+import type { QueryReading } from '@/lib/map/place-search';
 import { ON_ROUTE_FILTER } from '@/lib/places/on-route';
 
 export interface MapPanelPlace {
@@ -31,6 +35,8 @@ export interface MapPanelPlace {
   lng: number;
   urlSlug?: string | null;
   description?: string;
+  /** Другое имя, по которому место нашлось. */
+  foundAs?: string | null;
 }
 
 export interface MapCategoryOption {
@@ -43,6 +49,22 @@ export interface MapCategoryOption {
   /** Слой обстановки, а не вид места. */
   layer?: boolean;
 }
+
+/** Как прочитан запрос — одно на все списки карты. */
+export interface MapSearchState {
+  reading: QueryReading | null;
+  asTyped: boolean;
+  /** Другие имена мест пришли; в старом пакете и при сбое их нет — и искать по ним нечем. */
+  aliasesKnown: boolean;
+  onAsTyped: () => void;
+  /** Что выделять в названиях; null — нечего. */
+  mark: string | null;
+  /** Туры и маршруты к тому же запросу. */
+  catalog: CatalogSearch;
+}
+
+/** Столько мест стоит в списке до туров и маршрутов: ниже — остальные места. */
+export const PLACES_BEFORE_CATALOG = 5;
 
 export interface MapDesktopPanelProps {
   collapsed: boolean;
@@ -58,6 +80,7 @@ export interface MapDesktopPanelProps {
   allCount: number;
   loading: boolean;
   places: readonly MapPanelPlace[];
+  search: MapSearchState;
   selectedPlaceId: string | null;
   onFocusPlace: (place: MapPanelPlace) => void;
   onHoverPlace?: (placeId: string | null) => void;
@@ -79,6 +102,7 @@ export function MapDesktopPanel({
   allCount,
   loading,
   places,
+  search,
   selectedPlaceId,
   onFocusPlace,
   onHoverPlace,
@@ -237,23 +261,27 @@ export function MapDesktopPanel({
             <div className="flex-1 overflow-y-auto p-3 space-y-2" data-testid="map-desktop-places-list">
               {loading && places.length === 0 ? (
                 <p className="text-sm text-[var(--text-muted)] py-4 text-center">Загружаем места…</p>
+              ) : places.length === 0 && searchQuery.trim() && allCount > 0 ? (
+                <>
+                  <PlacesNotFound query={searchQuery} search={search} />
+                  <MapSearchCatalog catalog={search.catalog} />
+                </>
               ) : places.length === 0 ? (
                 <p className="text-sm text-[var(--text-muted)] py-4 text-center">
-                  {searchQuery.trim() && allCount > 0
-                    ? `По запросу «${searchQuery.trim()}» мест не найдено.`
-                    : allCount > 0
+                  {allCount > 0
                       ? 'По этому фильтру мест не найдено. Попробуйте выбрать «Все».'
                       : 'Список мест не загрузился. Проверьте связь и обновите страницу.'}
                 </p>
               ) : (
                 <>
-                  {visiblePlaces.map((place) => {
+                  <SearchReadingNote query={searchQuery} reading={search.reading} onAsTyped={search.onAsTyped} />
+                  {visiblePlaces.map((place, i) => {
                     const href = `/places/${place.urlSlug ?? place.id}`;
                     const isSelected = selectedPlaceId === place.id;
                     const isHovered = !isSelected && hoveredPlaceId === place.id;
                     return (
+                      <Fragment key={place.id}>
                       <div
-                        key={place.id}
                         data-hovered={isHovered ? 'true' : undefined}
                         onMouseEnter={() => onHoverPlace?.(place.id)}
                         onMouseLeave={() => onHoverPlace?.(null)}
@@ -271,7 +299,7 @@ export function MapDesktopPanel({
                           className="flex-1 min-w-0 px-3 py-2.5 no-underline"
                         >
                           <div className="text-sm font-semibold text-[var(--text-primary)] leading-snug truncate">
-                            {place.title}
+                            <FoundTitle title={place.title} foundAs={place.foundAs} query={search.mark} />
                           </div>
                           <div className="text-xs text-[var(--text-muted)] mt-0.5 truncate">
                             {mapCategoryLabel(place.locationType)}
@@ -287,6 +315,8 @@ export function MapDesktopPanel({
                           <MapPin className="w-4 h-4" />
                         </button>
                       </div>
+                      {searchQuery.trim() && i === Math.min(PLACES_BEFORE_CATALOG, places.length) - 1 && <MapSearchCatalog catalog={search.catalog} />}
+                      </Fragment>
                     );
                   })}
 

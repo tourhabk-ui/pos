@@ -14,6 +14,7 @@ import { queryCatalogWithRouteParty } from '@/lib/search/routes-party-query';
 import { parseRoutePartyFilter } from '@/lib/search/routes-party';
 import { clipAtWord } from '@/lib/text/clip-at-word';
 import { loadTop16Routes } from '@/lib/routes/top16-routes';
+import { loadPlaceAliases } from '@/lib/places/aliases';
 import { MCHS_TOP16_PARAM, MCHS_TOP16_PLACES } from '@/lib/mchs-top16';
 
 /**
@@ -57,13 +58,14 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const { items, meta } = await queryCatalogWithRouteParty(
-      parsed.data,
-      parseRoutePartyFilter(new URL(request.url).searchParams),
-    );
     const brief = new URL(request.url).searchParams.get('brief') === '1';
+    const [{ items, meta }, aliases] = await Promise.all([
+      queryCatalogWithRouteParty(parsed.data, parseRoutePartyFilter(new URL(request.url).searchParams)),
+      // Другие имена — для поиска на карте (#4932): «Авачинская сопка».
+      brief ? loadPlaceAliases() : null,
+    ]);
     const data = brief
-      ? items.map((it) => ({ ...it, description: clipAtWord((it.description ?? '').split('\n')[0], BRIEF_DESCRIPTION_MAX) }))
+      ? items.map((it) => ({ ...it, aliases: aliases?.get(it.id) ?? null, description: clipAtWord((it.description ?? '').split('\n')[0], BRIEF_DESCRIPTION_MAX) }))
       : items;
     const response = NextResponse.json({ success: true, data, meta });
     response.headers.set('Cache-Control', 'private, no-cache');

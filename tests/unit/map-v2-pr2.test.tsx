@@ -126,9 +126,9 @@ describe('фикс 2: по умолчанию «Все»', () => {
 describe('фикс 4: мелочи 390 px и высота шапки', () => {
   it('короткий placeholder поиска и чип «С маршрутом» без обрезки', async () => {
     await showMap();
-    const input = screen.getAllByLabelText('Поиск места на карте').find((el) => el.getAttribute('placeholder') === 'Поиск места или вулкана');
+    const input = screen.getAllByLabelText('Поиск места на карте').find((el) => el.getAttribute('placeholder') === 'Место или вулкан');
     expect(input).toBeTruthy();
-    expect(input?.getAttribute('placeholder')).toBe('Поиск места или вулкана');
+    expect(input?.getAttribute('placeholder')).toBe('Место или вулкан');
     fireEvent.click(screen.getByTestId('mobile-filters-toggle'));
     const panel = screen.getByTestId('mobile-filters-panel');
     const onRoute = Array.from(panel.querySelectorAll('button')).find((b) => (b.textContent ?? '').startsWith('С маршрутом')) as HTMLElement;

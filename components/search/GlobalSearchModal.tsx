@@ -71,6 +71,8 @@ export function GlobalSearchModal() {
   const [status, setStatus] = useState<'idle' | 'ok' | 'failed'>('idle');
   /** Какой источник не ответил, хотя остальные ответили (поле `unavailable`). */
   const [partial, setPartial] = useState<Array<'tours' | 'geo' | 'places' | 'routes'>>([]);
+  /** Запрос прочитан в другой раскладке или русскими буквами (#4932). */
+  const [readAs, setReadAs] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(-1);
   const inputRef = useRef<HTMLInputElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -126,13 +128,14 @@ export function GlobalSearchModal() {
       try {
         const res = await fetch(`/api/search?q=${encodeURIComponent(query.trim())}&limit=10`);
         const json = await res.json().catch(() => null) as
-          | { success: boolean; data?: SearchResult[]; unavailable?: Array<'tours' | 'geo' | 'places' | 'routes'>; error?: string }
+          | { success: boolean; data?: SearchResult[]; unavailable?: Array<'tours' | 'geo' | 'places' | 'routes'>; reading?: { text?: string }; error?: string }
           | null;
         if (!res.ok || !json || !json.success || !Array.isArray(json.data)) {
           throw new Error(`HTTP ${res.status}${json?.error ? `: ${json.error}` : ''}`);
         }
         setResults(json.data);
         setPartial(Array.isArray(json.unavailable) ? json.unavailable : []);
+        setReadAs(typeof json.reading?.text === 'string' ? json.reading.text : null);
         setStatus('ok');
       } catch (err) {
         console.error('[search-modal] поиск не ответил:', err instanceof Error ? err.message : String(err));
@@ -276,6 +279,10 @@ export function GlobalSearchModal() {
               <div className="px-4 py-8 text-center text-sm text-[var(--text-muted)]">
                 Ничего не найдено по &laquo;{query}&raquo;
               </div>
+            )}
+
+            {query.trim() && !loading && status === 'ok' && readAs && (
+              <p role="status" className="px-4 pt-3 text-xs text-[var(--text-secondary)]">По запросу «{query.trim()}» ничего нет. Ищу «{readAs}».</p>
             )}
 
             {query.trim() && status === 'ok' && partial.length > 0 && (

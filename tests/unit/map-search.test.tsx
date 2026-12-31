@@ -39,7 +39,7 @@ vi.mock('@/components/safety/GeofenceAlert', () => ({ GeofenceAlert: () => null 
 vi.mock('@/components/safety/SafetyReportPrompt', () => ({ SafetyReportPrompt: () => null }));
 
 import MapPageClient from '@/app/map/_MapPageClient';
-import { searchMapPlaces } from '@/lib/map/place-search';
+import { findMapPlaces, matchedParts, searchMapPlaces } from '@/lib/map/place-search';
 import { mapCategoryLabel } from '@/lib/map/v2-helpers';
 
 const place = (id: string, title: string, locationType: string, onRoute = false) =>
@@ -69,7 +69,7 @@ async function showMap() {
   await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 }
 const field = () => screen.getAllByLabelText('Поиск места на карте')
-  .find((el) => el.getAttribute('placeholder') === 'Поиск места или вулкана') as HTMLInputElement;
+  .find((el) => el.getAttribute('placeholder') === 'Место или вулкан') as HTMLInputElement;
 const type = (value: string) => fireEvent.change(field(), { target: { value } });
 const filterOnRoute = () => {
   fireEvent.click(screen.getByTestId('mobile-filters-toggle'));
@@ -150,12 +150,77 @@ describe('поиск на мобильной карте', () => {
   it('«не нашлось» и «список не загрузился» — разные слова', async () => {
     await showMap();
     type('эйфелева башня');
-    expect(screen.getByTestId('map-search-results').textContent).toBe('По запросу «эйфелева башня» мест не найдено.');
+    expect(screen.getByTestId('map-search-results').textContent).toContain('По запросу «эйфелева башня» мест не найдено.');
     cleanup();
     routes = { ok: false, body: {} };
     await showMap();
     type('музей');
     expect(screen.getByTestId('map-search-results').textContent).toContain('Список мест не загрузился');
+  });
+});
+
+describe('запрос не той раскладкой, с опечаткой, латиницей и другим именем (#4932)', () => {
+  const LIVE = [
+    place('most', 'Мост через Авачу', 'other'),
+    { ...place('avacha', 'Вулкан Авачинский', 'volcano'), aliases: ['Авачинская сопка'] },
+    place('mutn', 'Вулкан Мутновский', 'volcano'),
+    place('zhup', 'Жупановский', 'volcano'),
+    place('vid', 'Вид на гейзер Большой (Долина гейзеров)', 'viewpoint'),
+    place('dol', 'Долина гейзеров', 'geyser'),
+  ];
+  const run = (q: string, asTyped = false) => findMapPlaces(LIVE, q, mapCategoryLabel, asTyped);
+
+  it.each([
+    ['fdfx', 'avacha', { kind: 'layout', typed: 'en', text: 'авач' }],
+    ['фмфсрф', 'avacha', { kind: 'layout', typed: 'ru', text: 'avacha' }],
+    ['zhupanovsky', 'zhup', { kind: 'translit', text: 'жупановский' }],
+    ['мутновкий', 'mutn', { kind: 'typo', text: 'Вулкан Мутновский' }],
+    ['долина гезеров', 'dol', { kind: 'typo', text: 'Долина гейзеров' }],
+    ['vennjdcrbq', 'mutn', { kind: 'typo', text: 'Вулкан Мутновский' }],
+    ['mutnovkiy', 'mutn', { kind: 'typo', text: 'Вулкан Мутновский' }],
+    ['Avachinsky', 'avacha', null],
+    ['Авача', 'avacha', null],
+  ])('«%s» → %s, и сказано, как прочитано', (q, id, reading) => {
+    const r = run(q);
+    expect(r.hits[0]?.place.id).toBe(id);
+    expect(r.reading).toEqual(reading);
+  });
+
+  it('другое имя находит место и называет себя; своё название — нет', () => {
+    expect(run('авачинская сопка').hits[0]).toMatchObject({ place: { id: 'avacha' }, alias: 'Авачинская сопка' });
+    expect(run('авачинская сопка').reading).toBeNull();
+    expect(run('авачинский').hits[0]).toMatchObject({ place: { id: 'avacha' }, alias: null });
+  });
+
+  it('«искать как набрано» и бессмыслица не находят ничего', () => {
+    expect(run('fdfx', true)).toEqual({ hits: [], reading: null });
+    expect(run('щщщ')).toEqual({ hits: [], reading: null });
+    // Короче четырёх букв опечаток не прощаем: «вит» — не «Вид на гейзер».
+    expect(run('вит').hits).toEqual([]);
+  });
+
+  it('выделяется начало слова, совпавшее с запросом, а не пара общих букв', () => {
+    expect(matchedParts('Вулкан Авачинский', 'авач')).toEqual([
+      { text: 'Вулкан ', hit: false }, { text: 'Авач', hit: true }, { text: 'инский', hit: false },
+    ]);
+    expect(matchedParts('Авачинский', 'автобус')).toEqual([{ text: 'Авачинский', hit: false }]);
+  });
+
+  it('на карте: строка о раскладке, другое имя в строке, «Искать «fdfx»» выключает замену', async () => {
+    routes = { ok: true, body: { success: true, data: LIVE } };
+    await showMap();
+    const list = () => screen.getByTestId('map-search-results');
+    type('авачинская сопка');
+    expect(within(list()).getByRole('button', { name: /также Авачинская сопка/ })).toBeTruthy();
+    type('fdfx');
+    expect(within(list()).getByRole('status').textContent).toBe('Набрано в английской раскладке. Ищу «авач».');
+    expect(within(list()).getAllByText('Авач')).toHaveLength(2);
+    fireEvent.click(within(list()).getByRole('button', { name: 'Искать «fdfx»' }));
+    expect(list().textContent).toContain('По запросу «fdfx» мест не найдено. Искали как набрано');
+    expect(within(list()).getByRole('link', { name: 'Спросить Кузьмича: «fdfx»' }).getAttribute('href')).toContain('/ai-assistant?q=');
+    // Новый запрос снова читается с заменой.
+    type('venyjdcrbq');
+    expect(within(list()).getByRole('button', { name: /^Вулкан Мутновский/ })).toBeTruthy();
   });
 });
 

@@ -19,13 +19,8 @@ describe('/api/search', () => {
     expect(ROUTE).not.toMatch(/catch\s*\{\s*(\/\/[^\n]*\n\s*)*\}/);
   });
 
-  it('отказ семантики — в лог и в ответ третьим состоянием', () => {
-    expect(ROUTE).toMatch(/semanticDown = \(err instanceof Error \? err\.message : String\(err\)\)/);
-    expect(ROUTE).toMatch(/console\.error\('\[search\] семантический поиск недоступен/);
-    expect(ROUTE).toMatch(/degraded: \{ semantic: 'unavailable' as const, reason: SEMANTIC_UNAVAILABLE_REASON \}/);
-    // Внутренний текст ошибки (пути, имена библиотек) наружу не уходит.
-    expect(ROUTE).not.toMatch(/reason: semanticDown/);
-  });
+  // Отказ семантики — в лог и в ответ, без кэша и без внутреннего текста —
+  // проверяется вызовом: search-finds-tours, «поиск по смыслу включён».
 
   it('деградированный ответ не кэшируется', () => {
     // 24.09 (аудит П7): у ответа второй вид деградации — отказал один из двух

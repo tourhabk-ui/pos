@@ -42,7 +42,7 @@ describe('левая панель', () => {
   const show = (options: MapCategoryOption[], activeFilter = 'all') => render(
     <MapDesktopPanel collapsed={false} onToggleCollapse={() => {}} searchQuery="" onSearchChange={() => {}}
       activeFilter={activeFilter} top16Active={false} onSelectPreset={() => {}} onSelectCategory={() => {}}
-      categoryOptions={options} onRouteCount={1} allCount={369} loading={false} places={[]} selectedPlaceId={null} onFocusPlace={() => {}} />,
+      categoryOptions={options} onRouteCount={1} allCount={369} loading={false} places={[]} search={{ reading: null, asTyped: false, aliasesKnown: true, onAsTyped: () => {}, mark: null, catalog: { state: 'idle' } }} selectedPlaceId={null} onFocusPlace={() => {}} />,
   );
   const BAYS = { id: 'bay', label: 'Бухты', count: 8 };
 
