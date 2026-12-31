@@ -47,6 +47,8 @@ type DetailState = 'loading' | 'ok' | 'failed';
 export const SHEET_HAZARDS_NONE = 'Опасности в карточке места не записаны — это не значит, что их нет.';
 export const SHEET_HAZARDS_FAILED = 'Опасности места не загрузились — откройте карточку места.';
 export const SHEET_HAZARDS_LOADING = 'Опасности места загружаются…';
+/** Карточка прочиталась, а текста о месте нет (#4919): сбой и загрузка этим не называются. */
+export const SHEET_NO_DESCRIPTION = 'Описания этого места пока нет.';
 
 /** Строка опасностей листа места. */
 export function sheetHazardsLine(state: DetailState, hazards: readonly string[]): string {
@@ -315,6 +317,9 @@ export function PlaceMapSheet({
             <p className="text-xs text-[var(--text-secondary)] leading-relaxed line-clamp-2 mb-2.5">
               {description.split('\n')[0]}
             </p>
+          )}
+          {!description && detailState === 'ok' && (
+            <p className="text-xs text-[var(--text-secondary)] leading-relaxed mb-2.5">{SHEET_NO_DESCRIPTION}</p>
           )}
 
           {/* Статус безопасности по месту (без слова «проверенным», текст от Гло) */}

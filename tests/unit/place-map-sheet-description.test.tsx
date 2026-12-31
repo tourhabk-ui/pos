@@ -30,7 +30,7 @@ vi.mock('@/hooks/use-wishlist', async (importOriginal) => ({
   useWishlist: () => ({ on: false, busy: false, error: null, localOnly: false, toggle: vi.fn() }),
 }));
 
-import { PlaceMapSheet } from '@/components/map/PlaceMapSheet';
+import { PlaceMapSheet, SHEET_HAZARDS_FAILED, SHEET_NO_DESCRIPTION } from '@/components/map/PlaceMapSheet';
 
 afterEach(() => {
   cleanup();
@@ -94,5 +94,35 @@ describe('PlaceMapSheet — описание догружается с /api/plac
 
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(screen.getByText(/Офлайн-описание/)).toBeTruthy();
+  });
+
+  const sheet = (isOffline: boolean) => render(
+    <PlaceMapSheet
+      initialData={{ id: 'p4', title: 'Пруд', locationType: 'lake', lat: 53.0, lng: 158.0, description: '' }}
+      userPos={null}
+      isOffline={isOffline}
+      onClose={() => {}}
+      distLabel={null}
+    />
+  );
+
+  it('карточка прочиталась без текста — так и сказано; пока грузится — нет', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      json: () => Promise.resolve({ success: true, data: { photoUrl: null, routes: [], description: null } }),
+    }));
+    sheet(false);
+    expect(screen.queryByText(SHEET_NO_DESCRIPTION)).toBeNull();
+    await waitFor(() => expect(screen.getByText(SHEET_NO_DESCRIPTION)).toBeTruthy());
+  });
+
+  it('сбой и офлайн не выдаются за «описания нет»', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('нет связи')));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    sheet(false);
+    await waitFor(() => expect(screen.getByText(SHEET_HAZARDS_FAILED)).toBeTruthy());
+    expect(screen.queryByText(SHEET_NO_DESCRIPTION)).toBeNull();
+    cleanup();
+    sheet(true);
+    expect(screen.queryByText(SHEET_NO_DESCRIPTION)).toBeNull();
   });
 });
