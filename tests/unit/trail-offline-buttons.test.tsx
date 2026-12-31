@@ -15,11 +15,15 @@
  */
 import React from 'react';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, cleanup, waitFor, fireEvent, within } from '@testing-library/react';
+import { act, render, screen, cleanup, waitFor, fireEvent, within } from '@testing-library/react';
 import { savedMapKey } from '@/lib/offline/saved-map';
 
 vi.mock('next/image', () => ({ default: (p: { alt: string }) => <span role="img" aria-label={p.alt} /> }));
-vi.mock('next/dynamic', () => ({ default: () => () => null }));
+// Карта не рисуется, но нажатие в неё нужно: заглушка держит последний обработчик.
+const map = vi.hoisted(() => ({ click: null as null | ((p: { lat: number; lng: number }) => void) }));
+vi.mock('next/dynamic', () => ({
+  default: () => (p: { onMapClick?: typeof map.click }) => { if (p.onMapClick) map.click = p.onMapClick; return null; },
+}));
 vi.mock('@/lib/offline/useOfflineRegion', () => ({
   useOfflineRegion: () => ({ status: 'idle', progress: null, regionMeta: null, error: null, download: vi.fn(), remove: vi.fn() }),
 }));
@@ -113,6 +117,29 @@ describe('кнопки действий', () => {
   });
 });
 
+const point = { lat: 53.2, lon: 158.7, distanceM: 10 };
+const CAR_FOUND = { status: 'found', options: [{
+  id: 'car', title: 'На машине: Козельский', distanceKm: 30, lineGrade: null, difficulty: null, elevationGainM: null, waypointNames: [],
+  calculated: {
+    kind: 'calculated_car', geometry: { type: 'LineString', coordinates: [[158.65, 53.02], [158.7, 53.2]] }, distanceM: 30_000, durationS: 3_000,
+    originSnapped: point, destinationSnapped: point, provider: 'тест', builtAt: '2026-12-31T00:00:00.000Z', traffic: false,
+    mayDisplay: true, mayNavigate: false, mayPersist: false, travelMode: 'car',
+  },
+}] };
+function allowGeo() {
+  const position = {
+    coords: { latitude: 53.02, longitude: 158.65, accuracy: 8, altitude: null, altitudeAccuracy: null, heading: null, speed: null },
+    timestamp: Date.now(),
+  };
+  Object.defineProperty(navigator, 'geolocation', {
+    configurable: true, value: {
+      getCurrentPosition: (ok: (p: unknown) => void) => { setTimeout(() => ok(position), 0); },
+      watchPosition: (ok: (p: unknown) => void) => { setTimeout(() => ok(position), 0); return 1; },
+      clearWatch: () => undefined,
+    },
+  });
+}
+
 /** Слово владельца 31.12 (#4927): «а как выбрать другое место из навигатора?» */
 describe('сменить цель можно с первого взгляда', () => {
   it('свёрнутый лист: кнопка «Сменить цель» и название цели наверху открывают один выбор', { timeout: 30_000 }, async () => {
@@ -129,31 +156,13 @@ describe('сменить цель можно с первого взгляда', 
 
   it('путь на машине уже построен — «Сменить цель» открывает поиск, а не сводку прежней цели', { timeout: 30_000 }, async () => {
     localStorage.setItem('field_sheet_open_v1', '0');
-    const position = {
-      coords: { latitude: 53.02, longitude: 158.65, accuracy: 8, altitude: null, altitudeAccuracy: null, heading: null, speed: null },
-      timestamp: Date.now(),
-    };
-    Object.defineProperty(navigator, 'geolocation', {
-      configurable: true, value: {
-        getCurrentPosition: (ok: (p: unknown) => void) => { setTimeout(() => ok(position), 0); },
-        watchPosition: (ok: (p: unknown) => void) => { setTimeout(() => ok(position), 0); return 1; },
-        clearWatch: () => undefined,
-      },
-    });
-    const point = { lat: 53.2, lon: 158.7, distanceM: 10 };
+    allowGeo();
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       const u = String(url);
       if (u.startsWith('/api/routes/search')) return new Response(JSON.stringify({ routes: [{
         id: 'r1', title: 'Подход к вулкану', waypoint_names: ['Вулкан Козельский'], waypoint_ids: ['901'], waypoint_lats: ['53.2'], waypoint_lngs: ['158.7'],
       }] }));
-      if (u === '/api/routes/build') return new Response(JSON.stringify({ success: true, result: { status: 'found', options: [{
-        id: 'car', title: 'На машине: Козельский', distanceKm: 30, lineGrade: null, difficulty: null, elevationGainM: null, waypointNames: [],
-        calculated: {
-          kind: 'calculated_car', geometry: { type: 'LineString', coordinates: [[158.65, 53.02], [158.7, 53.2]] }, distanceM: 30_000, durationS: 3_000,
-          originSnapped: point, destinationSnapped: point, provider: 'тест', builtAt: '2026-12-31T00:00:00.000Z', traffic: false,
-          mayDisplay: true, mayNavigate: false, mayPersist: false, travelMode: 'car',
-        },
-      }] } }));
+      if (u === '/api/routes/build') return new Response(JSON.stringify({ success: true, result: CAR_FOUND }));
       throw new TypeError('Failed to fetch');
     }));
     await open();
@@ -166,6 +175,50 @@ describe('сменить цель можно с первого взгляда', 
     fireEvent.click(within(screen.getByRole('heading', { name: 'Куда хотите пойти?' }).parentElement!).getByRole('button'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Цель: На машине: Козельский. Сменить цель' }));
+    expect(screen.getByPlaceholderText(/^Название места/)).toBeTruthy();
+    expect(screen.queryByText(/^Построил тест/)).toBeNull();
+  });
+
+  it('превью из списка, пришедшее после «Сменить цель», не встаёт поверх поиска', { timeout: 30_000 }, async () => {
+    localStorage.setItem('field_sheet_open_v1', '0');
+    let answer: (r: Response) => void = () => undefined;
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      const u = String(url);
+      if (u.startsWith('/api/routes?')) return Promise.resolve(new Response(JSON.stringify({ success: true, data: [{ id: 'r1', title: 'Подход к вулкану' }] })));
+      if (u === '/api/routes/r1') return new Promise<Response>((ok) => { answer = ok; });
+      return Promise.reject(new TypeError('Failed to fetch'));
+    }));
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Сменить цель' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Подход к вулкану/ }, { timeout: 10_000 }));
+    fireEvent.click(within(screen.getByRole('heading', { name: 'Куда хотите пойти?' }).parentElement!).getByRole('button'));
+    fireEvent.click(screen.getByRole('button', { name: 'Сменить цель' }));
+    await act(async () => {
+      answer(new Response(JSON.stringify({ success: true, data: { waypoints: [{ lat: 53.2, lng: 158.7, position: 0, placeName: 'Вулкан' }] } })));
+      await new Promise((ok) => { setTimeout(ok, 20); });
+    });
+    expect(screen.getByPlaceholderText(/^Название места/)).toBeTruthy();
+  });
+
+  it('расчёт с карточки точки, пришедший после «Сменить цель», не встаёт поверх поиска', { timeout: 30_000 }, async () => {
+    localStorage.setItem('field_sheet_open_v1', '0');
+    allowGeo();
+    let answer: ((r: Response) => void) | null = null;
+    vi.stubGlobal('fetch', vi.fn((url: string) => (
+      String(url) === '/api/routes/build' ? new Promise<Response>((ok) => { answer = ok; }) : Promise.reject(new TypeError('Failed to fetch'))
+    )));
+    await open('/map-packs');
+    await waitFor(() => expect(map.click).not.toBeNull());
+    act(() => map.click!({ lat: 53.2, lng: 158.7 }));
+    const drive = await screen.findByRole<HTMLButtonElement>('button', { name: 'Проложить сюда на машине' });
+    await waitFor(() => expect(drive.disabled).toBe(false));
+    fireEvent.click(drive);
+    await waitFor(() => expect(answer).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Сменить цель' }));
+    await act(async () => {
+      answer!(new Response(JSON.stringify({ success: true, result: CAR_FOUND })));
+      await new Promise((ok) => { setTimeout(ok, 20); });
+    });
     expect(screen.getByPlaceholderText(/^Название места/)).toBeTruthy();
     expect(screen.queryByText(/^Построил тест/)).toBeNull();
   });

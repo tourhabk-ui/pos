@@ -697,6 +697,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
   const [pointCard, setPointCard] = useState<{ kind: 'pin' | 'me'; lat: number; lng: number; name?: string | null } | null>(null);
   /** Прокладка запущена С КАРТОЧКИ — тогда найденный автопуть открывается на карте сам, без списка вариантов. */
   const cardBuildRef = useRef(false);
+  /** Номер последнего запрошенного превью: ответ с прежним номером опоздал. */
+  const previewSeqRef = useRef(0);
   const [cardRoute, setCardRoute] = useState<PointCardRouteState>({ phase: 'idle' });
   useEffect(() => { setCardRoute({ phase: 'idle' }); cardBuildRef.current = false; }, [pointCard]);
   /**
@@ -3247,6 +3249,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
 
   // Тап по варианту — ПРЕВЬЮ на карте, не фиксация (как в навигаторе)
   function openPreview(r: RoutePreview) {
+    const seq = ++previewSeqRef.current;
     // Расчётный автопуть открывается ЛОКАЛЬНО (владелец 28.08, план
     // рендеринга calculated_car): вся геометрия и метрики уже лежат в
     // r.calculated, запроса к /api/routes/[id] тут нет и быть не должно —
@@ -3331,12 +3334,14 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             }
           : null;
         previewCacheRef.current.set(r.id, { wps: converted, grade, navigability });
+        // Пока ответ шёл, открыли другой вариант или «Сменить цель» — превью не встаёт поверх.
+        if (previewSeqRef.current !== seq) return;
         setPreview({ id: r.id, title: r.title, wps: converted, grade, navigability });
       })
       .catch(() => {
         setPreviewError({ id: r.id, text: 'Не удалось загрузить маршрут — похоже, связь. Повторите.' });
       })
-      .finally(() => setPreviewLoadingId(null));
+      .finally(() => { if (previewSeqRef.current === seq) setPreviewLoadingId(null); });
   }
 
   // Общая загрузка «Рекомендуемых» — нужна и модалке («Сменить маршрут»),
@@ -3760,9 +3765,14 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     setShowRouteModal(true);
     loadRecommendedRoutes();
     setPickingGoal(true);
-    // Прежняя цель не встаёт первой: выбирают новую. Идущий расчёт с карточки
-    // точки не сбрасываем — его ответ ещё ждут.
-    if (!cardBuildRef.current) { setPreview(null); setSelectedDestination(null); setSelectedOrigin(null); }
+    // Прежняя цель не встаёт первой: выбирают новую. Идущие ответы — превью из
+    // списка и расчёт с карточки точки — больше не ждём: пришли бы поверх поиска.
+    previewSeqRef.current += 1;
+    setPreviewLoadingId(null);
+    if (cardBuildRef.current) { cardBuildRef.current = false; setCardRoute({ phase: 'idle' }); }
+    setPreview(null);
+    setSelectedDestination(null);
+    setSelectedOrigin(null);
   }
 
   // Новый путь построен — показываем его сводку, а не список целей.
