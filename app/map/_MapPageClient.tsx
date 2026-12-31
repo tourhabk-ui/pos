@@ -66,6 +66,7 @@ import type { MapFocus } from '@/lib/map/map-target';
 import { MapFocusNotice } from '@/components/map/MapFocusNotice';
 import { MapFallbackNotice, type MapUnavailableReason } from '@/components/map/MapFallbackNotice';
 import { MapCategoryOptions } from '@/components/map/MapCategoryOptions';
+import { MobilePlacesSheet } from '@/components/map/MobilePlacesSheet';
 import type { VedarMapHandle } from '@/components/shared/VedarMap';
 import type { LeafletZoomHandle } from '@/components/shared/LeafletMap';
 import { MapSafetyStrip } from '@/components/map/MapSafetyStrip';
@@ -75,13 +76,8 @@ import { searchMapPlaces } from '@/lib/map/place-search';
 import { isImeKeyEvent } from '@/lib/ui/ime';
 import { MCHS_TOP16_PLACES } from '@/lib/mchs-top16';
 import {
-  MAP_LIST_BATCH_SIZE,
-  MAP_PLACES_INDEX_ANCHOR,
   MCHS_TOP16_CAPTION,
-  buildKuzmichAreaHref,
-  formatAllPlacesAnchorLabel,
   formatPresetLabels,
-  formatShowMoreLabel,
   mapCategoryLabel,
 } from '@/lib/map/v2-helpers';
 
@@ -168,6 +164,8 @@ interface RoutePoint {
   parkClosure?: string | null;
   /** Через место идёт живой маршрут; undefined/null — не знаем (офлайн-кэш). */
   onRoute?: boolean | null;
+  /** Туров к месту; null — не прочиталось, undefined — офлайн-кэш. */
+  placeTours?: number | null;
   /** places.slug — для списка «Топ-16 МЧС» (T-346). */
   urlSlug?: string | null;
 }
@@ -303,7 +301,6 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   const [desktopPanelCollapsed, setDesktopPanelCollapsed] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [mobileListOpen, setMobileListOpen] = useState(false);
-  const [mobileListBatch, setMobileListBatch] = useState(MAP_LIST_BATCH_SIZE);
   const [layersOpen, setLayersOpen] = useState(false);
   const [baseLayer, setBaseLayer] = useState<MapBaseLayer>(DEFAULT_BASE_LAYER);
   const lastWorkingBaseRef = useRef<MapBaseLayer>(DEFAULT_BASE_LAYER);
@@ -601,7 +598,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
         if (!data.success) return;
         const points: RoutePoint[] = (data.data ?? [])
           .filter((r: { lat: number | null; lng: number | null }) => r.lat != null && r.lng != null)
-          .map((r: { id: string; title: string; locationType: string | null; activityType: string | null; lat: number; lng: number; description: string; volcanoStatus?: string | null; geometry?: MapMarkerGeometry | null; isOpen?: boolean | null; parkClosure?: string | null; onRoute?: boolean | null; urlSlug?: string | null }) => ({
+          .map((r: { id: string; title: string; locationType: string | null; activityType: string | null; lat: number; lng: number; description: string; volcanoStatus?: string | null; geometry?: MapMarkerGeometry | null; isOpen?: boolean | null; parkClosure?: string | null; onRoute?: boolean | null; urlSlug?: string | null; placeTours?: number | null }) => ({
             id:           r.id,
             title:         r.title,
             locationType:  r.locationType ?? 'other',
@@ -617,6 +614,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             parkClosure:   r.parkClosure ?? null,
             onRoute:       r.onRoute ?? null,
             urlSlug:       r.urlSlug ?? null,
+            placeTours:    r.placeTours ?? null,
           }));
         setAllRoutes(points);
       } catch {
@@ -682,6 +680,15 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       .map((m) => bySlug.get(m.slug))
       .filter((p): p is RoutePoint => Boolean(p));
   }, [allRoutes, filtered, top16Open, searchQuery]);
+
+  const sheetPlaces = useMemo(
+    () => visibleListPlaces.map((p) => ({ ...p, notice: p.restrictions?.[0] ?? p.parkClosure ?? null })),
+    [visibleListPlaces],
+  );
+  const distanceTo = useMemo(
+    () => (showMyLocation && userPos ? (p: MapPanelPlace) => haversineDistance(userPos.lat, userPos.lng, p.lat, p.lng) : null),
+    [showMyLocation, userPos],
+  );
 
   const categoryOptions = useMemo<MapCategoryOption[]>(() => {
     return LOCATION_FILTERS
@@ -1375,7 +1382,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               </MapErrorBoundary>
 
               {/* Мобилка 390 px: плавающая строка поиска + встроенная кнопка «Фильтры (N)» (без ряда чипов!) */}
-              <div ref={mobileSearchRef} className="lg:hidden absolute top-3 left-3 right-3 z-[530]">
+              {/* Пока открыт список, поле поиска одно — в нём (#4926). */}
+              <div ref={mobileSearchRef} hidden={mobileListOpen} className="lg:hidden absolute top-3 left-3 right-3 z-[530]">
                 <div className="flex items-center gap-1.5 min-h-[44px] pl-3 pr-1.5 py-1 rounded-xl border border-[var(--border)] bg-[var(--bg-card)] shadow-md">
                   <Search className="w-4 h-4 text-[var(--text-muted)] shrink-0" aria-hidden="true" />
                   <input
@@ -1428,7 +1436,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                     onPick={handlePickFound}
                     onClose={() => setSearchOpen(false)}
                     searchRef={mobileSearchRef}
-                    onShowAll={() => { setSearchOpen(false); setMobileListBatch(MAP_LIST_BATCH_SIZE); setMobileListOpen(true); }}
+                    onShowAll={() => { setSearchOpen(false); setMobileListOpen(true); }}
                   />
                 )}
 
@@ -1613,7 +1621,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                 <button
                   type="button"
                   data-testid="mobile-list-pill"
-                  onClick={() => { setMobileListBatch(MAP_LIST_BATCH_SIZE); setMobileListOpen(true); }}
+                  onClick={() => { setMobileListOpen(true); }}
                   className="inline-flex items-center gap-2 min-h-[44px] px-5 rounded-full border border-[var(--border)] bg-[var(--bg-card)] text-sm font-semibold text-[var(--text-primary)] shadow-lg tabular-nums hover:bg-[var(--bg-hover)] transition-colors"
                 >
                   <List className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
@@ -1661,74 +1669,22 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
 
         {/* Мобильная шторка списка мест (открывается по тапу на пилюлю «Список · N») */}
         {!compact && mobileListOpen && (
-          <>
-            <div className="lg:hidden fixed inset-0 z-[675] bg-black/25" onClick={() => setMobileListOpen(false)} />
-            <div
-              data-testid="mobile-places-sheet"
-              className="lg:hidden fixed left-0 right-0 z-[680] rounded-t-2xl border border-[var(--border)] bg-[var(--bg-card)] shadow-2xl flex flex-col max-h-[55dvh]"
-              style={{ bottom: 'var(--bottom-nav-h, 0px)' }}
-            >
-              <div className="flex items-center justify-between px-4 py-3 border-b border-[var(--border)] shrink-0">
-                <h2 className="text-sm font-bold text-[var(--text-primary)] tabular-nums">
-                  Места на карте · {visibleListPlaces.length}
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setMobileListOpen(false)}
-                  aria-label="Закрыть список мест"
-                  className="w-10 h-10 flex items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-              <div className="flex-1 overflow-y-auto p-3 space-y-2">
-                {visibleListPlaces.slice(0, mobileListBatch).map((place) => (
-                  <div key={place.id} className="flex items-stretch rounded-xl border border-[var(--border)] bg-[var(--bg-primary)]">
-                    <Link
-                      href={`/places/${place.urlSlug ?? place.id}`}
-                      prefetch={false}
-                      className="flex-1 min-w-0 px-3 py-2.5 no-underline"
-                    >
-                      <div className="text-sm font-semibold text-[var(--text-primary)] truncate">{place.title}</div>
-                      <div className="text-xs text-[var(--text-muted)] mt-0.5 truncate">{mapCategoryLabel(place.locationType)}</div>
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={() => handlePickFound(place)}
-                      aria-label={`Показать на карте: ${place.title}`}
-                      className="w-11 shrink-0 flex items-center justify-center border-l border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--accent)]"
-                    >
-                      <MapPin className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))}
-                {visibleListPlaces.length > mobileListBatch && (
-                  <button
-                    type="button"
-                    onClick={() => setMobileListBatch((b) => b + MAP_LIST_BATCH_SIZE)}
-                    className="w-full min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--bg-secondary)] text-xs font-semibold text-[var(--text-primary)]"
-                  >
-                    {formatShowMoreLabel(visibleListPlaces.length - mobileListBatch)}
-                  </button>
-                )}
-              </div>
-              <div className="px-3 py-2.5 border-t border-[var(--border)] flex items-center justify-between gap-2 shrink-0">
-                <Link
-                  href={buildKuzmichAreaHref(searchQuery)}
-                  className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--accent)] hover:underline"
-                >
-                  Спросить Кузьмича про этот район
-                </Link>
-                <a
-                  href={MAP_PLACES_INDEX_ANCHOR}
-                  onClick={() => setMobileListOpen(false)}
-                  className="inline-flex min-h-[44px] items-center text-xs font-semibold text-[var(--text-secondary)] hover:underline"
-                >
-                  {formatAllPlacesAnchorLabel(allRoutes.length)}
-                </a>
-              </div>
-            </div>
-          </>
+          <MobilePlacesSheet
+            places={sheetPlaces}
+            allCount={allRoutes.length}
+            onRouteCount={countFor(ON_ROUTE_FILTER)}
+            loading={loading}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            activeFilter={filterNow}
+            top16Active={top16Open}
+            categoryOptions={categoryOptions}
+            onSelectPreset={handleSelectPreset}
+            onSelectCategory={handleSelectCategory}
+            distanceTo={distanceTo}
+            onPick={handlePickFound}
+            onClose={() => setMobileListOpen(false)}
+          />
         )}
 
         {/* ── PlaceMapSheet (LeafletMap) ─────────────────────── */}
