@@ -71,8 +71,9 @@ const TOUR_KIDS_INCLUDE_RE =
  * лёгкий маршрут или явное семейное/детское упоминание, без сложной категории и возрастных ограничений.
  */
 export function isTourKidsFriendly(
-  tour: Pick<CatalogFacetTour, 'difficulty' | 'title' | 'short_description' | 'description'>,
+  tour: Pick<CatalogFacetTour, 'difficulty' | 'title' | 'short_description' | 'description' | 'kids_friendly'>,
 ): boolean {
+  if (typeof tour.kids_friendly === 'boolean') return tour.kids_friendly;
   const diff = normalizeTourDifficulty(tour.difficulty);
   if (diff === 'hard') return false;
   const text = [tour.title, tour.short_description ?? '', tour.description ?? ''].join(' ');
@@ -84,8 +85,9 @@ export function isTourKidsFriendly(
 export interface CatalogFacetTour {
   id: number;
   title: string;
-  description: string;
-  short_description: string | null;
+  /** Тексты нужны только поиску. Каталог дочитывает их, когда человек ищет; не пришли — undefined. */
+  description?: string | null;
+  short_description?: string | null;
   base_price: number;
   activity_type: string | null;
   location_type: string | null;
@@ -94,7 +96,10 @@ export interface CatalogFacetTour {
   duration_type: string | null;
   multi_day_count: number | null;
   difficulty: string | null;
-  included: string[] | null;
+  included?: string[] | null;
+  /** Ответы фильтров «С детьми» и «Что включено», посчитанные сервером (`toCatalogTour`). */
+  kids_friendly?: boolean;
+  included_groups?: readonly string[];
   season_start: string | null;
   season_end: string | null;
   operator_id: string;
@@ -291,6 +296,24 @@ export function tourIncludedGroups(included: string[] | null | undefined): Set<s
     if (g.pattern.test(joined)) out.add(g.value);
   }
   return out;
+}
+
+function includedGroupsOf(tour: CatalogFacetTour): ReadonlySet<string> {
+  return tour.included_groups ? new Set(tour.included_groups) : tourIncludedGroups(tour.included);
+}
+
+type HeavyFields = 'description' | 'short_description' | 'included';
+
+/**
+ * Тур для первого HTML каталога: без текстов, которых карточка не показывает.
+ * Полные описания 77 туров были третью веса страницы (31.12). Фильтры при этом
+ * отвечают так же: их ответы посчитаны здесь теми же правилами по полному туру.
+ */
+export function toCatalogTour<T extends CatalogFacetTour>(
+  tour: T,
+): Omit<T, HeavyFields> & { kids_friendly: boolean; included_groups: string[] } {
+  const { description: _d, short_description: _s, included: _i, ...card } = tour;
+  return { ...card, kids_friendly: isTourKidsFriendly(tour), included_groups: [...tourIncludedGroups(tour.included)] };
 }
 
 function parseMonth(iso: string | null | undefined): number | null {
@@ -499,11 +522,11 @@ export function buildCatalogFacetSpecs<T extends CatalogFacetTour>(
       kind: 'multi',
       defaultOpen: true,
       options: INCLUDED_GROUPS.map(({ value, label }) => ({ value, label })),
-      optionMatches: (tour, val) => tourIncludedGroups(tour.included).has(val),
+      optionMatches: (tour, val) => includedGroupsOf(tour).has(val),
       matches: (tour, state) => {
         const vals = state.multi.included;
         if (!vals || vals.length === 0) return true;
-        const groups = tourIncludedGroups(tour.included);
+        const groups = includedGroupsOf(tour);
         // Выбраны пункты «что включено» — требуем все выбранные (AND)
         return vals.every((v) => groups.has(v));
       },

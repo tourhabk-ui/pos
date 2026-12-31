@@ -50,8 +50,9 @@ interface Tour {
   /** Адрес карточки (ЧПУ, 1114). */
   slug?: string | null;
   title: string;
-  description: string;
-  short_description: string | null;
+  /** Тексты для поиска: в первом HTML их нет (`toCatalogTour`), дочитываются при поиске. */
+  description?: string | null;
+  short_description?: string | null;
   base_price: number;
   price_old: number | null;
   price_unit: string | null;
@@ -71,7 +72,9 @@ interface Tour {
   duration_type: string | null;
   multi_day_count: number | null;
   difficulty: string | null;
-  included: string[] | null;
+  included?: string[] | null;
+  kids_friendly?: boolean;
+  included_groups?: readonly string[];
   season_start: string | null;
   season_end: string | null;
   /**
@@ -255,7 +258,9 @@ function HeroSection({ summary }: { summary: CatalogSummary | null }) {
       {/* Герой шёл оригиналом JPEG 1280 px, 576 КБ, в клетку 412×151 на телефоне
           (аудит 02.10). srcSet из нарезанных WebP: 640 — 46 КБ, 1280 — 260 КБ. */}
       <picture>
-        <source media="(max-width: 640px)" srcSet={photoSrcSet(HERO_PHONE_SRC)} sizes="100vw" />
+        {/* На телефоне это полоса высотой 87 точек под тёмной накидкой: по полной
+            ширине плотный экран брал снимок 1024 — 103 КБ вместо 35 (31.12). */}
+        <source media="(max-width: 640px)" srcSet={photoSrcSet(HERO_PHONE_SRC)} sizes="48vw" />
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           src={photoSrc(HERO_SRC, 1280)}
@@ -583,6 +588,8 @@ export default function MarketplaceClient({
   const [moreError, setMoreError] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState<Notice>(null);
+  const [searchTouched, setSearchTouched] = useState(false);
+  const [textsFailed, setTextsFailed] = useState(false);
 
   // Первый рендер — список по умолчанию, тот же, что отдал сервер (страница
   // без `searchParams` не стримится, см. app/catalog/(list)/page.tsx).
@@ -672,6 +679,34 @@ export default function MarketplaceClient({
     void loadAll();
     return () => { cancelled = true; };
   }, [initialKey, refetchInitial]);
+
+  // Описания туров нужны только поиску, и в первом HTML их нет (31.12): они
+  // дочитываются, когда человек встал в строку поиска или пришёл с запросом.
+  const textsMissing = allTours.some((t) => t.description === undefined);
+  const textsWanted = textsMissing && !textsFailed && (searchTouched || searchInput.trim() !== '');
+  useEffect(() => {
+    if (!textsWanted) return;
+    let cancelled = false;
+    const loadTexts = async () => {
+      const texts = new Map<number, Pick<Tour, 'description' | 'short_description'>>();
+      for (let offset = 0, total = 1; offset < total; offset += MAX_PAGE) {
+        const r = await fetch(`/api/hub/marketplace/tours?limit=${MAX_PAGE}&offset=${offset}`);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const data = (await r.json()) as { tours?: Tour[]; total?: number };
+        for (const t of data.tours ?? []) texts.set(t.id, { description: t.description ?? null, short_description: t.short_description ?? null });
+        total = data.total ?? 0;
+      }
+      if (cancelled) return;
+      // Тура в ответе нет (сняли с витрины) — null: текста не будет, ждать его незачем.
+      setAllTours((prev) => prev.map((t) => (t.description === undefined ? { ...t, description: null, ...texts.get(t.id) } : t)));
+    };
+    loadTexts().catch((e: unknown) => {
+      if (cancelled) return;
+      console.error('[catalog] описания туров для поиска не загрузились', e instanceof Error ? e.message : e);
+      setTextsFailed(true);
+    });
+    return () => { cancelled = true; };
+  }, [textsWanted]);
 
   // Тост гаснет сам
   useEffect(() => {
@@ -886,6 +921,8 @@ export default function MarketplaceClient({
       : 'Туров по этому запросу нет';
 
   const filteredCount = sortedTours.length;
+  // Описания ещё едут: «туров нет» говорить рано, поиск видел только названия.
+  const searchingTexts = textsMissing && !textsFailed && facetState.search.trim() !== '';
   const totalCount = Math.max(allTours.length, serverTotal);
   const applyLabel = `Показать ${filteredCount} ${plural(filteredCount, 'тур', 'тура', 'туров')}`;
 
@@ -937,6 +974,7 @@ export default function MarketplaceClient({
                   type="search"
                   name="search"
                   value={searchInput}
+                  onFocus={() => { setSearchTouched(true); setTextsFailed(false); }}
                   onChange={(e) => setSearchInput(e.target.value)}
                   placeholder="Поиск тура"
                   aria-label="Поиск тура по названию"
@@ -1020,6 +1058,12 @@ export default function MarketplaceClient({
               )}
             </div>
 
+            {textsMissing && textsFailed && facetState.search.trim() !== '' && (
+              <p role="status" className="mb-3 text-sm text-[var(--text-secondary)]">
+                Описания туров не загрузились: поиск прошёл только по названиям, местам и компаниям.
+              </p>
+            )}
+
             {!loading && !error && sortedTours.length > 0 && (
               <p className="sr-only" aria-live="polite">
                 {`${pageCount > 1 ? `Страница ${safePage} из ${pageCount}. ` : ''}Показано ${cards.length} из ${unfiltered ? totalCount : filteredCount} ${plural(unfiltered ? totalCount : filteredCount, 'тура', 'туров', 'туров')}`}
@@ -1027,7 +1071,7 @@ export default function MarketplaceClient({
             )}
 
             {/* Карточки туров */}
-            {loading ? (
+            {loading || (searchingTexts && filteredCount === 0) ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5">
                 {Array.from({ length: 6 }).map((_, i) => (
                   <div key={i} className="rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden animate-pulse">
