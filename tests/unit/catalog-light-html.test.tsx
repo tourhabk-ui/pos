@@ -113,8 +113,11 @@ describe('поиск по описанию', () => {
     search('спокойный');
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     expect(screen.queryByText('Туров по этому запросу нет')).toBeNull();
+    expect(screen.getByText('Ищем в описаниях…')).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/0 из 3|Показать 0/);
     await act(async () => { answer(Response.json({ tours: FULL, total: 3 })); });
     await waitFor(() => expect(titles()).toEqual(['Вулкан Горелый']));
+    expect(screen.getByText('1 из 3 туров')).toBeTruthy();
 
     search('семьи');
     await waitFor(() => expect(titles()).toEqual(['Берег океана']));

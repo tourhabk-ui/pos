@@ -923,8 +923,8 @@ export default function MarketplaceClient({
   const filteredCount = sortedTours.length;
   // Описания ещё едут: «туров нет» говорить рано, поиск видел только названия.
   const searchingTexts = textsMissing && !textsFailed && facetState.search.trim() !== '';
+  const applyLabel = searchingTexts ? 'Показать туры' : `Показать ${filteredCount} ${plural(filteredCount, 'тур', 'тура', 'туров')}`;
   const totalCount = Math.max(allTours.length, serverTotal);
-  const applyLabel = `Показать ${filteredCount} ${plural(filteredCount, 'тур', 'тура', 'туров')}`;
 
   return (
     <div className="ds-page pb-8 !pt-[calc(env(safe-area-inset-top,0px)+52px)]">
@@ -1053,7 +1053,7 @@ export default function MarketplaceClient({
               </details>
               {!unfiltered && !loading && (
                 <p className="text-xs font-medium text-[var(--text-secondary)] tabular-nums" aria-live="polite">
-                  {filteredCount} из {totalCount} {plural(totalCount, 'тура', 'туров', 'туров')}
+                  {searchingTexts ? 'Ищем в описаниях…' : `${filteredCount} из ${totalCount} ${plural(totalCount, 'тура', 'туров', 'туров')}`}
                 </p>
               )}
             </div>
@@ -1064,7 +1064,7 @@ export default function MarketplaceClient({
               </p>
             )}
 
-            {!loading && !error && sortedTours.length > 0 && (
+            {!loading && !error && !searchingTexts && sortedTours.length > 0 && (
               <p className="sr-only" aria-live="polite">
                 {`${pageCount > 1 ? `Страница ${safePage} из ${pageCount}. ` : ''}Показано ${cards.length} из ${unfiltered ? totalCount : filteredCount} ${plural(unfiltered ? totalCount : filteredCount, 'тура', 'туров', 'туров')}`}
               </p>
