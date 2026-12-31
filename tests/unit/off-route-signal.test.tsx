@@ -296,6 +296,28 @@ describe('экран «На маршруте»', () => {
     expect(strip()).toBeNull();
   });
 
+  it('без сети маршрут открылся из пакета — название и точки его же, не прежние', { timeout: 30_000 }, async () => {
+    const other = '55555555-5555-4555-8555-555555555555';
+    vi.doMock('@/lib/offline/field-pack', async (load) => ({
+      ...(await load<typeof import('@/lib/offline/field-pack')>()),
+      loadFieldPack: async (id: string) => (id !== other ? null : {
+        routeId: other, routeVersion: 1, title: 'Тропа из пакета', createdAt: 1, updatedAt: 1,
+        route: { track: [[53.0, LNG], [53.02, LNG]], trackDm: null, geometrySource: 'external' },
+        waypoints: [{ lat: 53.02, lng: LNG, name: 'Озеро' }], tiles: null, safety: null, storage: { persistent: false },
+      }),
+    }));
+    try {
+      await open({ source: 'external', verdict: 'navigable' });
+      localStorage.setItem('active_trail_route_id', other);
+      vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('нет сети'); }));
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(500); });
+      expect(screen.getAllByText('Тропа из пакета').length).toBeGreaterThan(0);
+      expect(screen.queryByText('Тропа')).toBeNull();
+      await go(3); await go(120); await go(120); await go(120);
+      expect(vibrate).not.toHaveBeenCalled();
+    } finally { vi.doUnmock('@/lib/offline/field-pack'); }
+  });
+
   it('«Проверить» подаёт сигнал сразу', { timeout: 30_000 }, async () => {
     localStorage.setItem('field_sheet_open_v1', '1');
     await open();

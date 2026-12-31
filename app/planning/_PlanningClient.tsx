@@ -1376,8 +1376,13 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             if (!hadCache) setRouteLoadError('Нет связи, а офлайн-пакет для этого маршрута ещё не сохранён');
             return;
           }
-          // Точек этого маршрута в телефоне нет — и отметка на экране чужая.
-          if (!hadCache && routeChanged) setNavVerdict(null);
+          // Сохранённых точек этого маршрута нет — название и точки берём из
+          // того же пакета. Одна линия встала бы под именем прежнего маршрута.
+          if (!hadCache) {
+            setActiveRouteTitle(pack.title);
+            setWaypoints(pack.waypoints);
+            if (routeChanged) setNavVerdict(null);
+          }
           setTrack(pack.route.track);
           setTrackDm(pack.route.trackDm);
           setGeometrySource(pack.route.geometrySource);
