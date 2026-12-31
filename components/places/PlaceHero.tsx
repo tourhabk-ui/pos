@@ -223,9 +223,10 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
         </div>
       )}
 
-      {/* Снимка нет — на пустой обложке просьба добавить свой (31.12). */}
-      {compact && gallery.length === 0 && (
-        <div className="absolute inset-x-0 bottom-3 z-[3] flex justify-center">
+      {/* Снимка у места нет — на пустой обложке просьба добавить свой (31.12).
+          Снимок есть, но не загрузился (нет связи) — это не «нет снимка»: просьбы нет. */}
+      {compact && allSources.length === 0 && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-[3] flex justify-center [&>*]:pointer-events-auto">
           <AddPhotoLink cover />
         </div>
       )}
