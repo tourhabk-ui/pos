@@ -267,6 +267,17 @@ describe('запрос в чужой раскладке и латиницей (#
       expect(kept.data.map((d) => d.type)).toEqual(['route']);
     });
 
+    it('маршрут, названный как набрано, остаётся: чужое прочтение его не вытесняет', async () => {
+      bySense();
+      const senseOnly = queryMock.getMockImplementation()!;
+      queryMock.mockImplementation(async (sql: string, params: unknown[]) =>
+        (/FROM kamchatka_routes/.test(sql) && JSON.stringify(params).includes('зимник') ? { rows: [{ id: 'r1', title: 'Зимник', category: null }] } : senseOnly(sql, params)));
+      onlyFor('pbvybr');
+      const got = await ask('зимник');
+      expect(got.reading).toBeUndefined();
+      expect(got.data.map((d) => d.type)).toEqual(['route']);
+    });
+
     it('смысл отказал как набрано, а в другой раскладке ответил — отказа в ответе нет', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {});
       vi.mocked(semanticSearch).mockRejectedValueOnce(new Error('/srv/model.onnx'));

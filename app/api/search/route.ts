@@ -80,9 +80,8 @@ const countFound = ([tours, geo]: Settled): number =>
   + (geo.status === 'fulfilled'
     ? geo.value.placesResult.rows.length + (geo.value.sense.routesBySense ? 0 : geo.value.routeRows.length) + geo.value.parksResult.rows.length
     : 0);
-const foundSomething = (r: Settled): boolean => countFound(r) > 0;
-const foundNothing = (r: Settled): boolean =>
-  r[0].status === 'fulfilled' && r[1].status === 'fulfilled' && r[1].value.failed.length === 0 && countFound(r) === 0;
+const answered = (r: Settled): boolean =>
+  r[0].status === 'fulfilled' && r[1].status === 'fulfilled' && r[1].value.failed.length === 0;
 
 /** Общая причина для клиента; подробность отказа модели пишется только в лог. */
 const SEMANTIC_UNAVAILABLE_REASON = 'поиск по смыслу временно недоступен — маршруты найдены по совпадению слов';
@@ -213,6 +212,20 @@ export async function GET(request: NextRequest) {
     const sense: SenseNote = { down: null, routesBySense: false };
     return { sense, settled: await Promise.allSettled([findTours(text), findGeo(text, sense)]) };
   };
+  // Маршруты пришли по смыслу — их названий по словам никто не искал: без этой
+  // проверки точное название маршрута сошло бы за «не нашлось».
+  const foundByWords = async (text: string, r: Settled): Promise<boolean> => {
+    if (countFound(r) > 0) return true;
+    if (r[1].status !== 'fulfilled' || !r[1].value.sense.routesBySense) return false;
+    const byWords = routesSearchQuery(text, 1);
+    try {
+      return (await query(byWords.sql, byWords.params)).rows.length > 0;
+    } catch (err) {
+      // Не проверили — прочтение не меняем: показанное уже найдено по запросу.
+      console.error('[search] маршруты по словам не проверились:', err instanceof Error ? err.message : String(err));
+      return text === asked;
+    }
+  };
   let q = asked;
   let { settled, sense } = await searchAs(asked);
   // Как набрано не нашлось ничего и всё ответило — читаем в другой раскладке,
@@ -220,13 +233,13 @@ export async function GET(request: NextRequest) {
   // страница или инструмент по запросу — уже находка («карта»).
   let reading: { kind: 'layout'; typed: 'en' | 'ru'; text: string } | { kind: 'translit'; text: string } | null = null;
   const ownPages = staticMatches([...STATIC_TOOLS, ...STATIC_PAGES], asked).length > 0;
-  if (!parsed.data.as_typed && !ownPages && foundNothing(settled)) {
+  if (!parsed.data.as_typed && !ownPages && answered(settled) && !(await foundByWords(asked, settled))) {
     const layout = swapLayout(asked);
     const ru = translitToRu(asked);
     for (const next of [layout && { kind: 'layout' as const, ...layout }, ru && { kind: 'translit' as const, text: ru }]) {
       if (!next) continue;
       const again = await searchAs(next.text);
-      if (foundSomething(again.settled)) { ({ settled, sense } = again); reading = next; q = next.text; break; }
+      if (await foundByWords(next.text, again.settled)) { ({ settled, sense } = again); reading = next; q = next.text; break; }
     }
   }
   const [toursSettled, geoSettled] = settled;
