@@ -202,7 +202,7 @@ describe('SSR-рендер /klyuchevskaya-sopka-izverzhenie: порядок бл
     const timeEl = container.querySelector('[data-record-modified] time');
     // Видимая «факты проверены» — день сверки текста, а не время снимка данных.
     expect(timeEl?.getAttribute('dateTime')).toMatch(new RegExp(`^${landing.date}`));
-    expect(html).toContain('"dateModified":"2026-12-19T01:00:00.000Z"');
+    expect(html).toContain('"dateModified":"2026-12-31T01:00:00.000Z"');
   });
 });
 

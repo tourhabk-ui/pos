@@ -28,6 +28,7 @@ import { parkKindLabel } from '@/lib/parks/park-kind';
 import { federalizedPark, FEDERAL_PERMIT_UNKNOWN_RU } from '@/lib/safety/park-permit';
 import { descriptionVoice } from '@/lib/places/description-voice';
 import { composeAccessText } from '@/lib/places/access-text';
+import { LANDINGS } from '@/lib/landings/landings';
 
 afterEach(cleanup);
 
@@ -124,6 +125,7 @@ describe('карточка маршрута: оговорка о переход�
     expect(screen.getByRole('link', { name: /постановление Правительства России от 9 октября 2026 года/ }).getAttribute('href'))
       .toBe('https://www.interfax.ru/russia/1121613');
     expect(screen.queryAllByRole('link', { name: /Android/ })).toHaveLength(0);
+    expect(screen.getByRole('link', { name: /Объявление Кроноцкого заповедника/ }).getAttribute('href')).toBe('https://kronoki.ru/ru/visit/information-for-all/excursions/');
     expect(screen.getByRole('link', { name: /17\.12\.2026/ }).getAttribute('href'))
       .toBe('https://kronoki.ru/ru/news/newswire/3991.html');
   });
@@ -134,5 +136,22 @@ describe('карточка маршрута: оговорка о переход�
     expect(federalizedPark(null, 'Природный парк Южно-Камчатский')?.name).toBe('«Южно-Камчатский»');
     render(<ParkPermitAction title="Долина Налычево" parkName="Налычево" />);
     expect(document.body.textContent).not.toMatch(/национальный парк/i);
+  });
+});
+
+describe('статьи о национальном парке', () => {
+  const NOTICE = 'https://kronoki.ru/ru/visit/information-for-all/excursions/';
+  const texts = LANDINGS.filter((t) => /после утверждения паспортов маршрутов/.test(t.before));
+
+  it('статья, обещающая разрешения потом, в основном тексте говорит об ограничении сейчас — с номером его источника', () => {
+    // Bugbot #4924: ограничение стояло только в вопросах и под номером новости от 17.12.2026, где его нет.
+    expect(texts.length).toBeGreaterThanOrEqual(5);
+    for (const t of texts) {
+      const n = t.before.match(/посещение его территории в туристских целях ограничено[^[]*\[(\d+)\]/)?.[1];
+      expect(n, t.slug).toBeDefined();
+      expect(t.after.split('\n').find((l) => l.startsWith(`${n}. `)), t.slug).toContain(NOTICE);
+      const faq = t.after.match(/в туристских целях ограничено \[(\d+)\]/)?.[1];
+      if (faq) expect(faq, t.slug).toBe(n);
+    }
   });
 });
