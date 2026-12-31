@@ -23,6 +23,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fieldWaypointsFromRoute } from '@/lib/on-route/field-waypoints';
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf-8');
 // Сборка карточки — lib/routes/route-detail (SEO 10.10); роут её только зовёт.
@@ -53,8 +54,10 @@ describe('экран «На маршруте» — не полагается м�
     // «Координата точки: undefined». Теперь на границе стоит asCoordSource;
     // прежняя редакция этой проверки покраснела бы на правке, которая её
     // собственный смысл усиливает.
-    const matches = FIELD_CLIENT.match(/coordSource:\s*w\.coordSource \? asCoordSource\(/g);
-    expect(matches?.length ?? 0).toBeGreaterThanOrEqual(2);
+    // С 31.12 точки обоих входов собирает одна функция — и проверяется она.
+    const [w] = fieldWaypointsFromRoute({ waypoints: [{ lat: 53, lng: 158, position: 0, placeName: 'X', coordSource: 'geocoded' }] });
+    expect(w.coordSource).toBe('geocoded');
+    expect(FIELD_CLIENT.match(/fieldWaypointsFromRoute\(data\)/g)).toHaveLength(2);
   });
 
   it('статус-строка проверяет coordIsTrustworthy у цели и предупреждает явно', () => {

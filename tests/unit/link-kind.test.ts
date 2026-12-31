@@ -25,6 +25,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fieldWaypointsFromRoute } from '@/lib/on-route/field-waypoints';
 import { asLinkKind, isPathPoint } from '@/lib/routes/link-kind';
 import { routeNavigability } from '@/lib/routes/navigability';
 
@@ -137,14 +138,14 @@ describe('карточка маршрута', () => {
 });
 
 describe('полевой контур не ведёт по местам «рядом»', () => {
-  const FIELD = read('app/planning/_PlanningClient.tsx');
-
   it('точки хода фильтруются по роду связи до конвертации', () => {
     // Поле, 20.08: у Скал Три Брата краевой музей и батарея Максутова
     // числились этапами, и ход честно считал по ним 142 км ломаной на
     // прогулку в пару километров. Плечи, прогресс и компас строятся из
     // waypoints — значит фильтр обязан стоять на входе, при конвертации.
-    expect(FIELD).toContain(".filter(w => w.linkKind !== 'nearby')");
+    const wp = (placeName: string, linkKind: string | null) => ({ lat: 53, lng: 158, position: 0, placeName, linkKind });
+    const names = fieldWaypointsFromRoute({ waypoints: [wp('Скалы', 'waypoint'), wp('Краевой музей', 'nearby'), wp('Не размечена', null)] }).map(w => w.name);
+    expect(names).toEqual(['Скалы', 'Не размечена']);
   });
 });
 

@@ -9,7 +9,7 @@ import {
   Check, ChevronRight, ChevronUp, ChevronDown, ChevronLeft, Navigation, MapPin,
   Map as MapIcon, CloudSun, Phone,
   AlertCircle, Wifi, WifiOff, X, ExternalLink, Download, Bot, Users,
-  Trash2, Binoculars, MapPinPlus, Square, Route, Crosshair, Search, Plus, LocateFixed,
+  Trash2, Binoculars, MapPinPlus, Square, Route, Crosshair, Search, Plus, LocateFixed, OctagonX,
 } from 'lucide-react';
 import { FieldActionBar, type FieldAction } from '@/components/field/FieldActionBar';
 import { useTrackRecorder } from '@/hooks/useTrackRecorder';
@@ -27,7 +27,7 @@ import {
   type TravelMode, type TrackSample,
 } from '@/lib/on-route/eta';
 import {
-  fixInfo, fixLabel, figuresAreLive, canAdvanceWaypoint,
+  fixInfo, fixLabel, formatAge, figuresAreLive, canAdvanceWaypoint,
   readHeading, compassLabel, compassNeedsPermission, fixAccuracyPlausible,
   coarseFixStatus, coarseFixOriginText,
   type CompassState,
@@ -88,6 +88,9 @@ import {
 import { RouteProgressBar } from '@/components/field/RouteProgressBar';
 import { FieldCorridor } from '@/components/field/FieldCorridor';
 import { TrustCard } from '@/components/field/TrustCard';
+import { RouteTodayMark, RouteTodayNotice } from '@/components/field/RouteTodayNotice';
+import { useRouteToday } from '@/hooks/use-route-today';
+import { fieldWaypointsFromRoute, trackFromRoute } from '@/lib/on-route/field-waypoints';
 import { photoSrc } from '@/lib/images/variant';
 import { RecoveryCard } from '@/components/field/RecoveryCard';
 import { recoveryState } from '@/lib/on-route/recovery';
@@ -111,6 +114,11 @@ import { useGeofenceZones, useGeofenceBreach, refreshGeofenceZones } from '@/hoo
 import { GeofenceAlert } from '@/components/safety/GeofenceAlert';
 import { geolocationOnce, geolocationWatch } from '@/lib/geo/current-position';
 import { PLANNER_NAME } from '@/lib/navigation/tool-names';
+
+/** Фикс старше — спрашиваем датчик ещё раз: стоящему человеку слежение молчит. */
+const FIX_REFRESH_MS = 20_000;
+/** Грубее — не ответ GPS, а сетевая догадка: свежей ею точку не делаем. */
+const FIX_REFRESH_MAX_ACCURACY_M = 100;
 
 /** Ключ памяти «лист развёрнут» (см. sheetOpen). */
 const SHEET_OPEN_KEY = 'field_sheet_open_v1';
@@ -578,7 +586,19 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
    * Свёрнутый: одна строка с цифрой и чипами + панель действий. Развёрнутый:
    * всё, что было. Выбор запоминается на телефоне.
    */
-  const [sheetOpen, setSheetOpen] = useState(false);
+  const [routeSheetOpen, setSheetOpen] = useState(false);
+  /**
+   * Выбор цели — свой режим листа (31.12). До него экран без цели жил в той же
+   * трети экрана, что приборы: видно было заголовок и поле, а найденные места
+   * лежали за нижним краем, на телефоне — ещё и под клавиатурой. Теперь лист
+   * без цели занимает половину экрана, а начали искать или выбрали место —
+   * поднимается до полосы вкладок. На телефоне не запоминается: это не выбор
+   * человека, а то, чем он занят сейчас.
+   */
+  const choosing = waypoints.length === 0 && !activeRouteTitle && !isLoadingRoute;
+  const [pickerTall, setPickerTall] = useState(false);
+  const pickerUp = choosing && pickerTall;
+  const sheetOpen = choosing ? pickerTall : routeSheetOpen;
   /**
    * Низ приборного ряда (масштаб, «Все места», компас) в пикселях окна —
    * потолок нижнего листа. Скрин владельца 24.09 («наш маршрут похож на
@@ -595,12 +615,13 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     try { setSheetOpen(window.localStorage.getItem(SHEET_OPEN_KEY) === '1'); } catch { /* нет хранилища — свёрнут */ }
   }, []);
   const toggleSheet = useCallback(() => {
+    if (choosing) { setPickerTall(v => !v); return; }
     setSheetOpen(v => {
       const next = !v;
       try { window.localStorage.setItem(SHEET_OPEN_KEY, next ? '1' : '0'); } catch { /* квота — не страшно */ }
       return next;
     });
-  }, []);
+  }, [choosing]);
   // Жест по ручке и телу листа (владелец 20.12: «не сворачиваеться
   // информационная панель» — смахивание вниз ничего не делало).
   const sheetDragRef = useRef<{ y: number; moved: boolean } | null>(null);
@@ -869,6 +890,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     id: string; title: string; wps: SavedWaypoint[]; grade: PassportGrade | null;
     /** Черта: можно ли обещать ведение. Считается на сервере — см. openPreview. */
     navigability: PreviewNavigability | null;
+    /** Линия маршрута и её источник: без них предпросмотр рисовал прямые между точками. */
+    track: Array<[number, number]> | null; geometrySource: string | null;
   } | null>(null);
   const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
   /** Отказ по конкретному варианту: показывается у его строки, а не вместо списка. */
@@ -901,6 +924,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
   const modalSearchRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const previewCacheRef = useRef<Map<string, {
     wps: SavedWaypoint[]; grade: PassportGrade | null; navigability: PreviewNavigability | null;
+    track: Array<[number, number]> | null; geometrySource: string | null;
   }>>(new Map());
   const [tileDl, setTileDl] = useState<{ done: number; total: number; unit: 'МБ' | 'файлов' } | null>(null);
   /** Массовая закачка карты отключена (M0, владелец 28.08) — причина словами. */
@@ -1292,22 +1316,9 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         // открытию экрана: иначе «снимок от 14:32» означал бы «я посмотрел в
         // 14:32», а не «данные такие на 14:32».
         setLiveDataAt(Date.now());
-        const wps = data.waypoints;
-        const converted: SavedWaypoint[] = (Array.isArray(wps) ? wps as Array<Record<string, unknown>> : [])
-          .filter(w => w.lat != null && w.lng != null)
-          // «Рядом» — не точка пути (§4.1, миграция 874): у Скал Три Брата
-          // краевой музей и батарея Максутова числились этапами, и полевой
-          // ход честно считал по ним 142 км ломаной на прогулку в пару
-          // километров (поле, 20.08). Карточка маршрута эти связи уже
-          // отделяет; полевой контур им не ведёт вовсе. unknown участвует,
-          // как раньше, — незнание рода не лишает точку пути.
-          .filter(w => w.linkKind !== 'nearby')
-          .map(w => ({
-            lat: Number(w.lat),
-            lng: Number(w.lng),
-            name: (w.placeName as string | null) ?? `Точка ${Number(w.position) + 1}`,
-            coordSource: w.coordSource ? asCoordSource(w.coordSource as string) : undefined,
-          }));
+        // «Рядом» — не точка пути: у Скал Три Брата краевой музей и батарея
+        // Максутова числились этапами, и ход честно считал по ним 142 км
+        // (поле, 20.08). Правило одно с предпросмотром — lib/on-route/field-waypoints.
         // Ноль путевых точек — ЗАКОННЫЙ результат, а не отказ: у Скал Три
         // Брата все 23 связи стали «рядом», путь описан одним треком. Прежний
         // код обновлял стейт и кэш только при непустом списке — телефон,
@@ -1317,14 +1328,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         //
         // Ход при этом не теряется: точками становятся начало и конец снятой
         // линии — честные имена, ведение вдоль трека, дистанция по треку.
-        const effective: SavedWaypoint[] = converted.length > 0
-          ? converted
-          : Array.isArray(tr) && tr.length >= 2
-            ? [
-                { lat: (tr as [number, number][])[0][0], lng: (tr as [number, number][])[0][1], name: 'Начало трека' },
-                { lat: (tr as [number, number][])[tr.length - 1][0], lng: (tr as [number, number][])[tr.length - 1][1], name: 'Конец трека' },
-              ]
-            : [];
+        const effective: SavedWaypoint[] = fieldWaypointsFromRoute(data);
         setWaypoints(effective);
         try { localStorage.setItem(cacheKey, JSON.stringify({ title: data.title as string, waypoints: effective })); } catch { /* квота */ }
         // Точка-сущность (гора, озеро, источник) не имеет ни route_waypoints,
@@ -1523,6 +1527,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     // разовый запрос и слежение проверяются порознь: есть одно — работает оно.
     const geoOnce = geolocationOnce();
     const geoWatch = geolocationWatch();
+    let lastFixAt = 0;
+    let refreshStaleFix: (() => void) | null = null;
     if (geoOnce || geoWatch) {
       /**
        * Первая точка — сразу, не дожидаясь спутников (03.10, владелец: «SOS
@@ -1550,6 +1556,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           return;
         }
         const t = pos.timestamp ?? Date.now();
+        lastFixAt = Math.max(lastFixAt, t);
         setCoords(prev => (prev && prev.t >= t) ? prev : {
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
@@ -1579,6 +1586,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             return;
           }
           setGpsMessage(null);
+          lastFixAt = Math.max(lastFixAt, pos.timestamp ?? Date.now());
           setCoords({
             lat: pos.coords.latitude,
             lng: pos.coords.longitude,
@@ -1632,6 +1640,28 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         },
         { enableHighAccuracy: true, maximumAge: 5000, timeout: 30_000 }
       ) : null;
+      /**
+       * Человек стоит — часть телефонов слежения не шлёт: сообщать нечего. До
+       * 31.12 экран через полминуты писал «последний сигнал N с назад», а
+       * через две — «сигнал потерян», хотя GPS работал. Поэтому молчание
+       * проверяется вопросом: ответил датчик точно — фикс свежий, не ответил
+       * или ответил грубо — возраст стареет, как и должен.
+       */
+      let asking = false;
+      refreshStaleFix = () => {
+        if (!geoOnce || asking || lastFixAt === 0) return;
+        if (Date.now() - lastFixAt < FIX_REFRESH_MS || document.visibilityState === 'hidden') return;
+        asking = true;
+        geoOnce.getCurrentPosition(
+          pos => {
+            asking = false;
+            if (typeof pos.coords.accuracy === 'number' && pos.coords.accuracy > FIX_REFRESH_MAX_ACCURACY_M) return;
+            setGpsMessage(null);
+            seedFix(pos);
+          },
+          () => { asking = false; },
+          { enableHighAccuracy: true, maximumAge: 0, timeout: 10_000 });
+      };
     }
     const timer = setInterval(() => {
       setElapsed(Math.floor((Date.now() - startTimeRef.current) / 1000));
@@ -1642,7 +1672,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     }, 30_000);
     // Возраст последнего фикса стареет сам по себе — иначе «сигнал потерян»
     // не появится никогда: мёртвый GPS событий не шлёт.
-    const ageTimer = setInterval(() => setNowTick(Date.now()), 5_000);
+    const ageTimer = setInterval(() => { setNowTick(Date.now()); refreshStaleFix?.(); }, 5_000);
     return () => {
       window.removeEventListener('deviceorientationabsolute', handleAbsolute as EventListener, true);
       window.removeEventListener('deviceorientation', handleRelative as EventListener);
@@ -1820,7 +1850,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
   }, [track, waypoints, geometrySource]);
 
   /** Одна строка — самое важное действие сейчас. Всё хорошо — строки нет. */
-  const status = useMemo((): { tone: 'warn' | 'info'; text: string; detail?: string; cta?: 'compass' } | null => {
+  const status = useMemo((): { tone: 'warn' | 'info'; text: string; detail?: string } | null => {
     if (gpsError) return { tone: 'warn', text: 'Геолокация запрещена — включите её в настройках браузера' };
     // Порядок этих двух веток важен, и до 08.09 он был обратным.
     //
@@ -1857,7 +1887,9 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         text: c.detail ? `${c.title}. ${c.detail}` : c.title,
       };
     }
-    if (compassState === 'blocked') return { tone: 'info', text: 'Компас выключен', cta: 'compass' };
+    // «Компас выключен» здесь не пишется (31.12): под плашкой стоит сам прибор
+    // со словами «стрелка скрыта» и своей кнопкой — третья строка о
+    // том же занимала место карты, а без цели вытесняла точность GPS.
     if (compassState === 'unconfirmed') return { tone: 'warn', text: 'Компас не подтверждён — сверяйтесь с картой' };
     /**
      * Координата цели не подтверждена (§4.1, миграция 873). Прибор способен
@@ -2479,8 +2511,17 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     // путевыми точками. Синтетика по построению — набросок при любой
     // плотности, сколько бы точек в маршруте ни было.
     const previewLine = trackLine(line, 'waypoints_synthetic');
+    // Своя линия маршрута рисуется своим родом (§12); ломаная по точкам —
+    // только когда линии нет.
+    const own = preview.track ? trackLine(preview.track, preview.geometrySource) : null;
     const markers: MapMarker[] = [
-      ...(scattered || singlePoint ? [] : [{
+      ...(own && preview.track ? [{
+        coords: center,
+        title: preview.title,
+        color: 'teal',
+        type: MarkerType.POI,
+        geometry: { type: 'polyline', coordinates: preview.track, ...own.style } as MapMarkerGeometry,
+      }] : scattered || singlePoint ? [] : [{
         coords: center,
         title: preview.title,
         color: 'teal',
@@ -2846,6 +2887,34 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
   // каком виде инструмент показан — двух копий логики заводить нельзя.
   const pickerVisible = showRouteModal || (!hasRoute && !isLoadingRoute);
 
+  // Лист выбора поднимается, когда человек занят делом: ищет, выбрал место,
+  // смотрит вариант, ставит точку. Рассчитанный путь уже лежит на карте — лист
+  // уступает ей место.
+  const hasQuery = modalQuery.trim().length >= 2;
+  useEffect(() => {
+    if (choosing && (hasQuery || selectedDestination || preview || mapPickMode)) setPickerTall(true);
+  }, [choosing, hasQuery, selectedDestination, preview, mapPickMode]);
+  useEffect(() => { if (calculatedPreview) setPickerTall(false); }, [calculatedPreview]);
+  useEffect(() => { if (!choosing) setPickerTall(false); }, [choosing]);
+
+  // Оценка на сегодня — у строк, которые человек видит, у открытого варианта и
+  // у маршрута, по которому идут (hooks/use-route-today).
+  const activeTodayId = hasRoute ? activeRouteId() : null;
+  const todayIds = useMemo(() => {
+    const shown = !pickerVisible ? []
+      : preview ? [preview.id]
+      : selectedDestination ? selectedDestination.routeOptions.filter(o => !o.calculated).map(o => o.id)
+      : hasQuery ? groupRoutesByDestination(searchRoutes, modalQuery.trim()).titleOnly.map(o => o.id)
+      : modalRoutes.map(r => r.id);
+    const ids = shown.slice(0, 10);
+    if (activeTodayId) ids.push(activeTodayId);
+    return ids.filter(isUuid);
+  }, [pickerVisible, preview, selectedDestination, hasQuery, searchRoutes, modalQuery, modalRoutes, activeTodayId]);
+  const routesToday = useRouteToday(todayIds, Math.floor(nowTick / 1_800_000), !isOffline);
+  const activeToday = activeTodayId ? routesToday[activeTodayId] : undefined;
+  /** Хоть по одной строке ответ не пришёл — список говорит об этом один раз. */
+  const todayUnknown = todayIds.some(id => id !== activeTodayId && routesToday[id]?.state === 'failed');
+
   // Поиск маршрутов по названию места: /api/routes/search знает waypoints
   // (семантика + route_waypoints), «Авачинский» находит все маршруты через него
   useEffect(() => {
@@ -2976,7 +3045,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         <button
           type="button"
           onClick={() => (active ? closePicker() : openPicker())}
-          className="w-full flex items-center gap-2 px-3 py-2.5 rounded-xl text-sm font-medium mb-3"
+          className="w-full flex items-center gap-2 px-3 min-h-[44px] rounded-xl text-sm font-medium mb-3"
           style={{
             background: active ? 'color-mix(in srgb, var(--ocean) 12%, transparent)' : 'var(--bg-primary)',
             border: `1px solid ${active ? 'var(--ocean)' : 'var(--border)'}`,
@@ -3033,7 +3102,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             <p className="text-sm font-medium text-[var(--text-primary)] truncate">{originLabel(selectedOrigin)}</p>
           </div>
           <button onClick={() => setSelectedOrigin(null)}
-            className="text-xs font-semibold shrink-0" style={{ color: 'var(--ocean)' }}>
+            className="text-sm font-semibold shrink-0 min-h-[44px] px-2 -mr-2 -my-2.5" style={{ color: 'var(--ocean)' }}>
             Изменить
           </button>
         </div>
@@ -3088,11 +3157,11 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     return (
       <div>
         <button onClick={() => { setSelectedDestination(null); setSelectedOrigin(null); }}
-          className="flex items-center gap-1 text-xs font-semibold mb-3"
+          className="flex items-center gap-1 text-sm font-semibold min-h-[44px] pr-3"
           style={{ color: 'var(--ocean)' }}>
           <ChevronLeft className="w-3.5 h-3.5" /> {d.kind === 'coordinate' ? 'К поиску' : 'К местам'}
         </button>
-        <p className="text-sm font-semibold text-[var(--text-primary)] mb-0.5">
+        <p className="text-base font-semibold text-[var(--text-primary)] mb-2">
           {destinationTitle(d)}
         </p>
         {d.kind === 'coordinate' && destinationPinMap && (
@@ -3114,7 +3183,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           <div className="flex gap-2 mb-3">
             {(['car', 'foot'] as const).map(m => (
               <button key={m} type="button" onClick={() => setBuildTravelMode(m)}
-                className="flex-1 text-xs font-semibold px-3 py-2 rounded-lg"
+                aria-pressed={buildTravelMode === m}
+                className="flex-1 text-sm font-semibold px-3 min-h-[44px] rounded-lg"
                 style={buildTravelMode === m
                   ? { background: 'color-mix(in srgb, var(--ocean) 12%, transparent)', color: 'var(--ocean)', border: '1px solid var(--ocean)' }
                   : { background: 'var(--bg-primary)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}>
@@ -3225,15 +3295,15 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
               <GradeChip grade={r.lineGrade} />
             </div>
             <p className="text-xs text-[var(--text-muted)] mt-0.5 truncate">
-              {r.distanceKm ? `${r.distanceKm} км · ` : ''}
-              {r.elevationGainM != null ? `↑ ${r.elevationGainM} м · ` : ''}
-              {r.difficulty ? (DIFFICULTY_LABELS[r.difficulty] ?? r.difficulty) : '—'}
-              {r.via ? ` · через: ${r.via}` : ''}
+              {[
+                r.distanceKm ? `${r.distanceKm} км` : null,
+                r.elevationGainM != null ? `↑ ${r.elevationGainM} м` : null,
+                r.difficulty ? (DIFFICULTY_LABELS[r.difficulty] ?? r.difficulty) : null,
+                r.via ? `через: ${r.via}` : null,
+              ].filter(Boolean).join(' · ')}
             </p>
           </div>
-          <span className="text-xs font-semibold shrink-0" style={{ color: 'var(--ocean)' }}>
-            {previewLoadingId === r.id ? '…' : 'На карте'}
-          </span>
+          <RouteTodayMark today={routesToday[r.id]} fallback={previewLoadingId === r.id ? '…' : 'На карте'} />
         </button>
         {/* Отказ живёт у своей строки: список остаётся на месте,
             и видно, ЧТО именно не открылось. */}
@@ -3283,7 +3353,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     setCalculatedPreviewError(null);
     const cached = previewCacheRef.current.get(r.id);
     if (cached) {
-      setPreview({ id: r.id, title: r.title, wps: cached.wps, grade: cached.grade, navigability: cached.navigability });
+      setPreview({ id: r.id, title: r.title, ...cached });
       return;
     }
     setPreviewLoadingId(r.id);
@@ -3305,18 +3375,15 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           setPreviewError({ id: r.id, text: 'У маршрута нет точек — вести по нему нельзя.' });
           return;
         }
-        const converted: SavedWaypoint[] = (wps as Array<Record<string, unknown>>)
-          .filter(w => w.lat != null && w.lng != null)
-          .map(w => ({
-            lat: Number(w.lat),
-            lng: Number(w.lng),
-            name: (w.placeName as string | null) ?? `Точка ${Number(w.position) + 1}`,
-            coordSource: w.coordSource ? asCoordSource(w.coordSource as string) : undefined,
-          }));
+        const converted: SavedWaypoint[] = fieldWaypointsFromRoute(data);
         if (converted.length === 0) {
           setPreviewError({ id: r.id, text: 'У точек маршрута нет координат — на карте его не показать.' });
           return;
         }
+        const line = {
+          track: trackFromRoute(data),
+          geometrySource: typeof data.geometrySource === 'string' ? data.geometrySource : null,
+        };
         // Род данных — из паспорта детального ответа (точнее спискового:
         // он видит сам трек, а не только факт наличия линии); фолбэк — бейдж
         // из списка, если паспорта в ответе нет (старый кэш/билд).
@@ -3334,10 +3401,10 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
               reasons: Array.isArray(nav.reasons) ? nav.reasons.filter((x): x is string => typeof x === 'string') : [],
             }
           : null;
-        previewCacheRef.current.set(r.id, { wps: converted, grade, navigability });
+        previewCacheRef.current.set(r.id, { wps: converted, grade, navigability, ...line });
         // Пока ответ шёл, открыли другой вариант или «Сменить цель» — превью не встаёт поверх.
         if (previewSeqRef.current !== seq) return;
-        setPreview({ id: r.id, title: r.title, wps: converted, grade, navigability });
+        setPreview({ id: r.id, title: r.title, wps: converted, grade, navigability, ...line });
       })
       .catch(() => {
         setPreviewError({ id: r.id, text: 'Не удалось загрузить маршрут — похоже, связь. Повторите.' });
@@ -3507,7 +3574,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
       ) : preview && previewMap ? (
                     /* ── Превью варианта на карте (фиксация только кнопкой) ── */
                     <div>
-                      <div className="rounded-xl overflow-hidden mb-3" style={{ height: 220, border: '1px solid var(--border)' }}>
+                      <div className="rounded-xl overflow-hidden mb-3" style={{ height: 'clamp(140px, 26vh, 220px)', border: '1px solid var(--border)' }}>
                         {/* height обязателен: без него LeafletMap берёт дефолт 400px в
                             220px overflow-hidden контейнере — fitBounds центрирует
                             маркеры в обрезанную нижнюю половину, и превью выглядит
@@ -3520,7 +3587,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                             Синяя точка рождается только по настоящему фиксу
                             (см. LeafletMap) и в fitBounds не участвует — превью
                             маршрута от неё не разъедется. */}
-                        <LeafletMap markers={previewMap.markers} center={previewMap.center} zoom={11} height="220px" showUserLocation />
+                        <LeafletMap markers={previewMap.markers} center={previewMap.center} zoom={11} height="clamp(140px, 26vh, 220px)" showUserLocation />
                       </div>
                       <div className="flex items-center gap-2">
                         <p className="text-sm font-medium text-[var(--text-primary)]">{preview.title}</p>
@@ -3530,6 +3597,9 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                         {preview.wps.length} {plural(preview.wps.length, 'точка', 'точки', 'точек')}
                         {preview.wps.length > 1 && ` · ${preview.wps[0].name} → ${preview.wps[preview.wps.length - 1].name}`}
                       </p>
+                      <div className="mb-3">
+                        <RouteTodayNotice routeId={preview.id} today={routesToday[preview.id]} />
+                      </div>
                       {/* Оговорка паспорта: что этот род данных значит для ног.
                           Бейдж прочитает не каждый — слова прочитают все. */}
                       {preview.grade && passportGradeNote(preview.grade) && (
@@ -3601,7 +3671,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                       )}
                       <div className="flex gap-2">
                         <button onClick={() => setPreview(null)}
-                          className="flex-1 text-xs font-semibold px-4 py-2.5 rounded-lg"
+                          className="shrink-0 text-sm font-semibold px-3 min-h-[44px] rounded-lg"
                           style={{ background: 'var(--bg-hover)', color: 'var(--text-secondary)' }}>
                           К вариантам
                         </button>
@@ -3618,10 +3688,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                           if (!label) return null;
                           return (
                             <button onClick={() => selectRoute(preview)}
-                              className="flex-1 text-xs font-bold px-4 py-2.5 rounded-lg"
-                              style={verdict === 'navigable'
-                                ? { background: 'rgba(74,222,128,0.15)', color: 'var(--success)', border: '1px solid rgba(74,222,128,0.3)' }
-                                : { background: 'var(--bg-hover)', color: 'var(--text-secondary)', border: '1px solid var(--border)' }}>
+                              className="ds-btn ds-btn-primary flex-1 text-sm px-2 min-h-[44px] whitespace-nowrap">
                               {label}
                             </button>
                           );
@@ -3630,17 +3697,34 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                     </div>
                   ) : (
                     <div>
+                      {todayUnknown && (
+                        <p role="status" className="text-xs mb-3" style={{ color: 'var(--warning)' }}>
+                          Обстановку на сегодня по части маршрутов узнать не удалось. Это не значит, что ограничений нет.
+                        </p>
+                      )}
                       {selectedDestination ? renderFixedDestination() : (
                       <>
                       {/* Поиск по названию места */}
-                      <input
-                        type="text"
-                        value={modalQuery}
-                        onChange={e => { setModalQuery(e.target.value); setSelectedDestination(null); setSelectedOrigin(null); setMapPickMode(null); setPickedCoord(null); }}
-                        placeholder="Название места: Авачинский, Толбачик…"
-                        className="w-full px-3 py-2.5 rounded-xl text-sm mb-3"
-                        style={{ background: 'var(--bg-primary)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}
-                      />
+                      <div className="relative mb-3">
+                        <input
+                          type="text"
+                          enterKeyHint="search"
+                          aria-label="Куда идёте: название места"
+                          value={modalQuery}
+                          onFocus={() => { if (choosing) setPickerTall(true); }}
+                          onChange={e => { setModalQuery(e.target.value); setSelectedDestination(null); setSelectedOrigin(null); setMapPickMode(null); setPickedCoord(null); }}
+                          placeholder="Название места: Авачинский"
+                          className="w-full pl-3 pr-12 min-h-[44px] rounded-xl text-base"
+                          style={{ background: 'var(--bg-primary)', border: '1px solid var(--border)', color: 'var(--text-primary)' }}
+                        />
+                        {modalQuery !== '' && (
+                          <button type="button" onClick={() => setModalQuery('')} aria-label="Очистить поиск"
+                            className="absolute right-0 top-0 w-11 h-11 flex items-center justify-center"
+                            style={{ color: 'var(--text-muted)' }}>
+                            <X className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
 
                       {/* Клик по карте — вторая цель, не только текстом
                           (владелец 27.08, PR 3 роадмапа). Режим — по кнопке,
@@ -3740,7 +3824,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                           ) : (
                             <div>
                               <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2">
-                                Рекомендуемые
+                                Готовые маршруты
                               </p>
                               {modalRoutes.length === 0 ? (
                                 <div className="text-[var(--text-muted)] text-sm text-center py-6">
@@ -4396,12 +4480,16 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           («критичные приборы и действия... offline/предупреждения...
           всегда непрозрачные») и своё место НИЖЕ компаса и дистанции
           (recovery.ts, правило 3) — не трогаем её позицию и фон. */}
-      {(hasRoute || (status && status.tone !== 'warn')) && (
+      {(hasRoute || coords !== null || (status && status.tone !== 'warn')) && (
         <div className="fx-glass mx-3 mt-3 rounded-2xl overflow-hidden">
-          {hasRoute && (
+          {(hasRoute || coords !== null) && (
             <FieldStatusStrip
-              fixLabel={fix.state === 'live' && fix.accuracyM != null ? `GPS ±${Math.round(fix.accuracyM)} м` : fixLabel(fix)}
-              fixLive={figuresLive}
+              // Коротко: полная фраза о потере сигнала — строкой ниже, в
+              // предупреждении. До 31.12 она стояла в обеих, и здесь — зелёным.
+              fixLabel={fix.state === 'live' && fix.accuracyM != null ? `GPS ±${Math.round(fix.accuracyM)} м`
+                : fix.state === 'stale' ? `GPS ${formatAge(fix.ageSeconds)} назад`
+                : fix.state === 'dead' ? 'GPS потерян' : fixLabel(fix)}
+              fixLive={fix.state === 'live'}
               // Пока на карте лежит расчётный автопуть до отдельно выбранной
               // точки (calculatedPreview — «Проложить сюда»/«Сменить
               // маршрут»), шапка обязана называть ЕГО, а не старый каталожный
@@ -4429,7 +4517,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                 ? `Карта сохранена${packStates?.find(s => s.kind === 'safety_snapshot')?.note
                     ? ` · ${packStates.find(s => s.kind === 'safety_snapshot')!.note.toLowerCase()}`
                     : ''}${wakeLockActive ? ' · экран активен' : ''}`
-                : (wakeLockActive ? 'Экран не погаснет во время ведения' : null)}
+                : (hasRoute && wakeLockActive ? 'Экран не погаснет во время ведения' : null)}
               dataOk={Boolean(savedMap)}
               expanded={statusOpen}
               onToggle={() => setStatusOpen(o => !o)}
@@ -4518,7 +4606,10 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         const mapGap = hasRoute && !!savedMap && !tileDl
           && (mapCoverage?.state === 'none' || mapCoverage?.state === 'partial');
         const warn = status && status.tone === 'warn' && !(hasRoute && recovery.kind === 'stale_fix') ? status : null;
-        if (!unsaved && !mapGap && !warn) return null;
+        // Развёрнутый лист показывает запрет целиком — второй раз не пишем.
+        // Построен путь к другой точке — запрет маршрута к ней не относится.
+        const ban = !sheetOpen && !calculatedPreview && activeToday?.state === 'ok' && activeToday.data?.verdict.status === 'no' ? activeToday.data.verdict : null;
+        if (!unsaved && !mapGap && !warn && !ban) return null;
         const downloading = tileDl !== null && tileDl.total > 0;
         return (
           // Стекло (решение владельца 26.09: «сделай всё-таки стекло
@@ -4530,10 +4621,19 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
               border: '1px solid color-mix(in srgb, var(--warning) 55%, transparent)',
               color: 'var(--warning)',
             }}>
+            {ban && (
+              <button type="button" onClick={() => setSheetOpen(true)} data-field-ban
+                aria-label={`${ban.label}: ${ban.reason}. Подробнее`}
+                className="flex items-center gap-2 min-h-[44px] text-left" style={{ color: 'var(--danger)' }}>
+                <OctagonX className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="flex-1 min-w-0 line-clamp-2 font-semibold">{ban.label}: {ban.reason}</span>
+                <ChevronRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+              </button>
+            )}
             {unsaved && (
-              <div className="flex items-center gap-2 min-h-[44px]">
+              <div className={`flex items-center gap-2 ${mapPlan ? 'min-h-[44px]' : 'min-h-[24px]'}`}>
                 <Download className="w-4 h-4 shrink-0" />
-                <span className="flex-1 min-w-0 truncate">Карта не сохранена — офлайн не откроется</span>
+                <span className="flex-1 min-w-0 truncate" title="Карта не сохранена — без связи не откроется">Карта не сохранена</span>
                 {mapPlan && (
                   <button type="button" disabled={downloading}
                     onClick={() => { const id = activeRouteId(); if (id) void saveMap(id); else setSaveMapError('Маршрут не выбран — выберите маршрут и повторите'); }}
@@ -4593,7 +4693,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           ничего не угадывается пикселями (02.09: кнопки внутри карты на
           середине высоты ушли под нижний лист). */}
       {!showMap && (hasRoute || isLoadingRoute || mapCtl || leafletZoomCtl) && (
-        <div ref={instrumentRowRef} className="relative z-20 flex justify-between items-start px-3 pt-2">
+        <div ref={instrumentRowRef} className={`relative flex justify-between items-start px-3 pt-2 ${pickerUp ? 'invisible' : ''} ${sheetOpen ? 'z-0' : 'z-20'}`}>
           {/* Развёрнутый лист поднимается до середины экрана: столбец из трёх
               кнопок заходил на него, и «Места» ловила касания поверх «Карты»
               (скрин владельца 24.12). Тогда кнопки стоят в два столбца. */}
@@ -4695,7 +4795,13 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           // выше задаёт прежний предел, а замер не пускает лист выше ряда.
           // Пол в 200 px — героическая цифра и панель действий должны
           // оставаться видны даже на совсем низком экране.
-          ...(instrumentBottom !== null && !showMap
+          ...(choosing
+            ? (pickerTall
+              // Высота, а не потолок: ответы поиска приходят и уходят, и поле
+              // под пальцем не должно ездить вслед за их числом.
+              ? { height: `calc(100dvh - ${topInset + 8}px)`, maxHeight: 'none' }
+              : { maxHeight: '52vh' })
+            : instrumentBottom !== null && !showMap
             ? {
               maxHeight: `min(${sheetOpen ? 60 : 32}vh, max(200px, calc(100dvh - ${Math.round(instrumentBottom) + 8}px)))`,
               // Развёрнутый лист не ниже своего содержимого до главной цифры
@@ -4753,6 +4859,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           тысячи точек. Цвет у подписей один: цветной здесь только SOS.
           Только в развёрнутом листе (макет 24.09): в свёрнутом плитки
           обрезались краем листа наполовину. */}
+      {/* При выборе цели ряд стоит после поиска: первым нужно поле. */}
+      <div className={choosing && sheetOpen ? 'order-last w-full' : 'contents'}>
       {sheetOpen && (
       <div className="grid grid-cols-4 gap-2 w-full">
         <button onClick={() => {
@@ -4786,6 +4894,11 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         <EmergencyAction variant="field" />
       </div>
       )}
+      </div>
+
+      {hasRoute && sheetOpen && !calculatedPreview && activeTodayId && (
+        <div className="w-full"><RouteTodayNotice routeId={activeTodayId} today={activeToday} /></div>
+      )}
 
         {/* Отказ загрузки выбранного маршрута — словами и с повтором, а не
             тишиной поверх старой цели (владелец 08.09: «Сменить маршрут» →
@@ -4810,28 +4923,22 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
              ВНУТРИ модалки; теперь это один и тот же инструмент
              (renderDestinationPicker), показанный сразу как основной экран,
              без клика и без чёрной подложки поверх карты. */
-          <div className="w-full flex flex-col gap-5 py-6">
-            {/* Текст лежит прямо на карте (редизайн 29.08) — своей карточки у
-                заголовка нет и не будет (вложенные карточки запрещены §2), а
-                text-shadow держит его читаемым на любой подложке тайлов, не
-                пряча карту под сплошной плашкой. */}
-            <div className="text-center" style={{ textShadow: '0 1px 4px rgba(0,0,0,0.7)' }}>
-              <p className="text-lg font-semibold text-[var(--text-primary)]" style={{ fontFamily: 'var(--font-playfair)' }}>
+          <div className="w-full flex flex-col gap-3 pb-6">
+            {!preview && !selectedDestination && (
+              <h2 className="text-lg font-semibold leading-tight text-[var(--text-primary)]">
                 Куда хотите пойти?
-              </p>
-              <p className="text-sm text-[var(--text-secondary)] mt-1.5">
-                Название места, вулкана или перевала — ниже появятся пути к нему.
-              </p>
-            </div>
+              </h2>
+            )}
 
             <div className="w-full">
               {renderDestinationPicker()}
             </div>
 
-            <div className="text-xs text-[var(--text-muted)] space-y-1.5 text-center" style={{ textShadow: '0 1px 4px rgba(0,0,0,0.7)' }}>
-              <p>Карты можно скачать заранее — в поле они работают без сети.</p>
-              <p>Компас появится, если у телефона есть датчик.</p>
-            </div>
+            {!preview && !selectedDestination && !hasQuery && (
+              <p className="text-xs text-[var(--text-muted)]">
+                Карты можно скачать заранее — в поле они работают без сети.
+              </p>
+            )}
 
             {/* Наблюдение/место/трек не требуют выбранной цели — эти
                 действия route-независимы (координаты берёт GPS телефона).
@@ -4898,7 +5005,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                     Полный текст — в развёрнутом листе и во всплывающей
                     подсказке. */}
                 {!calculatedPreview && offRouteNote && distLabel !== null && (
-                  <p className="text-xs leading-tight truncate" title={offRouteNote}
+                  <p className="text-xs leading-tight line-clamp-2" title={offRouteNote}
                     style={{ color: 'var(--warning)' }}>
                     {offRouteShort ?? offRouteNote}
                   </p>
@@ -5699,7 +5806,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           листа (32vh / 60vh — те же числа, что у самого листа). */}
       {pointCard && fieldBaseMap.kind === 'vedar' && (
         <div className="fixed inset-x-3 z-30"
-          style={{ bottom: showMap ? 'calc(16px + env(safe-area-inset-bottom))' : `calc(${sheetOpen ? '60vh' : '32vh'} + 12px)` }}>
+          style={{ bottom: showMap ? 'calc(16px + env(safe-area-inset-bottom))' : `calc(${choosing ? '52vh' : sheetOpen ? '60vh' : '32vh'} + 12px)` }}>
           <PointCard kind={pointCard.kind} point={{ lat: pointCard.lat, lng: pointCard.lng }}
             name={pointCard.name ?? null}
             me={coords ? { lat: coords.lat, lng: coords.lng } : null}

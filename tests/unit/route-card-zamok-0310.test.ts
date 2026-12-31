@@ -17,6 +17,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fieldWaypointsFromRoute } from '@/lib/on-route/field-waypoints';
 import { UNDATED_ALERT_HORIZON_DAYS } from '@/lib/safety/alert-horizon';
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
@@ -34,9 +35,8 @@ describe('кнопка «Начать навигацию» — при любой
   });
 
   it('полевой экран умеет вести без путевых точек — иначе кнопка вела бы в пустоту', () => {
-    const planning = read('app/planning/_PlanningClient.tsx');
-    expect(planning).toContain("name: 'Начало трека'");
-    expect(planning).toContain("name: 'Конец трека'");
+    const wps = fieldWaypointsFromRoute({ waypoints: [], track: [[53, 158], [53.1, 158.1], [53.2, 158.2]] });
+    expect(wps.map(w => [w.name, w.lat, w.lng])).toEqual([['Начало трека', 53, 158], ['Конец трека', 53.2, 158.2]]);
   });
 });
 
