@@ -46,10 +46,10 @@ describe('страница тура передаёт признак «любая
     operator_id: 'p-1', operator_contacts: null, main_place_id: null,
   };
 
-  async function cardProps(season: { season_start: string | null; season_end: string | null }, keeps: boolean | null, compactMode: 'none' | 'failed' = 'none') {
+  async function cardProps(season: { season_start: string | null; season_end: string | null }, keeps: boolean | null, compactMode: 'none' | 'failed' = 'none', extra: Record<string, unknown> = {}) {
     vi.resetModules();
     vi.doMock('@/lib/tours/tour-detail-query', () => ({
-      loadTourCard: async () => ({ tour: { ...TOUR, ...season }, byId: false }),
+      loadTourCard: async () => ({ tour: { ...TOUR, ...season, ...extra }, byId: false }),
       getTourReviews: async () => [],
     }));
     vi.doMock('@/lib/tours/open-dates', () => ({ countTourDates: async () => ({ recorded: 0, open: 0 }), availabilityFromDates: () => undefined, offerAvailability: () => null }));
@@ -66,7 +66,7 @@ describe('страница тура передаёт признак «любая
     render(await Page({ params: Promise.resolve({ id: '62' }) }));
     expect(Card).toHaveBeenCalled();
     expect(keepsCalls).toEqual([62]);
-    return (Card.mock.calls[0] as unknown as [{ anyDate: boolean; datesOnRequest: string | null }])[0];
+    return (Card.mock.calls[0] as unknown as [{ anyDate: boolean; datesOnRequest: string | null; safetyToday: React.ReactNode }])[0];
   }
   const NO_SEASON = { season_start: null, season_end: null };
   const LAST_YEAR = { season_start: `${YEAR - 1}-06-01`, season_end: `${YEAR - 1}-09-15` };
@@ -88,6 +88,30 @@ describe('страница тура передаёт признак «любая
     // Даты не прочитались — блок говорит о сбое.
     expect((await cardProps(NO_SEASON, false, 'failed')).datesOnRequest).toBeNull();
     expect(datesOnRequestLine(NO_SEASON, '2027-01-01')).toBeNull();
+  });
+
+  it('тур в национальный парк — строка об ограничении посещения стоит и без блока безопасности; без связи с парком её нет', async () => {
+    const note = async (parks: string[], closed = false) => {
+      vi.resetModules();
+      query.mockImplementation(async (sql: string) => ({
+        rows: String(sql).includes('place_park_links')
+          ? parks.map((name, i) => ({ park_slug: `p${i}`, park_name: name, alert_type: closed ? 'park_closure' : null, title: closed ? 'Маршруты закрыты' : null, external_id: null, source_url: null, basis_title: null, basis_url: null, at_iso: closed ? '2026-12-30T00:00:00.000Z' : null }))
+          : [],
+      }));
+      const { container } = render(<>{(await cardProps(NO_SEASON, false, 'none', { main_place_id: 'place-1' })).safetyToday}</>);
+      return { line: container.querySelector('[data-tour-park-visit]'), block: container.querySelector('[data-testid="tour-safety-today"]') };
+    };
+    const { line } = await note(['Национальный парк «Вулканы Камчатки» — «Ключевской»']);
+    expect(line?.textContent).toContain('Тур идёт в национальный парк «Вулканы Камчатки» («Ключевской»).');
+    expect(line?.textContent).toMatch(/посещение парка в туристских целях сейчас ограничено — уточните у оператора, состоится ли выезд/i);
+    expect(line?.querySelector('a')?.getAttribute('href')).toBe('https://kronoki.ru/ru/visit/information-for-all/excursions/');
+    cleanup();
+    // Закрытие обычного парка: блок безопасности есть, строки об ограничении нет.
+    const closed = await note(['Природный парк «Налычево»'], true);
+    expect([closed.line, closed.block?.getAttribute('data-tone')]).toEqual([null, 'closed']);
+    cleanup();
+    // Сказать нечего — нет ни строки, ни серой плашки «нет данных».
+    expect(await note([])).toEqual({ line: null, block: null });
   });
 
   it('календарь есть, не прочитан или сезон впереди — нет', async () => {

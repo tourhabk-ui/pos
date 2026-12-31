@@ -159,6 +159,20 @@ withPg('безопасность маршрута сегодня: отбор н�
     expect(r.rows.find((x) => x.key === 'closure')?.tone).toBe('closed');
   });
 
+  it('участок национального парка назван только у тура с записанной связью; обычный парк и имя места его не дают', async () => {
+    // Объявление Кроноцкого заповедника 31.12.2026: посещение национального парка ограничено.
+    await pool.query(`INSERT INTO place_park_links (place_id, park_slug, reason) VALUES ($1, 'yuzhno-kamchatsky', 'тест'), ($2, 'yuzhno-kamchatsky-zakaznik', 'тест')`, [FALLS.id, QUIET.id]);
+    try {
+      expect((await loadTourSafetyToday({ id: 6, main_place_id: FALLS.id })).federalParks).toEqual(['Южно-Камчатский']);
+      // Федеральный заказник с тем же именем — другая территория.
+      for (const place of [QUIET.id, VOLCANO.id, NAMED_ONLY.id, null]) {
+        expect((await loadTourSafetyToday({ id: 7, main_place_id: place })).federalParks).toEqual([]);
+      }
+    } finally {
+      await pool.query(`DELETE FROM place_park_links WHERE place_id = ANY($1)`, [[FALLS.id, QUIET.id]]);
+    }
+  });
+
   it('место называет парк только именем, связи в данных нет — строки закрытия нет', async () => {
     const r = await loadTourSafetyToday({ id: 3, main_place_id: NAMED_ONLY.id });
     expect(keys(r)).not.toContain('closure');
