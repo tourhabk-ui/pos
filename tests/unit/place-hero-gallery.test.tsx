@@ -243,3 +243,24 @@ describe('сторож границ PR 1', () => {
     expect(read('components/places/PlaceHero.tsx')).not.toMatch(/Сохранить офлайн/);
   });
 });
+
+describe('пустая обложка зовёт добавить снимок (31.12)', () => {
+  const link = () => screen.queryByRole('link', { name: 'Был тут? Добавь фото' });
+  it('снимка нет — ссылка на обложке раскрывает раздел с формой загрузки', () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    const { container } = render(<>
+      <PlaceHero {...BASE} compact images={[]} photoCount={0} />
+      <details><div id="place-photo-upload" /></details>
+    </>);
+    expect(link()!.getAttribute('href')).toBe('#place-photo-upload');
+    fireEvent.click(link()!);
+    expect(container.querySelector('details')!.open).toBe(true);
+    expect(scroll).toHaveBeenCalled();
+  });
+
+  it('снимок есть — на обложке только он', () => {
+    render(<PlaceHero {...BASE} compact />);
+    expect(link()).toBeNull();
+  });
+});

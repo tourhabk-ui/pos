@@ -5,6 +5,7 @@ import { ArrowLeft, Copy, Check, Images } from 'lucide-react';
 import { useState, useRef, useEffect, type ReactNode } from 'react';
 import { LOCATION_TYPE_LABELS } from './types';
 import { RouteGradientPlaceholder } from '@/components/routes/RouteGradientPlaceholder';
+import AddPhotoLink from '@/components/places/AddPhotoLink';
 import { HeroPhoto } from '@/components/media/HeroPhoto';
 import { PhotoLightbox } from '@/components/shared/PhotoLightbox';
 import { photoSrc } from '@/lib/images/variant';
@@ -219,6 +220,13 @@ export default function PlaceHero({ placeId, name, heading, locationType, lat, l
       {compact && credit && (
         <div data-place-photo-credit className={(isGallery ? 'bottom-7' : 'bottom-2') + ' absolute left-2 z-[3] max-w-[calc(100%-1rem)] rounded-md bg-[rgba(15,23,42,0.6)] px-[7px] py-[2px] [&>div]:pt-0 [&>div]:text-left [&>div]:text-white [&_a]:text-white'}>
           {credit}
+        </div>
+      )}
+
+      {/* Снимка нет — на пустой обложке просьба добавить свой (31.12). */}
+      {compact && gallery.length === 0 && (
+        <div className="absolute inset-x-0 bottom-3 z-[3] flex justify-center">
+          <AddPhotoLink cover />
         </div>
       )}
 
