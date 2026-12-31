@@ -53,12 +53,28 @@ jobs:
             BODY="{}"
           fi
 
-          HTTP=$(curl -s -o /tmp/gate_resp.json -w "%{http_code}" \
-            --max-time 150 -X POST \
-            "https://vedarai.ru/api/cron/volcano-merge-gate" \
-            -H "Authorization: Bearer $CRON_SECRET" \
-            -H "Content-Type: application/json" \
-            -d "$BODY")
+          # Выкат перезапускает прод, и запрос, попавший на этот миг, остаётся
+          # без ответа (31.12 — дважды за час: #4931, #4933). Обрыв связи
+          # повторяем один раз: оценка PR повторный вызов узнаёт по коммиту.
+          # Ответ прода, даже плохой, не повторяется; два обрыва — красный.
+          HTTP=""
+          for TRY in 1 2; do
+            if HTTP=$(curl -s -o /tmp/gate_resp.json -w "%{http_code}" \
+              --max-time 130 -X POST \
+              "https://vedarai.ru/api/cron/volcano-merge-gate" \
+              -H "Authorization: Bearer $CRON_SECRET" \
+              -H "Content-Type: application/json" \
+              -d "$BODY"); then
+              break
+            fi
+            echo "::warning::Прод не ответил (попытка $TRY из 2)"
+            HTTP=""
+            if [ "$TRY" = "1" ]; then sleep 10; fi
+          done
+          if [ -z "$HTTP" ]; then
+            echo "Merge gate failed: прод не ответил дважды"
+            exit 1
+          fi
 
           echo "Gate HTTP: $HTTP"
 
