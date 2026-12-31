@@ -116,6 +116,8 @@ describe('карточка маршрута: оговорка о переход�
     render(<ParkPermitAction title="Вулкан Ключевская сопка" parkName="Ключевской" />);
     expect(document.body.textContent).toMatch(/С октября 2026 года «Ключевской» — часть национального парка «Вулканы Камчатки» в ведении Минприроды России/);
     expect(document.body.textContent).toContain(FEDERAL_PERMIT_UNKNOWN_RU);
+    // 31.12.2026: ограничение посещения — первым, словами объявления на kronoki.ru.
+    expect(document.body.textContent).toMatch(/Посещение сейчас ограничено: «До утверждения Положения о национальном парке посещение его территории в туристских целях ограничено»/);
     expect(document.body.textContent).toMatch(/перешёл под управление этого учреждения/);
     expect(document.body.textContent).toMatch(/после утверждения паспортов маршрутов в Минприроды России/);
     expect(document.body.textContent).not.toMatch(/ещё не объявлено/);
