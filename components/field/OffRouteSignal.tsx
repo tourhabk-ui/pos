@@ -32,7 +32,12 @@ export function OffRouteStrip({ offM, onShow, onMute }: { offM: number; onShow: 
   );
 }
 
-export function OffRouteSignalRow({ available, signal }: { available: boolean; signal: OffRouteSignal }) {
+export function OffRouteSignalRow({ available, known, signal }: {
+  available: boolean;
+  /** Проверена ли линия, известно. Нет — точки сохранены до появления отметки, а связи не было. */
+  known: boolean;
+  signal: OffRouteSignal;
+}) {
   const box = 'w-full rounded-lg px-3.5 py-2.5 text-left';
   const boxStyle = { background: 'var(--bg-card)', border: '1px solid var(--border)' };
   if (!available) {
@@ -40,7 +45,9 @@ export function OffRouteSignalRow({ available, signal }: { available: boolean; s
       <div className={`${box} flex items-start gap-2.5`} style={boxStyle}>
         <BellOff className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--text-muted)' }} aria-hidden="true" />
         <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-          Сигнала схода на этом маршруте нет: его линия не проверена. Сверяйтесь с местностью.
+          {known
+            ? 'Сигнала схода на этом маршруте нет: его линия не проверена. Сверяйтесь с местностью.'
+            : 'Сигнала схода сейчас нет: проверена ли линия, станет известно при связи. Сверяйтесь с местностью.'}
         </p>
       </div>
     );

@@ -36,7 +36,7 @@ export function useOffRouteSignal(input: {
   active: boolean;
   /** «Продолжить намеренно»: идёт в стороне осознанно. */
   muted: boolean;
-  /** Вернулся на линию: осознанный отход закончился. */
+  /** Встал на линию: осознанный отход закончился. */
   onReturn: () => void;
 }): OffRouteSignal {
   const { coords, track, active, muted, onReturn } = input;
@@ -47,7 +47,14 @@ export function useOffRouteSignal(input: {
   const state = useRef<SignalState>(SIGNAL_IDLE);
   const latest = useRef({ enabled, muted, onReturn });
   useEffect(() => { latest.current = { enabled, muted, onReturn }; });
-  const line = useMemo(() => track?.map(([lat, lng]) => ({ lat, lng })) ?? null, [track]);
+  // Линия сравнивается по содержанию: возврат на экран перечитывает маршрут и
+  // приносит ту же линию новым массивом. Счёт схода от этого не начинается
+  // заново — человек, который уже в стороне, остался бы без сигнала.
+  const lineKey = useMemo(() => (track ? JSON.stringify(track) : null), [track]);
+  const line = useMemo(
+    () => (lineKey ? (JSON.parse(lineKey) as Array<[number, number]>).map(([lat, lng]) => ({ lat, lng })) : null),
+    [lineKey],
+  );
 
   useEffect(() => {
     setSound(soundState());
@@ -74,15 +81,19 @@ export function useOffRouteSignal(input: {
 
   useEffect(() => {
     if (!active || !line || line.length < 2 || !coords || coords.t === undefined) return;
+    // Телефон усыпляет звук сам (звонок, блокировка) — экран говорит, как есть.
+    setSound(soundState());
     const p = projectOnTrack(coords, line);
     if (!p) return;
     const was = state.current;
     const m = p.offTrackKm * 1000;
-    const next = stepSignal(was, { offM: m, accuracyM: coords.accuracy ?? null, t: coords.t });
+    const next = stepSignal(was, { offM: m, accuracyM: coords.accuracy ?? null, t: coords.t, ageMs: Date.now() - coords.t });
     if (next.state === was) return;
     state.current = next.state;
     setOffM(next.state.departed ? m : null);
-    if (was.departed && !next.state.departed) latest.current.onReturn();
+    // Не только после подтверждённого схода: «иду намеренно» нажимают и по
+    // дороге к линии, и дальше оно глушило бы уже настоящий сход.
+    if (next.onLine && latest.current.muted) latest.current.onReturn();
     if (next.signal && latest.current.enabled && !latest.current.muted) void signal();
   }, [coords, line, active, signal]);
 

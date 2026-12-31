@@ -32,7 +32,7 @@ function walk(fixes: Array<[number, number, number?]>): { at: number[]; state: S
   let state = SIGNAL_IDLE;
   const at: number[] = [];
   for (const [sec, offM, acc] of fixes) {
-    const r = stepSignal(state, { offM, accuracyM: acc ?? 8, t: sec * 1000 });
+    const r = stepSignal(state, { offM, accuracyM: acc ?? 8, t: sec * 1000, ageMs: 0 });
     state = r.state;
     if (r.signal) at.push(sec);
   }
@@ -56,7 +56,7 @@ describe('правило схода', () => {
     expect(walk([[0, 5], [10, 300, 90], [30, 300, 90]]).at).toEqual([]);
     expect(walk([[0, 5], [10, 90], [25, 90], [30, 10, 90]]).state.departed).toBe(true);
     // Точность не названа — судить не по чему.
-    expect(stepSignal(SIGNAL_IDLE, { offM: 1, accuracyM: null, t: 1 }).state).toBe(SIGNAL_IDLE);
+    expect(stepSignal(SIGNAL_IDLE, { offM: 1, accuracyM: null, t: 1, ageMs: 0 }).state).toBe(SIGNAL_IDLE);
   });
   it('при точности ±40 м порог шире: 70 м — ещё не сход', () => {
     expect(walk([[0, 5], [10, 70, 40], [30, 70, 40]]).at).toEqual([]);
@@ -71,10 +71,15 @@ describe('правило схода', () => {
   it('вернулся и сошёл снова — новый сигнал', () => {
     expect(walk([[0, 5], [10, 90], [20, 90], [30, 5], [40, 90], [50, 90]]).at).toEqual([20, 50]);
   });
+  it('старая точка на линии — не «был на линии»', () => {
+    const seed = stepSignal(SIGNAL_IDLE, { offM: 2, accuracyM: 8, t: 1_000, ageMs: 86_400_000 });
+    expect(seed.state).toBe(SIGNAL_IDLE);
+    expect(seed.onLine).toBeUndefined();
+  });
   it('тот же фикс дважды и фикс из прошлого ничего не меняют', () => {
     const { state } = walk([[0, 5], [10, 90]]);
-    expect(stepSignal(state, { offM: 90, accuracyM: 8, t: 10_000 }).state).toBe(state);
-    expect(stepSignal(state, { offM: 90, accuracyM: 8, t: 1_000 }).state).toBe(state);
+    expect(stepSignal(state, { offM: 90, accuracyM: 8, t: 10_000, ageMs: 0 }).state).toBe(state);
+    expect(stepSignal(state, { offM: 90, accuracyM: 8, t: 1_000, ageMs: 0 }).state).toBe(state);
   });
   it('звать можно на снятую линию и на ту, по которой платформа разрешила вести', () => {
     expect(lineCanCallBack('surveyed', 'orientation_only')).toBe(true);
@@ -84,6 +89,7 @@ describe('правило схода', () => {
     expect(lineCanCallBack('sketch', null)).toBe(false);
     // Облёт: с курса вертолёта не сходят.
     expect(lineCanCallBack('surveyed', 'not_on_foot')).toBe(false);
+    expect(lineCanCallBack('surveyed', 'not_a_route')).toBe(false);
   });
 });
 
@@ -139,7 +145,7 @@ describe('экран «На маршруте»', () => {
   let emit: (offM: number) => void = () => undefined;
   let started: number[] = [];
 
-  async function open(opts: { source?: string; verdict?: string } = {}) {
+  async function open(opts: { source?: string; verdict?: string; startM?: number } = {}) {
     vi.resetModules();
     vi.useFakeTimers({ shouldAdvanceTime: true });
     started = audio(true);
@@ -166,7 +172,7 @@ describe('экран «На маршруте»', () => {
     const { PlanningClient } = await import('@/app/planning/_PlanningClient');
     render(<PlanningClient />);
     await screen.findAllByText('Тропа', {}, { timeout: 10_000 });
-    await go(3);
+    await go(opts.startM ?? 3);
   }
   async function go(offM: number, sec = 6) {
     await act(async () => { emit(offM); await vi.advanceTimersByTimeAsync(sec * 1000); });
@@ -210,6 +216,34 @@ describe('экран «На маршруте»', () => {
     await go(120); await go(120); await go(120);
     expect(vibrate).toHaveBeenCalledTimes(2);
     expect(strip()).not.toBeNull();
+  });
+
+  it('«намеренно», нажатое по дороге к линии, не глушит будущий сход', { timeout: 30_000 }, async () => {
+    localStorage.setItem('field_sheet_open_v1', '1');
+    await open({ startM: 800 });
+    fireEvent.click(await screen.findByRole('button', { name: 'Продолжить намеренно' }));
+    await go(3);
+    await go(120); await go(120); await go(120);
+    expect(vibrate).toHaveBeenCalledTimes(1);
+    expect(strip()).not.toBeNull();
+  });
+
+  it('возврат на экран перечитал ту же линию — сход не забыт', { timeout: 30_000 }, async () => {
+    await open();
+    await go(120); await go(120);
+    const calls = vi.mocked(fetch).mock.calls.length;
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); await vi.advanceTimersByTimeAsync(500); });
+    expect(vi.mocked(fetch).mock.calls.length).toBeGreaterThan(calls);
+    await go(120);
+    expect(vibrate).toHaveBeenCalledTimes(1);
+    expect(strip()).not.toBeNull();
+  });
+
+  it('отметки о линии нет — «узнаем при связи», а не «не проверена»', { timeout: 30_000 }, async () => {
+    localStorage.setItem('field_sheet_open_v1', '1');
+    await open({ source: 'external', verdict: 'слово, которого нет' });
+    expect(screen.getByText(/проверена ли линия, станет известно при связи/)).toBeTruthy();
+    expect(screen.queryByText(/его линия не проверена/)).toBeNull();
   });
 
   it('выключенный сигнал молчит, строка остаётся; выбор переживает перезагрузку', { timeout: 30_000 }, async () => {

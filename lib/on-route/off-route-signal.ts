@@ -14,12 +14,13 @@
  *  3. Порог — не меньше 50 м и не меньше порога карточки «вы в стороне»:
  *     звук не спорит со словами экрана.
  *  4. Один фикс — не сход: нужны два подряд с разницей не меньше 10 секунд.
- *     Грубый фикс не считается вовсе.
+ *     Грубый фикс не считается вовсе, старый — тоже: последнюю известную
+ *     точку телефон отдаёт первой, и человек на ней мог быть вчера.
  *  5. Расстояние — до ЛЮБОЙ части линии: перешёл на обратную ветку — на линии.
  *  6. Повтор раз в три минуты и не больше трёх сигналов на один сход.
  */
 
-import { fixUsableForNavigation, offTrackThresholdM } from '@/lib/on-route/fix-quality';
+import { FIX_STALE_MS, fixUsableForNavigation, offTrackThresholdM } from '@/lib/on-route/fix-quality';
 import type { NavigabilityVerdict } from '@/lib/routes/navigability';
 import type { TrackFidelity } from '@/lib/routes/track-fidelity';
 
@@ -32,10 +33,11 @@ export const SIGNAL_MAX_PER_DEPARTURE = 3;
 
 /**
  * Можно ли по этой линии звать обратно: платформа разрешила вести по ней или
- * она записана снятой. Облёт — нет: с курса вертолёта не сходят.
+ * она записана снятой. Облёт — нет: с курса вертолёта не сходят. Запись,
+ * которая маршрутом не является, — тоже нет.
  */
 export function lineCanCallBack(fidelity: TrackFidelity, verdict: NavigabilityVerdict | null): boolean {
-  if (verdict === 'not_on_foot') return false;
+  if (verdict === 'not_on_foot' || verdict === 'not_a_route') return false;
   return verdict === 'navigable' || fidelity === 'surveyed';
 }
 
@@ -61,18 +63,20 @@ export interface SignalFix {
   accuracyM: number | null;
   /** Время фикса, мс. */
   t: number;
+  /** Сколько фиксу сейчас, мс. */
+  ageMs: number;
 }
 
-/** Следующее состояние и надо ли сигналить сейчас. */
-export function stepSignal(s: SignalState, fix: SignalFix): { state: SignalState; signal: boolean } {
-  const usable = fixUsableForNavigation(fix.accuracyM) && Number.isFinite(fix.offM);
+/** Следующее состояние, надо ли сигналить сейчас и стоит ли человек на линии. */
+export function stepSignal(s: SignalState, fix: SignalFix): { state: SignalState; signal: boolean; onLine?: true } {
+  const usable = fixUsableForNavigation(fix.accuracyM) && Number.isFinite(fix.offM) && fix.ageMs < FIX_STALE_MS;
   if (!usable || (s.lastFixAt !== null && fix.t <= s.lastFixAt)) return { state: s, signal: false };
 
   const cardM = offTrackThresholdM(fix.accuracyM);
   // На линию возвращаются по порогу карточки, а сходят по порогу сигнала:
   // человек на границе не получает сигнал за сигналом.
   if (fix.offM <= cardM) {
-    return { state: { ...SIGNAL_IDLE, joined: true, lastFixAt: fix.t }, signal: false };
+    return { state: { ...SIGNAL_IDLE, joined: true, lastFixAt: fix.t }, signal: false, onLine: true };
   }
   if (!s.joined) return { state: { ...s, lastFixAt: fix.t }, signal: false };
 

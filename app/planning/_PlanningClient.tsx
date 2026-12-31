@@ -1253,7 +1253,10 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
       if (raw) {
         const parsed = JSON.parse(raw) as { title: string | null; waypoints: SavedWaypoint[]; navVerdict?: unknown };
         if (Array.isArray(parsed.waypoints) && parsed.waypoints.length > 0) {
-          setNavVerdict(navigabilityVerdictOf(parsed.navVerdict));
+          // Точки сохранены прежней версией — отметки в них нет; для того же
+          // маршрута уже известное не стираем.
+          const savedVerdict = navigabilityVerdictOf(parsed.navVerdict);
+          setNavVerdict(prev => savedVerdict ?? (routeChanged ? null : prev));
           // Открылся другой маршрут — прежняя линия не его. Без сети и без
           // пакета она оставалась под новым названием, и сигнал схода звал бы
           // на чужой путь.
@@ -1373,6 +1376,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             if (!hadCache) setRouteLoadError('Нет связи, а офлайн-пакет для этого маршрута ещё не сохранён');
             return;
           }
+          // Точек этого маршрута в телефоне нет — и отметка на экране чужая.
+          if (!hadCache && routeChanged) setNavVerdict(null);
           setTrack(pack.route.track);
           setTrackDm(pack.route.trackDm);
           setGeometrySource(pack.route.geometrySource);
@@ -5301,7 +5306,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         )}
 
         {hasRoute && !calculatedPreview && track && track.length >= 2 && (
-          <OffRouteSignalRow available={canCallBack && !approach?.dataConflict} signal={offRouteSignal} />
+          <OffRouteSignalRow available={canCallBack && !approach?.dataConflict} known={navVerdict !== null} signal={offRouteSignal} />
         )}
 
         {/* Прогресс по маршруту — постоянный второй слой под главной задачей
