@@ -78,6 +78,7 @@ import { CRON_REGISTRY } from '@/lib/agents/cron-registry';
 import { SKIP_REASON_LABELS } from '@/lib/agents/scout-skip-reasons';
 import { PARK_STATUS_FRESH_HOURS } from '@/lib/parks/park-route-status';
 import { TOUR_SEASON_CENSUS_SQL, buildSeasonCensus, type SeasonCensusRow } from '@/lib/tours/season-census';
+import { LIVE_TOURIST, suspectedCte } from '@/lib/analytics/suspected-bot';
 import {
   CLIENT_ERRORS_SQL,
   FRUITLESS_HISTORY_PER_AGENT,
@@ -97,6 +98,7 @@ import {
   PULSE_PARSERS,
   PULSE_SOURCES,
   PULSE_STATEMENT_TIMEOUT_MS,
+  TRAFFIC_LIVE_CTE,
   TRAFFIC_SQL,
   changeOf,
   formatPct,
@@ -593,19 +595,33 @@ function nestedSelectLists(sql: string): string[] {
 const AGG_KEYS = ['kuzmich', 'client_errors', 'partner_sites', 'park_status', 'traffic'] as const;
 const FORBIDDEN_COLUMNS = /\b(title|message|stack|path|url|text|diff|visitor_hash|ip_hash|failure|compiled_truth|error_msg)\b/i;
 
+/**
+ * Текст запроса для разбора сторожем. Строка «Просмотры людей» начинается с
+ * общего CTE признака автоматики (#4944, правило «живой турист»): он читает
+ * строки просмотров внутри, а наружу Пульс берёт только счёты. Сторож судит
+ * то, что после него, и отдельно — что CTE ровно общий, а не свой.
+ */
+const ANALYZED = (key: keyof typeof SQL_BY_KEY): string =>
+  key === 'traffic' ? TRAFFIC_SQL.slice(TRAFFIC_LIVE_CTE.length) : SQL_BY_KEY[key];
+
 describe('SQL: только агрегаты, никакой записи и текстов', () => {
-  it('CTE нет ни в одном SQL пульса', () => {
-    for (const sql of Object.values(SQL_BY_KEY)) expect(sql).not.toMatch(/^\s*WITH\b|\bWITH\s+\w+\s+AS\s*\(/i);
+  it('CTE нет ни в одном SQL пульса, кроме общего признака автоматики у просмотров людей', () => {
+    for (const key of Object.keys(SQL_BY_KEY) as Array<keyof typeof SQL_BY_KEY>) {
+      expect(ANALYZED(key), key).not.toMatch(/^\s*WITH\b|\bWITH\s+\w+\s+AS\s*\(/i);
+    }
+    expect(TRAFFIC_SQL.startsWith(TRAFFIC_LIVE_CTE)).toBe(true);
+    expect(TRAFFIC_LIVE_CTE).toBe(suspectedCte("NOW() - INTERVAL '14 days'", '$1'));
+    expect(TRAFFIC_SQL).toContain(LIVE_TOURIST);
   });
 
   it('внешний SELECT источников 1, 2, 3, 4, 6 — только агрегаты с алиасами; алиасы — ровно то, что читает парсер', () => {
     for (const key of AGG_KEYS) {
-      const items = splitTopLevel(outerSelectList(SQL_BY_KEY[key]));
+      const items = splitTopLevel(outerSelectList(ANALYZED(key)));
       for (const item of items) {
         const expr = item.replace(/\bAS\s+[a-z_0-9]+\s*$/i, '');
         expect(aggregateOnly(expr), `${key}: ${item}`).toBe(true);
       }
-      expect(aliasesOf(SQL_BY_KEY[key]).sort(), key).toEqual(keysReadBy(key).sort());
+      expect(aliasesOf(ANALYZED(key)).sort(), key).toEqual(keysReadBy(key).sort());
     }
   });
 
@@ -620,7 +636,7 @@ describe('SQL: только агрегаты, никакой записи и т�
 
   it('во вложенных SELECT источников 1–4 и 6 нет текстовых и персональных колонок', () => {
     for (const key of AGG_KEYS) {
-      for (const list of nestedSelectLists(SQL_BY_KEY[key])) {
+      for (const list of nestedSelectLists(ANALYZED(key))) {
         expect(list, key).not.toMatch(FORBIDDEN_COLUMNS);
       }
     }

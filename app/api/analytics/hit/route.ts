@@ -52,6 +52,11 @@ const HitSchema = z.object({
   viewId:      z.union([z.string().regex(/^\d+$/), z.number().int().positive()]).optional(),
   /** Маркер 404 появился в разметке после отправки просмотра: пометить строку. */
   notFoundFix: z.boolean().optional(),
+  /**
+   * Экран SOS показал сервис-воркер вместо страницы без сети (/sos#from=…),
+   * а не открыл человек (#4944). Принимается только для пути /sos.
+   */
+  offlineSos:  z.boolean().optional(),
 });
 
 const hitLimiter = createRateLimiter({ windowMs: 10_000, max: 20 });
@@ -289,7 +294,22 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  return NextResponse.json({ ok: true, id: res?.rows[0]?.id ?? null, audience });
+  // Показ SOS вместо страницы без сети — пометка строки, а не новый просмотр.
+  // Нет колонки (миграция 1658 не накатана) — просмотр уже записан, метки нет.
+  const newId = res?.rows[0]?.id ?? null;
+  if (newId && parsed.data.offlineSos === true && isSosPath(path)) {
+    await pool.query(`UPDATE page_views SET via_offline_sos = TRUE WHERE id = $1`, [newId])
+      .catch((e: { code?: string; message?: string }) => {
+        console.error('[analytics/hit] метка SOS без сети не записана:', e?.code ?? 'нет SQLSTATE', (e?.message ?? '').slice(0, 200));
+      });
+  }
+
+  return NextResponse.json({ ok: true, id: newId, audience });
+}
+
+/** Экран SOS: только сюда сервис-воркер переадресует без сети. */
+function isSosPath(path: string): boolean {
+  return path.split('?')[0].split('#')[0].replace(/\/+$/, '') === '/sos';
 }
 
 function sqlState(e: unknown): string {

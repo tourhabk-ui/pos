@@ -40,6 +40,7 @@
 
 import { pool } from '@/lib/db-pool';
 import { AI_FAMILY_NAMES } from '@/lib/analytics/bot-detect';
+import { LIVE_TOURIST, SUSPECTED_MIN_REPEATS, suspectedCte } from '@/lib/analytics/suspected-bot';
 import { pickFunnelFinding, funnelSampleShortfall, type FunnelCounts } from '@/lib/agents/evo/growth-agent';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { SEAT_ANSWER_BOOKING_SOURCE } from '@/lib/funnel/steps';
@@ -244,6 +245,13 @@ export function verdictFrom(
 const TOUR_PATH = `(path LIKE '/catalog/tours/%' OR path LIKE '/marketplace/tours/%')`;
 
 /**
+ * Люди воронки — по правилу «живой турист» (#4944), тому же, что у Пульса,
+ * сводки суток, дайджеста и журнала. Плитка «Люди» сводки ведёт сюда, и
+ * число на ней не должно расходиться с этой страницей. $1, $2 — окно, $3 — порог.
+ */
+const LIVE_CTE = suspectedCte('$1::timestamptz', '$3');
+
+/**
  * Отчёт воронки за окно. Форма ответа — прежняя форма переписи, чтобы её
  * читатели (проба прода, эволюция) не заметили переезда, плюс `window`.
  */
@@ -251,6 +259,7 @@ export async function buildFunnelReport(w: FunnelWindow, exec: FunnelExecutor = 
   const startedAt = Date.now();
   const p = windowParams(w);
   const asideParams = [...p, AI_FAMILY_NAMES];
+  const liveParams = [...p, SUSPECTED_MIN_REPEATS];
 
   const [
     views, starts, leadRows, bookingRows,
@@ -262,16 +271,17 @@ export async function buildFunnelReport(w: FunnelWindow, exec: FunnelExecutor = 
     measure('page_views', async () => (await exec.query<{
       visits: number; tour_views: number; plan_views: number; plan_to_tour: number; bot_views: number;
     }>(
-      `SELECT COUNT(DISTINCT visitor_hash) FILTER (WHERE is_bot = FALSE AND is_self = FALSE)::int AS visits,
-              COUNT(*) FILTER (WHERE is_bot = FALSE AND is_self = FALSE AND ${TOUR_PATH})::int AS tour_views,
-              COUNT(*) FILTER (WHERE is_bot = FALSE AND is_self = FALSE
+      `${LIVE_CTE}
+       SELECT COUNT(DISTINCT visitor_hash) FILTER (WHERE ${LIVE_TOURIST})::int AS visits,
+              COUNT(*) FILTER (WHERE ${LIVE_TOURIST} AND ${TOUR_PATH})::int AS tour_views,
+              COUNT(*) FILTER (WHERE ${LIVE_TOURIST}
                                  AND (path LIKE '/trip/%' OR path LIKE '/plans/%'))::int AS plan_views,
-              COUNT(*) FILTER (WHERE is_bot = FALSE AND is_self = FALSE AND ${TOUR_PATH}
+              COUNT(*) FILTER (WHERE ${LIVE_TOURIST} AND ${TOUR_PATH}
                                  AND (from_path LIKE '/trip/%' OR from_path LIKE '/plans/%'))::int AS plan_to_tour,
-              COUNT(*) FILTER (WHERE is_bot = TRUE)::int AS bot_views
-         FROM page_views
+              COUNT(*) FILTER (WHERE NOT ${LIVE_TOURIST} AND NOT is_self)::int AS bot_views
+         FROM judged
         WHERE ${WINDOW_SQL}`,
-      p,
+      liveParams,
     )).rows[0]),
 
     measure('funnel_events.booking_start', async () => (await exec.query<{ n: number }>(
@@ -305,15 +315,16 @@ export async function buildFunnelReport(w: FunnelWindow, exec: FunnelExecutor = 
     // Куда люди на самом деле ходят. Без этого «каталог не ведёт к турам» —
     // догадка: может, до каталога никто и не доходил.
     measure('top_paths', async () => (await exec.query<{ path: string; views: number; visitors: number }>(
-      `SELECT path,
+      `${LIVE_CTE}
+       SELECT path,
               COUNT(*)::int                     AS views,
               COUNT(DISTINCT visitor_hash)::int AS visitors
-         FROM page_views
-        WHERE ${WINDOW_SQL} AND is_bot = FALSE AND is_self = FALSE
+         FROM judged
+        WHERE ${WINDOW_SQL} AND ${LIVE_TOURIST}
         GROUP BY path
         ORDER BY views DESC
         LIMIT 20`,
-      p,
+      liveParams,
     )).rows),
 
     // Откуда приходят В карточку тура: какая поверхность кормит коммерцию.
@@ -323,7 +334,8 @@ export async function buildFunnelReport(w: FunnelWindow, exec: FunnelExecutor = 
       // заходов в карточку тура читались как «без источника», хотя у части
       // был внешний хост — Telegram, поиск). Свой хост при прямой загрузке —
       // «внутри сайта (перезагрузка)». Пусто — честное «без источника».
-      `SELECT COALESCE(
+      `${LIVE_CTE}
+       SELECT COALESCE(
                 from_path,
                 CASE
                   WHEN referrer IS NULL OR referrer = '' THEN NULL
@@ -332,12 +344,12 @@ export async function buildFunnelReport(w: FunnelWindow, exec: FunnelExecutor = 
                 END
               ) AS from_path,
               COUNT(*)::int AS views
-         FROM page_views
-        WHERE ${WINDOW_SQL} AND is_bot = FALSE AND is_self = FALSE AND ${TOUR_PATH}
+         FROM judged
+        WHERE ${WINDOW_SQL} AND ${LIVE_TOURIST} AND ${TOUR_PATH}
         GROUP BY 1
         ORDER BY views DESC
         LIMIT 15`,
-      p,
+      liveParams,
     )).rows),
 
     measure('leads_by_status', async () => (await exec.query<{ status: string | null; n: number }>(

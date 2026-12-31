@@ -7,6 +7,7 @@ import { stripPathToken, stripUrlToken } from '@/lib/analytics/token-path';
 import { cleanUtmMarks, hasUtm, utmFromSearch, type UtmMarks } from '@/lib/analytics/utm';
 import { isMaxHref } from '@/lib/analytics/target-step';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
+import { pageBehindSos } from '@/lib/offline/page-behind-sos';
 
 /**
  * Первичный счётчик платформы. Пишет не только факт захода, но и поведение:
@@ -220,6 +221,9 @@ export default function PageViewTracker() {
         utmSource: utm.utm_source,
         utmMedium: utm.utm_medium,
         utmCampaign: utm.utm_campaign,
+        // Экран SOS открыл сервис-воркер вместо страницы без сети (#4944):
+        // адрес, с которого шли, во фрагменте и наружу не уходит — только факт.
+        offlineSos: pathname === '/sos' && pageBehindSos(window.location.hash) !== null ? true : undefined,
       }),
     })
       .then(r => r.json())
