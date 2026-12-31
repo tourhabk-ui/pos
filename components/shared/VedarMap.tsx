@@ -76,6 +76,7 @@ import {
   isNetworkOnline,
 } from '@/lib/map/map-layers';
 import { placeIconColors, placeIconResolver, rasterizePlaceIcon } from '@/lib/map/place-icon-raster';
+import type { MapUnavailableReason } from '@/components/map/MapFallbackNotice';
 import { Minus, Plus } from 'lucide-react';
 /**
  * Стили MapLibre обязательны, а не «для красоты»: именно они ставят
@@ -161,6 +162,11 @@ interface VedarMapProps {
    * поломки — молчание на своём месте, а видимость на чужом.
    */
   onDiagnostic?: (message: string | null) => void;
+  /**
+   * Карта не создалась вовсе: 'webgl' — на устройстве нет WebGL2, 'error' —
+   * другой сбой. Зовётся один раз; экран с запасной картой ставит её (#4916).
+   */
+  onUnavailable?: (reason: MapUnavailableReason) => void;
   /**
    * Вызывающий рисует диагностику сам и она сейчас видна — своя плашка карты
    * не нужна (иначе дубль, низ которого выглядывал над GPS, скрин 20.12).
@@ -669,6 +675,7 @@ export default function VedarMap({
   showUserLocation = false,
   height = '100%',
   onDiagnostic,
+  onUnavailable,
   diagnosticOutside = false,
   packs = [],
   baseRegion,
@@ -731,6 +738,8 @@ export default function VedarMap({
   // LeafletMap, чтобы не дёргать жизненный цикл карты чужой identity.
   const onDiagnosticRef = useRef(onDiagnostic);
   onDiagnosticRef.current = onDiagnostic;
+  const onUnavailableRef = useRef(onUnavailable);
+  useEffect(() => { onUnavailableRef.current = onUnavailable; }, [onUnavailable]);
   const onControlsRef = useRef(onControls);
   useEffect(() => { onControlsRef.current = onControls; }, [onControls]);
   /**
@@ -1179,7 +1188,13 @@ export default function VedarMap({
       } catch (err) {
         if (cancelled) return;
         console.error('[VedarMap] карта не завелась', err);
-        setFailed('Карта не загрузилась.');
+        // MapLibre без WebGL2 бросает из конструктора. Причина — на экране, а
+        // тот, кто держит запасную карту, узнаёт о ней сразу (#4916).
+        const noWebgl = !webglReport().startsWith('WebGL2 есть');
+        setFailed(noWebgl
+          ? 'Карта не загрузилась: браузер не поддерживает WebGL2.'
+          : mapErrorText({ message: err instanceof Error ? err.message : undefined, mapLoaded: false }));
+        onUnavailableRef.current?.(noWebgl ? 'webgl' : 'error');
       }
     })();
 

@@ -4,9 +4,8 @@ import { useState, useEffect, useCallback, useMemo, useRef, type ReactNode } fro
 import { createPortal } from 'react-dom';
 import Link from 'next/link';
 import {
-  Menu, Sun, Moon, User, X, MapPin, WifiOff, Navigation, Target, AlertTriangle, Phone, Loader2, CheckCircle, Route,
-  Sparkles, Flame, Droplet, Anchor, Waves, Mountain, Droplets, Zap, CloudRain, Binoculars, Gem,
-  Palmtree, Umbrella, TreePine, Landmark, History, Home, Activity, Tent,
+  Menu, Sun, Moon, User, X, MapPin, WifiOff, Navigation, Target, AlertTriangle, Phone, Loader2, CheckCircle,
+  Flame, Droplet, Waves, Mountain, Droplets, TreePine, Home,
   Plus, Minus, Layers, Search, SlidersHorizontal, List,
 } from 'lucide-react';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -20,7 +19,7 @@ import EmergencyAction, { EmergencyMiniAppLine } from '@/components/shared/Emerg
 import { AssistantButton } from '@/components/shared/AssistantButton';
 import { MarkerType, type MapMarkerGeometry } from '@/components/shared/leaflet-types';
 import { PLACE_KIND_COLOR } from '@/lib/map/place-marker-icons';
-import { placeMatchesFilter } from '@/lib/map/place-filter';
+import { PLACE_GROUPS, placeMatchesFilter } from '@/lib/map/place-filter';
 import type { VedarMapPlaceHit, VedarMapQuake } from '@/components/shared/VedarMap';
 import { useMapQuakes, MAP_QUAKE_HOURS } from '@/hooks/useMapQuakes';
 import { QuakeCard } from '@/components/map/QuakeCard';
@@ -65,7 +64,8 @@ import { useInsetAbove, useInsetBelow } from '@/hooks/useInsetBelow';
 import { geolocationWatch } from '@/lib/geo/current-position';
 import type { MapFocus } from '@/lib/map/map-target';
 import { MapFocusNotice } from '@/components/map/MapFocusNotice';
-import { MapMchsTop16List, MapMchsTop16Toggle } from '@/components/map/MapMchsTop16';
+import { MapFallbackNotice, type MapUnavailableReason } from '@/components/map/MapFallbackNotice';
+import { MapCategoryOptions } from '@/components/map/MapCategoryOptions';
 import type { VedarMapHandle } from '@/components/shared/VedarMap';
 import type { LeafletZoomHandle } from '@/components/shared/LeafletMap';
 import { MapSafetyStrip } from '@/components/map/MapSafetyStrip';
@@ -77,9 +77,11 @@ import { MCHS_TOP16_PLACES } from '@/lib/mchs-top16';
 import {
   MAP_LIST_BATCH_SIZE,
   MAP_PLACES_INDEX_ANCHOR,
+  MCHS_TOP16_CAPTION,
   buildKuzmichAreaHref,
   formatAllPlacesAnchorLabel,
   formatPresetLabels,
+  formatShowMoreLabel,
   mapCategoryLabel,
 } from '@/lib/map/v2-helpers';
 
@@ -98,14 +100,9 @@ const PlaceMapSheet = dynamic(() => import('@/components/map/PlaceMapSheet').the
 const MapThreatChip = dynamic(() => import('@/components/map/MapThreatChip').then(m => ({ default: m.MapThreatChip })), { ssr: false });
 const MapWeatherChip = dynamic(() => import('@/components/map/MapWeatherChip').then(m => ({ default: m.MapWeatherChip })), { ssr: false });
 
-// Основные фильтры для UI (без мусорных типов). id начинающийся с
-// 'activity:' — фильтр по activity_type, не по location_type.
-//
-// Своя иконка на чипсе (владелец 10.09: «сделать для каждой группы мест
-// свою иконку») — до этой правки все 15 категорий делили один MapPin, и
-// фильтр-панель не отличалась от списка ссылок. Цвет группы — на самой
-// карте (lib/map/place-marker-icons.ts, PLACE_KIND_COLOR), здесь остаётся
-// форма: другой набор виджетов, тот же принцип «своё лицо на категорию».
+// Фильтры карты. Группы мест — общие с указателем под картой
+// (lib/map/place-filter). id, начинающийся с 'activity:', — фильтр по
+// activity_type, не по location_type.
 /**
  * Землетрясения — отдельным фильтром, а не слоем поверх мест (владелец
  * 02.10: «или добавить отдельный фильтр, чтобы не нагородить огород»).
@@ -118,27 +115,11 @@ const LOCATION_FILTERS = [
   // Первый экран — места, куда есть живой маршрут (владелец 29.09: «при
   // открытии популярные места, с формой места; по фильтрам — остальные,
   // а то человек в первый раз просто потеряется»). Правило — lib/places/on-route.
-  { id: ON_ROUTE_FILTER,        label: 'С маршрутом',    icon: Route },
-  { id: 'all',                  label: 'Все',            icon: Target },
-  { id: QUAKES_FILTER,          label: 'Землетрясения',  icon: Activity },
-  { id: 'activity:esoteric',    label: 'Места силы',     icon: Sparkles },
-  { id: 'volcano',              label: 'Вулканы',        icon: Flame },
-  { id: 'hot_spring',           label: 'Источники',      icon: Droplet },
-  { id: 'bay',                  label: 'Океан',          icon: Anchor },
-  { id: 'lake',                 label: 'Озёра',          icon: Waves },
-  { id: 'mountain',             label: 'Горы',           icon: Mountain },
-  { id: 'river',                label: 'Реки',           icon: Droplets },
-  { id: 'geyser',                label: 'Гейзеры',       icon: Zap },
-  { id: 'waterfall',            label: 'Водопады',       icon: CloudRain },
-  { id: 'viewpoint',            label: 'Смотровые',      icon: Binoculars },
-  { id: 'rock',                 label: 'Скалы',          icon: Gem },
-  { id: 'island',               label: 'Острова',        icon: Palmtree },
-  { id: 'beach',                label: 'Пляжи',          icon: Umbrella },
-  { id: 'forest',               label: 'Леса и парки',   icon: TreePine },
-  { id: 'museum',               label: 'Музеи',          icon: Landmark },
-  { id: 'monument',             label: 'Памятники',      icon: Landmark },
-  { id: 'historical',           label: 'История',        icon: History },
-  { id: 'ethnic',               label: 'Этнокультура',   icon: Tent },
+  { id: ON_ROUTE_FILTER,        label: 'С маршрутом' },
+  { id: 'all',                  label: 'Все' },
+  { id: QUAKES_FILTER,          label: 'Землетрясения' },
+  { id: 'activity:esoteric',    label: 'Места силы' },
+  ...PLACE_GROUPS.map(({ id, label }) => ({ id, label })),
 ];
 
 // Фильтры для офлайн-режима (только критичные для безопасности)
@@ -397,7 +378,11 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     () => resolvePackSource(OVERVIEW_ID, BUILT_PACK_REGIONS, mapPackBaseUrl),
     [mapPackBaseUrl],
   );
-  const vedarReady = overviewSource.state === 'ready';
+  // Своя карта не поднялась (нет WebGL2 или сбой) — на экране запасная, а не
+  // пустой прямоугольник (#4916). До перезагрузки страницы: второй раз она
+  // упала бы так же.
+  const [vedarFailure, setVedarFailure] = useState<MapUnavailableReason | null>(null);
+  const vedarReady = overviewSource.state === 'ready' && vedarFailure === null;
   // Что лежит поверх верха Leaflet-карты: офлайн — баннер и колонка
   // «Скачать», запасная карта онлайн — кнопка «моё место». Карта сдвигает
   // свои верхние углы ниже (hooks/useInsetBelow).
@@ -654,8 +639,6 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     };
   }, []);
 
-  const filters = isOffline ? OFFLINE_FILTERS : LOCATION_FILTERS;
-
   // «С маршрутом» без данных о маршрутах — не пустая карта, а «Все»: в
   // офлайн-кэше признака нет, а незнание не должно выглядеть как «мест нет»
   // (§4.0). Пока список грузится, выбор держится — слой карты сам несёт
@@ -703,9 +686,11 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   const categoryOptions = useMemo<MapCategoryOption[]>(() => {
     return LOCATION_FILTERS
       .filter((f) => f.id !== ON_ROUTE_FILTER && f.id !== 'all')
-      .map((f) => ({ id: f.id, label: f.label, count: countFor(f.id) }))
-      .filter((c) => c.count > 0 || c.id === QUAKES_FILTER);
-  }, [countFor]);
+      .map((f): MapCategoryOption => (f.id === QUAKES_FILTER
+        ? { id: f.id, label: 'Землетрясения за сутки', count: quakesState === 'failed' ? null : countFor(f.id), layer: true }
+        : { id: f.id, label: f.label, count: countFor(f.id) }))
+      .filter((c) => c.layer || c.count !== 0);
+  }, [countFor, quakesState]);
 
   // Запрос — не фильтр: он ищет по всем местам и в счётчик фильтров не входит.
   const activeFilterCount = top16Open || filterNow !== 'all' ? 1 : 0;
@@ -913,7 +898,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
         <div ref={offlineBottomRef} className="absolute bottom-0 left-0 right-0 z-[500]">
           <div className="bg-black/60  border-t border-white/10 px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-1">
-              {filters.map(f => {
+              {OFFLINE_FILTERS.map(f => {
                 const cnt = countFor(f.id);
                 if (f.id !== 'all' && cnt === 0) return null;
                 const Icon = f.icon;
@@ -1216,6 +1201,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                         placesFilter={filterNow !== 'all' && !quakesMode && !filterNow.startsWith('activity:') ? filterNow : null}
                         placesVisible={!quakesMode}
                         onDiagnostic={setMapDiag}
+                        onUnavailable={setVedarFailure}
                         diagnosticOutside
                         attributionOutside
                       />
@@ -1238,6 +1224,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
 
                 <div className="absolute top-3 left-16 right-16 z-[500] flex flex-col items-start gap-2">
                   <MapFocusNotice focus={focus} />
+                  <MapFallbackNotice reason={vedarFailure} />
                   {mapDiag && (
                     /vedar-satellite|tiles\.maps\.eox\.at/i.test(mapDiag) ? null : (
                     <p role="status" data-theme="dark"
@@ -1356,6 +1343,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                       placesFilter={filterNow !== 'all' && !quakesMode && !filterNow.startsWith('activity:') ? filterNow : null}
                       placesVisible={!quakesMode}
                       onDiagnostic={setMapDiag}
+                      onUnavailable={setVedarFailure}
                       diagnosticOutside
                       attributionOutside
                     />
@@ -1485,6 +1473,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                         {mobilePresets.top16}
                       </button>
                     </div>
+                    <p className="text-xs leading-snug text-[var(--text-muted)]">{MCHS_TOP16_CAPTION}</p>
 
                     <div>
                       <label htmlFor="map-mobile-category" className="sr-only">Категория мест</label>
@@ -1494,12 +1483,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                         onChange={(e) => { handleSelectCategory(e.target.value); setMobileFiltersOpen(false); }}
                         className="w-full min-h-[44px] px-3 rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] text-sm text-[var(--text-primary)]"
                       >
-                        <option value="all">Категория: все</option>
-                        {categoryOptions.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.label} ({loading ? '…' : c.count})
-                          </option>
-                        ))}
+                        <MapCategoryOptions options={categoryOptions} loading={loading} />
                       </select>
                     </div>
                   </div>
@@ -1509,6 +1493,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               {/* Уведомление о фокусе / погода / диагностика */}
               <div className="pointer-events-none absolute top-[68px] lg:top-3 left-3 right-16 z-[510] flex flex-col items-start gap-2">
                 <div className="pointer-events-auto"><MapFocusNotice focus={focus} /></div>
+                <MapFallbackNotice reason={vedarFailure} />
                 {userPos && <div className="pointer-events-auto"><MapWeatherChip lat={userPos.lat} lng={userPos.lng} /></div>}
                 {satelliteNotice && !layersOpen && (
                   <div
@@ -1723,7 +1708,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                     onClick={() => setMobileListBatch((b) => b + MAP_LIST_BATCH_SIZE)}
                     className="w-full min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--bg-secondary)] text-xs font-semibold text-[var(--text-primary)]"
                   >
-                    Показать ещё ({Math.min(MAP_LIST_BATCH_SIZE, visibleListPlaces.length - mobileListBatch)})
+                    {formatShowMoreLabel(visibleListPlaces.length - mobileListBatch)}
                   </button>
                 )}
               </div>

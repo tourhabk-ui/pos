@@ -118,6 +118,14 @@ export function formatPresetLabels(counts: { onRoute: number; all: number; loadi
   };
 }
 
+/** Что такое «Топ-16 МЧС» — словами под кнопкой фильтра (#4920). */
+export const MCHS_TOP16_CAPTION = 'Топ-16 МЧС — популярные маршруты Камчатки по данным МЧС за 2026 год';
+
+/** Подпись кнопки «Показать ещё»: сколько добавится и сколько ещё не показано. */
+export function formatShowMoreLabel(remaining: number): string {
+  return `Показать ещё ${Math.min(MAP_LIST_BATCH_SIZE, remaining)} · осталось ${remaining}`;
+}
+
 /** Подпись якоря внизу левой панели на #map-places-index. */
 export function formatAllPlacesAnchorLabel(total: number): string {
   const word = plural(total, 'место', 'места', 'мест');

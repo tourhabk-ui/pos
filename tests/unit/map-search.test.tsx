@@ -171,6 +171,24 @@ describe('searchMapPlaces', () => {
     ['музей вулкан', []],
   ])('«%s»', (q, ids) => { expect(find(q)).toEqual(ids); });
 
+  // 31.12 (#4917): «Мутновский» давал вулкан третьим, после двух водопадов.
+  describe('названное место — первым', () => {
+    const LIVE = [
+      place('w1', 'Водопад Опасный (Мутновский)', 'waterfall'), place('w2', 'Водопад у Мутновского (вид 1)', 'waterfall'),
+      place('mutn', 'Вулкан Мутновский', 'volcano'), place('bay', 'Авачинская бухта', 'bay'), place('pass', 'Авачинский перевал', 'pass'),
+      place('avach', 'Вулкан Авачинский', 'volcano'), place('caves', 'Лавовые пещеры вулкана Горелый', 'cave'), place('gor', 'Вулкан Горелый', 'volcano'),
+      place('caldera', 'Кальдера Курильское озеро', 'volcano'), place('kur', 'Курильское озеро', 'lake'),
+    ];
+    it.each([
+      ['Мутновский', 'mutn'], ['мутновский вулкан', 'mutn'], ['авачинский', 'avach'], ['авачинский перевал', 'pass'], ['перевал авачинский', 'pass'],
+      ['авачинская', 'bay'], ['горелый', 'gor'], ['курильское озеро', 'kur'], ['курильское', 'kur'],
+    ])('«%s» → %s', (q, id) => { expect(searchMapPlaces(LIVE, q, mapCategoryLabel)[0]?.id).toBe(id); });
+
+    it('остальные совпадения остаются в списке', () => {
+      expect(searchMapPlaces(LIVE, 'мутновский', mapCategoryLabel).map((p) => p.id)).toEqual(['mutn', 'w1', 'w2']);
+    });
+  });
+
   it('пустой запрос отдаёт все места, найденное по названию стоит раньше найденного по роду', () => {
     expect(find('  ')).toHaveLength(4);
     expect(find('вулкан')).toEqual(['avacha', 'gorelyj']);

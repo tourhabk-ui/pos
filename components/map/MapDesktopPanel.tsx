@@ -13,11 +13,14 @@ import { ChevronLeft, ChevronRight, MapPin, Search, Sparkles, X } from 'lucide-r
 import {
   MAP_LIST_BATCH_SIZE,
   MAP_PLACES_INDEX_ANCHOR,
+  MCHS_TOP16_CAPTION,
   buildKuzmichAreaHref,
   formatAllPlacesAnchorLabel,
   formatPresetLabels,
+  formatShowMoreLabel,
   mapCategoryLabel,
 } from '@/lib/map/v2-helpers';
+import { MapCategoryOptions } from '@/components/map/MapCategoryOptions';
 import { ON_ROUTE_FILTER } from '@/lib/places/on-route';
 
 export interface MapPanelPlace {
@@ -33,7 +36,10 @@ export interface MapPanelPlace {
 export interface MapCategoryOption {
   id: string;
   label: string;
-  count: number;
+  /** null — не прочиталось. */
+  count: number | null;
+  /** Слой обстановки, а не вид места. */
+  layer?: boolean;
 }
 
 export interface MapDesktopPanelProps {
@@ -122,7 +128,7 @@ export function MapDesktopPanel({
   const kuzmichHref = buildKuzmichAreaHref(
     searchQuery.trim()
       || (top16Active ? 'Топ-16 маршрутов МЧС' : null)
-      || (selectedCategoryValue !== 'all' ? mapCategoryLabel(selectedCategoryValue) : null),
+      || (categoryOptions.find((c) => c.id === selectedCategoryValue)?.label ?? null),
   );
 
   return (
@@ -199,6 +205,7 @@ export function MapDesktopPanel({
                   {presets.top16}
                 </button>
               </div>
+              <p className="text-xs leading-snug text-[var(--text-muted)]">{MCHS_TOP16_CAPTION}</p>
 
               {/* Селектор категорий */}
               <div>
@@ -209,12 +216,7 @@ export function MapDesktopPanel({
                   onChange={(e) => onSelectCategory(e.target.value)}
                   className="w-full min-h-[40px] px-3 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] text-sm text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
                 >
-                  <option value="all">Категория: все</option>
-                  {categoryOptions.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.label} ({loading ? '…' : c.count})
-                    </option>
-                  ))}
+                  <MapCategoryOptions options={categoryOptions} loading={loading} />
                 </select>
               </div>
 
@@ -293,7 +295,7 @@ export function MapDesktopPanel({
                         onClick={loadMore}
                         className="w-full min-h-[44px] rounded-xl border border-[var(--border)] bg-[var(--bg-secondary)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
                       >
-                        Показать ещё ({Math.min(MAP_LIST_BATCH_SIZE, remaining)} из {remaining})
+                        {formatShowMoreLabel(remaining)}
                       </button>
                     </div>
                   )}

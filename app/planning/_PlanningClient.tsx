@@ -2123,6 +2123,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
    * пакетов нет ни одного, ответ всегда Leaflet, и экран работает как
    * работал — регресса от неподключённой пробы быть не может по построению.
    */
+  const [noWebgl, setNoWebgl] = useState(false);
   const fieldBaseMap = useMemo(() => {
     /**
      * Откуда берётся точка для выбора пакета — по убыванию правоты:
@@ -2167,8 +2168,12 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
       }
       return { kind: 'leaflet' as const, reason: 'Ни фикса, ни маршрута — брать точку неоткуда.' };
     }
-    return chooseFieldBaseMap(p.lat, p.lng, mapPackBaseUrl);
-  }, [coords, mapCenter, mapPackBaseUrl, track, waypoints, lastFix, isLoadingRoute]);
+    const chosen = chooseFieldBaseMap(p.lat, p.lng, mapPackBaseUrl);
+    // Своя карта без WebGL2 не поднимется никогда — подложку даёт Leaflet (#4916).
+    return noWebgl && chosen.kind === 'vedar'
+      ? { kind: 'leaflet' as const, reason: 'браузер не поддерживает WebGL2 — рельеф недоступен.' }
+      : chosen;
+  }, [coords, mapCenter, mapPackBaseUrl, track, waypoints, lastFix, isLoadingRoute, noWebgl]);
 
   /**
    * Тумблер слоя мест показывается, только когда слою есть что показать:
@@ -4292,6 +4297,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             showUserLocation
             lines={vedarLines}
             onDiagnostic={setVedarDiag}
+            // Сбой иного рода подложку не меняет: офлайн у Leaflet тайлов нет.
+            onUnavailable={(reason) => { if (reason === 'webgl') setNoWebgl(true); }}
             diagnosticOutside
             placesVisible={showAllPlaces}
             packs={regionPacks}

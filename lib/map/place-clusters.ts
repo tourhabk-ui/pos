@@ -11,7 +11,7 @@
  * Красный на карте остаётся только за настоящими тревогами и закрытиями.
  */
 import { ON_ROUTE_FILTER } from '@/lib/places/on-route';
-import { placeFilterKinds } from '@/lib/map/place-filter';
+import { placeMatchesFilter } from '@/lib/map/place-filter';
 import { PLACE_KIND_COLOR } from '@/lib/map/place-marker-icons';
 
 /** Последний зум, на котором точки ещё собираются в кластеры. */
@@ -47,7 +47,7 @@ export function placeFeatureMatches(props: Record<string, unknown> | null, filte
   if (!filter) return true;
   if (filter === ON_ROUTE_FILTER) return props?.on_route === true;
   const kind = props?.kind;
-  return typeof kind === 'string' && placeFilterKinds(filter).includes(kind);
+  return placeMatchesFilter(typeof kind === 'string' ? kind : null, filter);
 }
 
 export function filterPlaceCollection(data: PlaceCollection, filter: string | null | undefined): PlaceCollection {
