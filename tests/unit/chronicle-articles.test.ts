@@ -53,8 +53,8 @@ describe('статьи летописи', () => {
     expect(chronicleForPlace('51598b80-6b92-48d9-beb4-019f824524c9').length).toBeGreaterThan(0);
   });
 
-  it('маяк связан с местом «Маяк Петропавловский»; две даты основания названы обе', () => {
-    expect(chronicleForPlace('0aa97c3c-c4d7-496d-a879-7fa065d7f8de').map((a) => a.slug))
+  it('маяк связан с местом «Мыс Маячный» — карточка маяка слита в него (1657); две даты основания названы обе', () => {
+    expect(chronicleForPlace('3268583a-05e0-4f59-8d2c-a87a69be14a6').map((a) => a.slug))
       .toContain('petropavlovskiy-mayak');
     const t = text('petropavlovskiy-mayak');
     expect(t).toContain('1738–1740');
