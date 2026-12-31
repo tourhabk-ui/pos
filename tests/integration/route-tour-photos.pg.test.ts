@@ -194,66 +194,9 @@ withPg('снимки туров на маршрутах и фотолента а
     expect((await loadAuthorFeed(authorFeedSlug(GUIDE.name)!)).state).toBe('none');
   });
 
-  // Места (21.11, «и на местах тоже»): та же записанная связь — главное место
-  // тура или точка пути маршрута тура без своего главного места.
-  it('место: снимки туров — главное место тура и точка пути маршрута тура; «рядом» — нет; по алфавиту', async () => {
-    const { PLACE_TOUR_PHOTOS_SQL } = await import('@/lib/places/tour-photos');
-    const { toRouteTourPhotos } = await import('@/lib/routes/tour-photos');
-    const peak = toRouteTourPhotos((await pool.query(PLACE_TOUR_PHOTOS_SQL, [PEAK.id])).rows as never, { feedEnabled: true });
-    expect(peak.map((p) => p.url)).toEqual([url('guide-1'), url('nocredit-1'), url('old-1')]);
-    expect(peak[1].credit).toEqual({ name: NOCREDIT.name, href: `/operators/${NOCREDIT.slug}`, kind: 'partner' });
-    // NEAR — «рядом» у маршрута: тур маршрута сюда не идёт; свой тур (главное место) — идёт.
-    const near = (await pool.query(PLACE_TOUR_PHOTOS_SQL, [NEAR.id])).rows.map((r) => (r as { url: string }).url);
-    expect(near).toEqual([url('near-1')]);
-  });
-
-  it('место из программы тура (operator_tour_places): снимок тура и на странице, и на плитке, хотя главное место тура другое', async () => {
-    const PROG = { id: 'b2110000-0000-4000-8000-00000000000a', ark: 'a2110000-0000-4000-8000-00000000000a' };
-    await pool.query(
-      `INSERT INTO places (id, name, slug, lat, lng, ark_id, location_type, zone, is_visible)
-       VALUES ($1, 'Тестовая бухта из программы', 'test-rtp-prog', 52.9, 158.5, $2, 'bay', 'avachinsky', TRUE)`,
-      [PROG.id, PROG.ark],
-    );
-    // Тур гида, чьё главное место — озеро; бухта записана только в программе тура.
-    const tourId = (await pool.query<{ id: string }>(
-      `INSERT INTO operator_tours (operator_id, title, slug, activity_type, base_price, price_unit,
-                                   min_participants, max_participants, duration_hours, difficulty,
-                                   is_active, is_published, photos, main_place_id)
-       VALUES ($1, 'test-rtp-guide-prog', 'test-rtp-guide-prog', 'trekking', 15000, 'per_person', 1, 10, 8, 'medium', TRUE, TRUE, $2::text[], $3)
-       RETURNING id::text`,
-      [GUIDE.id, [url('guide-prog')], LAKE.id],
-    )).rows[0]!.id;
-    const { PLACE_TOUR_PHOTOS_SQL, loadPlaceCardTourPhotos } = await import('@/lib/places/tour-photos');
-    const before = (await pool.query(PLACE_TOUR_PHOTOS_SQL, [PROG.id])).rows;
-    expect(before).toEqual([]);
-    await pool.query(
-      `INSERT INTO operator_tour_places (tour_id, place_id, reason) VALUES ($1, $2, 'программа: заход в бухту')`,
-      [tourId, PROG.id],
-    );
-    const page = (await pool.query(PLACE_TOUR_PHOTOS_SQL, [PROG.id])).rows.map((r) => (r as { url: string }).url);
-    expect(page).toEqual([url('guide-prog')]);
-    const shots = await loadPlaceCardTourPhotos([PROG.ark], { feedEnabled: true });
-    expect(shots.get(PROG.ark)?.url).toBe(url('guide-prog'));
-    expect(shots.get(PROG.ark)?.credit.href).toBe(`/operators/${GUIDE.slug}`);
-  });
-
-  it('карточки мест: снимок тура только у места без своего кадра', async () => {
-    await pool.query(
-      `INSERT INTO operator_tours (operator_id, title, slug, activity_type, base_price, price_unit,
-                                   min_participants, max_participants, duration_hours, difficulty,
-                                   is_active, is_published, photos, main_place_id)
-       VALUES ($1, 'test-rtp-guide-lake', 'test-rtp-guide-lake', 'trekking', 15000, 'per_person', 1, 10, 8, 'medium', TRUE, TRUE, $2::text[], $3)`,
-      [GUIDE.id, [url('guide-lake')], LAKE.id],
-    );
-    const { loadPlaceCardTourPhotos } = await import('@/lib/places/tour-photos');
-    const shots = await loadPlaceCardTourPhotos([PEAK.ark, LAKE.ark], { feedEnabled: true });
-    expect(shots.get(PEAK.ark)?.url).toBe(url('guide-1'));
-    expect(shots.get(PEAK.ark)?.credit.href).toBe(`/operators/${GUIDE.slug}`);
-    // У озера свой снимок — обложка тура ему не нужна.
-    expect(shots.has(LAKE.ark)).toBe(false);
-  });
-
-  it('карточки мест: без главного кадра — первый кадр своей галереи (кадр партнёра — без согласия), а не снимок тура', async () => {
+  // Места: с 31.12 кадр тура месту сам не ставится (lib/places/card-photos) —
+  // записанная связь говорит, куда едут, а не что на снимке.
+  it('карточки мест: без главного кадра — первый кадр своей галереи (кадр партнёра — без согласия); место с турами и без галереи — без снимка', async () => {
     const GAL = { id: 'b2110000-0000-4000-8000-000000000009', ark: 'a2110000-0000-4000-8000-000000000009' };
     await pool.query(
       `INSERT INTO places (id, name, slug, lat, lng, ark_id, location_type, zone, is_visible)
@@ -272,15 +215,15 @@ withPg('снимки туров на маршрутах и фотолента а
        VALUES ($1, 'test-rtp-guide-gal', 'test-rtp-guide-gal', 'trekking', 15000, 'per_person', 1, 10, 8, 'medium', TRUE, TRUE, $2::text[], $3)`,
       [GUIDE.id, [url('guide-gal')], GAL.id],
     );
-    const { loadPlaceCardTourPhotos } = await import('@/lib/places/tour-photos');
-    const shots = await loadPlaceCardTourPhotos([GAL.ark, PEAK.ark], { feedEnabled: true });
+    const { loadPlaceCardPhotos } = await import('@/lib/places/card-photos');
+    const shots = await loadPlaceCardPhotos([GAL.ark, PEAK.ark], { feedEnabled: true });
     expect(shots.get(GAL.ark)?.url).toMatch(new RegExp(`^/api/images/place-gallery/${GAL.ark}/1\\?v=`));
     expect(shots.get(GAL.ark)?.credit).toEqual({ name: OLD.name, href: `/operators/${OLD.slug}`, kind: 'partner' });
-    // Место без галереи — по-прежнему снимок тура.
-    expect(shots.get(PEAK.ark)?.url).toBe(url('guide-1'));
+    // К PEAK записаны туры со снимками, своего кадра нет — нет и обложки.
+    expect(shots.has(PEAK.ark)).toBe(false);
   });
 
-  it('пауза «Местечка» снята 25.11 — его снимки снова у места и маршрута; приостановленного партнёра нет', async () => {
+  it('пауза «Местечка» снята 25.11 — его снимки снова у маршрута; приостановленного партнёра нет', async () => {
     // Партнёр со slug 'mestechko' мог прийти с посевом миграций — берётся он.
     const have = await pool.query<{ id: string }>(`SELECT id::text FROM partners WHERE slug = 'mestechko'`);
     const MESTECHKO = have.rows[0]?.id ?? (await pool.query<{ id: string }>(
@@ -300,13 +243,10 @@ withPg('снимки туров на маршрутах и фотолента а
         [pid, `test-rtp-${key}`, [url(key)], PEAK.id],
       );
     }
-    const { PLACE_TOUR_PHOTOS_SQL } = await import('@/lib/places/tour-photos');
     const { ROUTE_TOUR_PHOTOS_SQL } = await import('@/lib/routes/tour-photos');
-    for (const [sql, arg] of [[PLACE_TOUR_PHOTOS_SQL, PEAK.id], [ROUTE_TOUR_PHOTOS_SQL, ROUTE]] as const) {
-      const urls = (await pool.query(sql, [arg])).rows.map((r) => (r as { url: string }).url);
-      expect(urls).toContain(url('mestechko-1'));
-      expect(urls).not.toContain(url('suspended-1'));
-      expect(urls).toContain(url('guide-1'));
-    }
+    const urls = (await pool.query(ROUTE_TOUR_PHOTOS_SQL, [ROUTE])).rows.map((r) => (r as { url: string }).url);
+    expect(urls).toContain(url('mestechko-1'));
+    expect(urls).not.toContain(url('suspended-1'));
+    expect(urls).toContain(url('guide-1'));
   });
 });

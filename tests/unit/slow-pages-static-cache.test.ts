@@ -58,7 +58,7 @@ describe('кэш статичных частей медленных SEO-стра
   it('место: рядом/отзывы/маршруты в unstable_cache, туры и реалтайм — снаружи', () => {
     expect(placeSrc).toMatch(/cacheStaticExtras\(\s*loadPlaceStaticExtrasUncached/);
     expect(placeSrc).toContain('PLACE_STATIC_EXTRAS_REVALIDATE_SECONDS');
-    expect(placeSrc).toContain('place-static-extras-v4');
+    expect(placeSrc).toContain('place-static-extras-v5');
 
     const extrasFn = placeSrc.slice(
       placeSrc.indexOf('async function loadPlaceStaticExtrasUncached'),
@@ -66,7 +66,6 @@ describe('кэш статичных частей медленных SEO-стра
     );
     expect(extrasFn).toContain('NEARBY_PLACES_SQL');
     expect(extrasFn).toContain('PLACE_ROUTES_SQL');
-    expect(extrasFn).toContain('loadPlaceTourPhotos');
     expect(extrasFn).toContain('feedSlugList');
     expect(extrasFn).toContain('publicReviewerName');
     expect(extrasFn).not.toMatch(/new\s+Set\s*[<(]/);
