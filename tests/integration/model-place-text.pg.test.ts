@@ -1452,6 +1452,104 @@ describe('очередь Editor', () => {
         ['Нижнесемячинские горячие источники', 'Чёрное озеро ( Black Lake )', ...TWINS.map(([t]) => t)].sort());
     });
 
+    it('1656: два двойника влиты, имена, роды и районы исправлены, пустое получает текст; чужая правка остаётся', async () => {
+      const { resolveMergedTarget } = await import('@/lib/places/aliases');
+      const { loadPlaceDetail } = await import('@/lib/places/place-detail');
+      const sql = readFileSync(join(process.cwd(), 'migrations/1656_map_places_names_zones_twins.sql'), 'utf-8');
+      const KIREUN = '665b0ff6-b1e0-45c8-ac6d-f62045e1f9c7';
+      const FALLS = '6967fa4e-3c56-414c-9b60-a077b663e481';
+      type Row = { name?: string; type?: string; zone?: string | null; d?: string | null; id?: string; at?: [number, number] };
+      const HUMAN = 'Свой текст о мысе Кекурном, который написал человек для карточки места.';
+      const BEFORE: Record<string, Row> = {
+        'nizhnekireunskie-istochniki': { id: KIREUN, d: 'Нижнекиреунские источники, или Малый Ключ, — одна из пяти групп Киреунских источников.' },
+        'malye-kireunskie-istochniki': { name: 'Малые Киреунские источники' },
+        'vodopad-tahkoloch': { id: FALLS, d: 'Водопад на реке Тахколоч — текст карточки остаётся прежним.' },
+        'vodopad-gornyj-massiv-vachkazhets': { name: 'Водопад, горный массив Вачкажец' },
+        'vodopad-u-mutnovskogo-vid-1': { name: 'Водопад у Мутновского (вид 1)' },
+        'itelmenskaya-derevnya-etnoturizm': { name: 'Ительменская деревня — этнотуризм', at: [52.65, 157.8] },
+        timonovskie: { name: 'Тимоновские' },
+        fumarola: { name: 'Фумарола' },
+        'reka-kamchatka-rybalka': { name: 'Имя, которое исправил человек' },
+        'avachinskij-pereval': { type: 'mountain' },
+        'yaponskij-most': { type: 'viewpoint' },
+        'vulkan-kronotskij-kronotskaya-sopka': { zone: 'avachinsky' },
+        'vulkan-krashennikova': { zone: 'northern' },
+        'lavovaya-pad': { zone: null },
+        'talovskie-goryachie-istochniki': { d: 'Таловские источники называют ещё Краеведческими: так их назвал краевед.' },
+        'ozero-tahkoloch': { d: null },
+        'mys-kekurnyj': { d: HUMAN },
+      };
+      const slugs = Object.keys(BEFORE);
+      await pool.query('DELETE FROM places WHERE slug = ANY($1) OR id = ANY($2)', [slugs, [KIREUN, FALLS]]);
+      const ids: Record<string, string> = {};
+      for (const [slug, r] of Object.entries(BEFORE)) {
+        ids[slug] = (await pool.query<{ id: string }>(
+          `INSERT INTO places (id, ark_id, name, slug, lat, lng, location_type, zone, description, is_visible)
+           VALUES (COALESCE($1::text, gen_random_uuid()::text), gen_random_uuid(), $2, $3, $4, $5, $6, $7, $8, TRUE) RETURNING id`,
+          [r.id ?? null, r.name ?? slug, slug, r.at?.[0] ?? 53, r.at?.[1] ?? 158, r.type ?? 'cape', r.zone ?? null, r.d ?? null])).rows[0]!.id;
+      }
+      const route = (await pool.query<{ id: string }>(
+        `INSERT INTO kamchatka_routes (category, title, slug, is_visible) VALUES ('trekking', 't1656', 't1656', TRUE) RETURNING id::text`)).rows[0]!.id;
+      await pool.query(`INSERT INTO route_waypoints (route_id, place_id, position, link_kind) VALUES ($1::uuid, $2, 0, 'waypoint')`, [route, ids['vodopad-gornyj-massiv-vachkazhets']]);
+      await pool.query(`INSERT INTO articles (slug, title, body) VALUES ('vodopady', 'Водопады', 'прежний текст') ON CONFLICT (slug) DO NOTHING`);
+      for (const f of ['1471_articles_rewritten_texts', '1560_kronoki_np_articles_parki_klyuchi_vodopady', '1607_articles_no_november_snapshot', '1650_tour_program_places_waterfall_twin']) {
+        await pool.query(readFileSync(join(process.cwd(), `migrations/${f}.sql`), 'utf-8'));
+      }
+
+      const read = async () => ({
+        places: Object.fromEntries((await pool.query<{ slug: string }>(
+          `SELECT slug, name, location_type AS type, zone, description AS d, is_visible AS v, merged_into_id::text AS m, updated_at::text AS u
+             FROM places WHERE slug = ANY($1)`, [slugs])).rows.map(({ slug, ...r }) => [slug, r])) as Record<string, Record<string, unknown>>,
+        journal: (await pool.query(
+          `SELECT p.slug, dp.written_by AS by, dp.chars = char_length(p.description) AS whole FROM description_provenance dp
+             JOIN places p ON p.ark_id = dp.entity_id WHERE p.slug = ANY($1) ORDER BY 1`, [slugs])).rows,
+        links: (await pool.query('SELECT place_id AS p, link_kind AS k FROM route_waypoints WHERE route_id::text = $1', [route])).rows,
+        aliases: (await pool.query<{ a: string }>('SELECT alias AS a FROM place_aliases WHERE place_id = ANY($1)', [Object.values(ids)])).rows.map((r) => r.a).sort(),
+        article: (await pool.query<{ body: string }>(`SELECT body FROM articles WHERE slug = 'vodopady'`)).rows[0]!.body,
+      });
+      try {
+        expect((await read()).article).toContain('В подборке Ведара 13 водопадов');
+        await pool.query(sql);
+        const first = await read();
+        const at = first.places;
+        for (const [twin, keep] of [['malye-kireunskie-istochniki', 'nizhnekireunskie-istochniki'], ['vodopad-gornyj-massiv-vachkazhets', 'vodopad-tahkoloch']] as const) {
+          expect(at[twin]).toMatchObject({ v: false, m: ids[keep] });
+          expect((await resolveMergedTarget(twin))?.canonical).toBe(keep);
+        }
+        expect(first.links).toEqual([{ p: FALLS, k: 'waypoint' }]);
+        for (const slug of ['vodopad-u-mutnovskogo-vid-1', 'itelmenskaya-derevnya-etnoturizm']) expect(at[slug]).toMatchObject({ v: false, m: null });
+        expect([at.timonovskie!.name, at.fumarola!.name, at['reka-kamchatka-rybalka']!.name])
+          .toEqual(['Тимоновские источники', 'Фумарола вулкана Мутновский', 'Имя, которое исправил человек']);
+        // Прежнее имя находится поиском; родовое слово «Фумарола» псевдонимом не стало.
+        expect(first.aliases).toEqual(['Водопад, горный массив Вачкажец', 'Малые Киреунские источники', 'Тимоновские'].sort());
+        expect([at['avachinskij-pereval']!.type, at['yaponskij-most']!.type]).toEqual(['pass', 'viewpoint']);
+        expect([at['vulkan-kronotskij-kronotskaya-sopka']!.zone, at['vulkan-krashennikova']!.zone, at['lavovaya-pad']!.zone]).toEqual(['eastern', 'northern', 'avachinsky']);
+        expect(at['vodopad-tahkoloch']!.d).toBe(BEFORE['vodopad-tahkoloch']!.d);
+        expect(at['mys-kekurnyj']!.d).toBe(HUMAN);
+        expect(at['nizhnekireunskie-istochniki']!.d).toContain('прямо у выхода купаться нельзя');
+        expect(at['talovskie-goryachie-istochniki']!.d).toMatch(/^Таловские источники — [^]*Краеведческие источники — это другое место/);
+        expect(first.journal).toEqual(['nizhnekireunskie-istochniki', 'ozero-tahkoloch', 'talovskie-goryachie-istochniki'].map((slug) => ({ slug, by: 'fact-correction', whole: true })));
+        const { rows: [lake] } = await pool.query<{ ark: string }>(`SELECT ark_id::text AS ark FROM places WHERE slug = 'ozero-tahkoloch'`);
+        const card = (await loadPlaceDetail(lake!.ark, { countView: false })).body as { data: { descriptionMaterials: { url: string }[] } };
+        expect(card.data.descriptionMaterials.map((m) => m.url)).toEqual(['https://visitkamchatka.ru/routes/gornyy-massiv-vachkazhets/', 'https://ru.wikipedia.org/wiki/Вачкажец']);
+
+        expect(first.article).not.toMatch(/vodopad-gornyj|вид 1|у Мутновского,|13 (мест|водопад)|водопад Вачкажца|каньона Студёный/);
+        const list = /В подборку входят ([^\n[]*)/.exec(first.article)![1]!;
+        expect(list).toBe('Белые водопады, Верхний паратунский водопад, водопады Бабий камень, Ольга, Опасный (Мутновский), Снежный барс (Спокойный), Тахколоч, Фобос, Щитовой, водопады каньона реки Студёной и Сосновские (Киселевские) водопады ');
+        expect(first.article).toContain('В подборке Ведара 11 водопадов');
+        expect(first.article).toContain('| 48 км, к западу [2] | есть [2] |');
+
+        await pool.query(sql);
+        expect(await read()).toEqual(first);
+      } finally {
+        await pool.query('DELETE FROM kamchatka_routes WHERE id::text = $1', [route]);
+        await pool.query('DELETE FROM place_aliases WHERE place_id = ANY($1)', [Object.values(ids)]);
+        await pool.query('DELETE FROM description_provenance dp USING places p WHERE p.ark_id = dp.entity_id AND p.slug = ANY($1)', [slugs]);
+        await pool.query('DELETE FROM places WHERE slug = ANY($1)', [slugs]);
+        await pool.query(`DELETE FROM articles WHERE slug = 'vodopady'`);
+      }
+    });
+
     it('1651: пустые описания водопада и нарзанов получают текст с источником, своё остаётся', async () => {
       const texts = await placeTextsOf(MIGRATION_1651, 2);
       const OWN = 'Свой текст о водопаде, который написал человек для карточки маршрута.';
