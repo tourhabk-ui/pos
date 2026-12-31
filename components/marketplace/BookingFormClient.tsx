@@ -107,6 +107,11 @@ interface BookingFormProps {
    */
   datesAbove?: boolean;
   /**
+   * У тура нет расписания (страница тура, 31.12): дату называют здесь же, поле
+   * ввода стоит сразу, без календаря и без отсылки к блоку дат.
+   */
+  dateOnRequest?: boolean;
+  /**
    * Даты, число мест на которых назвал Ведар, а не оператор (метка 1543,
    * план броней, пункт 0.8): строка сервера (lib/tours/seats-origin) и даты
    * без чисел. Выбрана такая дата — форма говорит это под строкой даты.
@@ -153,7 +158,7 @@ interface AskedState { message: string; page: string | null; maxLink: string | n
 /** Поля заявки, которые агент WebMCP может заполнить: по `name`, без галочки согласия. */
 const WEBMCP_FIELDS = ['participants_count', 'tourist_name', 'tourist_phone', 'tourist_email', 'special_requests'] as const;
 
-export default function BookingFormClient({ tourId, basePrice, maxParticipants, groupSizeUnlimited = false, tourTitle, priceUnit, duration, initialDate, initialGuests, cancellationTerms, cancellationFacts, askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, datesAbove = false, vedarSeats = null }: BookingFormProps) {
+export default function BookingFormClient({ tourId, basePrice, maxParticipants, groupSizeUnlimited = false, tourTitle, priceUnit, duration, initialDate, initialGuests, cancellationTerms, cancellationFacts, askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, datesAbove = false, dateOnRequest = false, vedarSeats = null }: BookingFormProps) {
   const router = useRouter();
   // Гость отправляет короткую заявку (30.12): имя, телефон, дата по желанию —
   // без входа и почты, контакт подтверждается после отправки
@@ -718,7 +723,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
         {activeDates.length === 1 && formData.booking_date && (
           <p className="mb-1 flex flex-wrap items-center gap-x-2 text-sm text-gray-700" data-booking-date={formData.booking_date}>
             <span>Выбрана дата: <time dateTime={formData.booking_date} className="font-semibold text-[var(--text-primary)]">{dateCardLabel(formData.booking_date) || formData.booking_date}</time></span>
-            {shared && <button type="button" data-edit-date onClick={() => shared.edit()} className="min-h-[44px] px-1 text-sm font-semibold text-[var(--ocean)] hover:underline">Изменить</button>}
+            {shared && !dateOnRequest && <button type="button" data-edit-date onClick={() => shared.edit()} className="min-h-[44px] px-1 text-sm font-semibold text-[var(--ocean)] hover:underline">Изменить</button>}
           </p>
         )}
         {activeDates.length > 1 && (
@@ -761,7 +766,11 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
           seasonWindow={seasonWindow}
           onCalendarState={setDateFieldState}
           calendar={!datesAbove}
+          inputOnly={dateOnRequest}
         />
+        {dateOnRequest && seasonWindow && (
+          <p data-season-window className="mt-2 text-sm text-[var(--text-primary)] leading-relaxed">Заявки — только по сезону: {seasonWindow.label}.</p>
+        )}
         {vedarSeats && activeDates.some((d) => vedarSeats.dates.includes(d)) && (
           <p data-vedar-seats-date className="mt-2 text-sm text-[var(--text-primary)] leading-relaxed">{vedarSeats.dateNote}</p>
         )}
@@ -1056,7 +1065,9 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
         {needsDate ? (
           <p id="booking-submit-hint" className="flex items-start gap-1.5 text-xs text-[var(--text-primary)]">
             <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-px text-[var(--warning)]" aria-hidden="true" />
-            {datesAbove
+            {dateOnRequest
+              ? 'Сначала укажите дату заезда выше.'
+              : datesAbove
               ? 'Сначала выберите дату заезда в блоке «Ближайшие даты» выше или введите её вручную.'
               : dateFieldState === 'loading'
                 ? 'Загружаем свободные даты…'

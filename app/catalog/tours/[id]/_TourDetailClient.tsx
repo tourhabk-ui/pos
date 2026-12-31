@@ -84,13 +84,14 @@ import RegistryLine from '@/components/guides/RegistryLine';
 import type { GuidePerformer } from '@/lib/guides/registry-performer';
 import { NEUTRAL_PERFORMER_LINE } from '@/lib/guides/registry-235fz';
 
-/* Шрифты платформы: Playfair — дисплей (голос края), JetBrains Mono — метки. */
-const FD = 'var(--font-playfair)';
-const FM = 'var(--font-jetbrains, ui-monospace, monospace)';
-/**
- * Цифры цены — выровненные по строке. Playfair по умолчанию рисует
- * «старостильные» цифры: «13 000» читалось как «13 ooo» (аудит П6, #109).
+/*
+ * Шрифты: Playfair — заголовки, остальное — шрифт текста (.claude/rules/typography.md).
+ * До 31.12 метки «О туре» и «Кто проводит» стояли моноширинным, а цена — Playfair,
+ * у которого знак рубля лежит в отдельном файле: 74 КБ шрифтов на каждой карточке.
  */
+const FD = 'var(--font-playfair)';
+const FT = 'var(--font-outfit)';
+/** Цифры цены — одной ширины и по строке: «13 000» не читается как «13 ooo» (аудит П6, #109). */
 const NUMS: React.CSSProperties = { fontVariantNumeric: 'lining-nums tabular-nums' };
 
 /**
@@ -335,7 +336,7 @@ function Eyebrow({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex items-center gap-2.5 mb-3">
       <span className="w-4 h-px bg-[var(--accent)]" />
-      <span className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent)]" style={{ fontFamily: FM }}>
+      <span className="text-xs font-semibold uppercase tracking-[0.18em] text-[var(--accent)]" style={{ fontFamily: FT }}>
         {children}
       </span>
     </div>
@@ -358,7 +359,7 @@ function SectionTitle({ children, icon: Icon, iconColor }: {
 
 /* ─── Main Component ─── */
 
-function TourDetailInner({ guidePerformer = null, compactDates = null, tour, reviews = [], askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, placeOffers = null, calendarRange = null, promotions = [], prefill = {}, closure = null, safetyToday = null, relatedTours = null, crossLink = null, curatedFaq = null, footer = null }: { /** 235-ФЗ: тур продаёт сам гид — запись реестра или нейтральная подпись (lib/guides/registry-performer). */ guidePerformer?: GuidePerformer; /** Ближайшие даты для строки под ценой (SSR): только даты и режим, без чисел мест. */ compactDates?: CompactDates | null; prefill?: { date?: string; guests?: number }; closure?: RouteClosure | null; /** Блок «Безопасность маршрута сегодня» — серверный компонент (SSR), клиент только ставит его на место. */ safetyToday?: ReactNode; /** «Похожие туры» — серверный компонент (SSR), ставится после сетки с формой (Эскиз 07.12). */ relatedTours?: ReactNode; /** Перекрёстная ссылка на посадочный гид (SSR, внутри основного контента). */ crossLink?: ReactNode; /** Подготовленные ответы FAQ этого тура (Связной, 12.12) — читает сервер, вливаются в тот же FAQPage. */ curatedFaq?: CuratedTourFaq | null; /** Подвал — серверный компонент (SSR). Собранный здесь, он приносил в браузер тексты всех посадочных: список ссылок берётся из их реестра. */ footer?: ReactNode; tour: TourFull; reviews?: TourReview[]; askSeatsFirst?: boolean; seasonWindow?: SeasonWindowView | null; seasonNote?: string | null; /** Тур принимает заявку на любую дату (`acceptsAnyDate`). */ anyDate?: boolean; placeOffers?: PlaceOffersView | null; /** Первая и последняя дата календаря — подпись сезона, когда он не записан (#3487). */ calendarRange?: CalendarRange | null; promotions?: TourPromotionView[] }) {
+function TourDetailInner({ guidePerformer = null, compactDates = null, tour, reviews = [], askSeatsFirst = false, seasonWindow = null, seasonNote = null, anyDate = false, datesOnRequest = null, placeOffers = null, calendarRange = null, promotions = [], prefill = {}, closure = null, safetyToday = null, relatedTours = null, crossLink = null, curatedFaq = null, footer = null }: { /** 235-ФЗ: тур продаёт сам гид — запись реестра или нейтральная подпись (lib/guides/registry-performer). */ guidePerformer?: GuidePerformer; /** Ближайшие даты для строки под ценой (SSR): только даты и режим, без чисел мест. */ compactDates?: CompactDates | null; prefill?: { date?: string; guests?: number }; closure?: RouteClosure | null; /** Блок «Безопасность маршрута сегодня» — серверный компонент (SSR), клиент только ставит его на место. */ safetyToday?: ReactNode; /** «Похожие туры» — серверный компонент (SSR), ставится после сетки с формой (Эскиз 07.12). */ relatedTours?: ReactNode; /** Перекрёстная ссылка на посадочный гид (SSR, внутри основного контента). */ crossLink?: ReactNode; /** Подготовленные ответы FAQ этого тура (Связной, 12.12) — читает сервер, вливаются в тот же FAQPage. */ curatedFaq?: CuratedTourFaq | null; /** Подвал — серверный компонент (SSR). Собранный здесь, он приносил в браузер тексты всех посадочных: список ссылок берётся из их реестра. */ footer?: ReactNode; tour: TourFull; reviews?: TourReview[]; askSeatsFirst?: boolean; seasonWindow?: SeasonWindowView | null; seasonNote?: string | null; /** Тур принимает заявку на любую дату (`acceptsAnyDate`). */ anyDate?: boolean; /** У тура нет расписания: слова блока дат вместо «свободных дат нет» (`datesOnRequestLine`). */ datesOnRequest?: string | null; placeOffers?: PlaceOffersView | null; /** Первая и последняя дата календаря — подпись сезона, когда он не записан (#3487). */ calendarRange?: CalendarRange | null; promotions?: TourPromotionView[] }) {
   const router = useRouter();
   const [wishlisted, setWishlisted] = useState(false);
   const [wishlistLoading, setWishlistLoading] = useState(false);
@@ -463,7 +464,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
   const pickedDate = sharedDate?.date ?? '';
   // Гостю дата не нужна (заявка без входа, 30.12): панель ведёт его сразу к форме.
   const auth = useOptionalAuth();
-  const askDate = Boolean(compactDates) && !pickedDate && !(auth !== undefined && !auth.user);
+  const askDate = Boolean(compactDates) && !datesOnRequest && !pickedDate && !(auth !== undefined && !auth.user);
   const basePath = tourPath({ id: tour.id, slug: (tour as { slug?: string | null }).slug ?? null });
   const requestLabel = pickedDate ? `Оставить заявку на ${chipLabel(pickedDate).long.replace(/ \d{4}$/, '')}` : 'Оставить заявку';
 
@@ -711,7 +712,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
           <div ref={decisionRef} data-testid="tour-decision" className="lg:hidden mt-4">
             <div className="flex items-baseline gap-2">
               {priceOld && priceOld > price && <span className="text-sm text-[var(--text-muted)] line-through tabular-nums">{formatPrice(priceOld)}</span>}
-              <span className="text-[var(--text-primary)] tabular-nums" style={{ fontFamily: FD, fontWeight: 700, fontSize: 26, letterSpacing: '-0.02em', ...NUMS }}>{priceText}</span>
+              <span className="text-[var(--text-primary)] tabular-nums" style={{ fontFamily: FT, fontWeight: 700, fontSize: 26, letterSpacing: '-0.02em', ...NUMS }}>{priceText}</span>
               <span className="text-sm text-[var(--text-secondary)]">{priceLabel}</span>
             </div>
             {includedShown.length > 0 && (
@@ -727,7 +728,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
               {tourRequestNote(platformAcceptsPayments())}
             </p>
             {compactDates && (
-              <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="m" priceUnit={tour.price_unit} basePrice={price} />
+              <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="m" priceUnit={tour.price_unit} basePrice={price} onRequest={datesOnRequest} />
             )}
           </div>
 
@@ -864,7 +865,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
                     <li key={`${step.title}-${i}`} className={`flex items-start gap-3 p-4 ${i > 0 ? 'border-t border-[var(--border)]' : ''}`}>
                       <span
                         className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-sm font-bold"
-                        style={{ background: 'color-mix(in srgb, var(--accent) 14%, transparent)', color: 'var(--accent)', fontFamily: FM }}
+                        style={{ background: 'color-mix(in srgb, var(--accent) 14%, transparent)', color: 'var(--accent)', fontFamily: FT }}
                         aria-hidden
                       >
                         {i + 1}
@@ -958,7 +959,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
                     <span className="grid h-9 w-9 place-items-center rounded-lg shrink-0" style={{ background: 'color-mix(in srgb, var(--danger) 15%, transparent)' }}>
                       <LifeBuoy className="w-5 h-5 text-[var(--danger)]" aria-hidden />
                     </span>
-                    <h3 className="text-sm font-bold uppercase tracking-wider text-[var(--text-primary)]" style={{ fontFamily: FM }}>
+                    <h3 className="text-sm font-bold uppercase tracking-wider text-[var(--text-primary)]" style={{ fontFamily: FT }}>
                       Правила на маршруте
                     </h3>
                   </div>
@@ -1157,7 +1158,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
             <section id={TOUR_REVIEWS_ANCHOR} className="scroll-mt-24">
               <SectionTitle icon={Star} iconColor="var(--warning)">
                 {reviews.length > 0 ? 'Отзывы' : 'Оставить отзыв'}
-                {reviews.length > 0 && <span className="text-sm font-normal text-[var(--text-muted)] ml-1" style={{ fontFamily: FM }}>({reviews.length})</span>}
+                {reviews.length > 0 && <span className="text-sm font-normal text-[var(--text-muted)] ml-1" style={{ fontFamily: FT }}>({reviews.length})</span>}
               </SectionTitle>
               {/* Есть отзывы — есть рейтинг (владелец 07.08): сводка над
                   списком из rating/review_count тура, которые пересчитываются
@@ -1256,14 +1257,14 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
               <div className="ds-card p-6">
                 <div className="flex items-baseline gap-2 mb-1">
                   {priceOld && priceOld > price && <span className="text-base text-[var(--text-muted)] line-through">{formatPrice(priceOld)}</span>}
-                  <span className="text-[var(--accent)]" style={{ fontFamily: FD, fontWeight: 700, fontSize: 30, letterSpacing: '-0.02em', ...NUMS }}>{priceText}</span>
+                  <span className="text-[var(--accent)]" style={{ fontFamily: FT, fontWeight: 700, fontSize: 30, letterSpacing: '-0.02em', ...NUMS }}>{priceText}</span>
                 </div>
                 <p className="text-sm text-[var(--text-secondary)] mb-4">{priceLabel}</p>
 
                 {/* Ближайшие даты — сразу под ценой в правой колонке (десктоп);
                     на телефоне тот же блок стоит в карточке решения. */}
                 {compactDates && (
-                  <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="d" priceUnit={tour.price_unit} basePrice={price} />
+                  <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="d" priceUnit={tour.price_unit} basePrice={price} onRequest={datesOnRequest} />
                 )}
 
                 {/* Действие — сразу под ценой, в первом экране десктопа. Без него
@@ -1292,7 +1293,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
                   {/* Про оплату говорит щит над формой — здесь вторая плашка с тем же
                       («оплата только после подтверждения») была дублем (Эскиз 13.12). */}
                   <p className="mb-2 text-sm text-gray-600" data-testid="request-not-booking">Заявка — не бронь: оператор подтвердит даты и места.</p>
-                  <BookingFormClient datesAbove={compactDates !== null} initialGuests={prefill.guests} initialDate={prefill.date} tourId={tour.id} basePrice={price} tourTitle={tour.title}
+                  <BookingFormClient datesAbove={compactDates !== null} dateOnRequest={datesOnRequest !== null} initialGuests={prefill.guests} initialDate={prefill.date} tourId={tour.id} basePrice={price} tourTitle={tour.title}
                     priceUnit={tour.price_unit}
                     askSeatsFirst={askSeatsFirst}
                     seasonWindow={seasonWindow}
@@ -1368,7 +1369,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
               съедалась до «з…», а на 360 пропадала вовсе (аудит бронирования
               05.12). Ширину колонке задаёт сама цена, подпись может перенестись. */}
           <div className="shrink-0 max-w-[45%]" data-testid="tour-bottom-bar-price">
-            <span className="block text-[var(--accent)] whitespace-nowrap" style={{ fontFamily: FD, fontWeight: 700, fontSize: 19, lineHeight: 1.15, letterSpacing: '-0.02em', ...NUMS }}>{priceText}</span>
+            <span className="block text-[var(--accent)] whitespace-nowrap" style={{ fontFamily: FT, fontWeight: 700, fontSize: 19, lineHeight: 1.15, letterSpacing: '-0.02em', ...NUMS }}>{priceText}</span>
             <span className="block text-xs leading-tight text-[var(--text-secondary)]">{priceLabel}</span>
           </div>
           {/* Вошедшему без даты — к датам (#dates); с датой и гостю — к форме. */}

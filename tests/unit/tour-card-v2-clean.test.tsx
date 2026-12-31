@@ -131,6 +131,18 @@ describe('факты одной строкой', () => {
   });
 });
 
+describe('шрифты карточки', () => {
+  it('моноширинного нет, а знак рубля не стоит заголовочным: иначе качаются лишние файлы', () => {
+    const { container } = render(<TourDetailClient tour={{ ...TOUR, what_to_bring: ['тёплая куртка'] }} reviews={[]} />);
+    const styled = [...container.querySelectorAll<HTMLElement>('[style*="font-family"]')];
+    expect(styled.length).toBeGreaterThan(5);
+    expect(styled.filter((e) => /jetbrains|mono/i.test(e.style.fontFamily)).map((e) => e.textContent)).toEqual([]);
+    const ruble = styled.filter((e) => e.textContent?.includes('₽') && e.children.length === 0);
+    expect(ruble.length).toBeGreaterThan(0);
+    expect(ruble.filter((e) => /playfair/.test(e.style.fontFamily)).map((e) => e.textContent)).toEqual([]);
+  });
+});
+
 describe('цена, состав, заявка', () => {
   it('цена с tabular-nums, «Входит: …», синяя кнопка 48 px на #booking и оговорка', () => {
     render(<TourDetailClient tour={TOUR} reviews={[]} />);

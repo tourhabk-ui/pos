@@ -114,6 +114,14 @@ describe('честные пустые состояния', () => {
     expect(html).toContain('<details');
   });
 
+  it('none без расписания: слова сервера вместо отказа, пустого календаря нет', () => {
+    const html = renderToStaticMarkup(<TourDatesCompact data={{ mode: 'none', dates: [] }} basePath="/x" tourId={1} tourTitle="x" variant="m" onRequest="Любая дата — места подтвердит оператор." />);
+    expect(html).toContain('Любая дата — места подтвердит оператор.');
+    expect(html).not.toContain('Свободных дат пока нет');
+    expect(html).not.toContain('Ближайшие даты');
+    expect(html).not.toContain('<details');
+  });
+
   it('failed: не «дат нет», а «не удалось прочитать»', () => {
     const html = renderToStaticMarkup(<TourDatesCompact data={{ mode: 'failed', dates: [] }} basePath="/x" tourId={1} tourTitle="x" variant="m" />);
     expect(html).toContain('Не удалось прочитать даты');

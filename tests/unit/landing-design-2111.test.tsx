@@ -212,6 +212,11 @@ describe('страница', () => {
     expect(covers[0].getAttribute('fetchpriority')).toBe('high');
     expect(covers[1].getAttribute('loading')).toBe('lazy');
     expect(covers[1].getAttribute('fetchpriority')).toBeNull();
+    // Телефону не предлагается копия шире 640: он взял бы 1280 на 300 КБ (31.12).
+    for (const c of covers) {
+      expect(c.getAttribute('src')).toMatch(/\.640\.webp$/);
+      expect(c.getAttribute('srcset')).toBeNull();
+    }
   });
 });
 

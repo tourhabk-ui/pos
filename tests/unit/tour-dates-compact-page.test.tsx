@@ -66,6 +66,15 @@ describe('страница тура с блоком дат', () => {
     expect(screen.getAllByText('Ввести дату вручную').length).toBeGreaterThan(0);
   });
 
+  it('тур без расписания: слова о дате, поле в форме, пустого календаря нет', () => {
+    const { container } = render(<TourDetailClient {...props} compactDates={{ mode: 'none', dates: [] }} datesOnRequest="Любая дата — места подтвердит оператор." />);
+    expect(container.querySelector('#dates')!.textContent).toBe('ДатыЛюбая дата — места подтвердит оператор.');
+    expect(container.querySelector('#booking input[type="date"]')).not.toBeNull();
+    expect(container.textContent).not.toContain('Свободных дат пока нет');
+    const bar = container.querySelector('[data-testid="tour-bottom-bar"] a')!;
+    expect(bar.getAttribute('href')).toBe('#booking');
+  });
+
   it('ручной ввод в форме подсвечивает чип', async () => {
     const { container } = render(<TourDetailClient {...props} compactDates={DATES} />);
     await act(async () => { fireEvent.click(screen.getAllByText('Ввести дату вручную')[0]); });
