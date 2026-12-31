@@ -15,6 +15,7 @@ import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import { Header } from '@/components/layout/Header';
 import MarketplaceClient from '@/components/marketplace/MarketplaceClient';
+import { toCatalogTour } from '@/lib/search/catalog-facets';
 import BottomNav from '@/components/shared/BottomNav';
 import { CatalogFooter } from '@/components/marketplace/CatalogFooter';
 import KuzmichContacts from '@/components/shared/KuzmichContacts';
@@ -302,7 +303,7 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
       <MarketplaceClient
         key={page}
         initialPage={page}
-        initialTours={initial?.tours ?? []}
+        initialTours={(initial?.tours ?? []).map(toCatalogTour)}
         initialTotal={initial?.total ?? 0}
         initialDay={initial?.day ?? null}
         initialKey={initial === null ? null : initialKey}
