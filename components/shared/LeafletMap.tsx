@@ -424,8 +424,11 @@ export default function LeafletMap({
   const lastFocusRef = useRef<[number, number][] | null>(null);
   const hiddenRef = useRef(false);
   const focusMinZoomRef = useRef(FOCUS_MIN_ZOOM);
+  // Счёт показов: повторы подгонки (кадр и 250 мс) после показа места его не отменяют.
+  const focusSeqRef = useRef(0);
   const applyFocusRef = useRef((map: LMap, points: [number, number][]) => {
     // Свой показ отменяет автоподгонку: иначе она догнала бы и увела вид.
+    focusSeqRef.current += 1;
     fitDoneRef.current = true;
     pendingFitRef.current = null;
     if (points.length === 1) {
@@ -1220,7 +1223,8 @@ export default function LeafletMap({
     pendingFitRef.current = null;
     if (decision !== 'fit') return;
     fitDoneRef.current = true;
-    const fit = () => fitViewRef.current(map, allCoords);
+    const seq = focusSeqRef.current;
+    const fit = () => { if (focusSeqRef.current === seq) fitViewRef.current(map, allCoords); };
     fit();
     // Контейнер мог ещё не устояться в размере (боттом-шит, модалка) — тот же
     // приём, что и у invalidateSize при инициализации.

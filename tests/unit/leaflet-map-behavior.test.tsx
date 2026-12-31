@@ -330,6 +330,15 @@ describe('показ места по ручке карты (#4935)', () => {
     expect(h.state.views).toEqual([{ at: [53.25, 158.83], zoom: 11 }, { at: [53.25, 158.83], zoom: 11 }]);
   });
 
+  it('повтор первой подгонки место не отменяет', async () => {
+    h.state.size = { x: 390, y: 600 };
+    await mounted(show());
+    await waitFor(() => expect(h.state.fits).toHaveLength(1));
+    act(() => { handle?.centerOn(53.25, 158.83, 11); });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(h.state.fits).toHaveLength(1);
+  });
+
   it('карта ещё не поднялась — место покажется, как поднимется', async () => {
     h.state.size = { x: 390, y: 600 };
     const r = render(show());

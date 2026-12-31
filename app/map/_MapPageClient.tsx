@@ -362,8 +362,16 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   const [regionalAlertCount, setRegionalAlertCount] = useState<number | null>(null);
   const mapHandleRef = useRef<VedarMapHandle | null>(null);
   const leafletZoomRef = useRef<LeafletZoomHandle | null>(null);
+  // Место из списка, выбранное до того, как карта отдала ручку (IdleMount): центр применится, когда ручка
+  // появится — у своей карты или у запасной, если своя за это время отказала.
+  const pendingCenterRef = useRef<{ lat: number; lng: number } | null>(null);
   const handleLeafletZoom = useCallback((h: LeafletZoomHandle | null) => {
     leafletZoomRef.current = h;
+    const pending = pendingCenterRef.current;
+    if (h && pending) {
+      pendingCenterRef.current = null;
+      h.centerOn(pending.lat, pending.lng, PLACE_FOCUS_ZOOM_LEAFLET);
+    }
   }, []);
   const handleZoomIn = useCallback(() => {
     if (mapHandleRef.current) mapHandleRef.current.zoomIn();
@@ -373,8 +381,6 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     if (mapHandleRef.current) mapHandleRef.current.zoomOut();
     else leafletZoomRef.current?.zoomOut();
   }, []);
-  // Место из списка, выбранное до того, как своя карта отдала ручку (IdleMount): центр применится, когда ручка появится.
-  const pendingCenterRef = useRef<{ lat: number; lng: number } | null>(null);
   const handleMapControls = useCallback((h: VedarMapHandle | null) => {
     mapHandleRef.current = h;
     const pending = pendingCenterRef.current;
@@ -770,7 +776,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       setSelectedPlaceId(pt.id);
       if (isOffline) setOfflineFocus([pt.lat, pt.lng]);
       // Запасная карта в сети: без этого карточка открывалась, а карта стояла (#4935).
-      else leafletZoomRef.current?.centerOn(pt.lat, pt.lng, PLACE_FOCUS_ZOOM_LEAFLET);
+      else if (leafletZoomRef.current) leafletZoomRef.current.centerOn(pt.lat, pt.lng, PLACE_FOCUS_ZOOM_LEAFLET);
+      else pendingCenterRef.current = { lat: pt.lat, lng: pt.lng };
     }
   }, [vedarReady, isOffline]);
 
