@@ -117,9 +117,10 @@ describe('PlaceMapSheet — описание догружается с /api/plac
 
   it.each([
     ['суть места', { essence: 'Застывшая лава у моря.' }, 'Застывшая лава у моря.'],
+    ['суть раньше описания', { essence: 'Застывшая лава у моря.', description: 'Длинное описание.' }, 'Застывшая лава у моря.'],
     ['текст маршрута', { routeText: { title: 'Каменный городок', href: '/routes/x', paragraphs: ['Тропа идёт к останцам.', 'Второй абзац.'] } },
       'Из описания маршрута «Каменный городок»: Тропа идёт к останцам.'],
-  ])('своего описания нет, но карточка показывает %s — лист говорит то же', async (_name, extra, text) => {
+  ])('карточка открывается так: %s — лист говорит то же', async (_name, extra, text) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       json: () => Promise.resolve({ success: true, data: { photoUrl: null, routes: [], description: null, ...extra } }),
     }));

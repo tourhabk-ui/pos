@@ -4,6 +4,7 @@ import { useWishlist, wishlistLabel, WISHLIST_LOCAL_ONLY_HINT } from '@/hooks/us
 import { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
+import { descriptionLead } from '@/lib/places/description-lead';
 import { X, Navigation, Bookmark, Share2, Download, Sparkles, MapPin } from 'lucide-react';
 import { shareLink, shareOutcomeMessage } from '@/lib/share';
 import { hazardLabelLower } from '@/lib/safety/hazard-labels';
@@ -52,9 +53,9 @@ export const SHEET_NO_DESCRIPTION = 'Описания этого места по
 
 const words = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null);
 
-/** Текст листа — тот же, что откроет карточка: описание, суть, а нет их — слова о пути под именем маршрута. */
+/** Текст листа — тот же, которым открывается карточка: суть, за ней описание, а нет их — слова о пути под именем маршрута. */
 export function sheetPlaceText(body: Record<string, unknown>): string | null {
-  const own = words(body.description) ?? words(body.essence);
+  const own = descriptionLead(words(body.essence), words(body.description)).lead;
   if (own) return own;
   const route = typeof body.routeText === 'object' && body.routeText !== null ? body.routeText as Record<string, unknown> : null;
   const lead = Array.isArray(route?.paragraphs) ? words(route.paragraphs[0]) : null;
