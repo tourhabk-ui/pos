@@ -3,8 +3,8 @@
  * устройства. Владелец 21.10: «круто бы при нажатии на количество визитов
  * открывалась бы расширенная статистика».
  *
- * Единица — тот же суточный visitor_hash, что у «Визитов» воронки, и те же
- * исключения (краулеры, свои заходы). Источник и страница входа — по ПЕРВОМУ
+ * Единица — тот же суточный visitor_hash, что у «Визитов» воронки, и то же
+ * правило «живой турист» (#4944): без ботов, своих и подозрения на автоматику. Источник и страница входа — по ПЕРВОМУ
  * просмотру человека в окне: так каждый визит попадает ровно в одну строку,
  * и сумма по источникам равна числу визитов.
  *
@@ -15,6 +15,7 @@ import { pool } from '@/lib/db-pool';
 import { AI_FAMILY_NAMES, isOwnReferrer } from '@/lib/analytics/bot-detect';
 import { WINDOW_SQL, windowParams, measure, type FunnelWindow, type FunnelExecutor } from '@/lib/analytics/funnel-window';
 import { referrerHost } from '@/lib/analytics/referrer-host';
+import { LIVE_TOURIST, SUSPECTED_MIN_REPEATS, SUSPECTED_ROWS, suspectedCte } from '@/lib/analytics/suspected-bot';
 
 export { referrerHost };
 
@@ -78,16 +79,41 @@ export interface VisitBreakdown {
   failed: Array<{ measure: string; error: string }>;
 }
 
+/** Короткая метка ссылки без точки → хост того же источника (utm_source=dzen). */
+const UTM_WORD_HOST: Record<string, string> = {
+  dzen: 'dzen.ru', yandex: 'yandex.ru', ya: 'ya.ru', google: 'google.com', bing: 'bing.com',
+  chatgpt: 'chatgpt.com', perplexity: 'perplexity.ai', telegram: 't.me', tg: 't.me', max: 'max.ru', vk: 'vk.com',
+};
+
+/**
+ * Хост источника визита: по рефереру, а без него — по метке ссылки (#4948).
+ * ChatGPT и часть мессенджеров реферер не передают, но ставят utm_source:
+ * без метки такой визит читался «напрямую».
+ */
+export function sourceHostOf(referrer: string | null | undefined, utmSource: string | null | undefined): string | null {
+  const fromRef = referrerHost(referrer ?? null);
+  if (fromRef) return fromRef;
+  const mark = (utmSource ?? '').trim().toLowerCase().replace(/^www\./, '');
+  if (!mark) return null;
+  if (UTM_WORD_HOST[mark]) return UTM_WORD_HOST[mark];
+  return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(mark) ? mark : null;
+}
+
+/** Люди окна — по правилу «живой турист» (#4944): $1, $2 — окно, $3 — порог повтора. */
+const LIVE_CTE = suspectedCte('$1::timestamptz', '$3');
+const LIVE_BASE = `${WINDOW_SQL} AND ${LIVE_TOURIST} AND visitor_hash IS NOT NULL`;
+
 export async function buildVisitBreakdown(w: FunnelWindow, exec: FunnelExecutor = pool): Promise<VisitBreakdown> {
   const params = windowParams(w);
-  const BASE = `${WINDOW_SQL} AND is_bot = FALSE AND is_self = FALSE AND visitor_hash IS NOT NULL`;
+  const liveParams = [...params, SUSPECTED_MIN_REPEATS];
   const asideParams = [...params, AI_FAMILY_NAMES];
 
-  const first = await measure('visits.first_hit', async () => (await exec.query<{ referrer: string | null; path: string }>(
-    `SELECT DISTINCT ON (visitor_hash) referrer, path
-       FROM page_views WHERE ${BASE}
+  const first = await measure('visits.first_hit', async () => (await exec.query<{ referrer: string | null; link_mark: string | null; path: string }>(
+    `${LIVE_CTE}
+     SELECT DISTINCT ON (visitor_hash) referrer, link_mark, path
+       FROM ${SUSPECTED_ROWS} WHERE ${LIVE_BASE}
       ORDER BY visitor_hash, created_at`,
-    params,
+    liveParams,
   )).rows);
 
   // Отдельным замером: колонка device появилась миграцией 1304, и её отказ
@@ -110,11 +136,12 @@ export async function buildVisitBreakdown(w: FunnelWindow, exec: FunnelExecutor 
 
   const dev = await measure('visits.device', async () => {
     const rows = (await exec.query<{ device: string | null; visits: number }>(
-      `SELECT d.device, COUNT(*)::int AS visits FROM (
-         SELECT DISTINCT ON (visitor_hash) device FROM page_views WHERE ${BASE}
+      `${LIVE_CTE}
+       SELECT d.device, COUNT(*)::int AS visits FROM (
+         SELECT DISTINCT ON (visitor_hash) device FROM ${SUSPECTED_ROWS} WHERE ${LIVE_BASE}
           ORDER BY visitor_hash, created_at) d
         GROUP BY 1 ORDER BY 2 DESC`,
-      params,
+      liveParams,
     )).rows;
     const since = (await exec.query<{ since: string | null }>(
       `SELECT MIN(created_at)::text AS since FROM page_views WHERE device IS NOT NULL`,
@@ -128,7 +155,7 @@ export async function buildVisitBreakdown(w: FunnelWindow, exec: FunnelExecutor 
     const groups = new Map<SourceGroup, Map<string, number>>();
     const land = new Map<string, number>();
     for (const r of first.value) {
-      const host = referrerHost(r.referrer);
+      const host = sourceHostOf(r.referrer, r.link_mark);
       const g = sourceGroup(host);
       const hosts = groups.get(g) ?? new Map<string, number>();
       if (host && g !== 'internal') hosts.set(host, (hosts.get(host) ?? 0) + 1);

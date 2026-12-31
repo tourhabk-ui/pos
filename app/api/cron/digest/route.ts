@@ -54,6 +54,7 @@ import {
 import { READING_MS, SUSPECTED_MIN_REPEATS, VISITS_IN_PERIOD_SQL } from '@/lib/analytics/suspected-bot';
 import { KUZMICH_ANSWER_ACTION } from '@/lib/kuzmich/answer-ceiling';
 import { readReturning, returningLine } from '@/lib/analytics/returning';
+import { readSourceQuality, sourceQualityLine } from '@/lib/analytics/source-quality';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { nearestFreeDateInWindowSql, nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
@@ -466,6 +467,8 @@ export async function GET(request: NextRequest) {
   const metrics = await collectMetrics(period);
   // Возврат людей без идентификатора (#4945): визиты недели от вернувшихся.
   const returning = await readReturning(period.weekFrom, period.to);
+  // Какой источник даёт пользу и возврат, а не только визиты (#4948).
+  const sources = await readSourceQuality(period.weekFrom, period.to);
   const messages = buildPrompt(metrics, date, period);
 
   // Без закреплённого id (29.11.2026, CLAUDE.md §8): модель выбирает водопад
@@ -511,6 +514,7 @@ export async function GET(request: NextRequest) {
     `Роботы за неделю: ${robotWords(metrics.visitsWeek)}`,
     `Ответов Кузьмича за сутки: ${num(metrics.kuzmichAnswersDay)}`,
     escapeLine(returningLine(returning, 'за неделю')),
+    escapeLine(sourceQualityLine(sources, 'за неделю')),
   ];
 
   const noSlots = metrics.toursNoSlots;
