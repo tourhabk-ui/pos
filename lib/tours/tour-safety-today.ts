@@ -34,6 +34,7 @@
 import { pool } from '@/lib/db-pool';
 import { isoUtcSql, utcWallIsoSql, UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { routeInParkSql } from '@/lib/parks/route-in-park';
+import { federalizedPark } from '@/lib/safety/park-permit';
 import { alertOrigin, UNKNOWN_ORIGIN_TEXT } from '@/lib/safety/alert-origin';
 import { alertLineIsTitle } from '@/lib/safety/alert-line';
 import { decodeAlertText } from '@/lib/safety/alert-text';
@@ -82,6 +83,12 @@ export interface TourSafetyToday {
   rows: SafetyRow[];
   /** Когда приём лент последний раз отработал (ISO); null — не знаем. */
   checkedAt: string | null;
+  /**
+   * Участки национального парка «Вулканы Камчатки», в которые идёт тур, —
+   * по той же записанной связи, что строка закрытия. Пусто — связи нет или
+   * она не прочиталась (отказ уходит в лог и в строку «нет данных»).
+   */
+  federalParks: string[];
 }
 
 export interface TourSafetyInput {
@@ -671,5 +678,9 @@ export async function loadTourSafetyToday(tour: TourSafetyInput): Promise<TourSa
   const weather = zone ? await getZoneWeather(zone) : undefined;
   rows.push(buildWeatherRow(weather, hasPoint));
 
-  return { rows, checkedAt };
+  const federalParks = parkRead.ok
+    ? [...new Set(parkRead.value.filter((r) => federalizedPark(r.park_name)).map((r) => parkShortName(r.park_name)))]
+    : [];
+
+  return { rows, checkedAt, federalParks };
 }
