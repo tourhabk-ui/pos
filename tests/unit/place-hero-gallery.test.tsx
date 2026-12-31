@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import React from 'react';
 
 vi.mock('next/image', () => ({
-  default: (p: { src: string; alt: string }) => React.createElement('img', { src: p.src, alt: p.alt }),
+  default: (p: { src: string; alt: string; onError?: () => void }) => React.createElement('img', { src: p.src, alt: p.alt, onError: p.onError }),
 }));
 vi.mock('next/link', () => ({
   default: (p: { href: string; children: React.ReactNode; className?: string }) =>
@@ -241,5 +241,37 @@ describe('сторож границ PR 1', () => {
       expect(read(f), f).not.toMatch(/backdrop-blur|backdrop-filter/);
     }
     expect(read('components/places/PlaceHero.tsx')).not.toMatch(/Сохранить офлайн/);
+  });
+});
+
+describe('пустая обложка зовёт добавить снимок (31.12)', () => {
+  const link = () => screen.queryByRole('link', { name: 'Был тут? Добавь фото' });
+  it('снимка нет — ссылка на обложке раскрывает раздел с формой загрузки', () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    const { container } = render(<>
+      <PlaceHero {...BASE} compact images={[]} photoCount={0} />
+      <details><div id="place-photo-upload" /></details>
+    </>);
+    expect(link()!.getAttribute('href')).toBe('#place-photo-upload');
+    fireEvent.click(link()!);
+    expect(container.querySelector('details')!.open).toBe(true);
+    expect(scroll).toHaveBeenCalled();
+  });
+
+  it('снимок есть — на обложке только он', () => {
+    render(<PlaceHero {...BASE} compact />);
+    expect(link()).toBeNull();
+  });
+
+  it('снимки есть, но не загрузились — просьбы нет, подпись автора свободна', () => {
+    const { container } = render(<PlaceHero {...BASE} compact credit={<a href="/author">Автор</a>} />);
+    // Отвалившийся кадр выбывает, и следующий рисуется заново — роняем, пока есть что.
+    for (let i = 0; i < 10 && container.querySelector('[data-hero-photo] img'); i++) {
+      container.querySelectorAll('[data-hero-photo] img').forEach((img) => fireEvent.error(img));
+    }
+    expect(container.querySelector('[data-hero-photo] img')).toBeNull();
+    expect(link()).toBeNull();
+    expect(screen.getByRole('link', { name: 'Автор' })).toBeTruthy();
   });
 });
