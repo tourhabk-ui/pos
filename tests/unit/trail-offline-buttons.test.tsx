@@ -53,6 +53,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
   Element.prototype.getBoundingClientRect = realRect;
+  Reflect.deleteProperty(navigator, 'geolocation');
   window.history.replaceState(null, '', '/');
 });
 
@@ -104,11 +105,69 @@ describe('кнопки действий', () => {
 
   it('«Карта», «Условия» и «Группа» стоят в листе раньше главной цифры', { timeout: 30_000 }, async () => {
     await open();
-    const change = screen.getByRole('button', { name: /Сменить маршрут/ });
+    const change = screen.getByRole('button', { name: 'Сменить цель' });
     for (const name of ['КАРТА', 'УСЛОВИЯ', 'ГРУППА']) {
       const b = screen.getByRole('button', { name });
       expect(b.compareDocumentPosition(change) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
+  });
+});
+
+/** Слово владельца 31.12 (#4927): «а как выбрать другое место из навигатора?» */
+describe('сменить цель можно с первого взгляда', () => {
+  it('свёрнутый лист: кнопка «Сменить цель» и название цели наверху открывают один выбор', { timeout: 30_000 }, async () => {
+    localStorage.setItem('field_sheet_open_v1', '0');
+    await open();
+    const button = screen.getByRole('button', { name: 'Сменить цель' });
+    for (const opener of [button, screen.getByRole('button', { name: 'Цель: Скалы Три Брата. Сменить цель' })]) {
+      expect(screen.queryByRole('heading', { name: 'Куда хотите пойти?' })).toBeNull();
+      fireEvent.click(opener);
+      const title = screen.getByRole('heading', { name: 'Куда хотите пойти?' });
+      fireEvent.click(within(title.parentElement!).getByRole('button'));
+    }
+  });
+
+  it('путь на машине уже построен — «Сменить цель» открывает поиск, а не сводку прежней цели', { timeout: 30_000 }, async () => {
+    localStorage.setItem('field_sheet_open_v1', '0');
+    const position = {
+      coords: { latitude: 53.02, longitude: 158.65, accuracy: 8, altitude: null, altitudeAccuracy: null, heading: null, speed: null },
+      timestamp: Date.now(),
+    };
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true, value: {
+        getCurrentPosition: (ok: (p: unknown) => void) => { setTimeout(() => ok(position), 0); },
+        watchPosition: (ok: (p: unknown) => void) => { setTimeout(() => ok(position), 0); return 1; },
+        clearWatch: () => undefined,
+      },
+    });
+    const point = { lat: 53.2, lon: 158.7, distanceM: 10 };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.startsWith('/api/routes/search')) return new Response(JSON.stringify({ routes: [{
+        id: 'r1', title: 'Подход к вулкану', waypoint_names: ['Вулкан Козельский'], waypoint_ids: ['901'], waypoint_lats: ['53.2'], waypoint_lngs: ['158.7'],
+      }] }));
+      if (u === '/api/routes/build') return new Response(JSON.stringify({ success: true, result: { status: 'found', options: [{
+        id: 'car', title: 'На машине: Козельский', distanceKm: 30, lineGrade: null, difficulty: null, elevationGainM: null, waypointNames: [],
+        calculated: {
+          kind: 'calculated_car', geometry: { type: 'LineString', coordinates: [[158.65, 53.02], [158.7, 53.2]] }, distanceM: 30_000, durationS: 3_000,
+          originSnapped: point, destinationSnapped: point, provider: 'тест', builtAt: '2026-12-31T00:00:00.000Z', traffic: false,
+          mayDisplay: true, mayNavigate: false, mayPersist: false, travelMode: 'car',
+        },
+      }] } }));
+      throw new TypeError('Failed to fetch');
+    }));
+    await open();
+    fireEvent.click(screen.getByRole('button', { name: 'Сменить цель' }));
+    fireEvent.change(screen.getByPlaceholderText(/^Название места/), { target: { value: 'Козельский' } });
+    fireEvent.click(await screen.findByRole('button', { name: /^Вулкан Козельский/ }, { timeout: 10_000 }));
+    if (screen.queryByText('Откуда начинаем?')) fireEvent.click(await screen.findByRole('button', { name: /Текущая позиция/ }, { timeout: 10_000 }));
+    fireEvent.click(await screen.findByRole('button', { name: /На машине: Козельский/ }, { timeout: 10_000 }));
+    expect(await screen.findByText(/^Построил тест/)).toBeTruthy();
+    fireEvent.click(within(screen.getByRole('heading', { name: 'Куда хотите пойти?' }).parentElement!).getByRole('button'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Цель: На машине: Козельский. Сменить цель' }));
+    expect(screen.getByPlaceholderText(/^Название места/)).toBeTruthy();
+    expect(screen.queryByText(/^Построил тест/)).toBeNull();
   });
 });
 

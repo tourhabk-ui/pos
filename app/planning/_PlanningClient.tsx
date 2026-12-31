@@ -568,6 +568,9 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     });
   }, [coords]);
   const [showRouteModal, setShowRouteModal] = useState(false);
+  // «Сменить цель» при построенном автопути открывает выбор, а не сводку
+  // прежней цели; построенный путь остаётся на карте, пока новый не выбран (#4927).
+  const [pickingGoal, setPickingGoal] = useState(false);
   const [showMap, setShowMap] = useState(false);
   /**
    * Нижний лист приборов свёрнут по умолчанию (02.09, карт-бланш владельца:
@@ -3414,7 +3417,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
 
   function renderDestinationPicker(): React.ReactNode {
     return (
-      calculatedPreview && calculatedPreviewMap ? (
+      !pickingGoal && calculatedPreview && calculatedPreviewMap ? (
                     /* ── Превью РАССЧИТАННОГО автопути (владелец 28.08) ──
                        Отдельная ветка от превью каталожного варианта ниже:
                        своя карта (calculatedPreviewMap, не previewMap), свои
@@ -3756,7 +3759,14 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
   function openRouteModal() {
     setShowRouteModal(true);
     loadRecommendedRoutes();
+    setPickingGoal(true);
+    // Прежняя цель не встаёт первой: выбирают новую. Идущий расчёт с карточки
+    // точки не сбрасываем — его ответ ещё ждут.
+    if (!cardBuildRef.current) { setPreview(null); setSelectedDestination(null); setSelectedOrigin(null); }
   }
+
+  // Новый путь построен — показываем его сводку, а не список целей.
+  useEffect(() => { setPickingGoal(false); }, [calculatedPreview]);
 
   // Destination-first (UX-коррекция владельца 27.08): без активного маршрута
   // экран сам по себе — инструмент выбора цели, рекомендации грузятся сразу,
@@ -4412,6 +4422,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
               dataOk={Boolean(savedMap)}
               expanded={statusOpen}
               onToggle={() => setStatusOpen(o => !o)}
+              onTitle={openRouteModal}
             />
           )}
 
@@ -4701,6 +4712,16 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           ? <ChevronDown className="w-5 h-5 mt-0.5" style={{ color: 'var(--text-secondary)' }} />
           : <ChevronUp className="w-5 h-5 mt-0.5" style={{ color: 'var(--text-secondary)' }} />}
       </button>
+      {/* Смена цели — на виду в свёрнутом листе (#4927): владелец 31.12 не нашёл
+          её ни в развёрнутом листе, ни в тапе по карте. Место — справа от ручки:
+          в строке с цифрой кнопка на экране 360 px сжимала время в три строки. */}
+      {!sheetOpen && (hasRoute || isLoadingRoute) && (
+        <button type="button" onClick={openRouteModal}
+          className="absolute right-3 top-1 min-h-[44px] px-2 inline-flex items-center gap-1 text-sm font-semibold"
+          style={{ color: 'var(--ocean)' }}>
+          Сменить цель <ChevronRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+        </button>
+      )}
       {/* Тело листа — единственная прокручиваемая часть. */}
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain"
         onTouchStart={onSheetBodyTouchStart} onTouchEnd={onSheetBodyTouchEnd}
@@ -5075,7 +5096,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                 <button onClick={openRouteModal}
                   className="inline-flex items-center gap-1 text-xs font-medium px-3 min-h-[44px] rounded-lg"
                   style={{ background: 'color-mix(in srgb, var(--success) 10%, transparent)', color: 'var(--success)', border: '1px solid color-mix(in srgb, var(--success) 20%, transparent)' }}>
-                  Сменить маршрут <ChevronRight className="w-3.5 h-3.5" />
+                  Сменить цель <ChevronRight className="w-3.5 h-3.5" />
                 </button>
                 </div>
               </>
@@ -5086,7 +5107,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                 <button onClick={openRouteModal}
                   className="inline-flex items-center gap-1 text-sm font-medium px-3 py-1.5 rounded-lg"
                   style={{ background: 'color-mix(in srgb, var(--success) 10%, transparent)', color: 'var(--success)', border: '1px solid color-mix(in srgb, var(--success) 20%, transparent)' }}>
-                  Сменить маршрут <ChevronRight className="w-3.5 h-3.5" />
+                  Сменить цель <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               </>
             ) : (
@@ -5095,7 +5116,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                 <button onClick={openRouteModal}
                   className="inline-flex items-center gap-1 text-sm font-medium px-3 py-1.5 rounded-lg"
                   style={{ background: 'color-mix(in srgb, var(--success) 10%, transparent)', color: 'var(--success)', border: '1px solid color-mix(in srgb, var(--success) 20%, transparent)' }}>
-                  Выбрать маршрут <ChevronRight className="w-3.5 h-3.5" />
+                  Выбрать цель <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               </>
             )}
