@@ -63,7 +63,7 @@ describe('ToursForQuery', () => {
     const { container, getByText } = render(<ToursForQuery q="вулкан" state={{ status: 'ok', tours: nine, total: 20 }} />);
     expect(container.textContent).toContain('Показано 9 из 20 туров — остальные в каталоге.');
     expect(getByText(TOURS_FOR_QUERY_ORDER_NOTE).textContent).toMatch(/Место в списке не продаётся\.$/);
-    expect(TOURS_FOR_QUERY_ORDER_NOTE).toMatch(/совпавшие названием/);
+    expect(TOURS_FOR_QUERY_ORDER_NOTE).toMatch(/совпавшие названием или главным местом, затем — описанием, затем — видом занятия/);
     // #3988: выдача каталога внутри ступени идёт кругом компаний.
     expect(TOURS_FOR_QUERY_ORDER_NOTE).toMatch(/компании идут по очереди, по одному туру/);
     // Подпись — до списка туров, а не после.

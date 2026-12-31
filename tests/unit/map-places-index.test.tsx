@@ -60,6 +60,12 @@ describe('группировка: те же места, что на карте, 
     expect(index.groups.some((g) => g.type === 'lake')).toBe(false);
   });
 
+  it('родовое слово на место в алфавите не влияет: «Вулкан Авачинский» стоит у «Асачи», а не под «В» (#4936)', () => {
+    const row = (name: string) => ({ ark_id: name, slug: null, name, location_type: 'volcano' });
+    const index = groupPlaces(['Воямпольский', 'Вулкан Горелый', 'Асача', 'Вулкан Авачинский', 'Айнелькан'].map(row));
+    expect(index.groups[0].places.map((p) => p.name)).toEqual(['Вулкан Авачинский', 'Айнелькан', 'Асача', 'Воямпольский', 'Вулкан Горелый']);
+  });
+
   it('мест нет — пустой указатель, а не выдуманная группа', () => {
     expect(groupPlaces([])).toEqual({ total: 0, groups: [] });
   });

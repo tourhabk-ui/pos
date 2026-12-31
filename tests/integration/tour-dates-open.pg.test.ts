@@ -1683,6 +1683,30 @@ withPg('общая запись дат тура на настоящем PostgreS
     expect(census.accepts_any_date_total).toBe(census.accepts_any_date.length);
   });
 
+  // С 21.12 «цена до» и отбор по компании отвечали 500: вместо номера параметра
+  // в запрос уходило голое число. Фильтры исполняются на настоящей базе.
+  it('каталог: каждый фильтр с параметром исполняется и отбирает своё', async () => {
+    const { queryMarketplaceTours, MarketplaceToursQuerySchema } = await import('@/lib/search/tour-search');
+    const { rows: [spot] } = await pool.query<{ id: string }>(
+      `INSERT INTO places (id, name, lat, lng, location_type, is_visible) VALUES (gen_random_uuid(), 'Вулкан Фильтровый', 53.1, 158.7, 'volcano', TRUE) RETURNING id::text`,
+    );
+    const cheap = await addTour(operatorA, 'Фильтр каталога: дешёвый', { base_price: 1234, main_place_id: spot!.id });
+    const dear = await addTour(operatorA, 'Фильтр каталога: дорогой', { base_price: 987654 });
+    const ask = async (f: Record<string, unknown>) =>
+      (await queryMarketplaceTours(MarketplaceToursQuerySchema.parse({ limit: 100, search: 'Фильтр каталога', ...f }))).tours;
+    const ids = async (f: Record<string, unknown>) => (await ask(f)).map((t) => String(t.id)).sort();
+
+    expect(await ids({})).toEqual([cheap, dear].sort());
+    expect(await ids({ price_max: 2000 })).toEqual([cheap]);
+    expect(await ids({ price_min: 2000 })).toEqual([dear]);
+    expect(await ids({ price_min: 1000, price_max: 2000, operator_id: operatorA })).toEqual([cheap]);
+    expect(await ids({ operator_id: '00000000-0000-4000-8000-000000000000' })).toEqual([]);
+    expect(await ids({ activity_type: 'hiking', difficulty: 'easy', price_max: 2000 })).toEqual([cheap]);
+    // Имя главного места — для порядка поиска (#4937).
+    const places = new Map((await ask({})).map((t) => [String(t.id), t.main_place_name]));
+    expect([places.get(cheap), places.get(dear)]).toEqual(['Вулкан Фильтровый', null]);
+  });
+
   // Слово владельца 02.12 «1»: у тура без календаря и без окна сезона карточка
   // каталога пишет «Любая дата — места подтвердит оператор». «Пульс» считает
   // эти туры переписью сезонов («Туры: заявка на любую дату»). Строка и

@@ -39,6 +39,7 @@ const h = vi.hoisted(() => {
   const state = {
     size: { x: 0, y: 0 },
     fits: [] as Array<{ points: unknown; opts: Record<string, unknown> }>,
+    views: [] as Array<{ at: unknown; zoom: number }>,
     onMap: [] as unknown[],
     clustered: [] as unknown[],
     roCallbacks: [] as Array<() => void>,
@@ -62,6 +63,7 @@ const h = vi.hoisted(() => {
         getContainer: () => container,
         getSize: () => ({ x: state.size.x, y: state.size.y }),
         fitBounds: (points: unknown, opts: Record<string, unknown>) => { state.fits.push({ points, opts }); },
+        setView: (at: unknown, zoom: number) => { state.views.push({ at, zoom }); },
         latLngToContainerPoint: (p: [number, number]) => state.toPixel(p),
         invalidateSize: () => {},
         on: () => {},
@@ -108,7 +110,7 @@ const h = vi.hoisted(() => {
 vi.mock('leaflet', () => h.leaflet);
 vi.mock('leaflet.markercluster', () => ({ MarkerClusterGroup: h.MarkerClusterGroup }));
 
-import LeafletMap, { LABEL_Z } from '@/components/shared/LeafletMap';
+import LeafletMap, { LABEL_Z, type LeafletZoomHandle } from '@/components/shared/LeafletMap';
 import type { MapMarker } from '@/components/shared/leaflet-types';
 import { MARKER_HEX } from '@/lib/map/marker-colors';
 import { fitPaddingTop } from '@/lib/map/fit-when-sized';
@@ -122,6 +124,7 @@ class FakeResizeObserver {
 beforeEach(() => {
   h.state.size = { x: 0, y: 0 };
   h.state.fits = [];
+  h.state.views = [];
   h.state.onMap = [];
   h.state.clustered = [];
   h.state.roCallbacks = [];
@@ -316,6 +319,37 @@ describe('отступ верхних углов следует за пропо�
 
 // 23.12: карта, открытая у названной точки, тут же подгонялась под все 183
 // маркера, и «Открыть на карте» показывало весь край.
+describe('показ места по ручке карты (#4935)', () => {
+  let handle: LeafletZoomHandle | null = null;
+  const show = () => <LeafletMap markers={MARKERS} onZoomHandle={(x) => { handle = x; }} />;
+
+  it('карта едет к месту и не отдаляется от заданного масштаба; то же место ещё раз — едет снова', async () => {
+    h.state.size = { x: 390, y: 600 };
+    await mounted(show());
+    act(() => { handle?.centerOn(53.25, 158.83, 11); handle?.centerOn(53.25, 158.83, 11); });
+    expect(h.state.views).toEqual([{ at: [53.25, 158.83], zoom: 11 }, { at: [53.25, 158.83], zoom: 11 }]);
+  });
+
+  it('повтор первой подгонки место не отменяет', async () => {
+    h.state.size = { x: 390, y: 600 };
+    await mounted(show());
+    await waitFor(() => expect(h.state.fits).toHaveLength(1));
+    act(() => { handle?.centerOn(53.25, 158.83, 11); });
+    await new Promise((r) => setTimeout(r, 300));
+    expect(h.state.fits).toHaveLength(1);
+  });
+
+  it('карта ещё не поднялась — место покажется, как поднимется', async () => {
+    h.state.size = { x: 390, y: 600 };
+    const r = render(show());
+    act(() => { handle?.centerOn(52.45, 158.2, 11); });
+    expect(h.state.views).toEqual([]);
+    await waitFor(() => expect(r.container.querySelector('.leaflet-top.leaflet-right')).toBeTruthy());
+    resize();
+    expect(h.state.views).toEqual([{ at: [52.45, 158.2], zoom: 11 }]);
+  });
+});
+
 describe('карта открыта у названной точки (keepView)', () => {
   it.each([[true, 0], [false, 1]] as const)('keepView=%s — подгонок под все маркеры %i', async (keepView, fits) => {
     h.state.size = { x: 390, y: 600 };

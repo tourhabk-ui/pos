@@ -162,12 +162,14 @@ interface LeafletMapProps {
   top16Points?: MapOverlayPoint[];
 }
 
-/** Ручка масштаба — та же форма, что у VedarMapHandle, для VedarZoomButtons. */
+/** Ручка карты — та же форма, что у VedarMapHandle: масштаб для VedarZoomButtons и показ места. */
 export interface LeafletZoomHandle {
   zoomIn(): void;
   zoomOut(): void;
   getZoom(): number;
   onZoom(cb: (zoom: number) => void): () => void;
+  /** Показать точку, не дальше `minZoom`. Карта ещё не готова — покажет, как поднимется. */
+  centerOn(lat: number, lng: number, minZoom: number): void;
 }
 
 /** Сдвиг z-index пинов с подписью: выделенный — над обычными (см. отрисовку маркеров). */
@@ -305,6 +307,11 @@ export default function LeafletMap({
         zoomListenersRef.current.add(cb);
         return () => { zoomListenersRef.current.delete(cb); };
       },
+      centerOn: (lat, lng, minZoom) => {
+        focusMinZoomRef.current = minZoom;
+        if (mapRef.current) applyFocusRef.current(mapRef.current, [[lat, lng]]);
+        else pendingFocusRef.current = [[lat, lng]];
+      },
     };
     report(handle);
     return () => { report(null); };
@@ -416,12 +423,16 @@ export default function LeafletMap({
   // пин — открылась вкладка «План») — при новом показе повторяем его.
   const lastFocusRef = useRef<[number, number][] | null>(null);
   const hiddenRef = useRef(false);
+  const focusMinZoomRef = useRef(FOCUS_MIN_ZOOM);
+  // Счёт показов: повторы подгонки (кадр и 250 мс) после показа места его не отменяют.
+  const focusSeqRef = useRef(0);
   const applyFocusRef = useRef((map: LMap, points: [number, number][]) => {
     // Свой показ отменяет автоподгонку: иначе она догнала бы и увела вид.
+    focusSeqRef.current += 1;
     fitDoneRef.current = true;
     pendingFitRef.current = null;
     if (points.length === 1) {
-      map.setView(points[0], Math.max(map.getZoom(), FOCUS_MIN_ZOOM), { animate: true });
+      map.setView(points[0], Math.max(map.getZoom(), focusMinZoomRef.current), { animate: true });
     } else {
       fitViewRef.current(map, points);
     }
@@ -1212,7 +1223,8 @@ export default function LeafletMap({
     pendingFitRef.current = null;
     if (decision !== 'fit') return;
     fitDoneRef.current = true;
-    const fit = () => fitViewRef.current(map, allCoords);
+    const seq = focusSeqRef.current;
+    const fit = () => { if (focusSeqRef.current === seq) fitViewRef.current(map, allCoords); };
     fit();
     // Контейнер мог ещё не устояться в размере (боттом-шит, модалка) — тот же
     // приём, что и у invalidateSize при инициализации.

@@ -38,6 +38,25 @@ const KIND_WORDS: ReadonlySet<string> = new Set([
 const wordsOf = (normalized: string): string[] => normalized.split(/[^\p{L}\p{N}-]+/u).filter(Boolean);
 const setKey = (words: readonly string[]): string => [...words].sort().join(' ');
 
+/**
+ * Имя для алфавита — без родового слова (#4936): «Вулкан Авачинский» ищут под
+ * «А», рядом с «Асачей», а не под «В». Одни родовые слова — имя как есть.
+ */
+function alphabetName(title: string): string {
+  const words = wordsOf(norm(title));
+  return words.filter((w) => !KIND_WORDS.has(w)).join(' ') || words.join(' ');
+}
+
+const RU = new Intl.Collator('ru', { numeric: true });
+
+/** Места по алфавиту собственного имени — для списка, панели и указателя под картой. */
+export function byPlaceName<T>(items: readonly T[], title: (item: T) => string): T[] {
+  return items
+    .map((item) => ({ item, name: alphabetName(title(item)), full: title(item) }))
+    .sort((a, b) => RU.compare(a.name, b.name) || RU.compare(a.full, b.full))
+    .map((x) => x.item);
+}
+
 export interface PlaceHit<T> {
   place: T;
   /** Другое имя, по которому место нашлось, — когда своё название не подошло. */

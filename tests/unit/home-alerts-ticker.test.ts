@@ -13,6 +13,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { alertStamp, clip } from '@/app/_home/_HomeV8Client';
+import { kamchatkaTodayIso } from '@/lib/booking/date-param';
 
 // P0-3b (31.07): лента переехала в components/safety/LiveStatus (главная —
 // плитка-ссылка), герой остался на главной — у сторожа два источника.
@@ -57,7 +58,8 @@ describe('подпись строки ленты', () => {
   describe('срок не врёт про себя', () => {
     it('дата другого года печатается с годом', () => {
       // «1 июл.» в августе неотличимо от прошедшего.
-      const nextYear = new Date().getFullYear() + 1;
+      // Год — по Камчатке, как в самой подписи: 31 декабря после 12:00 UTC там уже новый год.
+      const nextYear = Number(kamchatkaTodayIso().slice(0, 4)) + 1;
       const stamp = alertStamp({
         type: 'road_closure',
         at: '2026-07-10T09:00:00Z',

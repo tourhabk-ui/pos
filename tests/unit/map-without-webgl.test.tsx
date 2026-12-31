@@ -9,9 +9,9 @@
  */
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-const h = vi.hoisted(() => ({ reason: null as 'webgl' | 'error' | null, ctorError: 'GPU' }));
+const h = vi.hoisted(() => ({ reason: null as 'webgl' | 'error' | null, ctorError: 'GPU', centerOn: vi.fn(), late: false, giveHandle: () => {}, fail: () => {} }));
 
 vi.mock('maplibre-gl', () => ({
   addProtocol: () => {}, setWorkerUrl: () => {}, getWorkerUrl: () => '',
@@ -22,8 +22,9 @@ vi.mock('next/image', () => ({ default: (p: { alt: string }) => <span role="img"
 vi.mock('next/dynamic', () => ({
   default: (load: () => unknown) => {
     const map = /LeafletMap|VedarMap/.exec(String(load))?.[0];
-    return function DynamicStub(props: { onUnavailable?: (r: string) => void }) {
-      React.useEffect(() => { if (map === 'VedarMap' && h.reason) props.onUnavailable?.(h.reason); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    return function DynamicStub(props: { onUnavailable?: (r: string) => void; onZoomHandle?: (x: unknown) => void }) {
+      React.useEffect(() => { if (map !== 'LeafletMap') return; h.giveHandle = () => props.onZoomHandle?.({ centerOn: h.centerOn, zoomIn() {}, zoomOut() {}, getZoom: () => 9, onZoom: () => () => {} }); if (!h.late) h.giveHandle(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+      React.useEffect(() => { if (map !== 'VedarMap') return; h.fail = () => props.onUnavailable?.('webgl'); if (h.reason) props.onUnavailable?.(h.reason); }, []); // eslint-disable-line react-hooks/exhaustive-deps
       return map ? <div data-testid={map} /> : null;
     };
   },
@@ -44,7 +45,7 @@ import MapPageClient from '@/app/map/_MapPageClient';
 const PACKS = 'https://packs.example';
 
 beforeEach(() => {
-  h.reason = null; h.ctorError = 'GPU';
+  h.reason = null; h.ctorError = 'GPU'; h.late = false; h.centerOn.mockReset();
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch'); }));
 });
@@ -86,6 +87,37 @@ describe('/map ставит запасную карту', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Скрыть сообщение о простой карте' }));
     expect(screen.queryByTestId('map-fallback-notice')).toBeNull();
     expect(screen.getByTestId('LeafletMap')).toBeTruthy();
+  });
+
+  const pickAvacha = async () => {
+    const avacha = { id: 'avacha', title: 'Вулкан Авачинский', locationType: 'volcano', lat: 53.25, lng: 158.83, description: '', onRoute: false, urlSlug: 'avacha' };
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ success: true, data: [avacha] }))));
+    render(<MapPageClient mapPackBaseUrl={PACKS} />);
+    await waitFor(() => expect(screen.getByTestId('mobile-list-pill').textContent).toContain('1'));
+    fireEvent.click(screen.getByTestId('mobile-list-pill'));
+    fireEvent.click(screen.getAllByRole('button', { name: /Вулкан Авачинский/ })[0]);
+  };
+
+  it('место из списка: запасная карта едет к нему и в сети (#4935)', async () => {
+    h.reason = 'webgl';
+    await pickAvacha();
+    expect(h.centerOn.mock.calls).toEqual([[53.25, 158.83, 11]]);
+  });
+
+  it('место выбрано раньше, чем запасная карта отдала ручку, — она едет к нему, когда отдаст', async () => {
+    h.reason = 'webgl'; h.late = true;
+    await pickAvacha();
+    expect(h.centerOn).not.toHaveBeenCalled();
+    act(() => h.giveHandle());
+    expect(h.centerOn.mock.calls).toEqual([[53.25, 158.83, 11]]);
+  });
+
+  it('место выбрано, пока своя карта ещё не отказала, — запасная едет к нему', async () => {
+    await pickAvacha();
+    expect(h.centerOn).not.toHaveBeenCalled();
+    act(() => h.fail());
+    await screen.findByTestId('LeafletMap');
+    expect(h.centerOn.mock.calls).toEqual([[53.25, 158.83, 11]]);
   });
 
   it('своя карта работает — ни запасной, ни сообщения', async () => {

@@ -93,6 +93,8 @@ export interface MarketplaceTourRow {
   any_day_open: boolean | null;
   /** Тур ведёт календарь (`keepsScheduleSql`): строка о датах на карточке, не порядок. */
   keeps_schedule: boolean | null;
+  /** Имя главного места тура (`main_place_id`): поиск ставит названное место выше упоминания в описании (#4937). */
+  main_place_name?: string | null;
 }
 
 export interface MarketplaceToursResult {
@@ -168,7 +170,8 @@ export async function queryMarketplaceTours(filters: MarketplaceToursFilters): P
       ${nearestFreeDateSql('ot')} AS nearest_free_date, ${anyDayOpenSql('ot')} AS any_day_open,
       -- Ведёт ли тур календарь: без него и без окна сезона карточка пишет
       -- «Любая дата — места подтвердит оператор» (слово владельца 02.12 «1»).
-      ${keepsScheduleSql('ot.id')} AS keeps_schedule`;
+      ${keepsScheduleSql('ot.id')} AS keeps_schedule,
+      (SELECT mp.name FROM places mp WHERE mp.id = ot.main_place_id AND mp.is_visible) AS main_place_name`;
 
   const from = `
     FROM operator_tours ot
@@ -210,14 +213,14 @@ export async function queryMarketplaceTours(filters: MarketplaceToursFilters): P
     params.push(price_min);
   }
   if (price_max != null) {
-    conditions.push(`ot.base_price <= ${idx++}`);
+    conditions.push(`ot.base_price <= $${idx++}`);
     params.push(price_max);
   }
   if (has_availability) {
     conditions.push(hasAvailabilitySql());
   }
   if (operator_id) {
-    conditions.push(`ot.operator_id = ${idx++}`);
+    conditions.push(`ot.operator_id = $${idx++}`);
     params.push(operator_id);
   }
   if (exclude) {
