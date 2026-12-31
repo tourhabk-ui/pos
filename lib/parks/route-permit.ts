@@ -42,6 +42,7 @@ import {
   KRONOKI_ORDER_RU,
   FEDERAL_PERMIT_UNKNOWN_RU,
   VOLCANOES_NP_KRONOKI_NEWS,
+  VOLCANOES_NP_VISIT_NOTICE,
   PERMIT_NOT_MCHS_RU,
   type FederalizedPark,
   type KronokiTerritory,
@@ -298,7 +299,8 @@ export function routePermitLines(c: RoutePermitCase): string[] {
       return [
         `Условия посещения: с ${f.since} ${f.name} — часть национального парка ${f.nationalPark} в ведении `
         + `Минприроды России (${f.source}). ${FEDERAL_PERMIT_UNKNOWN_RU} `
-        + `Источник: ${VOLCANOES_NP_KRONOKI_NEWS.url} (${VOLCANOES_NP_KRONOKI_NEWS.title}); ${f.url}`,
+        + `Источник: ${VOLCANOES_NP_KRONOKI_NEWS.url} (${VOLCANOES_NP_KRONOKI_NEWS.title}); `
+        + `${VOLCANOES_NP_VISIT_NOTICE.url} (${VOLCANOES_NP_VISIT_NOTICE.title}); ${f.url}`,
         PERMIT_NOT_MCHS_RU,
       ];
     }
