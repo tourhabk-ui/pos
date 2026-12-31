@@ -32,7 +32,7 @@ import { landingDates, landingDuration, landingPrice, landingSeason } from '@/li
 import { plural } from '@/lib/home/data-freshness';
 import { tourPath } from '@/lib/tours/tour-url';
 import { OFFER_ORDER_NOTE_TURNS } from '@/lib/tours/offer-order';
-import { photoSrc, photoSrcSet } from '@/lib/images/variant';
+import { photoSrc } from '@/lib/images/variant';
 import { slugify } from '@/lib/text/slugify';
 import { operatorPausedOnTourBlocks } from '@/lib/operators/site-pause';
 import { tourPhotoPosition } from '@/lib/tours/photo-focus';
@@ -114,12 +114,12 @@ function TourCover({ src, eager }: { src: string | null; eager?: boolean }) {
   if (!src) {
     return <span className="landing-tour-cover landing-tour-cover--plain" aria-hidden="true" />;
   }
+  // Одна копия 640, как у карточек каталога и главной. Со всеми размерами телефон
+  // с плотным экраном брал 1280: две обложки весили 615 КБ вместо 167 (замер 31.12).
   return (
     <img
       className="landing-tour-cover"
       src={photoSrc(src, 640)}
-      srcSet={photoSrcSet(src)}
-      sizes="(max-width: 640px) 100vw, 24rem"
       alt=""
       width={640}
       height={400}

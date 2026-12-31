@@ -38,7 +38,7 @@ export function scrollToDates(): void {
 }
 
 export default function TourDatesCompact({
-  data, basePath, tourId, tourTitle, variant, priceUnit, basePrice,
+  data, basePath, tourId, tourTitle, variant, priceUnit, basePrice, onRequest = null,
 }: {
   data: CompactDates;
   basePath: string;
@@ -50,6 +50,11 @@ export default function TourDatesCompact({
   priceUnit?: string | null;
   /** Базовая цена тура (₽) — для ориентировочной подсказки при мультивыборе per_day_per_person. */
   basePrice?: number | null;
+  /**
+   * У тура нет расписания (`datesOnRequestLine`): вместо «свободных дат нет» —
+   * эти слова. Календаря нет, показывать в нём нечего; дату называют в форме.
+   */
+  onRequest?: string | null;
 }) {
   const shared = useTourDate();
   const [opened, setOpened] = useState(false);
@@ -147,7 +152,9 @@ export default function TourDatesCompact({
                 Сбросить
               </button>
             )}
-            <button type="button" className="td__picked-edit" onClick={() => shared?.edit()}>Изменить</button>
+            {onRequest
+              ? <a className="td__picked-edit inline-flex items-center" href="#booking">Изменить</a>
+              : <button type="button" className="td__picked-edit" onClick={() => shared?.edit()}>Изменить</button>}
           </div>
         </div>
       )}
@@ -162,11 +169,11 @@ export default function TourDatesCompact({
       {hasVedarSelected && data.vedar && (
         <p className="td__note" data-vedar-seats-date>{data.vedar.dateNote}</p>
       )}
-      <p className="td__title" id={`td-title${suf}`}>Ближайшие даты</p>
+      <p className="td__title" id={`td-title${suf}`}>{onRequest ? 'Даты' : 'Ближайшие даты'}</p>
       {data.mode === 'later' && first && (
         <p className="td__note">В ближайшие {NEAR_WINDOW_DAYS} дней свободных дат нет. Ближайшие — с {chipLabel(first).long}.</p>
       )}
-      {data.mode === 'none' && <p className="td__empty">Свободных дат пока нет.</p>}
+      {data.mode === 'none' && <p className="td__empty" data-dates-on-request={onRequest ? '' : undefined}>{onRequest ?? 'Свободных дат пока нет.'}</p>}
       {data.mode === 'failed' && <p className="td__empty">Не удалось прочитать даты. Откройте календарь или укажите дату в заявке.</p>}
       {data.vedar && <p className="td__note" data-vedar-seats>{data.vedar.tourNote}</p>}
       {data.dates.length > 0 && (
@@ -193,7 +200,7 @@ export default function TourDatesCompact({
           })}
         </ul>
       )}
-      <details
+      {!onRequest && <details
         ref={detailsRef}
         className="td__full"
         onToggle={(e) => { if ((e.currentTarget as HTMLDetailsElement).open) setOpened(true); }}
@@ -214,7 +221,7 @@ export default function TourDatesCompact({
             <p className="td__legend">Календарь откроется после загрузки страницы. Дату можно указать и в заявке ниже.</p>
           )}
         </div>
-      </details>
+      </details>}
     </div>
   );
 }

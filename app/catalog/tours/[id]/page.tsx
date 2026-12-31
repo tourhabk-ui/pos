@@ -20,7 +20,7 @@ import { withoutGroupSize } from '@/lib/tours/client-tour';
 import { buildTourStructuredData } from '@/lib/seo/tour-structured-data';
 import { tourHeroImage } from '@/lib/tours/hero-image';
 import { countTourDates, offerAvailability } from '@/lib/tours/open-dates';
-import { acceptsAnyDate, formSeasonNote, requestWindow, seasonWindowView } from '@/lib/tours/request-window';
+import { acceptsAnyDate, datesOnRequestLine, formSeasonNote, requestWindow, seasonWindowView } from '@/lib/tours/request-window';
 import { tourKeepsSchedule } from '@/lib/seat-requests/service';
 import { calendarRangeOf } from '@/lib/tours/season-words';
 import { seasonDay } from '@/lib/tours/season';
@@ -193,6 +193,10 @@ export default async function CatalogTourDetailPage({ params }: Props) {
   // Календаря и окна сезона нет — заявка на любую дату, места подтвердит
   // оператор: та же строка, что на карточке каталога.
   const anyDate = acceptsAnyDate({ ...seasonInput, keeps_schedule: keepsSchedule }, kamchatkaToday());
+  // Расписания нет — блок дат говорит, как назвать дату, а не «свободных дат нет».
+  const datesOnRequest = compactDates.mode === 'none'
+    ? datesOnRequestLine({ ...seasonInput, keeps_schedule: keepsSchedule }, kamchatkaToday())
+    : null;
 
   const structuredData = buildTourStructuredData(tour, reviews, {
     canonicalUrl: `${SITE}${tourPath(tour)}`,
@@ -258,7 +262,7 @@ export default async function CatalogTourDetailPage({ params }: Props) {
           dangerouslySetInnerHTML={{ __html: jsonLdHtml(structuredData) }}
         />
       )}
-      <TourDetailClient guidePerformer={guidePerformer} compactDates={compactDates} footer={<Footer newsChannel={newsChannel} />} prefill={prefill} tour={clientTour} safetyToday={showSafetyToday ? <TourSafetyToday data={safetyToday} /> : null} curatedFaq={curatedTourFaq({ id: tour.id, slug: (tour as { slug?: string | null }).slug ?? null })} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={await closureWithNow(tourClosure((tour as { slug?: string | null }).slug))} relatedTours={<RelatedTours items={related} />} crossLink={(tour as { slug?: string | null }).slug ? <LandingCrossLink path={`/catalog/tours/${(tour as { slug?: string | null }).slug}`} /> : null} />
+      <TourDetailClient guidePerformer={guidePerformer} compactDates={compactDates} footer={<Footer newsChannel={newsChannel} />} prefill={prefill} tour={clientTour} safetyToday={showSafetyToday ? <TourSafetyToday data={safetyToday} /> : null} curatedFaq={curatedTourFaq({ id: tour.id, slug: (tour as { slug?: string | null }).slug ?? null })} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} datesOnRequest={datesOnRequest} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={await closureWithNow(tourClosure((tour as { slug?: string | null }).slug))} relatedTours={<RelatedTours items={related} />} crossLink={(tour as { slug?: string | null }).slug ? <LandingCrossLink path={`/catalog/tours/${(tour as { slug?: string | null }).slug}`} /> : null} />
     </>
   );
 }

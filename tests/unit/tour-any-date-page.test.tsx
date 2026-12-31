@@ -28,7 +28,7 @@ vi.mock('next/navigation', () => ({
 
 import BookingFormClient from '@/components/marketplace/BookingFormClient';
 import TourScheduleKind from '@/components/operator/Tours/TourScheduleKind';
-import { ANY_DATE_LINE } from '@/lib/tours/request-window';
+import { ANY_DATE_LINE, datesOnRequestLine } from '@/lib/tours/request-window';
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -46,7 +46,7 @@ describe('страница тура передаёт признак «любая
     operator_id: 'p-1', operator_contacts: null, main_place_id: null,
   };
 
-  async function cardProps(season: { season_start: string | null; season_end: string | null }, keeps: boolean | null) {
+  async function cardProps(season: { season_start: string | null; season_end: string | null }, keeps: boolean | null, compactMode: 'none' | 'failed' = 'none') {
     vi.resetModules();
     vi.doMock('@/lib/tours/tour-detail-query', () => ({
       loadTourCard: async () => ({ tour: { ...TOUR, ...season }, byId: false }),
@@ -59,13 +59,14 @@ describe('страница тура передаёт признак «любая
     vi.doMock('@/lib/zh/content', () => ({ zhTourAlternatePath: async () => null }));
     const keepsCalls: number[] = [];
     vi.doMock('@/lib/seat-requests/service', () => ({ tourKeepsSchedule: async (id: number) => { keepsCalls.push(id); return keeps; } }));
+    vi.doMock('@/lib/tours/compact-dates-load', () => ({ loadCompactDates: async () => ({ mode: compactMode, dates: [] }) }));
     const Card = vi.fn(() => null);
     vi.doMock('@/app/catalog/tours/[id]/_TourDetailClient', () => ({ default: Card }));
     const { default: Page } = await import('@/app/catalog/tours/[id]/page');
     render(await Page({ params: Promise.resolve({ id: '62' }) }));
     expect(Card).toHaveBeenCalled();
     expect(keepsCalls).toEqual([62]);
-    return (Card.mock.calls[0] as unknown as [{ anyDate: boolean }])[0];
+    return (Card.mock.calls[0] as unknown as [{ anyDate: boolean; datesOnRequest: string | null }])[0];
   }
   const NO_SEASON = { season_start: null, season_end: null };
   const LAST_YEAR = { season_start: `${YEAR - 1}-06-01`, season_end: `${YEAR - 1}-09-15` };
@@ -76,6 +77,17 @@ describe('страница тура передаёт признак «любая
   it('календаря нет, сезона нет или он прошёл — «любая дата»', async () => {
     expect((await cardProps(NO_SEASON, false)).anyDate).toBe(true);
     expect((await cardProps(LAST_YEAR, false)).anyDate).toBe(true);
+  });
+
+  it('блок дат: без расписания — как назвать дату; с расписанием или при сбое — прежние слова', async () => {
+    expect((await cardProps(NO_SEASON, false)).datesOnRequest).toBe(`${ANY_DATE_LINE}.`);
+    expect((await cardProps(NEXT_YEAR, false)).datesOnRequest).toBe(`Сезон июнь — сентябрь ${YEAR + 1}, даты — по запросу у оператора.`);
+    // Расписание есть, места кончились — отказ честный, «любой даты» нет.
+    expect((await cardProps(NO_SEASON, true)).datesOnRequest).toBeNull();
+    expect((await cardProps(NO_SEASON, null)).datesOnRequest).toBeNull();
+    // Даты не прочитались — блок говорит о сбое.
+    expect((await cardProps(NO_SEASON, false, 'failed')).datesOnRequest).toBeNull();
+    expect(datesOnRequestLine(NO_SEASON, '2027-01-01')).toBeNull();
   });
 
   it('календарь есть, не прочитан или сезон впереди — нет', async () => {
@@ -105,6 +117,21 @@ describe('форма заявки рисует строку', () => {
   it('вид «спросить места у оператора» — строка тоже есть', () => {
     const { container } = render(<BookingFormClient tourId={27} basePrice={13000} askSeatsFirst anyDate />);
     expect(container.querySelector('[data-any-date]')!.textContent).toBe(`${ANY_DATE_LINE}.`);
+  });
+
+  it('без расписания поле даты стоит сразу, а не отсылает к пустому календарю', () => {
+    const fetchSpy = vi.mocked(fetch);
+    const { container } = render(
+      <BookingFormClient tourId={27} basePrice={13000} datesAbove dateOnRequest
+        seasonWindow={{ from: '2030-07-01', to: '2030-09-30', label: 'сезон 1 июля 2030 — 30 сентября 2030' }} />,
+    );
+    const input = container.querySelector<HTMLInputElement>('input#booking-date[type="date"]')!;
+    expect(input).not.toBeNull();
+    expect([input.min, input.max]).toEqual(['2030-07-01', '2030-09-30']);
+    expect(container.textContent).not.toContain('Выбрать дату выше');
+    expect(container.textContent).not.toContain('Ввести дату вручную');
+    expect(container.querySelector('[data-season-window]')!.textContent).toContain('сезон 1 июля 2030 — 30 сентября 2030');
+    expect(fetchSpy.mock.calls.filter(([u]) => String(u).includes('/slots'))).toEqual([]);
   });
 
   it('без признака — строки нет', async () => {

@@ -144,6 +144,19 @@ export function acceptsAnyDate(t: WindowInput & { keeps_schedule?: boolean | nul
   return t.keeps_schedule === false && requestWindow(t, today).kind === 'unbounded';
 }
 
+/**
+ * Что говорит блок дат на странице тура, у которого нет расписания (31.12).
+ *
+ * До этого дня под кнопкой заявки стояло «Свободных дат пока нет», а форма
+ * ниже говорила «Любая дата — места подтвердит оператор»: первое читалось
+ * отказом. Расписание есть, но места кончились (`true`), или проверка не
+ * удалась (`null`) — строки нет, и блок остаётся при своих словах.
+ */
+export function datesOnRequestLine(t: WindowInput & { keeps_schedule?: boolean | null }, today: string): string | null {
+  if (t.keeps_schedule !== false) return null;
+  return `${acceptsAnyDate(t, today) ? ANY_DATE_LINE : onRequestLine(t, today)}.`;
+}
+
 /** Отказ словами: дата вне окна. Одна формулировка на все двери. */
 export function outOfSeasonText(w: Extract<RequestWindow, { kind: 'season' }>, date: string): string {
   return `Тур принимает заявки только по сезону (${windowLabel(w)}). Дата ${longDay(date)} вне сезона.`;
