@@ -227,17 +227,14 @@ export function commonsNameQueries(placeName: string): string[] {
 /**
  * Свободные фото по ИМЕНИ места: у многих снимков Commons координат нет, и
  * поиск рядом с точкой их не видит. Имя — не доказательство места (тёзки),
- * поэтому расстояние — null, а выбор только глазами.
+ * поэтому расстояние — null, а выбор только глазами. Запрос — один из
+ * `commonsNameQueries`: зовущий ведёт их порознь, и отказ одного не выбрасывает другой.
  */
-export async function searchCommonsByName(placeName: string, opts: Omit<SearchOpts, 'radiusM'> = {}): Promise<WikiCandidate[]> {
-  const found = new Set<string>();
-  for (const srsearch of commonsNameQueries(placeName)) {
-    const page = (await commonsFetch({
-      action: 'query', list: 'search', srnamespace: '6', srlimit: '15', srsearch,
-    })) as { query?: { search?: Array<{ title: string }> } };
-    (page.query?.search ?? []).forEach((h) => found.add(h.title));
-  }
-  const titles = [...found];
+export async function searchCommonsByName(srsearch: string, opts: Omit<SearchOpts, 'radiusM'> = {}): Promise<WikiCandidate[]> {
+  const found = (await commonsFetch({
+    action: 'query', list: 'search', srnamespace: '6', srlimit: '15', srsearch,
+  })) as { query?: { search?: Array<{ title: string }> } };
+  const titles = (found.query?.search ?? []).map((h) => h.title);
   if (titles.length === 0) return [];
   const out = await candidatesOf(titles, new Map(), Math.min(Math.max(opts.thumbWidth ?? 480, 120), 2000), opts.minWidth ?? 800);
   // Ответ imageinfo идёт по номеру страницы, а не по порядку поиска.
