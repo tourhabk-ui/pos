@@ -7,6 +7,6 @@ export function smtpSender(fallback: string): string;
 export function smtpSender(fallback?: string): string | undefined;
 export function smtpSender(fallback?: string): string | undefined {
   const raw = process.env.SMTP_FROM?.trim() ?? '';
-  const inner = /^(["'])([^"']*)\1$/.exec(raw)?.[2].trim() ?? raw;
+  const inner = /^(["'])((?:(?!\1).)*)\1$/.exec(raw)?.[2].trim() ?? raw;
   return inner || fallback;
 }
