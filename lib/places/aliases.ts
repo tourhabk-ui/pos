@@ -130,3 +130,26 @@ export async function resolveMergedTarget(idOrSlug: string): Promise<MergeTarget
   if (!canonical) return null;
   return { canonical, arkId: r.ark_id, slug: r.slug };
 }
+
+/**
+ * Другие имена видимых мест для поиска на карте (#4932): ключ — id места в
+ * каталоге. `null` — не прочиталось: карта ищет по названиям, как прежде, а
+ * причина — в логе.
+ */
+export async function loadPlaceAliases(): Promise<Map<string, string[]> | null> {
+  try {
+    const { rows } = await pool.query<{ id: string; aliases: string[] }>(PLACE_ALIASES_SQL);
+    return new Map(rows.map((r) => [r.id, r.aliases]));
+  } catch (err) {
+    const e = err as Error & { code?: string };
+    console.error('[places] другие имена мест не прочитались', { sqlstate: e?.code, message: e?.message });
+    return null;
+  }
+}
+
+export const PLACE_ALIASES_SQL = `
+  SELECT COALESCE(p.ark_id::text, p.id::text) AS id, array_agg(pa.alias ORDER BY pa.alias) AS aliases
+    FROM place_aliases pa
+    JOIN places p ON p.id::text = pa.place_id::text
+   WHERE p.is_visible IS NOT FALSE AND ${NOT_MERGED('p')}
+   GROUP BY 1`;

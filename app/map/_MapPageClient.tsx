@@ -70,9 +70,9 @@ import { MobilePlacesSheet } from '@/components/map/MobilePlacesSheet';
 import type { VedarMapHandle } from '@/components/shared/VedarMap';
 import type { LeafletZoomHandle } from '@/components/shared/LeafletMap';
 import { MapSafetyStrip } from '@/components/map/MapSafetyStrip';
-import { MapDesktopPanel, type MapCategoryOption, type MapPanelPlace } from '@/components/map/MapDesktopPanel';
+import { MapDesktopPanel, type MapCategoryOption, type MapPanelPlace, type MapSearchState } from '@/components/map/MapDesktopPanel';
 import { MapSearchResults } from '@/components/map/MapSearchResults';
-import { searchMapPlaces } from '@/lib/map/place-search';
+import { findMapPlaces } from '@/lib/map/place-search';
 import { isImeKeyEvent } from '@/lib/ui/ime';
 import { MCHS_TOP16_PLACES } from '@/lib/mchs-top16';
 import {
@@ -166,6 +166,8 @@ interface RoutePoint {
   onRoute?: boolean | null;
   /** Туров к месту; null — не прочиталось, undefined — офлайн-кэш. */
   placeTours?: number | null;
+  /** Другие имена места — по ним тоже ищут (#4932). */
+  aliases?: string[] | null;
   /** places.slug — для списка «Топ-16 МЧС» (T-346). */
   urlSlug?: string | null;
 }
@@ -297,6 +299,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   const [top16Open, setTop16Open] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  // Запрос, который человек попросил искать как набран.
+  const [asTypedQuery, setAsTypedQuery] = useState<string | null>(null);
   const mobileSearchRef = useRef<HTMLDivElement>(null);
   const [desktopPanelCollapsed, setDesktopPanelCollapsed] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
@@ -580,6 +584,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               // Закрытие точки — первым (#2079).
               restrictions:   withClosure(r.activeAlerts ?? [], r.isOpen),
               restrictionsAt: r.alertsAt ?? null,
+              aliases:        r.aliases ?? null,
             }));
           setAllRoutes(points);
         } catch {
@@ -598,7 +603,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
         if (!data.success) return;
         const points: RoutePoint[] = (data.data ?? [])
           .filter((r: { lat: number | null; lng: number | null }) => r.lat != null && r.lng != null)
-          .map((r: { id: string; title: string; locationType: string | null; activityType: string | null; lat: number; lng: number; description: string; volcanoStatus?: string | null; geometry?: MapMarkerGeometry | null; isOpen?: boolean | null; parkClosure?: string | null; onRoute?: boolean | null; urlSlug?: string | null; placeTours?: number | null }) => ({
+          .map((r: { id: string; title: string; locationType: string | null; activityType: string | null; lat: number; lng: number; description: string; volcanoStatus?: string | null; geometry?: MapMarkerGeometry | null; isOpen?: boolean | null; parkClosure?: string | null; onRoute?: boolean | null; urlSlug?: string | null; placeTours?: number | null; aliases?: string[] | null }) => ({
             id:           r.id,
             title:         r.title,
             locationType:  r.locationType ?? 'other',
@@ -615,6 +620,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             onRoute:       r.onRoute ?? null,
             urlSlug:       r.urlSlug ?? null,
             placeTours:    r.placeTours ?? null,
+            aliases:       r.aliases ?? null,
           }));
         setAllRoutes(points);
       } catch {
@@ -669,8 +675,13 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
 
   // Список мест для левой панели и мобильной шторки. Есть запрос — ищем по всем
   // местам, а не внутри фильтра: названное место фильтр не прячет (27.12).
+  const asTyped = asTypedQuery !== null && asTypedQuery === searchQuery;
+  const found = useMemo(
+    () => (searchQuery.trim() ? findMapPlaces(allRoutes, searchQuery, mapCategoryLabel, asTyped) : null),
+    [allRoutes, searchQuery, asTyped],
+  );
   const visibleListPlaces = useMemo<RoutePoint[]>(() => {
-    if (searchQuery.trim()) return searchMapPlaces(allRoutes, searchQuery, mapCategoryLabel);
+    if (found) return found.hits.map(({ place, alias }) => (alias ? { ...place, foundAs: alias } : place));
     if (!top16Open) return filtered;
     const bySlug = new Map<string, RoutePoint>();
     for (const p of allRoutes) {
@@ -679,7 +690,15 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     return MCHS_TOP16_PLACES
       .map((m) => bySlug.get(m.slug))
       .filter((p): p is RoutePoint => Boolean(p));
-  }, [allRoutes, filtered, top16Open, searchQuery]);
+  }, [allRoutes, filtered, top16Open, found]);
+
+  const reading = found?.reading ?? null;
+  const search = useMemo<MapSearchState>(() => ({
+    reading,
+    asTyped,
+    onAsTyped: () => setAsTypedQuery(searchQuery),
+    mark: reading === null ? searchQuery : reading.kind === 'typo' ? null : reading.text,
+  }), [reading, asTyped, searchQuery]);
 
   const sheetPlaces = useMemo(
     () => visibleListPlaces.map((p) => ({ ...p, notice: p.restrictions?.[0] ?? p.parkClosure ?? null })),
@@ -1288,6 +1307,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               allCount={allRoutes.length}
               loading={loading}
               places={visibleListPlaces}
+              search={search}
               selectedPlaceId={selectedPlaceId ?? vedarPlaceHit?.id ?? null}
               onFocusPlace={handlePickFound}
               onHoverPlace={handlePlaceHover}
@@ -1431,6 +1451,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                   <MapSearchResults
                     query={searchQuery}
                     places={visibleListPlaces}
+                    search={search}
                     total={allRoutes.length}
                     loading={loading}
                     onPick={handlePickFound}
@@ -1671,6 +1692,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
         {!compact && mobileListOpen && (
           <MobilePlacesSheet
             places={sheetPlaces}
+            search={search}
             allCount={allRoutes.length}
             onRouteCount={countFor(ON_ROUTE_FILTER)}
             loading={loading}

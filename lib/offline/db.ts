@@ -60,6 +60,8 @@ export interface OfflineRoute {
    * пакет скачан старым билдом; это не «открыто».
    */
   isOpen: boolean | null;
+  /** Другие имена места для поиска без сети (#4932); нет — пакет скачан раньше. */
+  aliases?: string[] | null;
   cachedAt: number;
 }
 

@@ -14,8 +14,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
-import type { MapCategoryOption, MapPanelPlace } from '@/components/map/MapDesktopPanel';
+import type { MapCategoryOption, MapPanelPlace, MapSearchState } from '@/components/map/MapDesktopPanel';
 import { MapCategoryOptions } from '@/components/map/MapCategoryOptions';
+import { FoundTitle, PlacesNotFound, SearchReadingNote } from '@/components/map/MapSearchText';
 import { useModalDialog } from '@/hooks/use-modal-dialog';
 import {
   MAP_LIST_BATCH_SIZE, MAP_PLACES_INDEX_ANCHOR, MCHS_TOP16_CAPTION,
@@ -37,6 +38,7 @@ export interface MobilePlacesSheetProps {
   allCount: number;
   onRouteCount: number;
   loading: boolean;
+  search: MapSearchState;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   activeFilter: string;
@@ -66,7 +68,7 @@ function chipClass(on: boolean): string {
 }
 
 export function MobilePlacesSheet({
-  places, allCount, onRouteCount, loading, searchQuery, onSearchChange, activeFilter, top16Active,
+  places, allCount, onRouteCount, loading, search, searchQuery, onSearchChange, activeFilter, top16Active,
   categoryOptions, onSelectPreset, onSelectCategory, distanceTo, onPick, onClose,
 }: MobilePlacesSheetProps) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -132,7 +134,7 @@ export function MobilePlacesSheet({
       : category.count === 0 ? 'Толчков за сутки в сводке нет.'
       : 'На карте сейчас толчки, а не места.'} Чтобы вернуть список мест, нажмите «Сбросить».`
     : withTours && places.length > 0 ? 'Среди этих мест нет мест с турами.'
-    : query ? `По запросу «${query}» мест не найдено.`
+    : query ? null
     : 'По этому фильтру мест не найдено.';
 
   const dragFrom = useRef<number | null>(null);
@@ -242,7 +244,10 @@ export function MobilePlacesSheet({
         )}
 
         <div className="flex-1 overflow-y-auto overscroll-contain p-3 space-y-2">
-          {list.length === 0 && <p role="status" className="py-4 text-center text-sm text-[var(--text-secondary)]">{empty}</p>}
+          <SearchReadingNote query={searchQuery} reading={search.reading} onAsTyped={search.onAsTyped} />
+          {list.length === 0 && (empty === null
+            ? <PlacesNotFound query={searchQuery} asTyped={search.asTyped} />
+            : <p role="status" className="py-4 text-center text-sm text-[var(--text-secondary)]">{empty}</p>)}
           {list.slice(0, shown).map((place) => (
             <button
               key={place.id}
@@ -250,7 +255,7 @@ export function MobilePlacesSheet({
               onClick={() => onPick(place)}
               className="block w-full min-h-[44px] rounded-lg border border-[var(--border)] bg-[var(--bg-primary)] px-3 py-2 text-left"
             >
-              <span className="block text-sm font-semibold text-[var(--text-primary)]">{place.title}</span>
+              <span className="block text-sm font-semibold text-[var(--text-primary)]"><FoundTitle title={place.title} foundAs={place.foundAs} query={search.mark} /></span>
               <span className="block text-xs text-[var(--text-muted)]">
                 {[mapCategoryLabel(place.locationType), placeToursShort(place.placeTours), distanceTo ? distanceLabel(distanceTo(place)) : null]
                   .filter(Boolean).join(' · ')}

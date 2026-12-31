@@ -21,6 +21,8 @@ import {
   mapCategoryLabel,
 } from '@/lib/map/v2-helpers';
 import { MapCategoryOptions } from '@/components/map/MapCategoryOptions';
+import { FoundTitle, PlacesNotFound, SearchReadingNote } from '@/components/map/MapSearchText';
+import type { QueryReading } from '@/lib/map/place-search';
 import { ON_ROUTE_FILTER } from '@/lib/places/on-route';
 
 export interface MapPanelPlace {
@@ -31,6 +33,8 @@ export interface MapPanelPlace {
   lng: number;
   urlSlug?: string | null;
   description?: string;
+  /** Другое имя, по которому место нашлось. */
+  foundAs?: string | null;
 }
 
 export interface MapCategoryOption {
@@ -42,6 +46,15 @@ export interface MapCategoryOption {
   pending?: boolean;
   /** Слой обстановки, а не вид места. */
   layer?: boolean;
+}
+
+/** Как прочитан запрос — одно на все списки карты. */
+export interface MapSearchState {
+  reading: QueryReading | null;
+  asTyped: boolean;
+  onAsTyped: () => void;
+  /** Что выделять в названиях; null — нечего. */
+  mark: string | null;
 }
 
 export interface MapDesktopPanelProps {
@@ -58,6 +71,7 @@ export interface MapDesktopPanelProps {
   allCount: number;
   loading: boolean;
   places: readonly MapPanelPlace[];
+  search: MapSearchState;
   selectedPlaceId: string | null;
   onFocusPlace: (place: MapPanelPlace) => void;
   onHoverPlace?: (placeId: string | null) => void;
@@ -79,6 +93,7 @@ export function MapDesktopPanel({
   allCount,
   loading,
   places,
+  search,
   selectedPlaceId,
   onFocusPlace,
   onHoverPlace,
@@ -237,16 +252,17 @@ export function MapDesktopPanel({
             <div className="flex-1 overflow-y-auto p-3 space-y-2" data-testid="map-desktop-places-list">
               {loading && places.length === 0 ? (
                 <p className="text-sm text-[var(--text-muted)] py-4 text-center">Загружаем места…</p>
+              ) : places.length === 0 && searchQuery.trim() && allCount > 0 ? (
+                <PlacesNotFound query={searchQuery} asTyped={search.asTyped} />
               ) : places.length === 0 ? (
                 <p className="text-sm text-[var(--text-muted)] py-4 text-center">
-                  {searchQuery.trim() && allCount > 0
-                    ? `По запросу «${searchQuery.trim()}» мест не найдено.`
-                    : allCount > 0
+                  {allCount > 0
                       ? 'По этому фильтру мест не найдено. Попробуйте выбрать «Все».'
                       : 'Список мест не загрузился. Проверьте связь и обновите страницу.'}
                 </p>
               ) : (
                 <>
+                  <SearchReadingNote query={searchQuery} reading={search.reading} onAsTyped={search.onAsTyped} />
                   {visiblePlaces.map((place) => {
                     const href = `/places/${place.urlSlug ?? place.id}`;
                     const isSelected = selectedPlaceId === place.id;
@@ -271,7 +287,7 @@ export function MapDesktopPanel({
                           className="flex-1 min-w-0 px-3 py-2.5 no-underline"
                         >
                           <div className="text-sm font-semibold text-[var(--text-primary)] leading-snug truncate">
-                            {place.title}
+                            <FoundTitle title={place.title} foundAs={place.foundAs} query={search.mark} />
                           </div>
                           <div className="text-xs text-[var(--text-muted)] mt-0.5 truncate">
                             {mapCategoryLabel(place.locationType)}

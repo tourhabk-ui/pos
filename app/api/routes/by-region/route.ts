@@ -14,6 +14,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { query } from '@/lib/database';
 import { publicSourceUrl } from '@/lib/text/source-attribution';
+import { loadPlaceAliases } from '@/lib/places/aliases';
 import { decodeAlertLines } from '@/lib/safety/alert-text';
 
 export const dynamic = 'force-dynamic';
@@ -131,6 +132,7 @@ export async function GET(request: NextRequest) {
       [south, north, west, east, limit]
     );
 
+    const aliases = await loadPlaceAliases();
     const routes = result.rows.map((r) => ({
       id:           r.id as string,
       title:        r.title as string,
@@ -152,6 +154,7 @@ export async function GET(request: NextRequest) {
       alertSeverity: r.alert_severity != null ? Number(r.alert_severity) : 0,
       // null — статус не записан: это не «открыто» (§4.0).
       isOpen:        (r.is_open as boolean | null) ?? null,
+      aliases:       aliases?.get(r.id as string) ?? null,
       alertsAt:      r.alerts_at ? new Date(r.alerts_at as string).getTime() : null,
     }));
 

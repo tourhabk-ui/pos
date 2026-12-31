@@ -163,7 +163,7 @@ describe('MapDesktopPanel (380 px, настоящие <a href="/places/..."> и 
         onRouteCount={50}
         allCount={386}
         loading={false}
-        places={manyPlaces}
+        places={manyPlaces} search={{ reading: null, asTyped: false, onAsTyped: () => {}, mark: null }}
         selectedPlaceId={null}
         onFocusPlace={() => {}}
       />,

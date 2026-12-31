@@ -107,7 +107,7 @@ describe('шторка списка мест', () => {
   it('ничего не нашлось — сказано словами', async () => {
     const s = await openSheet();
     fireEvent.change(s.getByRole('searchbox'), { target: { value: 'щщщ' } });
-    expect(s.getByText('По запросу «щщщ» мест не найдено.')).toBeTruthy();
+    expect(s.getByText(/^По запросу «щщщ» мест не найдено\. Искали по названиям/)).toBeTruthy();
   });
 
   it('в строке — туры и закрытие парка; нажатие открывает карточку места и не уводит со страницы', async () => {

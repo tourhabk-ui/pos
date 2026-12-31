@@ -13,7 +13,8 @@
  */
 import { useEffect, useRef, type RefObject } from 'react';
 import { MapPin } from 'lucide-react';
-import type { MapPanelPlace } from '@/components/map/MapDesktopPanel';
+import { FoundTitle, PlacesNotFound, SearchReadingNote } from '@/components/map/MapSearchText';
+import type { MapPanelPlace, MapSearchState } from '@/components/map/MapDesktopPanel';
 import { mapCategoryLabel } from '@/lib/map/v2-helpers';
 import { pushOverlay } from '@/lib/ui/overlay-stack';
 
@@ -25,6 +26,7 @@ export interface MapSearchResultsProps {
   /** Мест в списке карты до поиска: ноль после загрузки — список не пришёл. */
   total: number;
   loading: boolean;
+  search: MapSearchState;
   onPick: (place: MapPanelPlace) => void;
   onShowAll: () => void;
   onClose: () => void;
@@ -32,7 +34,7 @@ export interface MapSearchResultsProps {
   searchRef: RefObject<HTMLElement | null>;
 }
 
-export function MapSearchResults({ query, places, total, loading, onPick, onShowAll, onClose, searchRef }: MapSearchResultsProps) {
+export function MapSearchResults({ query, places, total, loading, search, onPick, onShowAll, onClose, searchRef }: MapSearchResultsProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   useEffect(() => { onCloseRef.current = onClose; });
@@ -58,7 +60,7 @@ export function MapSearchResults({ query, places, total, loading, onPick, onShow
   const message = places.length > 0 ? null
     : loading ? 'Загружаем места…'
     : total === 0 ? 'Список мест не загрузился. Проверьте связь и обновите страницу.'
-    : `По запросу «${query.trim()}» мест не найдено.`;
+    : null;
 
   return (
     <div
@@ -68,7 +70,11 @@ export function MapSearchResults({ query, places, total, loading, onPick, onShow
     >
       {message ? (
         <p role="status" className="px-4 py-3 text-sm text-[var(--text-secondary)]">{message}</p>
+      ) : places.length === 0 ? (
+        <div className="px-3 py-1"><PlacesNotFound query={query} asTyped={search.asTyped} /></div>
       ) : (
+        <>
+        {search.reading && <div className="px-3 pt-2"><SearchReadingNote query={query} reading={search.reading} onAsTyped={search.onAsTyped} /></div>}
         <ul className="divide-y divide-[var(--border)]">
           {places.slice(0, MAP_SEARCH_SHOWN).map((place) => (
             <li key={place.id}>
@@ -79,7 +85,7 @@ export function MapSearchResults({ query, places, total, loading, onPick, onShow
               >
                 <MapPin className="w-4 h-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
                 <span className="min-w-0">
-                  <span className="block text-sm font-semibold text-[var(--text-primary)]">{place.title}</span>
+                  <span className="block text-sm font-semibold text-[var(--text-primary)]"><FoundTitle title={place.title} foundAs={place.foundAs} query={search.mark} /></span>
                   <span className="block text-xs text-[var(--text-muted)]">{mapCategoryLabel(place.locationType)}</span>
                 </span>
               </button>
@@ -97,6 +103,7 @@ export function MapSearchResults({ query, places, total, loading, onPick, onShow
             </li>
           )}
         </ul>
+        </>
       )}
     </div>
   );

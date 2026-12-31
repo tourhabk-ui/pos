@@ -536,6 +536,33 @@ withPg('поиск маршрута по виду места пути', () => {
     expect(r.total).toBe(direct.rows[0].n);
   });
 
+  // Поиск на карте находит место и по другому имени (#4932). Судится сам запрос:
+  // ключ — id каталога, слитые и скрытые места имён не отдают.
+  it('другие имена видимых мест — по id каталога; у слитого и скрытого места их нет', async () => {
+    const { PLACE_ALIASES_SQL } = await import('@/lib/places/aliases');
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const add = async (id: string, extra: string) => (await client.query<{ ark_id: string }>(
+        `INSERT INTO places (id, ark_id, name, lat, lng, location_type, is_visible, merged_into_id)
+         VALUES ($1::text, gen_random_uuid(), $1::text, 53.2, 158.8, 'volcano', ${extra}) RETURNING ark_id::text`, [id])).rows[0].ark_id;
+      const seen = await add('место-с-именами', 'TRUE, NULL');
+      const hidden = await add('место-скрытое', 'FALSE, NULL');
+      const merged = await add('место-слитое', 'TRUE, gen_random_uuid()');
+      await client.query(
+        `INSERT INTO place_aliases (place_id, alias) VALUES ('место-с-именами', 'Вторая'), ('место-с-именами', 'Авача'),
+         ('место-скрытое', 'Скрытая'), ('место-слитое', 'Слитая')`);
+      const { rows } = await client.query<{ id: string; aliases: string[] }>(PLACE_ALIASES_SQL);
+      const byId = new Map(rows.map((r) => [r.id, r.aliases]));
+      expect(byId.get(seen)).toEqual(['Авача', 'Вторая']);
+      expect(byId.has(hidden)).toBe(false);
+      expect(byId.has(merged)).toBe(false);
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  });
+
   // ── Туры на плитке места (слово владельца 20.11) ─────────────────────────
   //
   // «На карточки мест нужно добавить туры, если они есть»: плитка места в
