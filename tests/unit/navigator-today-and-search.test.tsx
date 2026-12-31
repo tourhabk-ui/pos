@@ -47,12 +47,19 @@ const detail = (title: string) => ({
   ],
 });
 
-function server(opts: { verdictFails?: boolean } = {}) {
+/** «Осторожно»: запрета нет, но код вулкана оранжевый. */
+const CAUTION = {
+  verdict: { status: 'caution', code: 'volcano_orange', reason: 'x', unknown: [], label: 'Осторожно' },
+  signals: { alerts: [], volcanoes: [{ name: 'Мутновский', acc: 'orange' }], inSeason: null, weather: null, closures: [] },
+};
+
+function server(opts: { verdictFails?: boolean; caution?: boolean } = {}) {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     const u = String(url);
     const json = (b: unknown) => new Response(JSON.stringify(b));
     if (u.endsWith('/verdict')) {
       if (opts.verdictFails) return new Response('', { status: 500 });
+      if (opts.caution) return json(CAUTION);
       return json(verdict(u.includes(BANNED)));
     }
     if (u.startsWith('/api/routes?')) {
@@ -129,13 +136,26 @@ describe('обстановка на сегодня', () => {
     expect(screen.getAllByText(REASON).length).toBeGreaterThan(0);
   });
 
+  it('«Осторожно» и отказ проверки видны на ходу при свёрнутом листе (Bugbot к #4954)', { timeout: 30_000 }, async () => {
+    localStorage.setItem('active_trail_route_id', CALM);
+    server({ caution: true });
+    await open();
+    expect(await screen.findByRole('button', { name: /^Осторожно: .*Подробнее$/ }, { timeout: 10_000 })).toBeTruthy();
+    expect(handle().getAttribute('aria-expanded')).toBe('false');
+    cleanup();
+    server({ verdictFails: true });
+    await open();
+    expect(await screen.findByRole('button', { name: /^Обстановку на сегодня узнать не удалось/ }, { timeout: 10_000 })).toBeTruthy();
+    expect(handle().getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('спокойный маршрут — строки запрета нет', { timeout: 30_000 }, async () => {
     server();
     localStorage.setItem('active_trail_route_id', CALM);
     await open();
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u) === `/api/routes/${CALM}/verdict`)).toBe(true), { timeout: 10_000 });
     await act(async () => { await new Promise((ok) => { setTimeout(ok, 30); }); });
-    expect(document.querySelector('[data-field-ban]')).toBeNull();
+    expect(document.querySelector('[data-field-today]')).toBeNull();
   });
 });
 

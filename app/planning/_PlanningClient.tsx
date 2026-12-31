@@ -9,7 +9,7 @@ import {
   Check, ChevronRight, ChevronUp, ChevronDown, ChevronLeft, Navigation, MapPin,
   Map as MapIcon, CloudSun, Phone,
   AlertCircle, Wifi, WifiOff, X, ExternalLink, Download, Bot, Users,
-  Trash2, Binoculars, MapPinPlus, Square, Route, Crosshair, Search, Plus, LocateFixed, OctagonX,
+  Trash2, Binoculars, MapPinPlus, Square, Route, Crosshair, Search, Plus, LocateFixed,
 } from 'lucide-react';
 import { FieldActionBar, type FieldAction } from '@/components/field/FieldActionBar';
 import { useTrackRecorder } from '@/hooks/useTrackRecorder';
@@ -88,7 +88,7 @@ import {
 import { RouteProgressBar } from '@/components/field/RouteProgressBar';
 import { FieldCorridor } from '@/components/field/FieldCorridor';
 import { TrustCard } from '@/components/field/TrustCard';
-import { RouteTodayMark, RouteTodayNotice } from '@/components/field/RouteTodayNotice';
+import { RouteTodayMark, RouteTodayNotice, RouteTodayStrip, todayNeedsWords } from '@/components/field/RouteTodayNotice';
 import { useRouteToday } from '@/hooks/use-route-today';
 import { fieldWaypointsFromRoute, trackFromRoute } from '@/lib/on-route/field-waypoints';
 import { photoSrc } from '@/lib/images/variant';
@@ -4606,10 +4606,10 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         const mapGap = hasRoute && !!savedMap && !tileDl
           && (mapCoverage?.state === 'none' || mapCoverage?.state === 'partial');
         const warn = status && status.tone === 'warn' && !(hasRoute && recovery.kind === 'stale_fix') ? status : null;
-        // Развёрнутый лист показывает запрет целиком — второй раз не пишем.
+        // Развёрнутый лист показывает оценку дня целиком — второй раз не пишем.
         // Построен путь к другой точке — запрет маршрута к ней не относится.
-        const ban = !sheetOpen && !calculatedPreview && activeToday?.state === 'ok' && activeToday.data?.verdict.status === 'no' ? activeToday.data.verdict : null;
-        if (!unsaved && !mapGap && !warn && !ban) return null;
+        const today = !sheetOpen && !calculatedPreview && todayNeedsWords(activeToday) ? activeToday : undefined;
+        if (!unsaved && !mapGap && !warn && !today) return null;
         const downloading = tileDl !== null && tileDl.total > 0;
         return (
           // Стекло (решение владельца 26.09: «сделай всё-таки стекло
@@ -4621,15 +4621,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
               border: '1px solid color-mix(in srgb, var(--warning) 55%, transparent)',
               color: 'var(--warning)',
             }}>
-            {ban && (
-              <button type="button" onClick={() => setSheetOpen(true)} data-field-ban
-                aria-label={`${ban.label}: ${ban.reason}. Подробнее`}
-                className="flex items-center gap-2 min-h-[44px] text-left" style={{ color: 'var(--danger)' }}>
-                <OctagonX className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="flex-1 min-w-0 line-clamp-2 font-semibold">{ban.label}: {ban.reason}</span>
-                <ChevronRight className="w-4 h-4 shrink-0" aria-hidden="true" />
-              </button>
-            )}
+            {today && <RouteTodayStrip today={today} onOpen={() => setSheetOpen(true)} />}
             {unsaved && (
               <div className={`flex items-center gap-2 ${mapPlan ? 'min-h-[44px]' : 'min-h-[24px]'}`}>
                 <Download className="w-4 h-4 shrink-0" />
