@@ -4,6 +4,7 @@
  */
 
 import nodemailer, { type Transporter } from 'nodemailer';
+import { smtpSender } from './smtp-sender';
 import { decodeHtmlEntities } from '@/lib/html/entities';
 import { stripTags } from '@/lib/html/text';
 import { escapeHtml, safeSubject } from '@/lib/text/escape-html';
@@ -102,7 +103,7 @@ class EmailService {
       }
 
       const info = await transporter.sendMail({
-        from: process.env.SMTP_FROM || process.env.SMTP_USER,
+        from: smtpSender(process.env.SMTP_USER),
         to: options.to,
         subject: options.subject,
         html: options.html,
