@@ -28,25 +28,6 @@ export function latToTile(lat: number, zoom: number): number {
   );
 }
 
-/** Подсчёт количества тайлов для bbox на конкретном zoom */
-export function countTilesForZoom(bbox: RegionBbox, zoom: number): number {
-  const minX = lonToTile(bbox.west, zoom);
-  const maxX = lonToTile(bbox.east, zoom);
-  const minY = latToTile(bbox.north, zoom);
-  const maxY = latToTile(bbox.south, zoom);
-  return (maxX - minX + 1) * (maxY - minY + 1);
-}
-
-// Отдельного счёта «сколько всего тайлов» здесь нет.
-//
-// `countTotalTiles` складывала `countTilesForZoom` по всем зумам и не звалась
-// ниоткуда: фактическое число берут из длины списка адресов
-// (`generateTileUrls(bbox).length` — ровно то, что скачивается), а оценку
-// объёма до закачки даёт `estimateTilesMb` ниже. Проверено расчётом по всем
-// десяти регионам: обещанные в реестре диапазоны сходятся с расчётными, то
-// есть человек видит честную цифру ДО решения. Удалено 22.08.2026 как третий
-// способ посчитать одно и то же.
-
 /**
  * Генерирует массив URL тайлов OpenStreetMap для bbox на заданных zoom уровнях.
  * Порядок: от меньшего zoom к большему (сначала общий вид, потом детали).
@@ -72,29 +53,6 @@ export function generateTileUrls(
   }
 
   return urls;
-}
-
-/**
- * Оценка размера тайлов в МБ.
- * Средний тайл OpenStreetMap ~10 КБ на низких zoom, ~25 КБ на высоких.
- */
-export function estimateTilesMb(bbox: RegionBbox): number {
-  const avgKbPerZoom: Record<number, number> = {
-    7:  6,
-    8:  8,
-    9:  10,
-    10: 15,
-    11: 20,
-    12: 25,
-  };
-
-  let totalKb = 0;
-  for (const z of TILE_ZOOM_LEVELS) {
-    const count = countTilesForZoom(bbox, z);
-    totalKb += count * (avgKbPerZoom[z] ?? 15);
-  }
-
-  return Math.round(totalKb / 1024);
 }
 
 /** Прозрачный 1×1 PNG в base64 — fallback при офлайн если тайла нет в кэше */

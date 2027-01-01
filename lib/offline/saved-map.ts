@@ -71,8 +71,10 @@ export interface SavedMapRecord {
  */
 export const SAVED_PROBE_SIZE = 24;
 
+export const SAVED_MAP_PREFIX = 'trail_map_saved_';
+
 export function savedMapKey(routeId: string): string {
-  return `trail_map_saved_${routeId}`;
+  return `${SAVED_MAP_PREFIX}${routeId}`;
 }
 
 export function parseSavedMap(raw: string | null): SavedMapRecord | null {

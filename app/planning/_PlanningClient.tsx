@@ -17,6 +17,7 @@ import { FieldActionBar, type FieldAction } from '@/components/field/FieldAction
 import { useTrackRecorder } from '@/hooks/useTrackRecorder';
 import { ObservationSheet, useTrailObservationQueue } from '@/components/field/ObservationSheet';
 import { useOfflineRegion } from '@/lib/offline/useOfflineRegion';
+import { REGIONS } from '@/lib/geo/regions';
 import { MarkerType, type MapMarker, type MapMarkerGeometry } from '@/components/shared/leaflet-types';
 import { isScatteredCollection } from '@/lib/routes/geometry-compact';
 import { approachPlan, notOnRoute, ON_ROUTE_ENTRY_KM } from '@/lib/on-route/approach';
@@ -6083,7 +6084,7 @@ function PlanningTab({ onStartTrail, intro }: { onStartTrail?: (routeId: string)
       // Вес — из настоящей записи о скачанном регионе. В подписи стояло
       // «450 МБ» константой: число, которое никто не мерил, на чек-листе
       // готовности к выходу.
-      const mb = regionMeta ? Math.max(1, Math.round(regionMeta.sizeBytes / 1024 / 1024)) : null;
+      const mb = regionMeta ? Math.round(regionMeta.sizeBytes / 1e6) : null;
       return {
         ...item,
         done: mapsStatus === 'cached',
@@ -6473,9 +6474,15 @@ function PlanningTab({ onStartTrail, intro }: { onStartTrail?: (routeId: string)
                       <div className="h-1 rounded-full transition-all" style={{ background: 'var(--accent)', width: `${mapsProgress.percent}%` }} />
                     </div>
                     <p className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                      {mapsStatus === 'fetching-routes' ? 'Подготовка…' : `Скачивание ${mapsProgress.done} / ${mapsProgress.total}`}
+                      {mapsStatus === 'fetching-routes' ? 'Подготовка…' : `Скачивание ${mapsProgress.done} / ${mapsProgress.total} ${mapsProgress.unit}`}
                     </p>
                   </div>
+                )}
+                {item.id === 'maps' && mapsStatus === 'idle' && (
+                  <p className="px-4 pb-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    {REGIONS['avacha-group'].name}, ~{REGIONS['avacha-group'].mapMb} МБ. Другие районы — в{' '}
+                    <Link href="/offline/manage" className="underline" style={{ color: 'var(--ocean)' }}>«Офлайн-картах»</Link>
+                  </p>
                 )}
                 {item.id === 'maps' && mapsStatus === 'error' && mapsError && (
                   <p className="px-4 pb-2 text-[10px]" style={{ color: 'var(--danger)' }}>
