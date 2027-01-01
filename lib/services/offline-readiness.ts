@@ -11,6 +11,7 @@
  */
 
 import { query } from '@/lib/database';
+import { ROUTE_BY_CARD_ID_WHERE_SQL } from '@/lib/offline/bundle-sql';
 
 export interface OfflineReadiness {
   routeId: string;
@@ -39,9 +40,8 @@ export async function checkRouteOfflineReadiness(routeId: string): Promise<Offli
     // каждом обращении, то есть готовность офлайн-пакета не проверялась
     // вообще. Читаем мастер-таблицу с тем же фильтром видимости, который
     // должен стоять во вьюхе; подробности — в lib/services/safety/
-    // rescue-coverage.ts.
-    `SELECT geometry, mchs_phone, description FROM kamchatka_routes
-      WHERE id = $1 AND (is_visible = TRUE OR is_visible IS NULL)`,
+    // rescue-coverage.ts. Маршрут ищется и по номеру карточки.
+    `SELECT geometry, mchs_phone, description FROM kamchatka_routes kr ${ROUTE_BY_CARD_ID_WHERE_SQL}`,
     [routeId],
   );
   const r = rows[0];
