@@ -8,6 +8,7 @@
  * и добавляет его в системный промпт при первом вызове.
  */
 
+import { funnelBeacon } from '@/lib/funnel/beacon';
 import { isImeKeyEvent } from '@/lib/ui/ime';
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Sparkles, X, Send, Loader2 } from 'lucide-react';
@@ -182,6 +183,7 @@ export function AssistantButton({ pageContext }: { pageContext?: PageContext }) 
       const late = setTimeout(() => historyAbortRef.current?.abort(), HISTORY_TIMEOUT_MS);
       await historyRef.current;
       clearTimeout(late);
+      funnelBeacon('tool_kuzmich_ask', 'button');
       const res = await fetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

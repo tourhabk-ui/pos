@@ -63,10 +63,6 @@ describe('/map — та же подложка, что на полевом экр
     expect(CLIENT).toContain('<LeafletMap');
   });
 
-  it('клик по месту открывает карточку из самого тапа, не из allRoutes', () => {
-    expect(CLIENT).toMatch(/onPlaceClick=\{setVedarPlaceHit\}/);
-    expect(CLIENT).toMatch(/\{vedarPlaceHit && \(/);
-    expect(CLIENT).toMatch(/id: vedarPlaceHit\.id/);
-    expect(CLIENT).toMatch(/title: vedarPlaceHit\.name \?\? 'Место'/);
-  });
+  // «Карточка — из самого тапа, даже если места нет в списке» судит рендер:
+  // tests/unit/map-list-and-points.test.tsx.
 });

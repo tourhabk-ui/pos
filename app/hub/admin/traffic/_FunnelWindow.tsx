@@ -22,6 +22,9 @@ import { internalHref } from '@/lib/analytics/traffic-links';
 import { fmtKamchatka, kamchatkaDate, ruShort } from '@/lib/analytics/kamchatka-day';
 // Подписи статусов заявок — те же, что в CRM: второй словарь разошёлся бы с первым.
 import { STATUS_META } from '@/app/hub/admin/leads/_LeadsClient';
+import { CONTACT_CHANNEL_RU } from '@/lib/funnel/contact-channel';
+import { TOOL_STEP_RU, type ToolActions } from '@/lib/funnel/steps';
+import type { ContactClicks } from '@/lib/funnel/contact-channel';
 import VisitsBreakdown from './_VisitsBreakdown';
 
 type Range = 'today' | 'yesterday' | '7d' | '30d';
@@ -37,6 +40,43 @@ export function AllRequestsLine({ n }: { n: number | null }) {
     <p className="text-xs text-[var(--text-secondary)]">
       Все заявки за окно, всех видов: <b>{n === null ? 'не сосчитано' : n.toLocaleString('ru-RU')}</b>
       {' '}— брони туров и заявки на жильё, подбор, поездку, машину, прокат и места, без ваших и тестовых. Виды кроме брони тура считаются с того дня, как учёт заработал (дата — в сводке суток).
+    </p>
+  );
+}
+
+/**
+ * Нажатия на телефон, мессенджеры и сайт исполнителя (#4951). Нажатие — не
+ * звонок: дозвонился ли человек, Ведар не знает, и строка этого не обещает.
+ */
+export function ContactClicksLine({ clicks }: { clicks: ContactClicks | null }) {
+  const parts = clicks
+    ? [
+        ...clicks.by_channel.map((x) => `${CONTACT_CHANNEL_RU[x.channel]} — ${x.n.toLocaleString('ru-RU')}`),
+        ...(clicks.unnamed > 0 ? [`вид не записан — ${clicks.unnamed.toLocaleString('ru-RU')}`] : []),
+      ]
+    : [];
+  return (
+    <p className="text-xs text-[var(--text-secondary)]">
+      Нажатия на контакты исполнителей: <b>{clicks === null ? 'не сосчитано' : clicks.total.toLocaleString('ru-RU')}</b>
+      {parts.length > 0 && <> ({parts.join(', ')})</>}
+      {' '}— карточка тура, страница компании и планер, без ваших. Состоялся ли разговор, неизвестно.
+    </p>
+  );
+}
+
+/**
+ * Полезные действия инструмента (#4946): сколько человеко-дней не просто
+ * открыли страницу, а воспользовались ей. Рядом — визиты того же окна; одно
+ * из другого не вычитается и в проценты не переводится: шаги пишутся с выката.
+ */
+export function ToolActionsLine({ tools, visits }: { tools: ToolActions | null; visits: number | null }) {
+  const used = tools ? tools.by_step.filter((x) => x.events > 0) : [];
+  return (
+    <p className="text-xs text-[var(--text-secondary)]">
+      Полезные действия, человеко-дней: <b>{tools === null ? 'не сосчитано' : tools.visitor_days.toLocaleString('ru-RU')}</b>
+      {tools !== null && visits !== null && <> при {visits.toLocaleString('ru-RU')} визитах</>}
+      {used.length > 0 && <> ({used.map((x) => `${TOOL_STEP_RU[x.step]} — ${x.visitor_days.toLocaleString('ru-RU')}`).join(', ')})</>}
+      . Без ваших; считаются с того дня, как учёт заработал.
     </p>
   );
 }
@@ -90,6 +130,10 @@ interface DayRow extends Counts { date: string; partial: boolean }
 interface Payload {
   generated_at: string;
   report: Report;
+  /** null — замер не удался; нет поля — прежний ответ. */
+  contact_clicks?: ContactClicks | null;
+  /** null — замер не удался; нет поля — прежний ответ. */
+  tool_actions?: ToolActions | null;
   daily: DayRow[];
   daily_failed: Array<{ measure: string; error: string }>;
 }
@@ -301,6 +345,8 @@ export default function FunnelWindow() {
 
           <div className="mt-3 space-y-1">
             {r.all_requests !== undefined && <AllRequestsLine n={r.all_requests} />}
+            {data.tool_actions !== undefined && <ToolActionsLine tools={data.tool_actions} visits={r.counts.visits} />}
+            {data.contact_clicks !== undefined && <ContactClicksLine clicks={data.contact_clicks} />}
             <p className="text-xs text-[var(--text-secondary)]">
               {r.verdict_state === 'broken_link' && r.verdict
                 ? `${r.verdict.title}. ${r.verdict.suggestion}`

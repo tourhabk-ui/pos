@@ -1,3 +1,5 @@
+import { BORROWED_LINE_JOIN_SQL } from '@/lib/routes/borrowed-line';
+
 /**
  * Запросы офлайн-пакета маршрута (`/api/routes/[id]/offline-bundle`), которые
  * проверяются на настоящем PostgreSQL (tests/integration/alert-place-scope).
@@ -51,3 +53,36 @@ export function offlineBundleWaypoints(rows: ReadonlyArray<Record<string, unknow
     };
   });
 }
+
+/**
+ * Строка маршрута — по номеру карточки ИЛИ по своему.
+ *
+ * Карточка, навигатор и список маршрутов знают маршрут под номером
+ * представления `COALESCE(ark_id, id)`, а точки и линия живут на
+ * `kamchatka_routes.id` (та же развилка — lib/routes/collect-signals). До
+ * 01.01.2027 пакет искал только по `id`, и 59 маршрутов из 324 отвечали «Not
+ * found»: карту перед выходом было не сохранить. Слитая копия носит тот же
+ * номер карточки — её не берём; скрытый маршрут в пакет не утекает.
+ */
+export const ROUTE_BY_CARD_ID_WHERE_SQL = `
+  WHERE (kr.id::text = $1 OR kr.ark_id::text = $1)
+    AND (kr.is_visible = TRUE OR kr.is_visible IS NULL)
+    AND kr.merged_into_id IS NULL
+  ORDER BY (COALESCE(kr.ark_id, kr.id)::text = $1) DESC
+  LIMIT 1`;
+
+/**
+ * Линия — та же, что рисует карточка: своя, а нет своей — общая с записью того
+ * же источника (lib/routes/borrowed-line), дальше `payload`. Пока пакет знал
+ * только свою, у «Семячикский лиман – Долина гейзеров» линия уходила за край
+ * сохранённой карты на 44 км.
+ */
+export const OFFLINE_BUNDLE_ROUTE_SQL = `
+  SELECT kr.id::text AS id, kr.title, kr.description, kr.lat, kr.lng, kr.difficulty, kr.distance_km,
+         kr.elevation_gain_m, kr.duration_hours, kr.season, kr.hazards, kr.equipment,
+         kr.mchs_registration_required, kr.mchs_phone, kr.park_name,
+         ark.payload, COALESCE(kr.geometry, krs.geometry) AS geometry
+    FROM kamchatka_routes kr
+    JOIN LATERAL (SELECT COALESCE(kr.ark_id, kr.id) AS id, kr.source_url, kr.metadata AS payload) ark ON TRUE
+    ${BORROWED_LINE_JOIN_SQL}
+  ${ROUTE_BY_CARD_ID_WHERE_SQL}`;

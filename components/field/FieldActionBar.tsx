@@ -65,7 +65,7 @@ export function FieldActionBar({ actions, error, compact }: FieldActionBarProps)
 
   return (
     <div className="flex flex-col gap-2">
-      <div className={`flex overflow-x-auto ${compact ? 'gap-2' : 'gap-3 pb-1'}`}
+      <div className={`flex overflow-x-auto ${compact ? 'gap-2' : 'gap-2 min-[384px]:gap-3 pb-1'}`}
         // Три действия из четырёх стояли прижатыми влево с пустотой справа;
         // safe — чтобы при прокрутке не терялся первый значок.
         style={{ scrollbarWidth: 'none', justifyContent: 'safe center' }}>
@@ -125,7 +125,9 @@ export function FieldActionBar({ actions, error, compact }: FieldActionBarProps)
             // шире листа, и «Наблюдение» резалось краем экрана до «Наблк».
             // Кружок под палец (TAP) не меняется, делится только ширина под
             // подписью; прокрутка остаётся запасом, если действий станет пять.
-            style={{ flex: '1 1 0', minWidth: 72, maxWidth: 96 }}
+            // 64 — ширина самого кружка: при 72 четыре действия шире меню «+» на
+            // экране 360 px, и «Наблюдение» уходило за край (31.12).
+            style={{ flex: '1 1 0', minWidth: TAP + 8, maxWidth: 96 }}
           >
             <span
               className="relative flex items-center justify-center rounded-2xl"

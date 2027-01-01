@@ -4,7 +4,7 @@
  * «Закрыть» и закрывается Escape. Рендером настоящего экрана (подмена — как
  * в planner-estimate-live).
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
 import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import React from 'react';
 
@@ -18,6 +18,10 @@ vi.mock('@/hooks/useMyReferralCode', () => ({ useMyReferralCode: () => null }));
 vi.mock('@/lib/funnel/beacon', () => ({ funnelBeacon: vi.fn() }));
 
 import { PlannerClient } from '@/app/planner/_PlannerClient';
+import { loadDayDragKit } from '@/components/planner/day-drag-kit';
+
+// Перетаскивание дней грузится отдельно (planner-lazy-weight): здесь — заранее.
+beforeAll(async () => { await loadDayDragKit(); });
 
 const day = (n: number, type: string, extra: Record<string, unknown> = {}) => ({
   day: n, type, zone: 'avachinsky', title: `День ${n}`, description: '', activityType: 'volcano',
@@ -82,7 +86,7 @@ async function buildPlan() {
 describe('доступность экрана', () => {
   it('день открывается с клавиатуры: Enter на строке дня — правка', async () => {
     await buildPlan();
-    const row = screen.getByRole('button', { name: /^День 2: Мутновский вулкан — открыть правку$/ });
+    const row = await screen.findByRole('button', { name: /^День 2: Мутновский вулкан — открыть правку$/ });
     fireEvent.keyDown(row, { key: 'Enter' });
     expect(screen.getByRole('button', { name: /^День 2: Мутновский вулкан — закрыть правку$/ }).getAttribute('aria-expanded')).toBe('true');
   });

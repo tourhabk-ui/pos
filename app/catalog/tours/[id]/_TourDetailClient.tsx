@@ -80,6 +80,8 @@ import { tourCancellation } from '@/lib/tours/cancellation-words';
 import { useOptionalAuth } from '@/contexts/AuthContext';
 import { tourFaq, tourPaymentLine, tourRequestNote, type CuratedTourFaq } from '@/lib/tours/tour-faq';
 import FaqSection from '@/components/faq/FaqSection';
+import PartnerContactLink from '@/components/operators/PartnerContactLink';
+import type { ContactChannel } from '@/lib/funnel/contact-channel';
 import RegistryLine from '@/components/guides/RegistryLine';
 import type { GuidePerformer } from '@/lib/guides/registry-performer';
 import { NEUTRAL_PERFORMER_LINE } from '@/lib/guides/registry-235fz';
@@ -208,7 +210,7 @@ interface TourReview {
 
 /* ─── Helpers ─── */
 
-interface OperatorContact { label: string; href: string; icon: 'phone' | 'telegram' | 'video' | 'site' | 'whatsapp' | 'max' }
+interface OperatorContact { label: string; href: string; channel: ContactChannel; icon: 'phone' | 'telegram' | 'video' | 'site' | 'whatsapp' | 'max' }
 
 /**
  * Контакты оператора из partners.contacts. Показываем только то, что реально
@@ -232,17 +234,17 @@ function toContacts(v: unknown): OperatorContact[] {
   // кнопки «Позвонить» не говорят, чем отличаются, а турист в поле может
   // дозвониться только по одному из них.
   if (phone.length >= 11 && phone2.length >= 11) {
-    out.push({ label: formatPhone(phone), href: `tel:${phone}`, icon: 'phone' });
-    out.push({ label: formatPhone(phone2), href: `tel:${phone2}`, icon: 'phone' });
+    out.push({ label: formatPhone(phone), href: `tel:${phone}`, channel: 'phone', icon: 'phone' });
+    out.push({ label: formatPhone(phone2), href: `tel:${phone2}`, channel: 'phone', icon: 'phone' });
   } else if (phone.length >= 11) {
-    out.push({ label: 'Позвонить', href: `tel:${phone}`, icon: 'phone' });
+    out.push({ label: 'Позвонить', href: `tel:${phone}`, channel: 'phone', icon: 'phone' });
   }
 
   // WhatsApp (contacts.whatsapp, 844) — привычный канал туриста; номер в
   // E.164, wa.me принимает цифры без плюса.
   const wa = typeof o.whatsapp === 'string' ? o.whatsapp.replace(/[^\d]/g, '') : '';
   if (/^\d{10,15}$/.test(wa)) {
-    out.push({ label: 'WhatsApp', href: `https://wa.me/${wa}`, icon: 'whatsapp' });
+    out.push({ label: 'WhatsApp', href: `https://wa.me/${wa}`, channel: 'whatsapp', icon: 'whatsapp' });
   }
 
   // Личный чат менеджера (contacts.telegram_contact, 841) — куда писать;
@@ -251,19 +253,19 @@ function toContacts(v: unknown): OperatorContact[] {
   // с 29.09 это номер Анатолия, как на их сайте.
   const tgcHref = telegramContactHref(o.telegram_contact);
   if (tgcHref) {
-    out.push({ label: 'Написать в Telegram', href: tgcHref, icon: 'telegram' });
+    out.push({ label: 'Написать в Telegram', href: tgcHref, channel: 'telegram', icon: 'telegram' });
   }
 
   const tg = typeof o.telegram_channel === 'string' ? o.telegram_channel : '';
   if (tg.startsWith('https://t.me/')) {
-    out.push({ label: tgcHref ? 'Telegram-канал' : 'Telegram', href: tg, icon: 'telegram' });
+    out.push({ label: tgcHref ? 'Telegram-канал' : 'Telegram', href: tg, channel: 'telegram_channel', icon: 'telegram' });
   }
 
   // Живой канал с уловами и сплавами продаёт лучше любого текста — показываем,
   // если у партнёра он есть (владелец 07.08: TikTok «Камчатской рыбалки»).
   const tiktok = typeof o.tiktok === 'string' ? o.tiktok.trim().replace(/^@/, '') : '';
   if (/^[\w.]{2,24}$/.test(tiktok)) {
-    out.push({ label: 'TikTok', href: `https://www.tiktok.com/@${tiktok}`, icon: 'video' });
+    out.push({ label: 'TikTok', href: `https://www.tiktok.com/@${tiktok}`, channel: 'video', icon: 'video' });
   }
 
   // MAX (contacts.max) — мессенджер, на который переходят в РФ. Ссылки по
@@ -273,14 +275,14 @@ function toContacts(v: unknown): OperatorContact[] {
   // адрес max.ru: выдуманный адрес — это мёртвая кнопка на карточке.
   const max = typeof o.max === 'string' ? o.max.trim() : '';
   if (/^https:\/\/max\.ru\/[A-Za-z0-9_@.\-/]{2,64}$/.test(max)) {
-    out.push({ label: 'Написать в MAX', href: max, icon: 'max' });
+    out.push({ label: 'Написать в MAX', href: max, channel: 'max', icon: 'max' });
   }
 
   // Сайт оператора (contacts.website, 842) — прозрачность партнёрства:
   // турист вправе сверить предложение с первоисточником (аудит 08.08, п.8).
   const site = typeof o.website === 'string' ? o.website.trim() : '';
   if (/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}/i.test(site)) {
-    out.push({ label: 'Сайт оператора', href: site, icon: 'site' });
+    out.push({ label: 'Сайт оператора', href: site, channel: 'site', icon: 'site' });
   }
 
   return out;
@@ -1088,15 +1090,17 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
                   <div className="mt-4 pt-4 border-t border-[var(--border)]">
                     <div className="flex flex-wrap gap-2">
                       {primaryContacts.map(c => (
-                        <a
+                        <PartnerContactLink
                           key={c.href}
                           href={c.href}
+                          channel={c.channel}
+                          entityId={String(tour.id)}
                           {...(c.icon !== 'phone' ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
                           className="ds-btn ds-btn-secondary text-sm inline-flex items-center gap-2"
                         >
                           {c.icon === 'phone' ? <Phone className="w-4 h-4 text-[var(--ocean)]" /> : c.icon === 'video' ? <Video className="w-4 h-4 text-[var(--ocean)]" /> : c.icon === 'site' ? <Globe className="w-4 h-4 text-[var(--ocean)]" /> : c.icon === 'whatsapp' ? <MessageCircle className="w-4 h-4 text-[var(--success)]" /> : c.icon === 'max' ? <MessageSquare className="w-4 h-4 text-[var(--ocean)]" /> : <Send className="w-4 h-4 text-[var(--ocean)]" />}
                           {c.label}
-                        </a>
+                        </PartnerContactLink>
                       ))}
                       {moreContacts.length > 0 && (
                         <button
@@ -1115,15 +1119,17 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
                     {contactsOpen && moreContacts.length > 0 && (
                       <div id="operator-more-contacts" className="flex flex-wrap gap-2 mt-2">
                         {moreContacts.map(c => (
-                          <a
+                          <PartnerContactLink
                             key={c.href}
                             href={c.href}
+                            channel={c.channel}
+                            entityId={String(tour.id)}
                             {...(c.icon !== 'phone' ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
                             className="ds-btn ds-btn-secondary text-sm inline-flex items-center gap-2"
                           >
                             {c.icon === 'phone' ? <Phone className="w-4 h-4 text-[var(--ocean)]" /> : c.icon === 'video' ? <Video className="w-4 h-4 text-[var(--ocean)]" /> : c.icon === 'site' ? <Globe className="w-4 h-4 text-[var(--ocean)]" /> : c.icon === 'whatsapp' ? <MessageCircle className="w-4 h-4 text-[var(--success)]" /> : c.icon === 'max' ? <MessageSquare className="w-4 h-4 text-[var(--ocean)]" /> : <Send className="w-4 h-4 text-[var(--ocean)]" />}
                             {c.label}
-                          </a>
+                          </PartnerContactLink>
                         ))}
                       </div>
                     )}

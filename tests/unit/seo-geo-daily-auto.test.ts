@@ -4,12 +4,14 @@
  * Сеть подставная: проверяется, что уходит в Google, Яндекс и на сайт,
  * и что без ключа или при отказе источника ничего не записывается.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { generateKeyPairSync, createVerify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import {
   runDailyAuto,
+  finishDailyAuto,
   googleCredentialKind,
   serviceAccountAssertion,
   buildMetrikaPayload,
@@ -116,12 +118,12 @@ describe('автосбор сводки по дням', () => {
     expect(murl).toContain('date2=2026-12-26');
   });
 
-  it('как сейчас в GitHub: есть только токен Вебмастера и CRON_SECRET — Яндекс пишется, Google и Метрика пропускаются без записи', async () => {
+  it('есть только токен Вебмастера и CRON_SECRET — Яндекс пишется, Google и Метрика пропускаются без записи', async () => {
     const net = fakeNet();
     const site = fakeSite();
     const r = await runDailyAuto({ env: { CRON_SECRET: 'cron', YANDEX_WEBMASTER_TOKEN: 'wm' }, today: TODAY, fetcher: net.fetcher, siteFetch: site.siteFetch });
     expect(r.outcomes.map((o) => [o.source, o.state])).toEqual([['google', 'skipped_no_key'], ['yandex', 'written'], ['metrika', 'skipped_no_key']]);
-    expect(r.ok).toBe(false);
+    expect(r.ok).toBe(true);
     expect(site.posts).toHaveLength(1);
     expect(site.posts[0].body.search.engine).toBe('yandex');
     expect(net.calls.some((c) => c.url.startsWith('https://api-metrika'))).toBe(false);
@@ -261,10 +263,115 @@ describe('автосбор сводки по дням', () => {
     expect(googleCredentialKind({ GSC_OAUTH_CLIENT_ID: 'a', GSC_OAUTH_CLIENT_SECRET: 'b', GSC_OAUTH_REFRESH_TOKEN: 'c' })).toBe('oauth_refresh');
   });
 
-  it('workflow пока без расписания и по умолчанию пробный', () => {
+const CURRENT_ENV = { CRON_SECRET: 'cron', YANDEX_WEBMASTER_TOKEN: 'wm', YANDEX_OAUTH_TOKEN: 'oauth' };
+
+  it.each([false, true])('нет ключа Google: предупреждение, код 0, данные Google не записываются (dryRun=%s)', async (dryRun) => {
+    const net = fakeNet();
+    const site = fakeSite();
+    const r = await runDailyAuto({ env: CURRENT_ENV, today: TODAY, fetcher: net.fetcher, siteFetch: site.siteFetch, dryRun });
+    const state = dryRun ? 'dry' : 'written';
+    expect(r.outcomes.map((o) => [o.source, o.state])).toEqual([['google', 'skipped_no_key'], ['yandex', state], ['metrika', state]]);
+    const logs: string[] = [];
+    expect(finishDailyAuto(r, (line) => logs.push(line))).toBe(0);
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatch(/^::warning::Google: не собрано — нет ключа Google/);
+    expect(logs[0]).toContain('сохранённые данные не тронуты');
+    expect(net.calls.some((c) => c.url.includes('googleapis'))).toBe(false);
+    expect(site.posts.some((p) => p.body.search?.engine === 'google')).toBe(false);
+    expect(site.posts).toHaveLength(dryRun ? 0 : 2);
+  });
+
+  it('со всеми ключами и успешным сбором код 0 без предупреждений', async () => {
+    const r = await runDailyAuto({ env: FULL_ENV, today: TODAY, fetcher: fakeNet().fetcher, siteFetch: fakeSite().siteFetch });
+    const logs: string[] = [];
+    expect(finishDailyAuto(r, (line) => logs.push(line))).toBe(0);
+    expect(logs).toEqual([]);
+  });
+
+  it.each([
+    ['ошибка Метрики', { metrikaStatus: 403, metrika: {} }, {}, 200, 'Метрика', false],
+    ['ошибка Вебмастера', { wmQueriesFail: true }, {}, 200, 'Яндекс', false],
+    ['ошибка записи', {}, {}, 500, 'Яндекс', false],
+    ['нет CRON_SECRET', {}, { CRON_SECRET: '' }, 200, 'Яндекс', false],
+    ['ошибка Метрики в пробном запуске', { metrikaStatus: 403, metrika: {} }, {}, 200, 'Метрика', true],
+    ['пустой ответ настроенного Google', { gscDays: [] }, { GSC_SERVICE_ACCOUNT_JSON: SA }, 200, 'Google', false],
+    ['неверный ключ настроенного Google', {}, { GSC_SERVICE_ACCOUNT_JSON: 'invalid' }, 200, 'Google', false],
+  ] as Array<[string, Parameters<typeof fakeNet>[0], Record<string, string>, number, string, boolean]>)('код 1: %s', async (_name, netOpts, envOpts, status, label, dryRun) => {
+    const net = fakeNet(netOpts);
+    const site = fakeSite(status);
+    const r = await runDailyAuto({ env: { ...CURRENT_ENV, ...envOpts }, today: TODAY, fetcher: net.fetcher, siteFetch: site.siteFetch, dryRun });
+    const logs: string[] = [];
+    expect(r.ok).toBe(false);
+    expect(finishDailyAuto(r, (line) => logs.push(line))).toBe(1);
+    expect(logs.some((line) => line.startsWith('::error::' + label + ':'))).toBe(true);
+  });
+
+  it('фактический код выхода скрипта соответствует результату, неожиданная ошибка даёт 1', async () => {
+    const cases: Array<{ result?: Awaited<ReturnType<typeof runDailyAuto>>; code: number; annotation?: string }> = [];
+    const missing = await runDailyAuto({ env: CURRENT_ENV, today: TODAY, fetcher: fakeNet().fetcher, siteFetch: fakeSite().siteFetch });
+    cases.push({ result: missing, code: 0, annotation: '::warning::Google:' });
+    const failed = await runDailyAuto({ env: CURRENT_ENV, today: TODAY, fetcher: fakeNet().fetcher, siteFetch: fakeSite(500).siteFetch });
+    cases.push({ result: failed, code: 1, annotation: '::error::' });
+    cases.push({ code: 1, annotation: '::error::' });
+
+    for (const c of cases) {
+      vi.resetModules();
+      vi.doMock('@/lib/seo-geo/daily-auto', async (original) => ({
+        ...(await original<typeof import('@/lib/seo-geo/daily-auto')>()),
+        runDailyAuto: async () => {
+          if (!c.result) throw new Error('подставной сбой');
+          return c.result;
+        },
+      }));
+      const logs: string[] = [];
+      const log = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => { logs.push(args.join(' ')); });
+      const error = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { logs.push(args.join(' ')); });
+      let exited!: (code: unknown) => void;
+      const exitPromise = new Promise<unknown>((resolve) => { exited = resolve; });
+      const exit = vi.spyOn(process, 'exit').mockImplementation(((code?: unknown) => { exited(code); }) as never);
+      const summary = process.env.GITHUB_STEP_SUMMARY;
+      delete process.env.GITHUB_STEP_SUMMARY;
+      try {
+        await import('@/scripts/seo-geo-daily');
+        expect(await exitPromise).toBe(c.code);
+        expect(logs.some((line) => c.annotation && line.startsWith(c.annotation))).toBe(true);
+      } finally {
+        if (summary !== undefined) process.env.GITHUB_STEP_SUMMARY = summary;
+        log.mockRestore();
+        error.mockRestore();
+        exit.mockRestore();
+        vi.doUnmock('@/lib/seo-geo/daily-auto');
+        vi.resetModules();
+      }
+    }
+  });
+
+  it('workflow запускается ежедневно в 06:00 по Камчатке, ручной запуск по умолчанию пробный', () => {
     const wf = readFileSync(join(process.cwd(), '.github/workflows/seo-geo-daily.yml'), 'utf8');
-    expect(wf).not.toMatch(/^\s*schedule:/m);
+    expect(wf).toMatch(/^  schedule:\n    - cron: '0 18 \* \* \*'/m);
     expect(wf).toMatch(/default: true/);
     expect(wf).toContain('secrets.YANDEX_WEBMASTER_TOKEN');
+  });
+
+  it.each([
+    ['schedule', '', 'tsx scripts/seo-geo-daily.ts'],
+    ['schedule', 'true', 'tsx scripts/seo-geo-daily.ts'],
+    ['workflow_dispatch', 'false', 'tsx scripts/seo-geo-daily.ts'],
+    ['workflow_dispatch', 'true', 'tsx scripts/seo-geo-daily.ts --dry-run'],
+    ['workflow_dispatch', '', 'tsx scripts/seo-geo-daily.ts --dry-run'],
+  ])('выбор режима workflow: %s, DRY_RUN=%s', (event, dry, expected) => {
+    const wf = readFileSync(join(process.cwd(), '.github/workflows/seo-geo-daily.yml'), 'utf8');
+    const marker = '        run: |\n';
+    const start = wf.lastIndexOf(marker);
+    expect(start).toBeGreaterThan(-1);
+    const body = wf.slice(start + marker.length).split('\n').map((line) => line.replace(/^          /, '')).join('\n');
+    const script = 'npx() { printf "CALL:%s\n" "$*"; }\n' + body;
+    const emptySecrets = Object.fromEntries([...wf.matchAll(/secrets\.([A-Z0-9_]+)/g)].map((m) => [m[1], '']));
+    const out = spawnSync('bash', ['-c', script], {
+      encoding: 'utf8',
+      env: { ...emptySecrets, PATH: process.env.PATH ?? '', GITHUB_EVENT_NAME: event, DRY_RUN: dry, NODE_ENV: 'test' },
+    });
+    expect(out.status).toBe(0);
+    expect(out.stdout.trim()).toBe('CALL:' + expected);
   });
 });

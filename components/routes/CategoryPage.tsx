@@ -7,9 +7,12 @@ import RouteCard, { RouteItem } from './RouteCard';
 import { arkUrlSlugSql, catalogHref } from '@/lib/routes/url-slug';
 import { routeTourPriceLateralSql } from '@/lib/routes/route-tour-price-sql';
 import { routeTourPriceOf } from '@/lib/routes/route-tour-price';
+import { routeDurationDays } from '@/lib/routes/route-days';
+import { shownDifficultyCode } from '@/lib/routes/difficulty-scale';
 import { stripFillerLead } from '@/lib/text/filler-lead';
 import { clipAtWord } from '@/lib/text/clip-at-word';
 import Link from 'next/link';
+import { pageContainer } from '@/lib/layout/page-width';
 import { ChevronRight } from 'lucide-react';
 
 /**
@@ -19,6 +22,12 @@ import { ChevronRight } from 'lucide-react';
  * карточки.
  */
 const CARD_DESCRIPTION_MAX = 300;
+
+/** Число из базы; ноль и пустота — «не записано». */
+function positiveOrNull(value: unknown): number | null {
+  const n = value == null ? NaN : Number(value);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
 
 /**
  * SEO-страница категории (/routes/[category]) и её зонного среза
@@ -39,11 +48,16 @@ export default async function CategoryPage({ category, zone }: { category: strin
       duration_days: unknown; source_name: string | null;
       kind: string | null; url_slug: string | null;
       tour_price_from: unknown; priced_tours: unknown;
+      fig_difficulty: string | null; fig_km: unknown; fig_note: string | null;
+      fig_gain: unknown; fig_hours: unknown; fig_days: unknown;
     }>(
       `SELECT id, title, description, category, lat, lng, kind,
               ${arkUrlSlugSql('agent_route_knowledge')} AS url_slug,
               payload->>'difficulty' AS difficulty,
-              NULLIF(payload->>'duration_days', '')::numeric::int AS duration_days,
+              payload->>'duration_days' AS duration_days,
+              -- Цифры пути — из строки маршрута, как в каталоге: в payload их нет
+              -- почти ни у кого (01.01: сложность пуста у 219 из 258 маршрутов).
+              fig.fig_difficulty, fig.fig_km, fig.fig_note, fig.fig_gain, fig.fig_hours, fig.fig_days,
               source_name,
               -- Цена маршрута — из его туров (18.11 «1»), то же правило, что
               -- в каталоге (lib/routes/route-tour-price). Своей цены у записи нет.
@@ -51,6 +65,16 @@ export default async function CategoryPage({ category, zone }: { category: strin
               tp.tours      AS priced_tours
        FROM agent_route_knowledge
        ${routeTourPriceLateralSql('agent_route_knowledge', 'tp')}
+       LEFT JOIN LATERAL (
+         SELECT NULLIF(btrim(kr.difficulty), '') AS fig_difficulty, kr.distance_km AS fig_km,
+                kr.distance_note AS fig_note, kr.elevation_gain_m AS fig_gain,
+                kr.duration_hours AS fig_hours, kr.duration_days AS fig_days
+           FROM kamchatka_routes kr
+          WHERE agent_route_knowledge.kind = 'route'
+            AND (kr.id = agent_route_knowledge.id OR kr.ark_id = agent_route_knowledge.id)
+            AND kr.merged_into_id IS NULL
+          LIMIT 1
+       ) fig ON TRUE
        WHERE category = $1 AND is_visible = TRUE
          AND ($2::text IS NULL OR ${catalogZoneSql('zone')} = $2)
        -- Порядок по НАПОЛНЕННОСТИ карточки, а не по тому, с чьего сайта она
@@ -107,15 +131,20 @@ export default async function CategoryPage({ category, zone }: { category: strin
   const routes: RouteItem[] = routeResult.rows.map(r => ({
     id: r.id,
     // Адрес — по роду и ЧПУ (lib/routes/url-slug); вид карточки не меняется:
-    // род в саму карточку не передаётся, только в ссылку.
+    // род в саму карточку не передаётся, только в ссылку и в строку цифр.
     href: catalogHref({ id: r.id, kind: r.kind, urlSlug: r.url_slug }, '/routes'),
     category: r.category,
     title: r.title,
     description: clipAtWord(stripFillerLead(r.description), CARD_DESCRIPTION_MAX),
     lat: r.lat != null ? Number(r.lat) : null,
     lng: r.lng != null ? Number(r.lng) : null,
-    difficulty: r.difficulty,
-    durationDays: r.duration_days != null ? Number(r.duration_days) : null,
+    pathFigures: r.kind === 'route',
+    difficulty: shownDifficultyCode(r.fig_difficulty ?? r.difficulty, positiveOrNull(r.fig_km), positiveOrNull(r.fig_gain)),
+    durationDays: routeDurationDays(r.duration_days, r.fig_days, r.fig_hours),
+    distanceKm: positiveOrNull(r.fig_km),
+    distanceNote: r.fig_note ?? null,
+    elevationGainM: positiveOrNull(r.fig_gain),
+    durationHours: positiveOrNull(r.fig_hours),
     sourceName: r.source_name,
     tourPrice: routeTourPriceOf(r.tour_price_from, r.priced_tours),
   }));
@@ -139,7 +168,7 @@ export default async function CategoryPage({ category, zone }: { category: strin
   return (
     <>
       <Header />
-      <div className="ds-page pt-20 pb-10">
+      <div className={`${pageContainer('showcase')} ds-page pt-20 pb-10`}>
 
         {/* Breadcrumb */}
         <nav className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] mb-6">

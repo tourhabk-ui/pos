@@ -24,6 +24,8 @@ import {
   resolveFunnelWindow,
   DEFAULT_DAILY_ROWS,
 } from '@/lib/analytics/funnel-window';
+import { loadContactClicks } from '@/lib/analytics/contact-clicks';
+import { loadToolActions } from '@/lib/analytics/tool-actions';
 
 export const dynamic = 'force-dynamic';
 
@@ -57,13 +59,16 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const [report, daily] = await Promise.all([
+    const [report, daily, contacts, tools] = await Promise.all([
       buildFunnelReport(resolved.window),
       funnelByDay(now, DEFAULT_DAILY_ROWS),
+      // Не сосчиталось — null: остальная воронка от этого не падает.
+      loadContactClicks(resolved.window),
+      loadToolActions(resolved.window),
     ]);
     return NextResponse.json({
       success: true,
-      data: { generated_at: now.toISOString(), report, daily: daily.rows, daily_failed: daily.failed },
+      data: { generated_at: now.toISOString(), report, contact_clicks: contacts, tool_actions: tools, daily: daily.rows, daily_failed: daily.failed },
     });
   } catch (e) {
     console.error('[admin/funnel-window] не удалось построить воронку:', e instanceof Error ? e.message : e);

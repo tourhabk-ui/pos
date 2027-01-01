@@ -74,7 +74,7 @@ describe('миграция и писатели', () => {
     expect(hit).toMatch(/INSERT INTO page_views \([^)]*is_self\)/);
     const funnel = read('app/api/funnel/route.ts');
     expect(funnel).toContain("isSelfVisit(request.headers.get('cookie'))");
-    expect(funnel).toMatch(/INSERT INTO funnel_events \(step, entity_id, visitor_hash, is_self\)/);
+    expect(funnel).toMatch(/INSERT INTO funnel_events \([^)]*\bis_self\b[^)]*\)/);
     expect(funnel).toContain('$4::boolean');
   });
 

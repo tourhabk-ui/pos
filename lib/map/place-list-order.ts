@@ -9,9 +9,14 @@ export interface OrderedPlace { onRoute?: boolean | null; placeTours?: number | 
 export const BY_NAME_NOTE = 'По алфавиту';
 export const OFFERS_FIRST_NOTE = 'Сначала с маршрутом или турами, внутри — по алфавиту';
 
+/** К месту есть туры. Число не прочиталось — «есть» не говорим. */
+export function hasTours(p: OrderedPlace): boolean {
+  return (p.placeTours ?? 0) > 0;
+}
+
 /** Делить нечего (все такие, ни одного или не знаем, без сети) — порядок прежний, и сказано «по алфавиту». */
 export function offersFirst<T extends OrderedPlace>(places: readonly T[]): { list: readonly T[]; note: string } {
-  const has = (p: T) => p.onRoute === true || (p.placeTours ?? 0) > 0;
+  const has = (p: T) => p.onRoute === true || hasTours(p);
   const first = places.filter(has);
   if (first.length === 0 || first.length === places.length) return { list: places, note: BY_NAME_NOTE };
   return { list: [...first, ...places.filter((p) => !has(p))], note: OFFERS_FIRST_NOTE };

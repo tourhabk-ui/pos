@@ -30,7 +30,9 @@ const SHEET = SRC.slice(sheetAt, sheetEnd);
 
 describe('нижний лист «На маршруте» свёрнут по умолчанию', () => {
   it('состояние sheetOpen начинается с false и читается с диска', () => {
-    expect(SRC).toMatch(/const \[sheetOpen, setSheetOpen\] = useState\(false\)/);
+    expect(SRC).toMatch(/const \[routeSheetOpen, setSheetOpen\] = useState\(false\)/);
+    // Без цели у листа своё состояние (31.12): поиск поднимает его сам и на диск не пишет.
+    expect(SRC).toMatch(/const sheetOpen = choosing \? pickerTall : routeSheetOpen;/);
     expect(SRC).toMatch(/localStorage\.getItem\(SHEET_OPEN_KEY\) === '1'/);
     expect(SRC).toMatch(/SHEET_OPEN_KEY = 'field_sheet_open_v\d+'/);
   });

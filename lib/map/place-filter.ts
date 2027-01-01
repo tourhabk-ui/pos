@@ -17,6 +17,8 @@
  * из подписи.
  */
 
+import { ON_ROUTE_FILTER } from '@/lib/places/on-route';
+
 export interface PlaceGroup {
   id: string;
   label: string;
@@ -71,6 +73,17 @@ export function placeFilterKinds(filter: string): readonly string[] {
 export function placeMatchesFilter(kind: string | null | undefined, filter: string): boolean {
   if (filter === OTHER_PLACES) return placeGroupOf(kind) === OTHER_GROUP;
   return kind != null && placeFilterKinds(filter).includes(kind);
+}
+
+/**
+ * Отбор слоя мест целиком: вид места (или «с маршрутом») и, если дан, точный
+ * список мест по `id` слоя. Чего в слое нет — число туров, «Топ-16 МЧС», —
+ * карта знает только списком (#4941). null — без отбора.
+ */
+export function placeLayerFilterExpr(filter: string | null | undefined, only: readonly string[] | null | undefined): unknown[] | null {
+  const byKind = filter === ON_ROUTE_FILTER ? ['==', ['get', 'on_route'], true] : filter ? placeKindFilterExpr(filter) : null;
+  const byId = only ? ['in', ['get', 'id'], ['literal', [...only]]] : null;
+  return byKind && byId ? ['all', byKind, byId] : byKind ?? byId;
 }
 
 /** Выражение фильтра MapLibre по `kind` слоя мест — тот же состав чипа. */

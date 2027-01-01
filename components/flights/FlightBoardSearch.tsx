@@ -4,7 +4,8 @@
  * Поиск по уже отданному HTML табло: номер рейса или город.
  * Без JS поле есть, фильтр не работает — списки на месте.
  */
-import { useCallback, type ChangeEvent } from 'react';
+import { useCallback, useRef, type ChangeEvent } from 'react';
+import { funnelBeacon } from '@/lib/funnel/beacon';
 
 const PANELS: Array<[string, string, string]> = [
   ['delays', 'p-delays', 'Задержки'],
@@ -13,8 +14,14 @@ const PANELS: Array<[string, string, string]> = [
 ];
 
 export function FlightBoardSearch() {
+  const counted = useRef(false);
   const onInput = useCallback((e: ChangeEvent<HTMLInputElement>) => {
     const v = e.target.value.trim().toLowerCase().replace(/ё/g, 'е').replace(/[\u2010\u2011]/g, '-');
+    // Один раз на открытие табло, без текста поиска; одна буква — ещё не поиск.
+    if (v.length >= 2 && !counted.current) {
+      counted.current = true;
+      funnelBeacon('tool_flights', 'search');
+    }
     document.querySelectorAll<HTMLTableRowElement>('tr[data-f]').forEach((row) => {
       row.hidden = Boolean(v) && (row.getAttribute('data-f') ?? '').indexOf(v) < 0;
     });

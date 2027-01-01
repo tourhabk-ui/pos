@@ -158,7 +158,7 @@ describe('данные доезжают до экрана, а экран не в
     // самом деле — точками или треком. Прежняя редакция закрепляла точный
     // текст «рельефа нет в данных маршрута», и правка копирайта (09.08:
     // «голос разработчика, не продукта») ломала тест вместо инварианта.
-    expect(screen).toMatch(/\{ahead && \(/);
+    expect(screen).toMatch(/\{ahead && /);
     expect(screen).toMatch(/Точки маршрута|Трек маршрута/);
     expect(screen).not.toMatch(/Профиль[^]{0,40}схема/i);
   });
@@ -166,7 +166,7 @@ describe('данные доезжают до экрана, а экран не в
   it('профиль показывается только на достоверных высотах', () => {
     const screen = read('app/planning/_PlanningClient.tsx');
     expect(screen).toMatch(/rel\.reliable === true/);
-    expect(screen).toMatch(/\{ahead && \(/);
+    expect(screen).toMatch(/\{ahead && /);
   });
 });
 

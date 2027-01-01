@@ -37,13 +37,14 @@ export const maxDuration = 30;
 
 /** Тот же INSERT, что у приёмника. Расходиться им нельзя — иначе проба врёт. */
 const RECEIVER_INSERT = `
-  INSERT INTO funnel_events (step, entity_id, visitor_hash, is_self)
-  SELECT $1::varchar, $2::text, $3::varchar, $4::boolean
+  INSERT INTO funnel_events (step, entity_id, visitor_hash, is_self, source)
+  SELECT $1::varchar, $2::text, $3::varchar, $4::boolean, $5::varchar
    WHERE NOT EXISTS (
      SELECT 1 FROM funnel_events
       WHERE step = $1::varchar
         AND entity_id IS NOT DISTINCT FROM $2::text
         AND visitor_hash = $3::varchar
+        AND source IS NOT DISTINCT FROM $5::varchar
         AND created_at > NOW() - INTERVAL '60 minutes'
    )`;
 
@@ -80,6 +81,8 @@ export async function GET(req: NextRequest) {
       'beacon-check-rollback',
       // Проба — свой заход по определению (миграция 1142), хотя строка и откатывается.
       true,
+      // Вид канала есть только у нажатия на контакт (#4951).
+      null,
     ]);
     insertedRows = res.rowCount ?? 0;
     writePath = 'ok';

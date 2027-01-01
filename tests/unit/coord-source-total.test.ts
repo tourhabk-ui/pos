@@ -31,6 +31,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fieldWaypointsFromRoute } from '@/lib/on-route/field-waypoints';
 import {
   coordSourceLabel, coordIsTrustworthy, asCoordSource, type CoordSource,
 } from '@/lib/places/coord-source';
@@ -86,7 +87,8 @@ describe('полевой экран читает базу через прове�
   });
 
   it('используется asCoordSource', () => {
-    expect(FIELD).toMatch(/asCoordSource\(/);
+    const [w] = fieldWaypointsFromRoute({ waypoints: [{ lat: 53, lng: 158, position: 0, placeName: 'X', coordSource: 'osm_organic_930' }] });
+    expect(w.coordSource).toBe('unknown');
   });
 
   it('предупреждение по-прежнему показывается словами', () => {
