@@ -298,9 +298,9 @@ const SEVERITY_WHEN_UNSET = 1;
  * переправе — с severity 2 и 1, у второй к заголовку приклеен кусок текста.
  * Сравнение по полному заголовку их не сводит, сравнение по началу — сводит.
  */
-function alertFingerprint(title: string): string {
-  // Одно лавинное объявление по краю в разных словах (#5108).
-  const avalanche = kraiAvalancheKey(title);
+function alertFingerprint(title: string, type: string | null): string {
+  // Одно лавинное объявление по краю в разных словах (#5108) — только лавинного рода.
+  const avalanche = type === 'avalanche' ? kraiAvalancheKey(title) : null;
   if (avalanche) return `лавины ${avalanche}`;
   return title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 60);
 }
@@ -385,7 +385,9 @@ async function loadAlerts(
     // Запросы идут по одному: оба — на одном `q`, а он может быть клиентом
     // транзакции (CLAUDE.md §4).
     const named = await loadNamedRoadAlerts(routeTitle, q);
-    // Порядок — важность, затем порядок запроса (свежесть), а морское — после
+    // Порядок — важность, затем своё раньше зонального: из повторов остаётся
+    // первый, и копия с прямым запретом туристам (он зональным не считается)
+    // не должна уступить краевой. Дальше порядок запроса (свежесть), а морское — после
     // сухопутного той же важности (#5106): маршрут у берега тревогу о море
     // получает, но причиной «Осторожно» на суше стояла она, а не метель и
     // лавины. Первой остаётся
@@ -394,13 +396,14 @@ async function loadAlerts(
     const merged = [...named, ...rows]
       .map((r, i) => ({ r, i }))
       .sort((a, b) => (Number(b.r.severity ?? -1) - Number(a.r.severity ?? -1))
+        || Number(a.r.zonal === true) - Number(b.r.zonal === true)
         || Number(isMarineAlert(a.r.alert_type, a.r.title)) - Number(isMarineAlert(b.r.alert_type, b.r.title))
         || a.i - b.i)
       .map(({ r }) => r);
     const seen = new Set<string>();
     const out: Array<{ title: string; severity: number; type: string | null; zonal: boolean }> = [];
     for (const r of merged) {
-      const key = alertFingerprint(r.title);
+      const key = alertFingerprint(r.title, r.alert_type);
       if (key === '' || seen.has(key)) continue;
       seen.add(key);
       out.push({

@@ -233,6 +233,18 @@ describe('предупреждения 01.01.2027 (#5106, #5108)', () => {
     expect(goVerdict(s)).toMatchObject({ status: 'caution', reason: AV1 });
   });
 
+  it('из повторов остаётся строгая копия: прямой запрет не уступает краевой', async () => {
+    const s = await signals([row(AV1, 'avalanche'), { ...row(AV2, 'avalanche'), zonal: false }]);
+    expect(s.alerts).toEqual([{ title: AV2, severity: 2, type: 'avalanche', zonal: false }]);
+    expect(goVerdict(s)).toMatchObject({ status: 'no', code: 'alert_ban' });
+  });
+
+  it('объявление другого рода лавинное не вытесняет', async () => {
+    const s = await signals([row(AV1, 'info'), row(AV2, 'avalanche')]);
+    expect(s.alerts?.map((a) => a.type)).toEqual(['info', 'avalanche']);
+    expect(goVerdict(s).reason).toBe(AV2);
+  });
+
   it('более важное морское остаётся первым; одно морское — причиной остаётся оно', async () => {
     const heavier = await signals([row(AV1, 'avalanche', 1), row(SEA, 'weather', 2)]);
     expect(heavier.alerts?.[0].title).toBe(SEA);
