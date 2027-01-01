@@ -24,6 +24,8 @@ import { dayCardWarning, runLabel, safetyBlock, shortWeatherLine, tourRuns } fro
 import { planHeaderStatus } from '@/lib/safety/place-zones';
 import { SafetyBlock } from '@/components/planner/SafetyBlock';
 import { TripToday } from '@/components/planner/TripToday';
+import { BeforeTripBlock } from '@/components/trips/BeforeTripBlock';
+import type { BeforeTrip } from '@/lib/trips/trip-now-types';
 import { planDayDaylight } from '@/lib/planner/day-daylight';
 
 const LeafletMap = dynamic(() => import('@/components/shared/LeafletMap'), { ssr: false });
@@ -93,6 +95,8 @@ export interface Trip {
   plan_b?: Record<string, Array<{ tour_id?: string | null; slug?: string | null; title: string; place_href?: string | null }>>;
   /** Сводка МЧС и прочие строки блока «Безопасность и разрешения», не про форму плана. */
   safety_notes?: Array<{ type: string; severity: string; message: string }>;
+  /** Обстановка по дням — только за три дня до начала (lib/trips/before-trip, #5033). */
+  before_trip?: BeforeTrip;
 }
 
 
@@ -240,6 +244,8 @@ export function TripShareClient({ trip, token }: { trip: Trip; token: string }) 
             </div>
           )}
         </div>
+
+        {trip.before_trip && <BeforeTripBlock data={trip.before_trip} />}
 
         {/* В поездке (фича 4): сегодня/завтра — прогноз и запасные туры из share-API, предупреждения дня. */}
         <TripToday arrival={trip.arrival_date} zoneLabel={zoneName} days={trip.days.map((d) => {

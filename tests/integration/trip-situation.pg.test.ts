@@ -96,6 +96,20 @@ withPg('обстановка на день выезда — SQL', () => {
     expect(tours.find((t) => t.tourId === Number(ids.tourB))).toMatchObject({ lat: null, lng: null, zone: null });
   });
 
+  it('коды вулканов для «Перед выездом» (#5033): координаты места, время опроса, вулкан без места — мимо', async () => {
+    const { VOLCANO_CODES_SQL } = await import('@/lib/trips/before-trip');
+    await pool.query(
+      `INSERT INTO volcano_status (place_ark_id, volcano_name, name_normalized, aviation_color_code)
+       SELECT ark_id, 'AVACHINSKY', 'test-avachinsky', 'orange' FROM places WHERE id::text = $1
+       UNION ALL SELECT NULL, 'KURIL', 'test-kuril', 'red'`, [ids.place]);
+    const mine = (await pool.query(VOLCANO_CODES_SQL)).rows.filter((r: { lat: number; lng: number }) => r.lat === 53.25 && r.lng === 158.83);
+    expect(mine).toHaveLength(1);
+    expect(mine[0]).toMatchObject({ name: 'Авачинский', acc: 'orange', observed_at: null });
+    expect(mine[0].updated_at).toBeInstanceOf(Date);
+    const all = (await pool.query(VOLCANO_CODES_SQL)).rows;
+    expect(all.some((r: { name: string }) => r.name === 'KURIL')).toBe(false);
+  });
+
   it('туристы послезавтра: чат бота, аккаунт с Telegram, MAX гостя заявки', async () => {
     const { loadTouristRecipients } = await import('@/lib/trips/situation-store');
     const r = await loadTouristRecipients(D2);
