@@ -28,6 +28,7 @@ import { FoundTitle, PlaceFacts, PlacesNotFound, SearchReadingNote } from '@/com
 import { useOverlayEscape } from '@/hooks/use-modal-dialog';
 import { plural } from '@/lib/home/data-freshness';
 import { hasTours, offersFirst } from '@/lib/map/place-list-order';
+import { clusterGroupHeading } from '@/lib/map/cluster-sheet';
 import {
   MAP_LIST_BATCH_SIZE, MCHS_TOP16_CAPTION,
   buildKuzmichAreaHref, formatPresetLabels, formatShowMoreLabel,
@@ -71,6 +72,11 @@ export interface MobilePlacesSheetProps {
   onWithTours: (on: boolean) => void;
   /** Часть карты (#5020): `places` приходят уже отобранными; при запросе не действует. */
   area: MapAreaState;
+  /**
+   * Список мест одной группы (#5065): `places` — только они.
+   * «Сбросить» возвращает общий список.
+   */
+  group?: { onClear: () => void } | null;
   categoryOptions: readonly MapCategoryOption[];
   onSelectPreset: (preset: 'on_route' | 'all' | 'top16') => void;
   onSelectCategory: (id: string) => void;
@@ -105,7 +111,7 @@ function chipClass(on: boolean): string {
 
 export function MobilePlacesSheet({
   places, allCount, onRouteCount, loading, search, start, onSearchFocus, routesKnown, anyWidth = false, searchQuery, onSearchChange, activeFilter, top16Active, withTours, onWithTours,
-  area, categoryOptions, onSelectPreset, onSelectCategory, distanceTo, onPick, onClose, size, onSize, onHeight,
+  area, group = null, categoryOptions, onSelectPreset, onSelectCategory, distanceTo, onPick, onClose, size, onSize, onHeight,
 }: MobilePlacesSheetProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   useOverlayEscape(true, onClose, rootRef);
@@ -147,7 +153,7 @@ export function MobilePlacesSheet({
   const query = searchQuery.trim();
   const category = query ? null : categoryOptions.find((c) => c.id === activeFilter && !top16Active) ?? null;
   const sortNear = nearest && distanceTo !== null;
-  const listKey = `${query}|${activeFilter}|${top16Active}|${withTours}|${sortNear}|${area.on ? places.length : ''}`;
+  const listKey = `${query}|${activeFilter}|${top16Active}|${withTours}|${sortNear}|${area.on ? places.length : ''}|${group ? places.length : ''}`;
   const [batch, setBatch] = useState({ key: listKey, count: MAP_LIST_BATCH_SIZE });
   const shown = batch.key === listKey ? batch.count : MAP_LIST_BATCH_SIZE;
 
@@ -210,7 +216,7 @@ export function MobilePlacesSheet({
     : null;
   const kept = withTours ? (scope ? `${scope} · только с турами` : 'Только места с турами') : scope;
   const active = area.on && !query ? (kept ? `${kept} · в выбранной части карты` : AREA_WORDS) : kept;
-  const wholeKrai = isOn('all') && !withTours && !area.on;
+  const wholeKrai = isOn('all') && !withTours && !area.on && !group;
 
   const empty = loading && allCount === 0 ? 'Загружаем места…'
     : allCount === 0 ? 'Список мест не загрузился. Проверьте связь и обновите страницу.'
@@ -314,11 +320,13 @@ export function MobilePlacesSheet({
         <div className="flex items-center gap-1 min-h-[44px] pl-4 pr-1 border-b border-[var(--border)]">
           <div role="status" className="flex-1 min-w-0 py-1">
             <h2 id="mobile-places-title" className="text-sm font-semibold text-[var(--text-primary)] tabular-nums">
-              {loading && allCount === 0 ? 'Места на карте' : active ? `${active} · ${placesWord}` : placesWord}
+              {group ? clusterGroupHeading(list.length) : loading && allCount === 0 ? 'Места на карте' : active ? `${active} · ${placesWord}` : placesWord}
             </h2>
             {list.length > 1 && <p className="text-xs text-[var(--text-secondary)]">{order}</p>}
           </div>
-          {active && <button type="button" onClick={reset} className="shrink-0 min-h-[44px] px-2 text-xs font-semibold text-[var(--accent)]">Сбросить</button>}
+          {(active || group) && (
+            <button type="button" onClick={() => { group?.onClear(); reset(); }} className="shrink-0 min-h-[44px] px-2 text-xs font-semibold text-[var(--accent)]">Сбросить</button>
+          )}
           {distanceTo !== null && (
             <button
               type="button"
