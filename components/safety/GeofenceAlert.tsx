@@ -65,7 +65,7 @@ export function GeofenceAlert({ breach, cacheAgeHours, topOffset }: Props) {
               {zone.name}. {STATE_SUFFIX[state]}
             </p>
             {staleData && (
-              <p className="text-[10px] mt-1 opacity-70">
+              <p className="text-xs mt-1 opacity-90">
                 Данные зон получены {Math.round(cacheAgeHours!)} ч назад
               </p>
             )}
@@ -80,7 +80,7 @@ export function GeofenceAlert({ breach, cacheAgeHours, topOffset }: Props) {
         </div>
         <div className="px-4 pb-3 flex items-center gap-3">
           <AlertTriangle size={13} className="flex-shrink-0 opacity-70" aria-hidden="true" />
-          <p className="text-[11px] opacity-80">Угроза цунами — звоните 112</p>
+          <p className="text-xs opacity-90">Угроза цунами — звоните 112</p>
           <EmergencyAction className="ml-auto text-sm font-bold underline underline-offset-2" label="112" />
         </div>
       </div>
@@ -105,15 +105,15 @@ export function GeofenceAlert({ breach, cacheAgeHours, topOffset }: Props) {
             {STATE_SUFFIX[state]} {zone.message}
           </p>
           {state !== 'inside' && (
-            <p className="text-[11px] mt-1 opacity-75">
+            <p className="text-xs mt-1 opacity-90">
               До центра зоны: {distKm} км
             </p>
           )}
-          <p className="text-[10px] mt-1.5 opacity-60">
+          <p className="text-xs mt-1.5 opacity-90">
             Геофенсинг не гарантирует безопасность вне зон
           </p>
           {staleData && (
-            <p className="text-[10px] mt-0.5 opacity-60">
+            <p className="text-xs mt-0.5 opacity-90">
               Данные зон получены {Math.round(cacheAgeHours!)} ч назад — могут быть устаревшими
             </p>
           )}
@@ -130,7 +130,7 @@ export function GeofenceAlert({ breach, cacheAgeHours, topOffset }: Props) {
 
       <div className="px-4 pb-3 flex items-center gap-3">
         <AlertTriangle size={13} className="flex-shrink-0 opacity-70" aria-hidden="true" />
-        <p className="text-[11px] opacity-80">
+        <p className="text-xs opacity-90">
           Звоните 112 при угрозе жизни
         </p>
         <EmergencyAction

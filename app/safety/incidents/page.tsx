@@ -151,7 +151,7 @@ export default async function IncidentsPage() {
           <div className={pageContainer('showcase')}>
             <div className="flex items-center gap-2 mb-6">
               <AlertTriangle className="w-4 h-4 text-[var(--danger)]" />
-              <span className="text-[var(--danger)] font-bold tracking-[0.4em] uppercase text-[10px]">
+              <span className="text-[var(--danger)] font-bold tracking-[0.4em] uppercase text-xs">
                 Безопасность
               </span>
             </div>
