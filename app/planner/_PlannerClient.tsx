@@ -12,7 +12,7 @@ import { parseInterestWords } from '@/lib/planner/interest-words';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
-import { useDayDragKit, type DayDragKit } from '@/components/planner/day-drag-kit';
+import { DaysWaiting, useDayDragKit, type DayDragKit } from '@/components/planner/day-drag-kit';
 import {
   Check, AlertTriangle, Sparkles, Loader,
   Wind, GripVertical,
@@ -1508,7 +1508,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
   const [days, setDays]   = useState<DayPlan[]>([]);
   const [loading, setLoading] = useState(false);
   // Просится с началом сборки — к готовому плану перетаскивание уже здесь.
-  const dayKit = useDayDragKit(loading || days.length > 0);
+  const dayKit = useDayDragKit(loading || offlineSnapshot !== null, days.length > 0);
   const [error, setError]   = useState('');
   // Отказ правки дня (plan-ops): показывается под списком дней — баннер
   // error живёт в панели шагов анкеты, на экране плана его не видно.
@@ -3640,7 +3640,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
               </div>
 
               <PlannerLodgingProvider days={days} local={(planProfile?.tripOrigin ?? tripOrigin) === 'local'} tier={(planProfile?.budgetTier ?? budgetTier) as 'economy' | 'comfort' | 'premium'}>
-              {dayKit && <dayKit.List
+              {!dayKit ? <DaysWaiting days={days} /> : <dayKit.List
                 values={days}
                 onReorder={(newDays) => {
                   const broken = orderProblem(newDays);

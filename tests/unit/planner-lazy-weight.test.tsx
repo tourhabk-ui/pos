@@ -17,11 +17,11 @@ const DAY = { day: 1, title: 'Авачинский перевал' } as unknown 
 beforeEach(() => { vi.resetModules(); });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.doUnmock('@/components/planner/DayDrag'); vi.restoreAllMocks(); });
 
-async function list(needed = true) {
-  const { useDayDragKit } = await import('@/components/planner/day-drag-kit');
+async function list(needed = true, shown = needed) {
+  const { useDayDragKit, DaysWaiting } = await import('@/components/planner/day-drag-kit');
   function Probe() {
-    const kit = useDayDragKit(needed);
-    if (!kit) return <p>ещё грузится</p>;
+    const kit = useDayDragKit(needed, shown);
+    if (!kit) return <><p>ещё грузится</p>{shown && <DaysWaiting days={[DAY]} />}</>;
     return (
       <kit.List values={[DAY]} onReorder={() => undefined}>
         <kit.Item value={DAY}>{(start) => <>{DAY.title}{start && <button>переставить</button>}</>}</kit.Item>
@@ -51,10 +51,19 @@ describe('перетаскивание дней грузится отдельн�
     vi.useFakeTimers();
     vi.doMock('@/components/planner/DayDrag', () => new Promise(() => undefined));
     await list();
-    expect(screen.getByText('ещё грузится')).toBeTruthy();
-    await act(async () => { await vi.advanceTimersByTimeAsync(3001); });
+    expect(screen.getByTestId('days-waiting').textContent).toBe('День 1: Авачинский перевал');
+    await act(async () => { await vi.advanceTimersByTimeAsync(1501); });
+    expect(screen.queryByTestId('days-waiting')).toBeNull();
     expect(screen.getByText('Авачинский перевал')).toBeTruthy();
     expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('план ещё собирается — срок ожидания не идёт, перетаскивание не теряется', async () => {
+    vi.useFakeTimers();
+    vi.doMock('@/components/planner/DayDrag', () => new Promise(() => undefined));
+    await list(true, false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(screen.getByText('ещё грузится')).toBeTruthy();
   });
 
   it('плана нет — не просится', async () => {

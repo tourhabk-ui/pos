@@ -42,8 +42,8 @@ export const PLAIN_DAY_KIT: DayDragKit = {
   ),
 };
 
-/** Дольше этого план не ждёт: показывается без перетаскивания. */
-export const DRAG_WAIT_MS = 3000;
+/** Готовый план ждёт перетаскивание не дольше; потом дни показаны без него. */
+export const DRAG_WAIT_MS = 1500;
 
 let loaded: DayDragKit | null = null;
 
@@ -57,18 +57,36 @@ export async function loadDayDragKit(): Promise<DayDragKit> {
  * null — ещё грузится. Набор, с которым список показан, до конца страницы не
  * меняется: смена компонента пересоздала бы карточки вместе с тем, что человек
  * в них открыл.
+ *
+ * `needed` — пора грузить (идёт сборка, есть офлайн-копия), `shown` — дни уже
+ * должны быть на экране. Срок ожидания идёт только со второго: иначе медленная
+ * сеть отняла бы перетаскивание у плана, который ещё собирается.
  */
-export function useDayDragKit(needed: boolean): DayDragKit | null {
+export function useDayDragKit(needed: boolean, shown: boolean): DayDragKit | null {
   const [kit, setKit] = useState<DayDragKit | null>(loaded);
+  const want = needed || shown;
   useEffect(() => {
-    if (!needed || kit) return;
+    if (!want) return;
     let alive = true;
-    const settle = (next: DayDragKit) => { if (alive) { alive = false; setKit(next); } };
-    const timer = setTimeout(() => settle(PLAIN_DAY_KIT), DRAG_WAIT_MS);
+    const settle = (next: DayDragKit) => { if (alive) setKit((prev) => prev ?? next); };
     loadDayDragKit()
       .then(settle)
       .catch((err: unknown) => { logSwallowedFailure('planner-day-drag', 'загрузка перетаскивания дней', err); settle(PLAIN_DAY_KIT); });
-    return () => { alive = false; clearTimeout(timer); };
-  }, [needed, kit]);
+    return () => { alive = false; };
+  }, [want]);
+  useEffect(() => {
+    if (!shown || kit) return;
+    const timer = setTimeout(() => setKit((prev) => prev ?? PLAIN_DAY_KIT), DRAG_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [shown, kit]);
   return kit;
+}
+
+/** Пока набор грузится, дни плана названы, а не пропали с экрана. */
+export function DaysWaiting({ days }: { days: DayPlan[] }) {
+  return (
+    <ul className="space-y-2" aria-busy="true" data-testid="days-waiting">
+      {days.map((d, i) => <li key={i} className="ds-card p-3 text-sm text-[var(--text-primary)]">День {d.day}: {d.title}</li>)}
+    </ul>
+  );
 }
