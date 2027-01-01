@@ -13,6 +13,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 const h = vi.hoisted(() => ({
   own: [] as Array<Record<string, unknown>>,
   spare: 0,
+  leaflet: {} as Record<string, unknown>,
   peers: new Map<string, unknown>(),
   routes: [] as unknown[],
 }));
@@ -20,9 +21,10 @@ const h = vi.hoisted(() => ({
 vi.mock('next/dynamic', () => ({
   default: (load: () => unknown) => {
     const map = /LeafletMap|VedarMap/.exec(String(load))?.[0];
+    if (String(load).includes('PlaceMapSheet')) return (props: Record<string, unknown>) => <PlaceMapSheet {...(props as unknown as React.ComponentProps<typeof PlaceMapSheet>)} />;
     return (props: Record<string, unknown>) => {
       if (map === 'VedarMap') h.own.push(props);
-      if (map === 'LeafletMap') h.spare++;
+      if (map === 'LeafletMap') { h.spare++; h.leaflet = props; }
       return map ? <div data-testid={map} /> : null;
     };
   },
@@ -36,6 +38,7 @@ vi.mock('@/hooks/use-mesh', () => ({ useMesh: () => ({ peers: h.peers }) }));
 vi.mock('@/hooks/useMapQuakes', () => ({ MAP_QUAKE_HOURS: 24, useMapQuakes: () => ({ quakes: [], state: 'ok' }) }));
 vi.mock('@/lib/offline/db', () => ({ getAllOfflineRoutes: async () => h.routes }));
 
+import { PlaceMapSheet } from '@/components/map/PlaceMapSheet';
 import MapPageClient from '@/app/map/_MapPageClient';
 import { REGIONS } from '@/lib/geo/regions';
 import { builtRegionPacks } from '@/lib/map/field-base-map';
@@ -102,6 +105,53 @@ describe('/map без связи', () => {
     await waitFor(() => expect(h.own.length).toBeGreaterThan(0));
     const cell = /map-packs\/([^.]+)/.exec(broken)![1];
     expect((h.own.at(-1)!.packs as Array<{ region: string }>).map((p) => p.region)).not.toContain(cell);
+  });
+
+  describe('скачанное закрытие видно в карточке', () => {
+    const CLOSED = 'Проезд закрыт до схода снега';
+    const saved = (over: object) => ({
+      id: 'zapis', title: 'Вулкан Козельский', locationType: 'volcano', lat: 53.23, lng: 158.87,
+      description: '', activeAlerts: [CLOSED], alertsAt: Date.UTC(2026, 11, 30, 3), isOpen: null, ...over,
+    });
+    const card = () => screen.getByTestId('sheet-safety-status').textContent ?? '';
+    const tap = (hit: object) => act(async () => {
+      (h.own.at(-1)!.onPlaceClick as (p: unknown) => void)({ id: 'mesto', name: 'Вулкан Козельский', kind: 'volcano', lat: 53.2301, lng: 158.8701, ...hit });
+    });
+
+    it('номер места на карте и в списке разный — узнаётся по имени и точке', async () => {
+      h.routes = [saved({})];
+      phoneHas(AVACHA);
+      await open();
+      await waitFor(() => expect(h.own.length).toBeGreaterThan(0));
+      await tap({});
+      expect(card()).toContain(CLOSED);
+      // Тёзка в другом месте чужого закрытия не получает.
+      await tap({ lat: 54.9 });
+      expect(card()).not.toContain(CLOSED);
+      expect(card()).toContain('не проверены');
+    });
+
+    it('расстояние до места — настоящее, а не в тысячу раз больше', async () => {
+      const here = { coords: { latitude: 53.2301, longitude: 158.8701 - 0.075 } };
+      vi.stubGlobal('navigator', Object.assign(Object.create(navigator), {
+        geolocation: { watchPosition: (ok: (p: unknown) => void) => { ok(here); return 1; }, clearWatch: () => undefined },
+      }));
+      phoneHas(AVACHA);
+      await open();
+      await waitFor(() => expect(h.own.length).toBeGreaterThan(0));
+      await act(async () => { screen.getByText('GPS').closest('button')!.click(); });
+      await tap({});
+      expect(document.body.textContent).toMatch(/· 5 км от вас/);
+    });
+
+    it('и на запасной карте', async () => {
+      h.routes = [saved({})];
+      phoneHas([]);
+      await open();
+      await waitFor(() => expect(screen.getByTestId('LeafletMap')).toBeTruthy());
+      await act(async () => { (h.leaflet.onMarkerClick as (id: string) => void)('zapis'); });
+      expect(card()).toContain(CLOSED);
+    });
   });
 
   it('рядом участники группы — запасная карта: своя их не рисует', async () => {

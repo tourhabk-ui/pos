@@ -290,6 +290,8 @@ function MapGeofenceAlerts({ nearbyPlace, userPos, onDismiss }: {
  * Leaflet на ступень крупнее, как и обзор (OVERVIEW_ZOOM_LEAFLET).
  */
 const PLACE_FOCUS_ZOOM = 10;
+/** Ближе этого два одноимённых места — одно и то же. */
+const SAME_PLACE_M = 300;
 const PLACE_FOCUS_ZOOM_LEAFLET = PLACE_FOCUS_ZOOM + 1;
 
 /**
@@ -771,8 +773,14 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   const listIdOf = useCallback((id: string) => allRoutes.find((p) => p.placeId === id)?.id ?? id, [allRoutes]);
   const handleLayerPlaceClick = useCallback((hit: VedarMapPlaceHit) => {
     setSelectedPlaceId(null);
-    setVedarPlaceHit({ ...hit, id: listIdOf(hit.id) });
-  }, [listIdOf]);
+    const id = listIdOf(hit.id);
+    // В скачанном регионе номера места из слоя нет (он под прежним id), и без
+    // этой сверки карточка осталась бы без скачанного «закрыто». То же имя в
+    // той же точке — то же место.
+    const same = allRoutes.some((p) => p.id === id) ? null : allRoutes.find((p) =>
+      p.title === hit.name && haversineDistance(p.lat, p.lng, hit.lat, hit.lng) < SAME_PLACE_M);
+    setVedarPlaceHit({ ...hit, id: same?.id ?? id });
+  }, [listIdOf, allRoutes]);
   const handleLayerPlaceHover = useCallback((id: string | null) => setHoveredPlaceId(id === null ? null : listIdOf(id)), [listIdOf]);
 
   const countFor = useCallback((id: string) => {
@@ -1074,13 +1082,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       isOffline={isOffline}
       regionalAlertCount={regionalAlertCount}
       onClose={() => setVedarPlaceHit(null)}
-      distLabel={userPos
-        ? (() => {
-            const d = haversineDistance(userPos.lat, userPos.lng, vedarPlaceHit.lat, vedarPlaceHit.lng);
-            return d < 1 ? `${Math.round(d * 1000)} м` : `${d.toFixed(1)} км`;
-          })()
-        : null
-      }
+      distLabel={userPos ? formatDistanceLabel(haversineDistance(userPos.lat, userPos.lng, vedarPlaceHit.lat, vedarPlaceHit.lng)) : null}
     />
   );
 
@@ -1191,7 +1193,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             markers={allMarkers}
             height="100%"
             onMarkerClick={handleMarkerClick}
-            onZoomHandle={watchArea}
+            onZoomHandle={handleLeafletZoom}
             builtInZoom
             showUserLocation={showMyLocation}
             locationPriority="highAccuracy"
@@ -1378,17 +1380,16 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               lat: selectedPlaceData.lat,
               lng: selectedPlaceData.lng,
               description: selectedPlaceData.description,
+              urlSlug: selectedPlaceData.urlSlug,
+              // Закрытия из скачанного региона: без связи узнать о них больше неоткуда.
+              restrictions: selectedPlaceData.restrictions,
+              restrictionsAt: selectedPlaceData.restrictionsAt,
+              parkClosure: selectedPlaceData.parkClosure,
             }}
             userPos={userPos}
             isOffline={true}
             onClose={() => setSelectedPlaceId(null)}
-            distLabel={userPos
-              ? (() => {
-                  const d = haversineDistance(userPos.lat, userPos.lng, selectedPlaceData.lat, selectedPlaceData.lng);
-                  return d < 1 ? `${Math.round(d * 1000)} м` : `${d.toFixed(1)} км`;
-                })()
-              : null
-            }
+            distLabel={userPos ? formatDistanceLabel(haversineDistance(userPos.lat, userPos.lng, selectedPlaceData.lat, selectedPlaceData.lng)) : null}
           />
         )}
 
@@ -2041,13 +2042,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             isOffline={false}
             regionalAlertCount={regionalAlertCount}
             onClose={() => setSelectedPlaceId(null)}
-            distLabel={userPos
-              ? (() => {
-                  const d = haversineDistance(userPos.lat, userPos.lng, selectedPlaceData.lat, selectedPlaceData.lng);
-                  return d < 1 ? `${Math.round(d * 1000)} м` : `${d.toFixed(1)} км`;
-                })()
-              : null
-            }
+            distLabel={userPos ? formatDistanceLabel(haversineDistance(userPos.lat, userPos.lng, selectedPlaceData.lat, selectedPlaceData.lng)) : null}
           />
         )}
 
