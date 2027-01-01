@@ -30,12 +30,12 @@
  *  - Одно датированное объявление другим порядком слов («Со 2 по 5 января на
  *    территории края будет действовать лавинная опасность» и «О лавинной
  *    опасности, которая будет действовать на территории края со 2 по 5
- *    января», 01.01) — тоже одна строка: даты и все значащие слова те же.
+ *    января», 01.01) — тоже одна строка. Правило знает только лавинную
+ *    опасность по всему краю: у дорог и нескольких мест порядок слов меняет смысл.
  */
 
 import { APPROACH_TITLE_RE } from '@/lib/safety/approach-title';
 import { normalizeAlertText } from '@/lib/safety/ticker-compact';
-import { stemRu } from '@/lib/search/query-words';
 
 /**
  * Признаки локального бытового происшествия или адресной помощи в городе,
@@ -155,24 +155,28 @@ export function isSameAnnouncement(titleA: string, titleB: string): boolean {
   return a !== '' && a === topic(titleB);
 }
 
-/** Связки фразы: о явлении, месте и сроке они ничего не говорят. */
-const LINK_WORD_RE = /^(?:о|об|с|со|по|на|в|котор[а-я]*|буд[а-я]*|действ[а-я]*)$/;
+/**
+ * Слова объявления о лавинной опасности по всему краю — закрытым списком.
+ * Слово вне списка («перевал», «отменена», «будни», «не», район) — уже другое
+ * сообщение. Поэтому при любом порядке слов смысл один: явление одно,
+ * территория одна, и переставить «закрыто» и «открыто» негде.
+ */
+const KRAI_AVALANCHE_NOTICE_RE =
+  /^(?:о|с|со|по|на|в|которая|будет|действовать|действует|объявлена|лавинн(?:ая|ой|ую)|опасност[ьи]|территории|(?:камчатского )?края|январ[ья]|феврал[ья]|марта?|апрел[ья]|ма[йя]|октябр[ья]|ноябр[ья]|декабр[ья]|\d+|года?| )+$/;
 
 /**
- * Одно объявление с датами, сказанное в другом порядке слов. Сверяются числа
- * (по порядку) и набор основ значащих слов целиком: лишнее место, «отменена»
- * или другая дата — уже другое объявление. Без дат правило не работает.
+ * Одно объявление о лавинной опасности в крае, сказанное в другом порядке
+ * слов. Даты должны совпасть целиком и по порядку; без дат правило молчит.
  */
 export function isSameDatedNotice(titleA: string, titleB: string): boolean {
-  const parse = (s: string) => {
-    const words = tokenize(normalizeAlertText(s)).filter((w) => !LINK_WORD_RE.test(w));
-    return {
-      numbers: words.filter((w) => /^\d+$/.test(w)).join(' '),
-      stems: [...new Set(words.filter((w) => !/^\d+$/.test(w)).map(stemRu))].sort().join(' '),
-    };
+  const dates = (title: string): string | null => {
+    const norm = normalizeAlertText(title);
+    if (!KRAI_AVALANCHE_NOTICE_RE.test(norm) || !/лавинн/.test(norm) || !/края/.test(norm)) return null;
+    const found = tokenize(norm).filter((w) => /^\d+$/.test(w) || /^(?:янв|фев|мар|апр|ма[йя]$|окт|ноя|дек)/.test(w));
+    return found.some((w) => /^\d+$/.test(w)) ? found.join(' ') : null;
   };
-  const [a, b] = [parse(titleA), parse(titleB)];
-  return a.numbers !== '' && a.stems !== '' && a.numbers === b.numbers && a.stems === b.stems;
+  const a = dates(titleA);
+  return a !== null && a === dates(titleB);
 }
 
 function sameZones(a: FeedRowLike, b: FeedRowLike): boolean {
