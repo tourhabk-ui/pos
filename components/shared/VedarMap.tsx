@@ -156,6 +156,8 @@ interface VedarMapProps {
   zoom?: number;
   lines?: VedarMapLine[];
   showUserLocation?: boolean;
+  /** Сколько низа карты закрыто экраном вокруг, px: над ним встаёт «Своё положение не определено». */
+  bottomInset?: number;
   height?: string;
   /**
    * Отчёт карты о себе — наружу, в дополнение к собственному оверлею.
@@ -697,6 +699,7 @@ export default function VedarMap({
   lines = [],
   points = [],
   showUserLocation = false,
+  bottomInset = 0,
   height = '100%',
   onDiagnostic,
   onUnavailable,
@@ -2067,7 +2070,7 @@ export default function VedarMap({
       {showUserLocation && geoDenied && (
         <div role="status"
           style={{
-            position: 'absolute', left: 12, right: 12, bottom: 12, zIndex: 5,
+            position: 'absolute', left: 12, right: 12, bottom: 12 + bottomInset, zIndex: 5,
             padding: '8px 12px', borderRadius: 10, textAlign: 'center',
             background: 'rgba(13,17,23,0.85)', color: '#fff', fontSize: 12,
           }}>

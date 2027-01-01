@@ -1171,6 +1171,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             zoom={offlineFocus || focusCenter ? PLACE_FOCUS_ZOOM : savedView.zoom}
             height="100%"
             showUserLocation={showMyLocation}
+            bottomInset={offlineBottomInset}
             showZoomButtons={false}
             // Только сохранённые: за остальными без связи ходить некуда.
             packs={savedPacks ?? []}
@@ -1269,8 +1270,9 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
 
         {/* GPS-координаты пользователя */}
         {userPos && showMyLocation && (
-          <div className="absolute bottom-20 left-3 z-[500] bg-black/60  border border-white/20 rounded-lg px-3 py-1.5">
-            <p className="text-[10px] text-white/50 uppercase tracking-wider font-mono">Вы здесь</p>
+          // Над нижней полосой: на ней координаты ложились на подпись и не читались.
+          <div data-testid="offline-my-coords" style={{ bottom: offlineBottomInset + 8 }} className="absolute left-3 z-[500] bg-black/80 border border-white/20 rounded-lg px-3 py-1.5">
+            <p className="text-xs text-white">Вы здесь</p>
             <p className="text-xs text-white font-mono">{userPos.lat.toFixed(4)}, {userPos.lng.toFixed(4)}</p>
           </div>
         )}

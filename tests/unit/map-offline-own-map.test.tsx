@@ -145,6 +145,23 @@ describe('/map без связи', () => {
       expect(document.body.textContent).toMatch(/· 5 км от вас/);
     });
 
+    it('свои координаты и отказ GPS — над нижней полосой, а не под ней', async () => {
+      const size = (name: string, get: (el: HTMLElement) => unknown) => vi.spyOn(HTMLElement.prototype, name as 'offsetTop', 'get').mockImplementation(function (this: HTMLElement) { return get(this) as number; });
+      size('offsetParent', (el) => el.parentElement);
+      size('offsetTop', () => 600);
+      vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(760);
+      vi.stubGlobal('navigator', Object.assign(Object.create(navigator), {
+        geolocation: { watchPosition: (ok: (p: unknown) => void) => { ok({ coords: { latitude: 53.03, longitude: 158.66 } }); return 1; }, clearWatch: () => undefined },
+      }));
+      phoneHas(AVACHA);
+      await open();
+      await waitFor(() => expect(h.own.length).toBeGreaterThan(0));
+      await act(async () => { screen.getByText('GPS').closest('button')!.click(); });
+      expect(screen.getByTestId('offline-my-coords').textContent).toContain('53.0300, 158.6600');
+      expect(parseInt(screen.getByTestId('offline-my-coords').style.bottom, 10)).toBeGreaterThan(160);
+      expect(h.own.at(-1)!.bottomInset).toBeGreaterThanOrEqual(160);
+    });
+
     it('и на запасной карте', async () => {
       h.routes = [saved({})];
       phoneHas([]);
