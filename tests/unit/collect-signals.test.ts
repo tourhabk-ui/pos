@@ -18,7 +18,8 @@ import { join } from 'node:path';
 import {
   collectRouteSignals, isInSeason, seasonMonthWindow, CORRIDOR_VOLCANO_KM, type QueryFn,
 } from '@/lib/routes/collect-signals';
-import { goVerdict } from '@/lib/routes/go-verdict';
+import { goVerdict, VERDICT_LABELS } from '@/lib/routes/go-verdict';
+import { routeCardVerdict } from '@/lib/routes/route-card-status';
 
 const ROUTE_ID = '00000000-0000-0000-0000-000000000001';
 
@@ -243,6 +244,25 @@ describe('предупреждения 01.01.2027 (#5106, #5108)', () => {
     const s = await signals([row(AV1, 'info'), row(AV2, 'avalanche')]);
     expect(s.alerts?.map((a) => a.type)).toEqual(['info', 'avalanche']);
     expect(goVerdict(s).reason).toBe(AV2);
+  });
+
+  it('другой род предупреждения не вытесняет названную опасность (#5109)', async () => {
+    const wind = 'Сильный ветер на акваториях';
+    const s = await signals([row(wind, 'weather'), row(wind, 'info')]);
+    expect(s.alerts?.map((a) => a.type).sort()).toEqual(['info', 'weather']);
+    expect(goVerdict({ ...s, park: { status: 'closed', title: 'Тропа', readOn: '2027-01-01' } }))
+      .toMatchObject({ status: 'no', code: 'park_closed_hazard' });
+
+    const severe = await signals([
+      row(AV1, 'weather', 3),
+      { ...row(AV1, 'park_status_unknown', 3), zonal: false },
+    ]);
+    expect(severe.alerts?.map((a) => a.type)).toContain('weather');
+    const card = routeCardVerdict({
+      verdict: { ...goVerdict(severe), label: VERDICT_LABELS[goVerdict(severe).status] },
+      signals: severe,
+    });
+    expect(card?.verdict.status).toBe('no');
   });
 
   it('более важное морское остаётся первым; одно морское — причиной остаётся оно', async () => {

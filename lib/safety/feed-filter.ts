@@ -268,7 +268,18 @@ export function filterAndDedupeFeedRows<T extends FeedRowLike>(rows: readonly T[
         if (!wrapped && !isSameDatedNotice(out[i].title, row.title)) continue;
         const rowWins = wrapped ? row.title.length > out[i].title.length : row.title.length < out[i].title.length;
         const [keep, drop] = rowWins ? [row, out[i]] : [out[i], row];
-        out[i] = strongerOf(mergeRowMeta(keep, drop), drop);
+        const joined = strongerOf(mergeRowMeta(keep, drop), drop);
+        // Разные описания одной лавинной опасности: ни запрет, ни район
+        // из второго описания не теряются (#5109).
+        const keptDescription = keep.description?.trim();
+        const droppedDescription = drop.description?.trim();
+        if (isSameDatedNotice(keep.title, drop.title) && keptDescription && droppedDescription
+            && !keptDescription.includes(droppedDescription)) {
+          joined.description = droppedDescription.includes(keptDescription)
+            ? drop.description
+            : keptDescription + '\n\n' + droppedDescription;
+        }
+        out[i] = joined;
       } else if (rel === 'b_refines') {
         out[i] = mergeRowMeta(row, out[i]);
       } else {

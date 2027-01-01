@@ -226,6 +226,21 @@ describe('список 25.12.2026: лавины и запреты у вулка�
     ]) expect(filterAndDedupeFeedRows([rows[1], { title: other }]), other).toHaveLength(2);
   });
 
+  it('сведённые лавинные объявления сохраняют разные описания и запрет (#5109)', () => {
+    const generic = 'Со 2 по 5 января на территории края будет действовать лавинная опасность';
+    const ban = 'Главное управление МЧС: туристам не рекомендуется выходить в горы, лавинная опасность со 2 по 5 января.';
+    const rows = [
+      { title: 'Со 2 по 5 января на территории края будет действовать лавинная опасность', severity: 2, description: generic },
+      { title: 'Экстренное предупреждение на 2-5 января 2027 г. (лавинная опасность)', severity: 2, description: ban },
+    ];
+    for (const input of [rows, [...rows].reverse()]) {
+      const out = filterAndDedupeFeedRows(input);
+      expect(out).toHaveLength(1);
+      expect(out[0].description).toContain(generic);
+      expect(out[0].description).toContain(ban);
+    }
+  });
+
   const DATED = 'Экстренное предупреждение на 27- 29 декабря 2026 г. (лавинная опасность)';
   const BANS = ['Шивелуч', 'Мутновский', 'Безымянный', 'Крашенинникова', 'Ключевской'].map((v) => `Вулкан ${v}: не приближаться`);
   const RADIUS = 'Вулкан Шивелуч: не ближе 10 км к вершине';

@@ -385,9 +385,7 @@ async function loadAlerts(
     // Запросы идут по одному: оба — на одном `q`, а он может быть клиентом
     // транзакции (CLAUDE.md §4).
     const named = await loadNamedRoadAlerts(routeTitle, q);
-    // Порядок — важность, затем своё раньше зонального: из повторов остаётся
-    // первый, и копия с прямым запретом туристам (он зональным не считается)
-    // не должна уступить краевой. Дальше порядок запроса (свежесть), а морское — после
+    // Порядок — важность, затем своё раньше зонального. Морское — после
     // сухопутного той же важности (#5106): маршрут у берега тревогу о море
     // получает, но причиной «Осторожно» на суше стояла она, а не метель и
     // лавины. Первой остаётся
@@ -400,13 +398,21 @@ async function loadAlerts(
         || Number(isMarineAlert(a.r.alert_type, a.r.title)) - Number(isMarineAlert(b.r.alert_type, b.r.title))
         || a.i - b.i)
       .map(({ r }) => r);
-    const seen = new Set<string>();
-    const out: Array<{ title: string; severity: number; type: string | null; zonal: boolean }> = [];
+    // Порядок показа не должен решать, какое предупреждение исчезнет.
+    // Убираем повтор, только если оставшаяся запись того же рода не слабее:
+    // важность не меньше, прямой запрет и видимость на карточке сохранены.
+    // Несравнимые записи остаются обе (#5109): сомнение — в сторону охвата.
+    type Out = { title: string; severity: number; type: string | null; zonal: boolean };
+    const covers = (a: AlertRow & { sourceTitle: string }, b: AlertRow & { sourceTitle: string }): boolean =>
+      (a.alert_type ?? null) === (b.alert_type ?? null)
+      && Number(a.severity) >= Number(b.severity)
+      && (a.zonal !== true || b.zonal === true)
+      && (a.alert_type !== 'road_closure' || a.sourceTitle === b.sourceTitle);
+    const selected: Array<{ key: string; r: AlertRow & { sourceTitle: string }; alert: Out }> = [];
     for (const r of merged) {
       const key = alertFingerprint(r.title, r.alert_type);
-      if (key === '' || seen.has(key)) continue;
-      seen.add(key);
-      out.push({
+      if (key === '') continue;
+      const alert: Out = {
         // Землетрясение с записанной глубиной очага называется с ней (#3904):
         // та же строка, что пересчёт статуса пишет месту. Дописывается после
         // отсева дублей — отпечаток считается по заголовку, как раньше.
@@ -418,8 +424,15 @@ async function loadAlerts(
         // «Не установлено» не равно «зональное»: без ответа сервера алерт
         // судится как свой, то есть строже (§4.0).
         zonal: r.zonal === true,
-      });
+      };
+      const norm = { ...r, severity: alert.severity, zonal: alert.zonal, sourceTitle: r.title };
+      if (selected.some((k) => k.key === key && covers(k.r, norm))) continue;
+      for (let i = selected.length - 1; i >= 0; i--) {
+        if (selected[i].key === key && covers(norm, selected[i].r)) selected.splice(i, 1);
+      }
+      selected.push({ key, r: norm, alert });
     }
+    const out: Out[] = selected.map((k) => k.alert);
     return out;
   } catch (err) {
     // «Не смогли узнать» возвращается вызывающему как null — и это верно.
