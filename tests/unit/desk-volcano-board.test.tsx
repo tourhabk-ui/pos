@@ -28,4 +28,20 @@ describe('табло вулканов', () => {
     expect(screen.queryByText('Сейсмика')).toBeNull();
     expect(screen.getByText('Шивелуч')).toBeTruthy();
   });
+
+  it('имя вулкана целиком: слово «Вулкан» не повторяет столбец, обрезки нет', () => {
+    const item = { ash: 'зелёный', ashKm: null, tremor: 'жёлтый', level: 'yellow' as const, ashCode: 'green' as const, tremorCode: 'yellow' as const };
+    render(
+      <DeskVolcanoBoard
+        volcanoes={{
+          sources: 'Источники — …', complete: true, more: 0,
+          items: [{ name: 'Вулкан Крашенинникова', ...item }, { name: 'Безымянный', ...item }],
+        }}
+      />,
+    );
+    const name = screen.getByText('Крашенинникова');
+    expect(name.className).not.toMatch(/truncate|line-clamp|text-ellipsis/);
+    expect(screen.getByText('Безымянный')).toBeTruthy();
+    expect(screen.queryByText(/^Вулкан Крашенинникова/)).toBeNull();
+  });
 });
