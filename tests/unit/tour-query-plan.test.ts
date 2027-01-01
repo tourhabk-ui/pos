@@ -20,7 +20,7 @@ vi.mock('@/lib/search/tour-search', async (orig) => ({
 
 import { tourQueryPlan } from '@/lib/search/tour-query-plan';
 import { findToursForQueryCounted } from '@/lib/search/tour-query-match';
-import { matchCatalogTourSearch, type CatalogFacetTour } from '@/lib/search/catalog-facets';
+import { matchCatalogTourSearch, tourMatchesMonth, type CatalogFacetTour } from '@/lib/search/catalog-facets';
 
 beforeEach(() => {
   queryMock.mockReset();
@@ -86,5 +86,33 @@ describe('«сопка» у тура с коротким именем вулка
       ({ id, title, location_type, description: 'Видна козельская сопка', season_start: null, season_end: null, duration_type: 'day' });
     queryMock.mockResolvedValue({ tours: [row(1, 'Мыс Маячный', 'coast'), row(2, 'Козельский', 'volcano')], total: 2, day: '2027-01-01' });
     expect((await findToursForQueryCounted('козельская сопка', 5)).tours.map((t) => t.id)).toEqual([2, 1]);
+  });
+});
+
+describe('записанный сезон сильнее слов в тексте', () => {
+  const row = (id: number, season: [string, string] | null) => ({
+    id, title: `Тур ${id}`, description: 'Бывает и рыбалка в феврале', duration_type: 'day', operator_name: 'Компания',
+    season_start: season?.[0] ?? null, season_end: season?.[1] ?? null,
+  });
+  const rows = [row(1, ['2027-07-01', '2027-08-31']), row(2, null), row(3, ['2027-01-01', '2027-03-31'])];
+
+  it('летний тур по «рыбалка в феврале» не приходит; без записанного сезона — остаётся, его назвал текст', async () => {
+    queryMock.mockResolvedValue({ tours: rows, total: 3, day: '2027-01-01' });
+    expect(await found('рыбалка в феврале')).toEqual([2, 3]);
+    expect(rows.filter((t) => matchCatalogTourSearch(t as unknown as CatalogFacetTour, 'рыбалка в феврале')).map((t) => t.id)).toEqual([2, 3]);
+  });
+
+  it('подходящий тур за первой сотней находится и считается', async () => {
+    const all = Array.from({ length: 130 }, (_, i) => row(i + 1, i === 129 ? ['2027-02-01', '2027-02-28'] : ['2027-07-01', '2027-08-31']));
+    queryMock.mockImplementation(async (f: { search?: string; offset?: number }) => {
+      const hit = f.search ? [] : all;
+      return { tours: hit.slice(f.offset ?? 0, (f.offset ?? 0) + 100), total: hit.length, day: '2027-01-01' };
+    });
+    expect(await findToursForQueryCounted('туры в феврале', 5)).toMatchObject({ total: 1, tours: [{ id: 130 }] });
+  });
+
+  it('сезон длиннее года: фильтр «Месяц» и поиск согласны', () => {
+    const t = { season_start: '2026-09-01', season_end: '2027-09-30' };
+    expect(tourMatchesMonth(t, 2)).toBe(true);
   });
 });

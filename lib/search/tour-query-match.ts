@@ -104,25 +104,37 @@ export async function findToursForQueryCounted(
   const text = q.trim();
   if (!text) return { tours: [], total: 0 };
   const base = { limit: COUNT_PAGE, sort: 'recommended' as const };
-  const find = (filter: { search?: string; activity_type?: string }) =>
+  const find = (filter: { search?: string; activity_type?: string; offset?: number }) =>
     queryMarketplaceTours(MarketplaceToursQuerySchema.parse({ ...base, ...filter }));
   // «Зимние туры», «рыбалка в феврале»: предмет ищется без слов о времени, а
   // время и длина сверяются с полями тура (lib/search/tour-query-plan).
   const plan = tourQueryPlan(text);
   const subject = plan.rest;
+  // Время отсеивает уже прочитанное, поэтому читаются все страницы: иначе тур
+  // за первой сотней не был бы ни показан, ни посчитан.
+  const findAll = async (filter: { search?: string; activity_type?: string }) => {
+    const first = await find(filter);
+    const tours = [...first.tours];
+    while (plan.narrowed && tours.length < first.total) {
+      const next = await find({ ...filter, offset: tours.length });
+      if (next.tours.length === 0) break;
+      tours.push(...next.tours);
+    }
+    return { tours, total: first.total };
+  };
   const [byText, bySubject, ...byKind] = await Promise.all([
-    find({ search: text }),
-    plan.narrowed ? find(subject ? { search: subject } : {}) : null,
-    ...activityTypesForQuery(subject).map((activity_type) => find({ activity_type })),
+    findAll({ search: text }),
+    plan.narrowed ? findAll(subject ? { search: subject } : {}) : null,
+    ...activityTypesForQuery(subject).map((activity_type) => findAll({ activity_type })),
   ]);
   // Внутри каждой группы порядок витрины прежний: он пришёл из запроса.
   const namedFirst = (tours: readonly MarketplaceTourRow[], words: string) => {
     const mentioned = tours.filter((t) => onlyMentioned(t, words));
     return [...tours.filter((t) => !mentioned.includes(t)), ...mentioned];
   };
-  const fits = (tours: readonly MarketplaceTourRow[]) => tours.filter((t) => tourFitsPlan(t, plan));
+  const fits = (tours: readonly MarketplaceTourRow[]) => tours.filter((t) => tourFitsPlan(t, plan) === true);
   const results = [
-    { total: byText.total, read: byText.tours.length, tours: namedFirst(byText.tours, text) },
+    { total: byText.total, read: byText.tours.length, tours: namedFirst(byText.tours.filter((t) => tourFitsPlan(t, plan) !== false), text) },
     ...(bySubject ? [{ total: bySubject.total, read: bySubject.tours.length, tours: fits(subject ? namedFirst(bySubject.tours, subject) : bySubject.tours) }] : []),
     ...byKind.map((r) => ({ total: r.total, read: r.tours.length, tours: fits(r.tours) })),
   ];

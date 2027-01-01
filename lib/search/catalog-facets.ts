@@ -14,6 +14,7 @@ import { activityLabel, locationLabel } from '@/lib/tours/labels';
 import type { FacetOptionDef, FacetSpec, FacetState, QuickPreset } from '@/lib/search/facets';
 import { QUERY_STOP_WORDS, sopkaTerms, stemRu, translateEn } from '@/lib/search/query-words';
 import { tourFitsPlan, tourQueryPlan } from '@/lib/search/tour-query-plan';
+import { seasonCoversMonth } from '@/lib/tours/season-month';
 export type { QuickPreset };
 
 export type PartySizeBucket = '1' | '2' | '3-4' | '5+';
@@ -326,17 +327,12 @@ function parseMonth(iso: string | null | undefined): number | null {
   return num >= 1 && num <= 12 ? num : null;
 }
 
-/** Проверяет, попадает ли месяц (1–12) в окно season_start..season_end, включая зимний переход через Новый год. */
+/** Идёт ли тур в месяце (1–12) по записанному сезону; правило одно с планером и поиском (`season-month`). */
 export function tourMatchesMonth(
   tour: Pick<CatalogFacetTour, 'season_start' | 'season_end'>,
   month: number,
 ): boolean {
-  const start = parseMonth(tour.season_start);
-  const end = parseMonth(tour.season_end);
-  if (start == null || end == null) return false;
-  if (start <= end) return month >= start && month <= end;
-  // Переход через год (например, ноябрь — апрель: 11..4)
-  return month >= start || month <= end;
+  return seasonCoversMonth(tour.season_start, tour.season_end, month) === true;
 }
 
 export function countToursWithoutSeason(tours: readonly Pick<CatalogFacetTour, 'season_start' | 'season_end'>[]): number {
@@ -380,10 +376,12 @@ export function matchCatalogTourSearch(tour: CatalogFacetTour, query: string): b
       tour.location_type ? locationLabel(tour.location_type) : '',
     ].join(' '),
   );
+  const plan = tourQueryPlan(query);
+  const fits = tourFitsPlan(tour, plan);
+  if (fits === false) return false;
   const asTyped = norm(query).split(/\s+/).filter(Boolean);
   if (asTyped.every((w) => hay.includes(w))) return true;
-  const plan = tourQueryPlan(query);
-  if (!tourFitsPlan(tour, plan)) return false;
+  if (fits === null) return false;
   const words = norm(plan.rest).split(/[^a-zа-я0-9-]+/).filter((w) => w && !QUERY_STOP_WORDS.has(w));
   if (words.length === 0) return plan.narrowed;
   const tokens = ` ${hay.split(/[^a-zа-я0-9]+/).join(' ')}`;

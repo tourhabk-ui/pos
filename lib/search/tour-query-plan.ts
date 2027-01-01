@@ -62,18 +62,19 @@ export function tourQueryPlan(query: string): TourQueryPlan {
 }
 
 /**
- * Подходит ли тур по времени и длине. Сезон не записан — не подходит: сказать
- * «идёт в феврале» о нём нечем. То же правило у фильтра «Месяц» каталога.
+ * Подходит ли тур по времени и длине. `null` — у тура не записан сезон или
+ * длина, судить нечем. Что делать с «не знаем», решает вызывающий: найденному
+ * одним предметом февраль не обещают (как фильтр «Месяц» каталога), а тур, чей
+ * текст сам назвал запрос, остаётся. Записанное «не подходит» — всегда отказ.
  */
 export function tourFitsPlan(
   tour: { season_start?: unknown; season_end?: unknown; duration_type?: string | null },
   plan: Pick<TourQueryPlan, 'months' | 'length'>,
-): boolean {
-  if (plan.months.length > 0) {
-    const season = seasonMonths(tour.season_start, tour.season_end);
-    if (!season || !plan.months.some((m) => season.includes(m))) return false;
-  }
-  if (plan.length === 'multi_day') return tour.duration_type === 'multi_day';
-  if (plan.length === 'day') return ['day', 'single_day', 'half_day'].includes(tour.duration_type ?? '');
-  return true;
+): boolean | null {
+  const season = plan.months.length > 0 ? seasonMonths(tour.season_start, tour.season_end) : null;
+  const inSeason = plan.months.length === 0 ? true : season && plan.months.some((m) => season.includes(m));
+  const days = tour.duration_type;
+  const inLength = !plan.length ? true : !days ? null : (days === 'multi_day') === (plan.length === 'multi_day');
+  if (inSeason === false || inLength === false) return false;
+  return inSeason && inLength;
 }
