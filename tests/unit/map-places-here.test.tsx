@@ -7,7 +7,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
-import { placesInPart, visiblePart, type MapAreaSource } from '@/lib/map/places-in-view';
+import { onHandGesture, placesInPart, visiblePart, type MapAreaSource } from '@/lib/map/places-in-view';
 
 const seen = vi.hoisted(() => ({ report: null as ((h: unknown) => void) | null, markers: 0, builtInZoom: false }));
 vi.mock('next/dynamic', () => ({
@@ -138,13 +138,35 @@ describe('список по видимой части карты', () => {
   it('без связи работает так же, встроенные кнопки масштаба остаются', async () => {
     online = false;
     render(<MapPageClient mapPackBaseUrl={null} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Найти место' }));
+    const find = await screen.findByRole('button', { name: 'Найти место' });
+    // Ручку просит именно карта без связи, а не та, что стояла до неё.
+    seen.report = null;
+    fireEvent.click(find);
     expect(seen.builtInZoom).toBe(true);
     const drag = giveMap();
     const s = within(screen.getByTestId('mobile-places-sheet'));
     drag('avacha');
     click(s, 'Показать места здесь · 1');
     expect(title(s)).toBe('В выбранной части карты · 1 место');
+  });
+});
+
+describe('карту двинул человек', () => {
+  it('колесо, двойное нажатие, два пальца и кнопка масштаба — да; один палец и нажатие на карту — нет', () => {
+    const box = document.createElement('div');
+    box.innerHTML = '<div class="leaflet-control-zoom"><a></a></div><i></i>';
+    const mark = vi.fn();
+    const stop = onHandGesture(box, mark);
+    const count = (fire: () => void) => { mark.mockClear(); fire(); return mark.mock.calls.length; };
+    const finger = { clientX: 1, clientY: 1 };
+    expect(count(() => fireEvent.wheel(box))).toBe(1);
+    expect(count(() => fireEvent.doubleClick(box))).toBe(1);
+    expect(count(() => fireEvent.touchStart(box, { touches: [finger, finger] }))).toBe(1);
+    expect(count(() => fireEvent.click(box.querySelector('a')!))).toBe(1);
+    expect(count(() => fireEvent.touchStart(box, { touches: [finger] }))).toBe(0);
+    expect(count(() => fireEvent.click(box.querySelector('i')!))).toBe(0);
+    stop();
+    expect(count(() => fireEvent.wheel(box))).toBe(0);
   });
 });
 
