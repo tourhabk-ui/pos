@@ -5,7 +5,7 @@ import { FlightBoardView } from '@/components/flights/FlightBoardView';
 import { MaxPromoCard } from '@/components/shared/MaxPromoCard';
 import { LandingCrossLink } from '@/components/landings/LandingCrossLink';
 import { kamchatkaStamp, loadPkcBoard } from '@/lib/flights/pkc-board';
-import { loadAirportMetar } from '@/lib/flights/metar';
+import { airportMetarInTime } from '@/lib/flights/metar';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { FLIGHTS_PAGE_DESCRIPTION, FLIGHTS_PAGE_TITLE } from '@/lib/seo/flights-meta';
 import { BreadcrumbJsonLd, JsonLd } from '@/components/seo/JsonLd';
@@ -45,7 +45,7 @@ export const metadata: Metadata = {
 };
 
 export default async function FlightsPage() {
-  const [board, metar] = await Promise.all([loadPkcBoard(), loadAirportMetar()]);
+  const [board, metar] = await Promise.all([loadPkcBoard(), airportMetarInTime()]);
   const hasSnapshot = board.departures.kind === 'ok' || board.arrivals.kind === 'ok';
   const dateModified = hasSnapshot ? kamchatkaStamp(board.fetchedAt).datetime : null;
   return (

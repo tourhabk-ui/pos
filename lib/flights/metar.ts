@@ -391,11 +391,16 @@ const METAR_TIMEOUT_MS = 8_000;
 /** Свой агент, как у табло: под поисковик не маскируемся. */
 const METAR_UA = 'Mozilla/5.0 (compatible; VedarBot/1.0; +https://vedarai.ru)';
 
-let metarCache: { read: MetarRead; expiresAt: number } | null = null;
-/** Последняя удачная сводка: при сбое показана она, а не пустой отказ. */
-let lastOkMetar: Metar | null = null;
-/** Запрос в пути: одновременные заходы ждут его, а не шлют каждый свой. */
-let metarInFlight: Promise<MetarRead> | null = null;
+interface MetarMemory {
+  cache: { read: MetarRead; expiresAt: number } | null;
+  /** Последняя удачная сводка: при сбое показана она, а не пустой отказ. */
+  lastOk: Metar | null;
+  /** Запрос в пути: одновременные заходы ждут его, а не шлют каждый свой. */
+  inFlight: Promise<MetarRead> | null;
+}
+/** Одна на процесс: прогрев при старте и страницы собраны порознь (см. pkc-board). */
+const shared = globalThis as typeof globalThis & { __vedarMetar?: MetarMemory };
+const mem: MetarMemory = shared.__vedarMetar ??= { cache: null, lastOk: null, inFlight: null };
 
 /**
  * Самая свежая сводка аэродрома, в которой есть погода. Строки не по
@@ -431,44 +436,71 @@ async function fetchAirportMetar(now: Date, fetchImpl: typeof fetch): Promise<Me
     if (text.trim() === '') return { kind: 'none', reason: 'за три часа сводок аэродрома нет' };
     return { kind: 'failed', reason: 'ответ сервиса — не сводка METAR' };
   } catch (err: unknown) {
-    const reason = err instanceof Error ? err.message : String(err);
-    return { kind: 'failed', reason: `сервис сводок не ответил (${reason})` };
+    // Техническая причина — в лог, человеку она не нужна.
+    console.error(`[metar] ${UHPP}: не прочитано —`, err instanceof Error ? err.message : String(err));
+    return { kind: 'failed', reason: 'сервис сводок не ответил' };
   }
 }
 
 /** Сводка Елизово: удачная помнится 5 минут, отказ — минуту. */
 export async function loadAirportMetar(now: Date = new Date(), fetchImpl: typeof fetch = fetch): Promise<MetarRead> {
-  if (metarCache && metarCache.expiresAt > now.getTime()) return metarCache.read;
-  if (metarInFlight) return metarInFlight;
-  metarInFlight = fetchAirportMetar(now, fetchImpl).then((read) => {
+  if (mem.cache && mem.cache.expiresAt > now.getTime()) return mem.cache.read;
+  if (mem.inFlight) return mem.inFlight;
+  mem.inFlight = fetchAirportMetar(now, fetchImpl).then((read) => {
     if (read.kind === 'ok') {
-      lastOkMetar = read.metar;
-      metarCache = { read, expiresAt: now.getTime() + METAR_TTL_MS };
+      mem.lastOk = read.metar;
+      mem.cache = { read, expiresAt: now.getTime() + METAR_TTL_MS };
       return read;
     }
     console.error(`[metar] ${UHPP}: ${read.reason}`);
-    if (lastOkMetar?.observedAt) {
-      const ageMin = (now.getTime() - Date.parse(lastOkMetar.observedAt)) / 60_000;
+    if (mem.lastOk?.observedAt) {
+      const ageMin = (now.getTime() - Date.parse(mem.lastOk.observedAt)) / 60_000;
       if (ageMin <= METAR_LAST_OK_MAX_MIN) {
-        const fallback: MetarRead = { kind: 'ok', metar: lastOkMetar, stale: true, refreshFailed: true };
-        metarCache = { read: fallback, expiresAt: now.getTime() + METAR_FAIL_TTL_MS };
+        const fallback: MetarRead = { kind: 'ok', metar: mem.lastOk, stale: true, refreshFailed: true };
+        mem.cache = { read: fallback, expiresAt: now.getTime() + METAR_FAIL_TTL_MS };
         return fallback;
       }
       const gone: MetarRead = { kind: 'none', reason: 'последняя полученная сводка старше 3 часов', tooOld: true };
-      metarCache = { read: gone, expiresAt: now.getTime() + METAR_FAIL_TTL_MS };
+      mem.cache = { read: gone, expiresAt: now.getTime() + METAR_FAIL_TTL_MS };
       return gone;
     }
-    metarCache = { read, expiresAt: now.getTime() + METAR_FAIL_TTL_MS };
+    mem.cache = { read, expiresAt: now.getTime() + METAR_FAIL_TTL_MS };
     return read;
-  }).finally(() => { metarInFlight = null; });
-  return metarInFlight;
+  }).finally(() => { mem.inFlight = null; });
+  return mem.inFlight;
+}
+
+/** Сколько ждать новую сводку, когда есть прошлая не старше `METAR_STALE_MIN`. */
+export const METAR_PATIENCE_MS = 1_500;
+/** Сколько ждать, когда показать нечего. */
+export const METAR_COLD_PATIENCE_MS = 2_500;
+
+/**
+ * Сводка для страницы и чата. Погода — приложение к табло: медленный сервис
+ * рейсы не держит (01.01.2027: /flights отвечал 8 с). Есть прошлая сводка,
+ * которая ещё не стара, — отдаётся она со своим временем, а новая дочитывается
+ * следом и достаётся следующему. Показать нечего — «отвечает медленно».
+ */
+export async function airportMetarInTime(now: Date = new Date(), fetchImpl: typeof fetch = fetch): Promise<MetarRead> {
+  const observed = mem.lastOk?.observedAt;
+  const recent: MetarRead | null = mem.lastOk && observed && now.getTime() - Date.parse(observed) <= METAR_STALE_MIN * 60_000
+    ? { kind: 'ok', metar: mem.lastOk, stale: false }
+    : null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<MetarRead>((resolve) => {
+    timer = setTimeout(
+      () => resolve(recent ?? { kind: 'failed', reason: 'сервис сводок отвечает медленно' }),
+      recent ? METAR_PATIENCE_MS : METAR_COLD_PATIENCE_MS,
+    );
+  });
+  return Promise.race([loadAirportMetar(now, fetchImpl), late]).finally(() => clearTimeout(timer));
 }
 
 /** Для тестов: забыть сводку. */
 export function resetMetarCache(): void {
-  metarCache = null;
-  lastOkMetar = null;
-  metarInFlight = null;
+  mem.cache = null;
+  mem.lastOk = null;
+  mem.inFlight = null;
 }
 
 
