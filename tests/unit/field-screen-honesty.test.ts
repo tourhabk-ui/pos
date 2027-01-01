@@ -43,7 +43,7 @@ describe('карта не рассказывает про GPS', () => {
 
   it('но говорит то, что знает: подложки нет, точки и линии на месте', () => {
     // Показ фразы держат рендером leaflet-map-behavior и map-without-webgl.
-    expect(TILES_MISSING_RU).toMatch(/Подложка не загрузилась, точки и линии на месте/);
+    expect(TILES_MISSING_RU).toMatch(/Подложка загрузилась не полностью, точки и линии на месте/);
     expect(TILES_MISSING_RU).not.toMatch(/GPS|координат/i);
   });
 });
