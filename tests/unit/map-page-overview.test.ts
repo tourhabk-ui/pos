@@ -31,7 +31,9 @@ describe('/map открывается обзором края', () => {
   });
 
   it('карта Ведара и запасная Leaflet стартуют с обзора', () => {
-    const vedarAt = SRC.indexOf('<VedarMap\n');
+    // Экран без связи стоит в файле раньше и открывается там, где скачано
+    // (tests/unit/map-offline-own-map.test.tsx); здесь — экран со связью.
+    const vedarAt = SRC.indexOf('<VedarMap\n', SRC.indexOf('ОНЛАЙН-РЕЖИМ'));
     expect(vedarAt).toBeGreaterThan(0);
     const vedar = SRC.slice(vedarAt, vedarAt + 3000);
     // Обзор — всегда, кроме ссылки на место (`/map?place=…`, рендером в
