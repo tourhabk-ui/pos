@@ -146,7 +146,8 @@ export async function answerAgentMessage(
   // (kuzmichTurnFacts, слово владельца 15.11 «на сайте и в тг разные
   // ответы»). Отказ одного источника не отменяет ответ: цикл инструментов
   // добудет данные сам, а отказ назван в логе.
-  const { system, guardContext } = kuzmichSystemContent(await kuzmichTurnFacts(text), { base: KUZMICH_SYSTEM + A2A_AGENT_NOTE });
+  const turnFacts = await kuzmichTurnFacts(text);
+  const { system, guardContext } = kuzmichSystemContent(turnFacts, { base: KUZMICH_SYSTEM + A2A_AGENT_NOTE });
 
   const toolRuns: ToolRun[] = [];
   const provenance: { provider?: string } = {};
@@ -197,6 +198,7 @@ export async function answerAgentMessage(
     toolRuns,
     offerTours,
     context: guardContext,
+    preloadedLive: turnFacts.live ?? [],
   });
 
   void recordKuzmichAnswer({

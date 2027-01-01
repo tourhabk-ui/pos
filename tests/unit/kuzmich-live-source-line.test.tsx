@@ -1,0 +1,307 @@
+/**
+ * Строка источника и времени под ответом Кузьмича (#5032).
+ *
+ * Сторож судит поведение: что видит человек, а не поиск строки в исходнике.
+ */
+import { describe, expect, it } from 'vitest';
+import { render } from '@testing-library/react';
+import AnswerSources from '@/components/kuzmich/AnswerSources';
+import { finishKuzmichAnswer } from '@/lib/kuzmich/answer-guards';
+import { withSosBlock } from '@/lib/safety/sos-detector';
+import { proseWords } from '@/lib/kuzmich/channel-norms';
+import { splitMaxText } from '@/lib/max/split-text';
+import {
+  appendLiveSourceLine, formatLiveSourceLine, formatStampClause, isBareGreeting,
+  packLive, preserveLiveFooter, splitKeepingLiveFooter, unpackLive, usedLiveStamps,
+  type LiveStamp,
+} from '@/lib/kuzmich/live-source-line';
+import { feedReadStamps, flightLiveStamps, tourAvailabilityLive, volcanoLiveStamps } from '@/lib/kuzmich/live-stamp-facts';
+import type { PkcBoard } from '@/lib/flights/pkc-board';
+import type { VolcanoInput } from '@/lib/kuzmich/volcano-tool';
+
+const NOW = new Date('2027-01-01T08:40:00Z'); // 20:40 по Камчатке
+const TODAY = '2027-01-01T08:40:00.000Z';
+const YESTERDAY = '2026-12-31T08:40:00.000Z';
+
+function stamp(partial: Partial<LiveStamp> & Pick<LiveStamp, 'kind' | 'source'>): LiveStamp {
+  return { verb: 'received', at: TODAY, ...partial };
+}
+
+describe('формат строки', () => {
+  it('свежие данные сегодня — время без даты', () => {
+    expect(formatStampClause(stamp({ kind: 'volcano', source: 'KVERT' }), NOW))
+      .toBe('KVERT, получено в 20:40 по Камчатке');
+  });
+
+  it('не сегодня — с датой', () => {
+    expect(formatStampClause(stamp({ kind: 'weather', source: 'Open-Meteo', at: YESTERDAY }), NOW))
+      .toBe('Open-Meteo, получено 31.12.2026 в 20:40 по Камчатке');
+    expect(formatStampClause(stamp({ kind: 'weather', source: 'Open-Meteo', at: '2027-01-02T08:40:00.000Z' }), NOW))
+      .toBe('Open-Meteo, получено 02.01 в 20:40 по Камчатке');
+  });
+
+  it('кэш — данные сохранённые', () => {
+    expect(formatStampClause(stamp({ kind: 'weather', source: 'Open-Meteo', saved: true }), NOW))
+      .toContain('данные сохранённые');
+  });
+
+  it('устаревшие — помечены', () => {
+    expect(formatStampClause(stamp({ kind: 'volcano', source: 'KVERT', stale: true }), NOW))
+      .toContain('данные устарели');
+  });
+
+  it('без времени — так и сказано', () => {
+    expect(formatStampClause(stamp({ kind: 'warning', source: 'МЧС', at: null }), NOW))
+      .toBe('МЧС, время данных неизвестно');
+  });
+
+  it('опубликовано и проверено — разные подписи', () => {
+    expect(formatStampClause(stamp({ kind: 'warning', source: 'МЧС', verb: 'published' }), NOW))
+      .toContain('опубликовано');
+    expect(formatStampClause(stamp({ kind: 'tour_seats', source: 'Ведар', verb: 'checked' }), NOW))
+      .toBe('Ведар, проверено в 20:40 по Камчатке');
+  });
+
+  it('несколько источников — одна строка через «;», без повторов', () => {
+    const line = formatLiveSourceLine([
+      stamp({ kind: 'volcano', source: 'KVERT' }),
+      stamp({ kind: 'weather', source: 'Open-Meteo' }),
+      stamp({ kind: 'volcano', source: 'KVERT' }),
+    ], NOW);
+    expect(line).toBe('Источник: KVERT, получено в 20:40 по Камчатке; Open-Meteo, получено в 20:40 по Камчатке');
+  });
+
+  it('недоступный источник не входит в строку, проверка названа', () => {
+    const line = formatLiveSourceLine([
+      stamp({ kind: 'weather', source: 'Open-Meteo', unavailable: true, at: null }),
+    ], NOW);
+    expect(line).not.toContain('Источник:');
+    expect(line).toBe('Проверить не удалось: Open-Meteo.');
+  });
+
+  it('смешанный ответ: живой источник и недоступный', () => {
+    const line = formatLiveSourceLine([
+      stamp({ kind: 'flight', source: 'табло Елизово' }),
+      stamp({ kind: 'warning', source: 'Росгидромет', unavailable: true, at: null }),
+    ], NOW);
+    expect(line).toContain('Источник: табло Елизово, получено в 20:40 по Камчатке');
+    expect(line).toContain('Проверить не удалось: Росгидромет.');
+  });
+
+  it('модель написала такую же строку — код не дублирует', () => {
+    const out = appendLiveSourceLine('Тепло.\n\nИсточник: выдумал, получено вчера', [
+      stamp({ kind: 'weather', source: 'Open-Meteo' }),
+    ], NOW);
+    expect(out.match(/Источник:/g)).toHaveLength(1);
+    expect(out).toContain('Open-Meteo');
+    expect(out).not.toContain('выдумал');
+  });
+});
+
+describe('когда строку не ставить', () => {
+  it('приветствие и ответ без живых данных — пусто', () => {
+    expect(isBareGreeting('Привет!')).toBe(true);
+    expect(usedLiveStamps({
+      question: 'Привет',
+      answer: 'Здравствуй.',
+      toolStamps: [],
+      preloaded: [stamp({ kind: 'warning', source: 'МЧС' })],
+    })).toEqual([]);
+    expect(formatLiveSourceLine([])).toBe('');
+  });
+
+  it('заранее загруженное — только если вопрос про него', () => {
+    const weather = stamp({ kind: 'weather', source: 'Open-Meteo' });
+    const idle = usedLiveStamps({ question: 'Сколько стоит тур?', answer: 'Тур стоит 10000.', toolStamps: [], preloaded: [weather] });
+    expect(idle).toEqual([]);
+    const asked = usedLiveStamps({ question: 'Какая погода на Мутновском?', answer: 'Холодно.', toolStamps: [], preloaded: [weather] });
+    expect(asked).toEqual([weather]);
+  });
+
+  it('не по теме — без строки, даже если инструмент что-то вернул', () => {
+    expect(usedLiveStamps({
+      question: 'напиши стих',
+      answer: 'Это не по теме.',
+      toolStamps: [stamp({ kind: 'weather', source: 'Open-Meteo' })],
+      nonTravel: true,
+    })).toEqual([]);
+  });
+});
+
+describe('шесть родов данных', () => {
+  const kinds: LiveStamp['kind'][] = ['weather', 'volcano', 'warning', 'closure', 'flight', 'tour_seats'];
+
+  it('у каждого рода есть свежая подпись', () => {
+    for (const kind of kinds) {
+      const line = formatLiveSourceLine([stamp({ kind, source: kind })], NOW);
+      expect(line.startsWith('Источник:')).toBe(true);
+    }
+  });
+
+  it('туры: Ведар, проверено — без числа мест и размера группы', () => {
+    const live = tourAvailabilityLive('Ближайшая дата — 02.01, свободно 4. На группу 6 чел.', TODAY);
+    const line = formatLiveSourceLine(live, NOW);
+    expect(line).toBe('Источник: Ведар, проверено в 20:40 по Камчатке');
+    expect(line).not.toMatch(/свободно|чел|групп/);
+  });
+
+  it('туры: не смог проверить — строки источника нет', () => {
+    const live = tourAvailabilityLive('Ближайшую дату проверить не смог.', TODAY);
+    expect(formatLiveSourceLine(live, NOW)).toBe('Проверить не удалось: Ведар.');
+  });
+
+  it('вулкан: время опроса, устаревший опрос помечен', () => {
+    const fresh: VolcanoInput = {
+      kvert: [{ ark: null, place_name: null, name: 'Klyuchevskoy', acc: 'orange', ash_height_m: null, observed_at: TODAY, polled_at: TODAY }],
+      kfegsDate: null, kfegs: [], vona: null,
+    };
+    expect(formatLiveSourceLine(volcanoLiveStamps(fresh, NOW.getTime()), NOW)).toContain('получено в 20:40');
+    const old = '2026-12-01T00:00:00.000Z';
+    const stale: VolcanoInput = {
+      kvert: [{ ark: null, place_name: null, name: 'Klyuchevskoy', acc: 'green', ash_height_m: null, observed_at: old, polled_at: old }],
+      kfegsDate: null, kfegs: [], vona: null,
+    };
+    expect(formatLiveSourceLine(volcanoLiveStamps(stale, NOW.getTime()), NOW)).toContain('данные устарели');
+  });
+
+  it('вулкан не прочитан — проверить не удалось', () => {
+    const unread: VolcanoInput = { kvert: null, kfegsDate: null, kfegs: null, vona: null };
+    expect(formatLiveSourceLine(volcanoLiveStamps(unread), NOW)).toBe('Проверить не удалось: KVERT.');
+  });
+
+  it('табло: время снимка; прошлый снимок — сохранённые; молчание — не строка', () => {
+    const board = (over: Partial<PkcBoard>): PkcBoard => ({
+      departures: { kind: 'ok', flights: [] },
+      arrivals: { kind: 'ok', flights: [] },
+      fetchedAt: TODAY,
+      ...over,
+    });
+    expect(formatLiveSourceLine(flightLiveStamps(board({}), NOW), NOW)).toContain('табло Елизово, получено в 20:40');
+    expect(formatLiveSourceLine(flightLiveStamps(board({ held: { directions: ['dep'], cause: 'failed' } }), NOW), NOW))
+      .toContain('данные сохранённые');
+    const dead = board({
+      departures: { kind: 'failed', reason: 'нет' },
+      arrivals: { kind: 'failed', reason: 'нет' },
+      held: undefined,
+    });
+    expect(formatLiveSourceLine(flightLiveStamps(dead, NOW), NOW)).toBe('Проверить не удалось: табло Елизово.');
+  });
+
+  it('ленты: автор и время чтения; не читались — недоступны', () => {
+    const rows = [
+      { source_key: 'mchs_rss', last_status: 'ok', last_run_at: TODAY },
+      { source_key: 'meteoalert', last_status: 'ok', last_run_at: YESTERDAY },
+      { source_key: 'visitkamchatka', last_status: 'failed', last_run_at: null },
+    ];
+    const line = formatLiveSourceLine(feedReadStamps(rows, NOW.getTime()), NOW);
+    expect(line).toContain('МЧС, получено в 20:40 по Камчатке');
+    expect(line).toContain('Росгидромет');
+    expect(line).toContain('Проверить не удалось: Минтур.');
+  });
+});
+
+describe('каналы и запасной ответ', () => {
+  const weather = stamp({ kind: 'weather', source: 'Open-Meteo' });
+  const runs = [{ name: 'get_weather', producedData: true, live: [weather] }];
+
+  it.each(['web', 'web-stream', 'telegram', 'max'] as const)('%s получает строку', (surface) => {
+    const out = finishKuzmichAnswer({
+      surface, answer: 'В городе плюс два.', question: 'Какая погода?', toolRuns: runs, context: '', now: NOW, sos: false,
+    });
+    expect(out.text).toContain('Источник: Open-Meteo, получено в 20:40 по Камчатке');
+  });
+
+  it('запасной ответ без инструментов берёт заранее загруженное', () => {
+    const out = finishKuzmichAnswer({
+      surface: 'telegram',
+      answer: 'На Мутновском холодно.',
+      question: 'Какая погода на Мутновском?',
+      toolRuns: null,
+      context: '',
+      preloadedLive: [weather],
+      now: NOW,
+      sos: false,
+    });
+    expect(out.text).toContain('Источник: Open-Meteo');
+  });
+
+  it('блок 112 не меняется: строка после него не подменяет телефоны', () => {
+    const question = 'я потерялся в горах';
+    const bare = withSosBlock('Держитесь на месте.', question).text;
+    const block = bare.slice(0, bare.indexOf('\n\n'));
+    const out = finishKuzmichAnswer({
+      surface: 'max',
+      answer: 'Держитесь на месте.',
+      question,
+      toolRuns: runs,
+      context: '',
+      now: NOW,
+    });
+    expect(out.text.startsWith(block)).toBe(true);
+    expect(out.text).toContain('Звоните 112');
+    expect(out.text).toContain('Источник: Open-Meteo');
+    expect(block).not.toContain('Источник:');
+  });
+});
+
+describe('лимит слов и разбиение', () => {
+  it('строка источника не входит в ~100 слов', () => {
+    const body = Array.from({ length: 20 }, () => 'слово').join(' ');
+    const withLine = `${body}\n\nИсточник: KVERT, получено в 20:40 по Камчатке; Open-Meteo, получено в 20:40 по Камчатке`;
+    expect(proseWords(withLine)).toBe(proseWords(body));
+  });
+
+  it('MAX сохраняет строку на последней части', () => {
+    const footer = 'Источник: Ведар, проверено в 20:40 по Камчатке';
+    const body = 'абзац '.repeat(900);
+    const split = splitMaxText(`${body}\n\n${footer}`, 400);
+    expect(split.parts[split.parts.length - 1]).toContain(footer);
+    expect(split.parts.join('\n')).toContain('Ведар');
+  });
+
+  it('если хвост не влезает в последнюю часть — он отдельным сообщением', () => {
+    const footer = 'Источник: KVERT, получено в 20:40 по Камчатке';
+    const parts = preserveLiveFooter(['x'.repeat(50)], footer, 40);
+    expect(parts[parts.length - 1]).toBe(footer);
+  });
+
+  it('разбор Telegram не теряет хвост', () => {
+    const footer = 'Источник: табло Елизово, получено в 20:40 по Камчатке';
+    const text = `${'рейс '.repeat(80)}\n\n${footer}`;
+    const split = splitKeepingLiveFooter(text, 100, (body) => ({
+      parts: [body.slice(0, 80), body.slice(80)],
+      droppedChars: 0,
+    }));
+    expect(split.parts.some((p) => p.includes(footer))).toBe(true);
+  });
+});
+
+describe('сайт: блок источников', () => {
+  it('строка и ссылка на страницу Ведара — один блок, без второй подписи', () => {
+    const line = 'Источник: KVERT, получено в 20:40 по Камчатке; Open-Meteo, получено в 20:40 по Камчатке';
+    const { container } = render(<AnswerSources
+      line={line}
+      sources={[{ title: 'Карточка места: Горелый', href: '/places/gorely' }]}
+    />);
+    expect(container.textContent).toContain(line);
+    expect(container.textContent).toContain('Карточка места: Горелый');
+    expect(container.textContent).not.toContain('Источники: Источник');
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('/places/gorely');
+    expect(container.querySelector('[data-answer="sources"]')?.className).toContain('break-words');
+  });
+
+  it('без строки ссылки остаются с подписью «Источники»', () => {
+    const { container } = render(<AnswerSources sources={[{ title: 'Погода', href: null }]} />);
+    expect(container.textContent).toBe('Источники: Погода');
+  });
+});
+
+describe('метки до обрезки', () => {
+  it('хвост снимается целиком, в текст модели не попадает', () => {
+    const packed = packLive('прогноз', [stamp({ kind: 'weather', source: 'Open-Meteo' })]);
+    const peeled = unpackLive(packed);
+    expect(peeled.text).toBe('прогноз');
+    expect(peeled.live[0]?.source).toBe('Open-Meteo');
+    expect(packed).not.toContain('прогноз' + peeled.live[0]?.source);
+  });
+});

@@ -408,6 +408,7 @@ export async function POST(request: NextRequest) {
               offerTours: loopTours?.offerTours,
               context: turnContext,
               sos: false,
+              preloadedLive: turnFacts?.live ?? [],
             });
             fullAnswer = loopTours ? withPlaceLinks(withTourLinks(finished.text, loopTours)) : finished.text;
             flushWords(fullAnswer);
@@ -459,6 +460,7 @@ export async function POST(request: NextRequest) {
                 offerTours: tours.offerTours,
                 context: turnContext,
                 sos: false,
+                preloadedLive: turnFacts?.live ?? [],
               });
               fullAnswer = withPlaceLinks(withTourLinks(finished.text, tours));
               flushWords(fullAnswer);

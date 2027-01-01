@@ -468,6 +468,15 @@ export async function loadVolcanoInput(): Promise<VolcanoInput> {
   return { kvert, kfegsDate, kfegs, vona: await loadVonaFeed() };
 }
 
+export async function volcanoStatusOutcome(
+  args: { volcano?: string },
+  nowMs: number = Date.now(),
+): Promise<{ text: string; live: import('@/lib/kuzmich/live-source-line').LiveStamp[] }> {
+  const input = await loadVolcanoInput();
+  const { volcanoLiveStamps } = await import('@/lib/kuzmich/live-stamp-facts');
+  return { text: composeVolcanoReport(input, args.volcano, nowMs), live: volcanoLiveStamps(input, nowMs) };
+}
+
 export async function volcanoStatusForKuzmich(args: { volcano?: string }): Promise<string> {
-  return composeVolcanoReport(await loadVolcanoInput(), args.volcano);
+  return (await volcanoStatusOutcome(args)).text;
 }

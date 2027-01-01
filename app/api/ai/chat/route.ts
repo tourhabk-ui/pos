@@ -735,6 +735,7 @@ async function handleChat(request: NextRequest, onStep?: (label: string) => void
       offerTours,
       context: kuzmichParts?.guardContext
         ?? [mchsBlock, geoContext, ragContext, memContext, agentInsights].filter(Boolean).join('\n\n'),
+      preloadedLive: turnFacts?.live ?? [],
     });
     answer = finished.text;
     // Туры, названные в тексте, — ссылками на свои страницы (21.11). После
