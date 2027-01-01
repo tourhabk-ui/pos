@@ -78,6 +78,14 @@ describe('фото первого экрана главной', () => {
     const { source, img } = photo();
     expect(links[0]).toContain(source.getAttribute('srcset')!);
     expect(links[1]).toContain(img.getAttribute('srcset')!);
+    // Предзагрузка с другим размером скачала бы один файл, а картинка — второй.
+    expect(links[0]).toContain(`imageSizes="${source.getAttribute('sizes')}"`);
+    expect(links[1]).toContain(`imageSizes="${img.getAttribute('sizes')}"`);
+  });
+
+  it('планшету широкий кадр отдаётся не мельче 1280: он рисуется шире окна', () => {
+    const { img } = photo();
+    expect(img.getAttribute('sizes')).toBe('max(100vw, 1280px)');
   });
 
   it('автор, лицензия и обрезка названы, ссылки ведут на страницу снимка и текст лицензии', () => {

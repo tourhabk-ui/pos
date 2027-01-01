@@ -35,10 +35,15 @@ import { PlanEntryLink } from '@/components/planner/PlanEntryLink';
  * — это делает `HERO_PHOTO_CREDIT` под сводкой.
  */
 
-/** Телефон — вертикальный кадр, всё остальное — широкий. Границы не пересекаются. */
+/**
+ * Телефон — вертикальный кадр, всё остальное — широкий. Границы не пересекаются.
+ * `sizes` широкого — не просто 100vw: на планшете первый экран выше двух третей
+ * своей ширины, `object-cover` рисует кадр шире окна (до ~1280 px), и по 100vw
+ * браузер взял бы копию мельче нужной.
+ */
 export const HERO_PHOTOS_BY_SCREEN = [
-  { src: '/images/hero/vulkan-kronotskij-portret.jpg', media: '(max-width: 640px)' },
-  { src: '/images/hero/vulkan-kronotskij.jpg', media: '(min-width: 640.02px)' },
+  { src: '/images/hero/vulkan-kronotskij-portret.jpg', media: '(max-width: 640px)', sizes: '100vw' },
+  { src: '/images/hero/vulkan-kronotskij.jpg', media: '(min-width: 640.02px)', sizes: 'max(100vw, 1280px)' },
 ] as const;
 const [PHONE_PHOTO, WIDE_PHOTO] = HERO_PHOTOS_BY_SCREEN;
 
@@ -174,20 +179,20 @@ export function DeskHero({ brief }: { brief: DeskBrief }) {
           ширины берутся из манифеста нарезанных WebP. Картинку внутри <picture>
           React сам не предзагружает, поэтому ссылки стоят здесь: у каждой своё
           условие экрана, и браузер качает ровно один кадр. */}
-      {HERO_PHOTOS_BY_SCREEN.map(({ src, media }) => (
+      {HERO_PHOTOS_BY_SCREEN.map(({ src, media, sizes }) => (
         <link
           key={src}
           rel="preload"
           as="image"
           href={photoSrc(src, 1280)}
           imageSrcSet={photoSrcSet(src)}
-          imageSizes="100vw"
+          imageSizes={sizes}
           media={media}
           fetchPriority="high"
         />
       ))}
       <picture>
-        <source media={PHONE_PHOTO.media} srcSet={photoSrcSet(PHONE_PHOTO.src)} sizes="100vw" />
+        <source media={PHONE_PHOTO.media} srcSet={photoSrcSet(PHONE_PHOTO.src)} sizes={PHONE_PHOTO.sizes} />
         <img
           src={photoSrc(WIDE_PHOTO.src, 1280)}
           srcSet={photoSrcSet(WIDE_PHOTO.src)}
@@ -195,7 +200,7 @@ export function DeskHero({ brief }: { brief: DeskBrief }) {
           width={1920}
           height={1280}
           fetchPriority="high"
-          sizes="100vw"
+          sizes={WIDE_PHOTO.sizes}
           className="absolute inset-0 h-full w-full -z-20 object-cover"
         />
       </picture>
