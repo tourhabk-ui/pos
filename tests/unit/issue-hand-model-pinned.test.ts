@@ -144,6 +144,12 @@ describe('модель руки задана явно', () => {
       }
     });
 
+    it(`${wf} — принудительная модель подагентов только при xai там, где она удешевлена`, () => {
+      const force = "CLAUDE_CODE_SUBAGENT_MODEL_FORCE: ${{ vars.AGENTS_PROVIDER == 'xai' && '1' || '' }}";
+      if (CHEAPER_XAI_HANDS.includes(wf)) expect(src).toContain(force);
+      else expect(src).not.toContain('CLAUDE_CODE_SUBAGENT_MODEL_FORCE');
+    });
+
     it(`${wf} — переходник xAI берётся из main отдельной выборкой и запускается именно оттуда`, () => {
       // Ключ xAI идёт через переходник насквозь, поэтому его код не может
       // приходить из ветки PR. Судится разбором шагов, а не текстом: выборка —
