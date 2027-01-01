@@ -74,7 +74,7 @@ describe('страница оператора: контакты объектом
   it('MAX появляется, только когда в данных есть ссылка на профиль', () => {
     expect(out.some(c => c.label === 'Написать в MAX')).toBe(false);
     const withMax = extractContacts({ ...CONTACTS_1106, max: 'https://max.ru/u/abc123' });
-    expect(withMax).toContainEqual({ label: 'Написать в MAX', href: 'https://max.ru/u/abc123' });
+    expect(withMax).toContainEqual({ label: 'Написать в MAX', href: 'https://max.ru/u/abc123', channel: 'max' });
   });
   it('карточка тура строит Telegram тем же разборщиком', () => {
     const card = read('app/catalog/tours/[id]/_TourDetailClient.tsx');
