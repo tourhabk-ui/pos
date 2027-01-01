@@ -19,7 +19,7 @@ describe('React: повторная гидрация после приостан
     it(file + ': продолжает с того же DOM-элемента', () => {
       const source = readFileSync(join(dir, file), 'utf8');
       const patched = patchReactHydration(source);
-      expect(patchReactHydration(patched)).toBe(patched);
+      expect(() => patchReactHydration(patched)).toThrow(/bundled React DOM has changed/);
       const replay = patched.match(/case 5:\s*resetHooksOnUnwind\((\w+)\);\s*popHydrationStateOnInterruptedWork\(\1\);\s*default:/);
       expect(replay).not.toBeNull();
 
@@ -50,7 +50,15 @@ describe('React: повторная гидрация после приостан
     });
   }
 
+  it('останавливает сборку, если версия React другая', () => {
+    const source = readFileSync(join(dir, 'react-dom-client.production.js'), 'utf8');
+    expect(() => patchReactHydration('unknown bundle')).toThrow(/expected React DOM/);
+    expect(() => patchReactHydration(source.replaceAll('19.2.0-canary-0bdb9206-20250818', '19.2.1'))).toThrow(/expected React DOM/);
+  });
+
   it('останавливает сборку, если код React изменился', () => {
-    expect(() => patchReactHydration('unknown bundle')).toThrow(/bundled React DOM has changed/);
+    const source = readFileSync(join(dir, 'react-dom-client.production.js'), 'utf8');
+    expect(() => patchReactHydration(source.replaceAll('unwindInterruptedWork(current, next)', 'changedReplay(current, next)'))).toThrow(/bundled React DOM has changed/);
+    expect(() => patchReactHydration(source.replaceAll('function resetHydrationState()', 'function changedHydrationState()'))).toThrow(/bundled React DOM has changed/);
   });
 });

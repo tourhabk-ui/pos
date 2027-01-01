@@ -4,11 +4,18 @@
 // Restore the hydration cursor to the same element before replaying it.
 const PATTERN = /case 5:\s*resetHooksOnUnwind\((\w+)\);\s*default:\s*unwindInterruptedWork\(current,\s*\1\)/g;
 
+const REACT_VERSION = '19.2.0-canary-0bdb9206-20250818';
+
 function patchReactHydration(source) {
-  if (source.includes('popHydrationStateOnInterruptedWork')) return source;
+  const versions = [...source.matchAll(/exports\.version\s*=\s*["']([^"']+)["']/g)];
+  if (versions.length !== 1 || versions[0][1] !== REACT_VERSION) {
+    throw new Error('Cannot apply the React hydration patch: expected React DOM ' + REACT_VERSION +
+      ', found ' + (versions.map((m) => m[1]).join(', ') || 'no version') + '.');
+  }
   const matches = [...source.matchAll(PATTERN)];
   if (
     matches.length !== 1 ||
+    source.includes('popHydrationStateOnInterruptedWork') ||
     !source.includes('function resetHydrationState()') ||
     !source.includes('function popToNextHostParent(')
   ) {
