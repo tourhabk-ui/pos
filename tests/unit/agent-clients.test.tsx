@@ -112,6 +112,7 @@ describe('пустой ответ инструмента', () => {
     expect(nothingFound('get_tours', catalog)).toBe(false);
     expect(nothingFound('search', '{"results":[{"id":"tour:1"}]}')).toBe(false);
     expect(nothingFound('search', 'не JSON')).toBe(false);
+    expect(nothingFound('get_weather', '')).toBe(false);
     expect(nothingFound('search_gear', 'Снаряжение по заданным условиям не найдено.')).toBe(false);
   });
 });
