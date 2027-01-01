@@ -46,6 +46,143 @@
         },
         "required": []
       },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "tours": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "operator": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "price": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "amount": {
+                      "type": "number"
+                    },
+                    "unit": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "per_person",
+                        "per_tour",
+                        "per_day_per_person",
+                        null
+                      ]
+                    },
+                    "per_person_estimate": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "amount",
+                    "unit",
+                    "per_person_estimate"
+                  ]
+                },
+                "duration": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "nearest_free_date": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "any_day_open": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "seats": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "seats_note": {
+                  "type": "string",
+                  "enum": [
+                    "calendar",
+                    "vedar_opened",
+                    "no_schedule",
+                    "none_free",
+                    "unknown"
+                  ]
+                },
+                "season": {
+                  "type": "object",
+                  "properties": {
+                    "start": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "end": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "start",
+                    "end"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "title",
+                "url",
+                "operator",
+                "price",
+                "duration",
+                "nearest_free_date",
+                "any_day_open",
+                "seats",
+                "seats_note",
+                "season"
+              ]
+            }
+          }
+        },
+        "required": [
+          "text",
+          "tours"
+        ]
+      },
       "title": "Tour catalogue",
       "annotations": {
         "title": "Tour catalogue",
