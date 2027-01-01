@@ -3,6 +3,7 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, type ReactNode, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
+import { funnelBeacon } from '@/lib/funnel/beacon';
 import Logo from '@/components/shared/Logo';
 import Image from 'next/image';
 import {
@@ -2916,6 +2917,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     wpRestoreExpectRef.current = null;
     crumbsRouteRef.current = r.id;
     try { localStorage.setItem('active_trail_route_id', r.id); } catch { /* ignore */ }
+    funnelBeacon('tool_route_start', r.id);
     setActiveRouteTitle(null);
     setMapPlan(null);
     setSavedMap(null);
@@ -6533,6 +6535,7 @@ export function PlanningClient({ mapPackBaseUrl = null, intro = null }: Planning
       // строка (её потом ещё и подставили бы в адрес /api/routes/…).
       if (route && isUuid(route)) {
         try { localStorage.setItem('active_trail_route_id', route); } catch { /* приват-режим */ }
+        funnelBeacon('tool_route_start', route);
       } else if (route) {
         // Не молчим: экран покажет ПРЕЖНИЙ маршрут, и человек должен иметь
         // возможность понять, почему открылось не то, что он ждал.
@@ -6605,6 +6608,7 @@ export function PlanningClient({ mapPackBaseUrl = null, intro = null }: Planning
       if (localStorage.getItem('active_trail_route_id') !== routeId) clearWpProgress(localStorage, routeId);
     } catch { /* приват-режим */ }
     try { localStorage.setItem('active_trail_route_id', routeId); } catch { /* ignore */ }
+    funnelBeacon('tool_route_start', routeId);
     switchTab('trail');
   }
 

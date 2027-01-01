@@ -1,7 +1,7 @@
 /**
  * Маяк воронки (Эволюция 3.0, п.5; шаги — стратегия 14.08). Шлёт
- * ВЗАИМОДЕЙСТВИЕ в POST /api/funnel и НИКОГДА не мешает странице: любая
- * ошибка глотается, ответ не ждётся. sendBeacon переживает уход со страницы;
+ * ВЗАИМОДЕЙСТВИЕ в POST /api/funnel и НИКОГДА не мешает странице: ошибка
+ * уходит в лог с именем шага, ответ не ждётся. sendBeacon переживает уход со страницы;
  * fallback — fetch с keepalive.
  *
  * Имена шагов — из единого словаря lib/funnel/steps.ts (там же их смысл).
@@ -11,6 +11,7 @@
  */
 
 import type { FunnelStep } from '@/lib/funnel/steps';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import type { ContactChannel } from '@/lib/funnel/contact-channel';
 
 export type { FunnelStep };
@@ -30,6 +31,9 @@ export function funnelBeacon(step: FunnelStep, entityId?: string, channel?: Cont
       headers: { 'Content-Type': 'application/json' },
       body,
       keepalive: true,
-    }).catch(() => { /* маяк не должен ломать страницу */ });
-  } catch { /* маяк не должен ломать страницу */ }
+    }).catch((err: unknown) => { logSwallowedFailure('funnel', `маяк ${step}`, err); });
+  } catch (err) {
+    // Маяк не ломает страницу, но отказ называется именем шага (§4.0).
+    logSwallowedFailure('funnel', `маяк ${step}`, err);
+  }
 }

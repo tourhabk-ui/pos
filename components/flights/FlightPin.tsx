@@ -5,6 +5,7 @@
  * в localStorage — только на клиенте; без JS табло читается как раньше,
  * кнопки не действуют, подсказка остаётся на месте.
  */
+import { funnelBeacon } from '@/lib/funnel/beacon';
 import { useEffect } from 'react';
 import {
   FLIGHT_PIN_EVENT, flightPinLabel, readFlightPin, writeFlightPin,
@@ -82,6 +83,7 @@ export function FlightPinButton({
         const cur = readFlightPin();
         const next = cur === id ? null : id;
         const ok = writeFlightPin(next);
+        if (ok && next) funnelBeacon('tool_flights', 'pin');
         const status = document.querySelector<HTMLElement>('[data-pin-status]');
         if (status) status.textContent = ok ? '' : 'Не удалось сохранить на этом телефоне.';
         applyFlightPin();

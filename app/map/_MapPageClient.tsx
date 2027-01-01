@@ -76,6 +76,7 @@ import { MapSafetyStrip } from '@/components/map/MapSafetyStrip';
 import { MapDesktopPanel, type MapCategoryOption, type MapPanelPlace, type MapSearchState } from '@/components/map/MapDesktopPanel';
 import { MapSearchResults } from '@/components/map/MapSearchResults';
 import { byPlaceName, findMapPlaces } from '@/lib/map/place-search';
+import { funnelBeacon } from '@/lib/funnel/beacon';
 import { addRecentPlace, readRecentPlaces, removeRecentPlace, type RecentPlace } from '@/lib/map/recent-places';
 import type { MapSearchStartProps } from '@/components/map/MapSearchStart';
 import { MapVoiceButton } from '@/components/map/MapVoiceButton';
@@ -545,6 +546,12 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   // Единый источник номеров — работает ВСЕГДА, офлайн (см. lib/safety/emergency-numbers.ts).
   // tel: ссылки работают через мобильную сеть, интернет НЕ нужен.
   const SOS_CONTACTS = EMERGENCY_NUMBERS;
+
+  // Открыта карточка места — с карты, из списка или поиска (#4946).
+  const openPlaceId = selectedPlaceId ?? vedarPlaceHit?.id ?? null;
+  useEffect(() => {
+    if (openPlaceId) funnelBeacon('tool_map_place', openPlaceId);
+  }, [openPlaceId]);
 
   const selectedPlaceData = selectedPlaceId ? allRoutes.find(r => r.id === selectedPlaceId) ?? null : null;
 

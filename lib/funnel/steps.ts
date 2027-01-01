@@ -35,7 +35,9 @@
  *   stay_request_start      — первое касание заявки хозяину жилья без номеров
  *                              (entityId = id объекта) — #3951
  *
- * Пять последних — счётчик спроса на жильё (решение владельца 29.09): платить
+ * Шаги `tool_*` — полезные действия инструмента (TOOL_STEPS ниже, #4946).
+ *
+ * Пять шагов жилья — счётчик спроса на жильё (решение владельца 29.09): платить
  * TravelLine за подключение (100 000 ₽ + минимум 200 000 ₽ в год) имеет смысл,
  * только когда видно, что жильё ищут. В NSM они НЕ входят: «активированная
  * поездка» определена стратегией 14.08, и расширять её молча нельзя.
@@ -45,6 +47,50 @@
  * plan_sent_to_telegram, partner_contact, booking_start,
  * mchs_registration_start, offline_bundle_download).
  */
+
+/**
+ * Полезные действия инструмента (#4946): человек не открыл страницу, а
+ * воспользовался ей. Одно касание, entityId — только код:
+ *
+ *   tool_weather      — выбрано место в погоде (адрес места)
+ *   tool_flights      — рейс закреплён (`pin`) или найден поиском (`search`)
+ *   tool_map_place    — на карте открыта карточка места (id места)
+ *   tool_route_start  — маршрут выбран для навигатора (id маршрута)
+ *   tool_sos_open     — экран SOS открыт человеком, а не показан без сети
+ *                       вместо другой страницы
+ *   tool_sos_call     — нажат звонок (`call_112`) или SMS (`sms_112`);
+ *                       отправка координат уже пишется в sos_events
+ *   tool_offline_open — страница открыта без сети (уходит, когда сеть вернулась)
+ *   tool_kuzmich_ask  — вопрос Кузьмичу на сайте (где спрошено), без текста
+ *   tool_favorite     — добавлено в избранное (вид: место, тур…)
+ *
+ * В «активированные поездки» они не входят: определение дал владелец 14.08.
+ */
+export const TOOL_STEPS = [
+  'tool_weather',
+  'tool_flights',
+  'tool_map_place',
+  'tool_route_start',
+  'tool_sos_open',
+  'tool_sos_call',
+  'tool_offline_open',
+  'tool_kuzmich_ask',
+  'tool_favorite',
+] as const;
+export type ToolStep = (typeof TOOL_STEPS)[number];
+
+/** Шаг словами — для воронки админки. */
+export const TOOL_STEP_RU: Record<ToolStep, string> = {
+  tool_weather: 'выбрали место в погоде',
+  tool_flights: 'закрепили или нашли рейс',
+  tool_map_place: 'открыли место на карте',
+  tool_route_start: 'начали маршрут',
+  tool_sos_open: 'открыли экран SOS',
+  tool_sos_call: 'нажали 112',
+  tool_offline_open: 'открыли без сети',
+  tool_kuzmich_ask: 'спросили Кузьмича',
+  tool_favorite: 'добавили в избранное',
+};
 
 export const FUNNEL_STEPS = [
   'booking_start',
@@ -62,6 +108,7 @@ export const FUNNEL_STEPS = [
   'stay_message_click',
   'lead_start',
   'stay_request_start',
+  ...TOOL_STEPS,
 ] as const;
 
 export type FunnelStep = (typeof FUNNEL_STEPS)[number];

@@ -13,6 +13,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { setWishlisted, isLocallyWishlisted, flushPendingWishlist } from '@/lib/wishlist/client';
+import { funnelBeacon } from '@/lib/funnel/beacon';
 import type { WishlistItemType } from '@/lib/wishlist/contract';
 
 export interface UseWishlist {
@@ -93,6 +94,7 @@ export function useWishlist(type: WishlistItemType, id: string | number): UseWis
       // Исход «сохранено только здесь» не приравнивается к «сохранено»:
       // именно этим сетевой сбой и маскировался под успех.
       setLocalOnly(res.localOnly === true);
+      if (next) funnelBeacon('tool_favorite', type);
     } else {
       setError(res.error ?? 'Не удалось обновить избранное');
     }
