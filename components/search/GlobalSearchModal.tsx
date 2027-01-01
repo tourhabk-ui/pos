@@ -2,7 +2,7 @@
 
 import { isImeKeyEvent } from '@/lib/ui/ime';
 import { useModalDialog } from '@/hooks/use-modal-dialog';
-import { sectionsForQuery } from '@/lib/search/section-search';
+import { sectionsForQuery, type SiteSection } from '@/lib/search/section-search';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -57,6 +57,9 @@ function partialNote(partial: SearchPart[]): string {
   const what = names.join(' и ');
   return `${what.charAt(0).toUpperCase()}${what.slice(1)} сейчас не ищутся — это сбой, а не пустой результат.`;
 }
+
+const sectionItem = (s: SiteSection): SearchResult =>
+  ({ id: `section:${s.href}`, type: 'page', title: s.title, subtitle: s.subtitle, href: s.href });
 
 export function GlobalSearchModal() {
   const router = useRouter();
@@ -150,11 +153,13 @@ export function GlobalSearchModal() {
   }, [query]);
 
   // Keyboard navigation
-  // Разделы сайта — первыми и сразу, без ожидания сервера (lib/search/section-search).
-  const sections: SearchResult[] = sectionsForQuery(query)
-    .map((s) => ({ id: `section:${s.href}`, type: 'page' as const, title: s.title, subtitle: s.subtitle, href: s.href }));
+  // Разделы сайта (lib/search/section-search): о чём запрос — первыми и сразу,
+  // без ожидания сервера; остальные — под найденным, когда ответ пришёл.
+  const matched = sectionsForQuery(query);
+  const sections = matched.first.map(sectionItem);
+  const moreSections = loading ? [] : matched.after.map(sectionItem);
   const allItems: SearchResult[] = query.trim()
-    ? [...sections, ...results.filter((r) => !sections.some((s) => s.href === r.href))]
+    ? [...sections, ...results, ...moreSections]
     : QUICK_LINKS.map((q, i) => ({ ...q, id: String(i), subtitle: undefined }));
 
   const handleKeyDown = (e: React.KeyboardEvent) => {

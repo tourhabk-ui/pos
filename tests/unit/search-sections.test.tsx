@@ -20,7 +20,7 @@ import { SITE_SECTIONS, sectionsForQuery } from '@/lib/search/section-search';
 const hasPage = (href: string) => existsSync(`app${href}`)
   && ['.', ...readdirSync(`app${href}`).filter((d) => d.startsWith('('))].some((d) => existsSync(`app${href}/${d}/page.tsx`));
 
-const hrefs = (q: string) => sectionsForQuery(q).map((s) => s.href);
+const hrefs = (q: string) => sectionsForQuery(q).first.map((s) => s.href);
 
 async function type(q: string): Promise<HTMLElement> {
   render(<GlobalSearchModal />);
@@ -62,14 +62,32 @@ describe('раздел по запросу', () => {
     ['гостиница у аэропорта', '/accommodations'],
     ['погода в аэропорту', '/weather'],
     ['аэропорт Елизово', '/transfers'],
+    ['из аэропорта в гостиницу', '/transfers'],
+    ['задержки в аэропорту', '/flights'],
+    ['когда ехать в июле', '/kogda-ehat-na-kamchatku'],
+    ['когда лучше приехать', '/kogda-ehat-na-kamchatku'],
+    ['аренда машин', '/car-rental'],
+    ['прокат палаток', '/gear'],
+    ['аренда одежды', '/gear'],
+    ['машину в аэропорт под заказ', '/transfers'],
+    ['машины под заказ', '/transfers'],
+    ['вход в кабинет', '/auth/login'],
+    ['прокат в городе на сутки', '/car-rental'],
   ])('«%s» → %s', (q, href) => {
     expect(hrefs(q)[0]).toBe(href);
   });
 
   it.each(['вулкан горелый', 'медведи', 'рыбалка зимой', 'гидротермальный', 'Халактырский пляж', 'Карымский', '',
-    'сколько стоит тур на вулкан', 'когда идёт лосось', 'сезон рыбалки', 'взять тур', 'прокат снегоходов', 'вход в кальдеру'])(
+    'водительские права', 'сколько стоит тур на вулкан', 'когда идёт лосось', 'сезон рыбалки', 'взять тур', 'прокат снегоходов', 'вход в кальдеру'])(
     '«%s» — о местах и турах: раздела нет', (q) => expect(hrefs(q)).toEqual([]),
   );
+
+  it('общее слово рядом с другим предметом раздел не прячет, а ставит под найденным', () => {
+    const after = (q: string) => sectionsForQuery(q).after.map((s) => s.href);
+    expect(after('сколько стоит тур на вулкан')).toEqual(['/skolko-stoit-poezdka-na-kamchatku']);
+    expect(after('прокат снегоходов')).toContain('/car-rental');
+    expect(after('вулкан горелый')).toEqual([]);
+  });
 
   it('не больше двух разделов, и у каждого есть страница', () => {
     expect(hrefs('прокат аренда рейс погода гид карта').length).toBe(2);
@@ -92,6 +110,16 @@ describe('поиск в шапке', () => {
     const tour = await screen.findByText('Тур с трансфером');
     expect(screen.getByText('Трансфер').compareDocumentPosition(tour) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.queryByText(/Ничего не найдено/)).toBeNull();
+  });
+
+  it('раздел по общему слову — под турами, и Enter открывает тур', async () => {
+    answer([{ id: 't1', type: 'tour', title: 'Восхождение на Горелый', href: '/catalog/tours/t1' }]);
+    const input = await type('сколько стоит тур на вулкан');
+    const section = await screen.findByText('Сколько стоит поездка');
+    const tour = screen.getByText('Восхождение на Горелый');
+    expect(tour.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(push).toHaveBeenCalledWith('/catalog/tours/t1');
   });
 
   it('сервер не ответил — раздел всё равно виден', async () => {
