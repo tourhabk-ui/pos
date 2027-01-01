@@ -104,6 +104,7 @@ const PINNED_XAI_LIGHT = 'grok-4.3';
 const CHEAPER_XAI_HANDS: readonly string[] = [
   '.github/workflows/claude.yml',
   '.github/workflows/issue-triage.yml',
+  '.github/workflows/ci-sweeper.yml',
 ];
 
 describe('модель руки задана явно', () => {
@@ -111,7 +112,7 @@ describe('модель руки задана явно', () => {
     const src = readFileSync(join(process.cwd(), wf), 'utf-8');
 
     it(`${wf} — модель в claude_args, а не по умолчанию action`, () => {
-      const xaiMain = wf === '.github/workflows/issue-triage.yml' ? PINNED_XAI_LIGHT : PINNED_XAI;
+      const xaiMain = wf === '.github/workflows/issue-triage.yml' || wf === '.github/workflows/ci-sweeper.yml' ? PINNED_XAI_LIGHT : PINNED_XAI;
       // С 03.11 модель выбирается переключателем провайдера (AGENTS_PROVIDER).
       // С 10.12 (слово владельца «переключи на antropic») по умолчанию —
       // Anthropic, `claude-opus-5-5`; при AGENTS_PROVIDER=openrouter — та же
@@ -139,7 +140,7 @@ describe('модель руки задана явно', () => {
       // claude-sonnet-… и получил бы 404 на первом же служебном запросе.
       for (const v of ['ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL']) {
         const light = v === 'ANTHROPIC_DEFAULT_HAIKU_MODEL' || v === 'CLAUDE_CODE_SUBAGENT_MODEL';
-        const expected = light && CHEAPER_XAI_HANDS.includes(wf) ? PINNED_XAI_LIGHT : PINNED_XAI;
+        const expected = (light && CHEAPER_XAI_HANDS.includes(wf)) || wf === '.github/workflows/ci-sweeper.yml' ? PINNED_XAI_LIGHT : PINNED_XAI;
         expect(src).toMatch(new RegExp(`${v}: \\$\\{\\{[^}]*AGENTS_PROVIDER == 'xai' && '${expected}'`));
       }
     });
