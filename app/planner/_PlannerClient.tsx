@@ -1038,7 +1038,7 @@ function PartnersModal({ activityType, onClose }: {
                     className="flex items-center gap-1.5 text-xs text-[var(--ocean)] hover:underline"
                     /* Открытый контакт исполнителя — действие исполнения
                        (стратегия 14.08, шаг словаря lib/funnel/steps). */
-                    onClick={() => funnelBeacon('partner_contact', p.id)}
+                    onClick={() => funnelBeacon('partner_contact', p.id, 'phone')}
                   >
                     <Phone className="w-3 h-3" />{phone}
                   </a>

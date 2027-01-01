@@ -69,13 +69,14 @@ export const SHAPES: ShapeEntry[] = [
   {
     name: 'маяк воронки',
     source: 'app/api/funnel/route.ts',
-    sql: `INSERT INTO funnel_events (step, entity_id, visitor_hash, is_self)
-       SELECT $1::varchar, $2::text, $3::varchar, $4::boolean
+    sql: `INSERT INTO funnel_events (step, entity_id, visitor_hash, is_self, source)
+       SELECT $1::varchar, $2::text, $3::varchar, $4::boolean, $5::varchar
         WHERE NOT EXISTS (
           SELECT 1 FROM funnel_events
            WHERE step = $1::varchar
              AND entity_id IS NOT DISTINCT FROM $2::text
              AND visitor_hash = $3::varchar
+             AND source IS NOT DISTINCT FROM $5::varchar
              AND created_at > NOW() - INTERVAL '60 minutes'
         )`,
   },

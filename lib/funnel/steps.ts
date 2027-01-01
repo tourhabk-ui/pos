@@ -13,7 +13,10 @@
  *   planner_result_viewed    — планировщик отдал план (дни получены и показаны)
  *   plan_saved               — план сохранён в поездки
  *   plan_sent_to_telegram    — план отправлен в Telegram (кнопка отправки)
- *   partner_contact          — открыт контакт исполнителя (entityId = партнёр/тур)
+ *   partner_contact          — нажат контакт исполнителя (entityId = id тура на
+ *                              карточке тура, id компании на её странице и в
+ *                              планере; source = вид канала,
+ *                              lib/funnel/contact-channel) — #4951
  *   mchs_registration_start  — переход к регистрации маршрута в МЧС из плана
  *   offline_bundle_download  — скачан офлайн-пакет плана (GPX)
  *   stay_search              — поиск жилья с условиями (entityId = канал и

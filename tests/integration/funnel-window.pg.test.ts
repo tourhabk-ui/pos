@@ -19,12 +19,20 @@
  * Прогоняется в двух поясах сессии — МСК (как на проде) и UTC (как в CI):
  * данные пишутся и читаются в одном поясе, и результат обязан совпасть.
  */
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { Pool } from 'pg';
 import {
   resolveFunnelWindow, buildFunnelReport, funnelByDay,
 } from '@/lib/analytics/funnel-window';
+import { loadContactClicks } from '@/lib/analytics/contact-clicks';
+import { NextRequest } from 'next/server';
 import { createTestDatabase, dropTestDatabase } from '../helpers/pg-schema';
+
+// Приёмник маяка пишет в общий пул: сцена подставляет туда свою базу.
+const db = vi.hoisted(() => ({ current: null as null | { query: (...a: unknown[]) => Promise<unknown> } }));
+vi.mock('@/lib/db-pool', () => ({
+  pool: { query: (...a: unknown[]) => { if (!db.current) throw new Error('база сцены не задана'); return db.current.query(...a); } },
+}));
 
 const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
 const withPg = PG_URL ? describe : describe.skip;
@@ -216,6 +224,28 @@ withPg('воронка за окно на настоящем PostgreSQL', () => 
         const d = await funnelByDay(NOW, 2, broken as never);
         expect(d.rows[0].visits).toBeNull();
         expect(d.failed.length).toBe(4);
+      });
+
+      it('нажатия на контакты: повтор того же канала за час — одна строка, другой канал — своя', async () => {
+        await pool.query(`DELETE FROM funnel_events WHERE step = 'partner_contact'`);
+        db.current = pool as never;
+        const { POST } = await import('@/app/api/funnel/route');
+        const post = async (source: string | undefined, entity = '27') => (await POST(new NextRequest('http://localhost/api/funnel', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) Firefox/130.0', 'x-forwarded-for': `10.7.${tz.length}.1` },
+          body: JSON.stringify({ step: 'partner_contact', entity_id: entity, ...(source ? { source } : {}) }),
+        }))).status;
+        for (const [s, e] of [['phone'], ['phone'], ['telegram'], ['phone', '6'], [undefined], [undefined]] as Array<[string | undefined, string?]>) {
+          expect(await post(s, e)).toBe(204);
+        }
+        const w = resolveFunnelWindow({ range: 'today' }, new Date());
+        if (!w.ok) throw new Error(w.error);
+        expect(await loadContactClicks(w.window, pool)).toEqual({
+          total: 4, by_channel: [{ channel: 'phone', n: 2 }, { channel: 'telegram', n: 1 }], unnamed: 1,
+        });
+        // Свой заход не считается.
+        await pool.query(`UPDATE funnel_events SET is_self = TRUE WHERE step = 'partner_contact'`);
+        expect((await loadContactClicks(w.window, pool))?.total).toBe(0);
       });
     });
   }
