@@ -24,7 +24,7 @@ import { placeMarkerSvg } from '@/lib/map/place-marker-icons';
 // Цвета пинов — общая таблица (22.10): из неё же берёт цвет легенда
 // планировщика, и легенда показывает ровно тот цвет, каким нарисован пин.
 import { resolveMarkerColor } from '@/lib/map/marker-colors';
-import { onHandGesture, placesOnScreen, type MapAreaSource } from '@/lib/map/places-in-view';
+import { handMark, onHandGesture, placesOnScreen, type MapAreaSource } from '@/lib/map/places-in-view';
 import { labelPinHtml, labelPinBox } from '@/lib/map/label-pin';
 import { fitDecision, fitPaddingTop, cornerRefitTop } from '@/lib/map/fit-when-sized';
 import { geolocationWatch } from '@/lib/geo/current-position';
@@ -302,13 +302,13 @@ export default function LeafletMap({
   const ownZoomButtons = onZoomHandle !== undefined && !builtInZoom;
   const handMoveListenersRef = useRef(new Set<() => void>());
   // Карту двинул человек: Leaflet в moveend этого не говорит, причина отмечается заранее.
-  const byHandRef = useRef(false);
+  const [hand] = useState(handMark);
   useEffect(() => {
     const report = onZoomHandleRef.current;
     if (!report) return;
     const handle: LeafletZoomHandle = {
-      zoomIn: () => { byHandRef.current = true; mapRef.current?.zoomIn(); },
-      zoomOut: () => { byHandRef.current = true; mapRef.current?.zoomOut(); },
+      zoomIn: () => { hand.mark(); mapRef.current?.zoomIn(); },
+      zoomOut: () => { hand.mark(); mapRef.current?.zoomOut(); },
       getZoom: () => mapRef.current?.getZoom() ?? zoomPropRef.current,
       onZoom: (cb) => {
         zoomListenersRef.current.add(cb);
@@ -318,20 +318,20 @@ export default function LeafletMap({
         handMoveListenersRef.current.add(cb);
         return () => { handMoveListenersRef.current.delete(cb); };
       },
-      placesInView: (places, coverTop) => {
+      placesInView: (places, cover) => {
         const map = mapRef.current;
         if (!map) return new Set();
-        return placesOnScreen(places, (lat, lng) => map.latLngToContainerPoint([lat, lng]), map.getContainer(), coverTop);
+        return placesOnScreen(places, (lat, lng) => map.latLngToContainerPoint([lat, lng]), map.getContainer(), cover);
       },
       centerOn: (lat, lng, minZoom) => {
-        byHandRef.current = false;
+        hand.drop();
         focusMinZoomRef.current = minZoom;
         if (mapRef.current) applyFocusRef.current(mapRef.current, [[lat, lng]]);
         else pendingFocusRef.current = [[lat, lng]];
       },
     };
     const container = containerRef.current;
-    const stopGestures = container ? onHandGesture(container, () => { byHandRef.current = true; }) : null;
+    const stopGestures = container ? onHandGesture(container, hand.mark) : null;
     report(handle);
     return () => { stopGestures?.(); report(null); };
   }, []);
@@ -636,10 +636,10 @@ export default function LeafletMap({
         zoomListenersRef.current.forEach(cb => cb(z));
       });
 
-      map.on('dragstart', () => { byHandRef.current = true; });
+      map.on('dragstart', hand.mark);
+      map.on('movestart', hand.started);
       map.on('moveend', () => {
-        if (!byHandRef.current) return;
-        byHandRef.current = false;
+        if (!hand.ended()) return;
         handMoveListenersRef.current.forEach(cb => cb());
       });
 

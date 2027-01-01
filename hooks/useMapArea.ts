@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { MapAreaSource, ViewPlace } from '@/lib/map/places-in-view';
+import type { MapAreaSource, ScreenRect, ViewPlace } from '@/lib/map/places-in-view';
 
 export interface MapArea {
   /** Что человек видит после своего сдвига; null — карту он ещё не двигал. */
@@ -14,11 +14,13 @@ export interface MapArea {
   watch: (map: MapAreaSource | null) => void;
 }
 
-/** Верх того, что лежит на карте снизу (открытый список); null — ничего не лежит. */
-function coverTop(): number | null {
+/** Чем карту закрывает открытый список; null — ничем. */
+function coverRect(): ScreenRect | null {
   const rect = document.querySelector('[data-map-cover]')?.getBoundingClientRect();
-  return rect && rect.height > 0 ? rect.top : null;
+  return rect && rect.height > 0 ? rect : null;
 }
+
+const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((x) => b.has(x));
 
 /**
  * Список мест по видимой части карты (#5020). Сам список не меняется, пока
@@ -29,12 +31,21 @@ export function useMapArea(places: readonly ViewPlace[]): MapArea {
   const [chosen, setChosen] = useState<ReadonlySet<string> | null>(null);
   const placesRef = useRef(places);
   useEffect(() => { placesRef.current = places; });
+  const mapRef = useRef<MapAreaSource | null>(null);
   const stop = useRef<(() => void) | null>(null);
   useEffect(() => () => stop.current?.(), []);
   const watch = useCallback((map: MapAreaSource | null) => {
     stop.current?.();
-    stop.current = map?.onHandMove?.(() => setHere(map.placesInView?.(placesRef.current, coverTop()) ?? null)) ?? null;
+    mapRef.current = map;
+    stop.current = map?.onHandMove?.(() => setHere(map.placesInView?.(placesRef.current, coverRect()) ?? null)) ?? null;
   }, []);
+  // Карту сдвинули раньше, чем пришли места: считаем тот же вид заново.
+  useEffect(() => {
+    setHere((was) => {
+      const next = was && mapRef.current?.placesInView?.(places, coverRect());
+      return next && !sameSet(was, next) ? next : was;
+    });
+  }, [places]);
   const take = useCallback(() => { setChosen(here); setHere(null); }, [here]);
   const clear = useCallback(() => setChosen(null), []);
   return { here, chosen, take, clear, watch };

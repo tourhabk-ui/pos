@@ -7,7 +7,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
-import { onHandGesture, placesInPart, visiblePart, type MapAreaSource } from '@/lib/map/places-in-view';
+import { handMark, onHandGesture, placesInPart, visiblePart, type MapAreaSource } from '@/lib/map/places-in-view';
 
 const seen = vi.hoisted(() => ({ report: null as ((h: unknown) => void) | null, markers: 0, builtInZoom: false }));
 vi.mock('next/dynamic', () => ({
@@ -111,6 +111,27 @@ describe('список по видимой части карты', () => {
     expect(title(s)).toBe('Вулканы · 2 места');
   });
 
+  it('карту сдвинули раньше, чем пришли места, — «Здесь таких мест нет» не остаётся', async () => {
+    let answer: () => void = () => {};
+    const wait = new Promise<void>((r) => { answer = r; });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).startsWith('/api/routes')) await wait;
+      return new Response(JSON.stringify(String(url).startsWith('/api/routes') ? { success: true, data: PLACES } : { success: true, data: { hasAlert: false, activeCount: 0, alerts: [] }, zones: [] }));
+    }));
+    render(<MapPageClient mapPackBaseUrl="https://packs.test" />);
+    await waitFor(() => expect(seen.report).not.toBeNull());
+    let moved: () => void = () => {};
+    act(() => seen.report!({
+      onHandMove: (cb: () => void) => { moved = cb; return () => {}; },
+      placesInView: (all: readonly { id: string }[]) => new Set(all.map((p) => p.id)),
+      centerOn: () => {},
+    }));
+    act(() => moved());
+    answer();
+    await waitFor(() => expect(screen.getByTestId('mobile-list-pill').textContent).toContain('3'));
+    expect(openSheet().getByRole('button', { name: 'Показать места здесь · 3' })).toBeTruthy();
+  });
+
   it('там, куда сдвинули, таких мест нет — сказано, а кнопки нет; в выбранной части пусто — с выходом', async () => {
     const drag = await open();
     const s = openSheet();
@@ -161,28 +182,49 @@ describe('карту двинул человек', () => {
     const finger = { clientX: 1, clientY: 1 };
     expect(count(() => fireEvent.wheel(box))).toBe(1);
     expect(count(() => fireEvent.doubleClick(box))).toBe(1);
-    expect(count(() => fireEvent.touchStart(box, { touches: [finger, finger] }))).toBe(1);
+    expect(count(() => fireEvent.touchMove(box, { touches: [finger, finger] }))).toBe(1);
     expect(count(() => fireEvent.click(box.querySelector('a')!))).toBe(1);
-    expect(count(() => fireEvent.touchStart(box, { touches: [finger] }))).toBe(0);
+    expect(count(() => fireEvent.touchMove(box, { touches: [finger] }))).toBe(0);
     expect(count(() => fireEvent.click(box.querySelector('i')!))).toBe(0);
     stop();
     expect(count(() => fireEvent.wheel(box))).toBe(0);
+  });
+
+  it('жест, не сдвинувший карту, не отмечает следующий сдвиг; жест перед началом или по ходу — отмечает', () => {
+    let t = 0;
+    const h = handMark(() => t);
+    const move = (from: number, to: number) => { t = from; h.started(); t = to; return h.ended(); };
+    h.mark();
+    expect(move(40, 300)).toBe(true);
+    expect(move(1000, 1300)).toBe(false);
+    t = 2000; h.mark();
+    expect(move(3000, 3300)).toBe(false);
+    t = 4000; h.started(); t = 4100; h.mark(); t = 5000;
+    expect(h.ended()).toBe(true);
+    t = 6000; h.mark(); h.drop();
+    expect(move(6010, 6300)).toBe(false);
   });
 });
 
 describe('что на экране', () => {
   const screenBox = { width: 390, height: 844 };
   const map = { left: 0, top: 100, right: 390, bottom: 900 };
+  const sheet = (top: number) => ({ left: 0, top, right: 390, bottom: 844 });
+  it('на широком экране список слева закрывает карту сбоку, а не снизу', () => {
+    const wide = { left: 0, top: 0, right: 1440, bottom: 900 };
+    expect(visiblePart(wide, { width: 1440, height: 900 }, { left: 16, top: 300, right: 436, bottom: 900 }))
+      .toEqual({ left: 436, top: 0, right: 1440, bottom: 900 });
+  });
   it('низ под списком и то, что ниже экрана, — не видно', () => {
     expect(visiblePart(map, screenBox, null)).toEqual({ left: 0, top: 0, right: 390, bottom: 744 });
-    expect(visiblePart(map, screenBox, 400)).toEqual({ left: 0, top: 0, right: 390, bottom: 300 });
-    expect(visiblePart(map, screenBox, 90)).toBeNull();
+    expect(visiblePart(map, screenBox, sheet(400))).toEqual({ left: 0, top: 0, right: 390, bottom: 300 });
+    expect(visiblePart(map, screenBox, sheet(90))).toBeNull();
   });
   it('место под списком и за краем в список не входит', () => {
     const at = (id: string, x: number, y: number) => ({ id, lng: x, lat: y });
     const project = (lat: number, lng: number) => ({ x: lng, y: lat });
     const places = [at('виден', 100, 100), at('под списком', 100, 350), at('за краем', -5, 100)];
-    expect([...placesInPart(places, project, visiblePart(map, screenBox, 400))]).toEqual(['виден']);
+    expect([...placesInPart(places, project, visiblePart(map, screenBox, sheet(400)))]).toEqual(['виден']);
     expect(placesInPart(places, project, null).size).toBe(0);
   });
 });

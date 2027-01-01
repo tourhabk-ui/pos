@@ -45,7 +45,7 @@ import { ON_ROUTE_FILTER } from '@/lib/places/on-route';
 import { maplibreWorkerUrl } from '@/lib/map/maplibre-worker';
 import { placeMarkerSvg, PLACE_MARKER_SIZE } from '@/lib/map/place-marker-icons';
 import { placeLayerFilterExpr } from '@/lib/map/place-filter';
-import { onHandGesture, placesOnScreen, type MapAreaSource } from '@/lib/map/places-in-view';
+import { handMark, onHandGesture, placesOnScreen, type MapAreaSource } from '@/lib/map/places-in-view';
 import {
   PLACE_CLUSTER_CIRCLE_LAYER,
   PLACE_CLUSTER_COUNT_LAYER,
@@ -377,17 +377,17 @@ function handleFor(map: MLMap): VedarMapHandle {
       return () => { map.off('moveend', tick); };
     },
     onHandMove: (cb) => {
-      let gesture = false;
-      const stopGestures = onHandGesture(map.getContainer(), () => { gesture = true; });
+      const hand = handMark();
+      const stopGestures = onHandGesture(map.getContainer(), hand.mark);
       const tick = (e: { originalEvent?: unknown; byHand?: boolean }) => {
-        const byHand = gesture || Boolean(e.originalEvent) || e.byHand === true;
-        gesture = false;
-        if (byHand) cb();
+        // ended() — первым: он же гасит отметку.
+        if (hand.ended() || Boolean(e.originalEvent) || e.byHand === true) cb();
       };
+      map.on('movestart', hand.started);
       map.on('moveend', tick);
-      return () => { stopGestures(); map.off('moveend', tick); };
+      return () => { stopGestures(); map.off('movestart', hand.started); map.off('moveend', tick); };
     },
-    placesInView: (places, coverTop) => placesOnScreen(places, (lat, lng) => map.project([lng, lat]), map.getContainer(), coverTop),
+    placesInView: (places, cover) => placesOnScreen(places, (lat, lng) => map.project([lng, lat]), map.getContainer(), cover),
     fitLine: (coordinates) => {
       if (coordinates.length < 2) return;
       let west = Infinity; let south = Infinity; let east = -Infinity; let north = -Infinity;
