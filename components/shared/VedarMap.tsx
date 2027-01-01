@@ -56,6 +56,7 @@ import {
   PLACE_HOVER_SOURCE,
   PLACE_HOVER_LAYER,
   filterPlaceCollection,
+  isFilteredPlaceLayer,
   isPlaceCollection,
   placeClusterLayers,
   placeHoverLayers,
@@ -315,7 +316,7 @@ function applyPlacesFilter(map: MLMap, filter: string | null | undefined, only: 
   // природные парки, и заповедники, а не только `forest` (14.10).
   const expr = placeLayerFilterExpr(filter, only);
   for (const l of layers) {
-    if (!l.id.includes('vedar-place')) continue;
+    if (!isFilteredPlaceLayer(l.id)) continue;
     const isDots = l.id.startsWith('vedar-places-dots');
     try {
       map.setFilter(l.id, (isDots && onRoute ? ['boolean', false] : expr) as never);

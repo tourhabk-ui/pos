@@ -154,6 +154,14 @@ it('«Топ-16 МЧС»: на карте — те же места, что в с
   expect([vedar().placesFilter, vedar().placesOnly]).toEqual([null, [`pl-${MCHS_TOP16_PLACES[0].slug}`]]);
 });
 
+it('«Топ-16 МЧС» нажат, а список не пришёл — карта показывает всё, а не пусто', async () => {
+  answer = [];
+  render(<MapPageClient mapPackBaseUrl="https://packs.test" />);
+  await waitFor(() => expect(screen.getByTestId('mobile-list-pill').textContent).toContain('Список · 0'));
+  fireEvent.click(panel().getByTestId('map-mchs-top16-toggle'));
+  expect(vedar().placesOnly).toBeNull();
+});
+
 it('вид места уходит карте, «все» — без отбора', async () => {
   await open('https://packs.test');
   fireEvent.change(panel().getByLabelText('Категория мест'), { target: { value: 'lake' } });

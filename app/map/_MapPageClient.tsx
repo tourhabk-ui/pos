@@ -726,9 +726,10 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   const filtered = useMemo(() => (withToursNow ? beforeTours.filter(hasTours) : beforeTours), [withToursNow, beforeTours]);
   const toursCount = useMemo(() => beforeTours.filter(hasTours).length, [beforeTours]);
   // Слой своей карты ни туров, ни «Топ-16» не знает — ему уходит список мест.
+  // Списка ещё нет или не пришёл — без отбора: пустая карта сказала бы «мест нет».
   const layerOnly = useMemo(
-    () => (withToursNow || top16Open ? filtered.map((p) => p.placeId ?? p.id) : null),
-    [withToursNow, top16Open, filtered],
+    () => (allRoutes.length > 0 && (withToursNow || top16Open) ? filtered.map((p) => p.placeId ?? p.id) : null),
+    [allRoutes, withToursNow, top16Open, filtered],
   );
   const layerKind = filterNow !== 'all' && filterNow !== QUAKES_FILTER && !top16Open && !filterNow.startsWith('activity:') ? filterNow : null;
 

@@ -27,6 +27,14 @@ export const PLACE_CLUSTER_DOTS_LAYER = 'vedar-cluster-dots';
 export const PLACE_HOVER_SOURCE = 'vedar-place-hover';
 export const PLACE_HOVER_LAYER = 'vedar-place-hover-ring';
 
+/**
+ * Слой с самими местами — ему ставится отбор. Кольцо под курсором зовётся так
+ * же, но свойств у его точки нет: любой отбор прятал бы кольцо.
+ */
+export function isFilteredPlaceLayer(id: string): boolean {
+  return id.includes('vedar-place') && id !== PLACE_HOVER_LAYER;
+}
+
 export const PLACE_CLUSTER_COLOR = '#0B6478';
 export const PLACE_CLUSTER_STROKE = '#FFFFFF';
 
