@@ -320,4 +320,16 @@ describe('/map v2 PR 3 — спутник CC BY 4.0, CSP и 3 правки PR 2'
     expect(screen.queryByRole('dialog', { name: 'Кроноцкий заповедник' })).toBeNull();
     expect(last().protectedAreas).toBeNull();
   });
+
+  it('#5038: без связи границы и карточка правила входа есть и на экране «Офлайн»', async () => {
+    online = false;
+    render(<MapPageClient mapPackBaseUrl={null} />);
+    await screen.findByText('Офлайн');
+    const last = () => h.leaflet[h.leaflet.length - 1] as { protectedAreas?: unknown; onMapClick?: (lat: number, lng: number) => void };
+    await waitFor(() => expect(last()?.protectedAreas).toBeTruthy());
+    expect(screen.getByText(/Пунктир — заповедники и парки\. .*Не отмечены юг парка/)).toBeTruthy();
+
+    act(() => last().onMapClick?.(54.4306, 160.1397));
+    expect(screen.getByRole('dialog', { name: 'Кроноцкий заповедник' }).textContent).toContain('по заявке и разрешению');
+  });
 });

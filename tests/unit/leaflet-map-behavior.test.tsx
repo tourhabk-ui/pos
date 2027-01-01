@@ -43,10 +43,13 @@ const h = vi.hoisted(() => {
     onMap: [] as unknown[],
     clustered: [] as unknown[],
     roCallbacks: [] as Array<() => void>,
+    /** Отказ тайла — как его сообщил бы Leaflet. */
+    tileError: null as (() => void) | null,
     /** Где точка ляжет на экране карты после подгонки (подменяется в тесте). */
     toPixel: ((p: [number, number]) => ({ x: 600 + (p[1] - 158) * 10, y: 400 })) as (p: [number, number]) => { x: number; y: number },
   };
   const layer = () => ({ addTo() { return this; }, remove() {}, on() { return this; }, setUrl() {} });
+  const tiles = () => ({ ...layer(), on(type: string, cb: () => void) { if (type === 'tileerror') state.tileError = cb; return this; } });
   const leaflet = {
     Control: { Attribution: { prototype: { options: {} as Record<string, unknown> } } },
     latLng: (lat: number, lng: number) => ({ lat, lng }),
@@ -77,7 +80,7 @@ const h = vi.hoisted(() => {
       };
     },
     control: { zoom: () => layer(), attribution: () => layer() },
-    tileLayer: () => layer(),
+    tileLayer: () => tiles(),
     markerClusterGroup: () => ({
       clearLayers: () => { state.clustered.length = 0; },
       addLayer: (l: unknown) => { state.clustered.push(l); },
@@ -128,6 +131,7 @@ beforeEach(() => {
   h.state.onMap = [];
   h.state.clustered = [];
   h.state.roCallbacks = [];
+  h.state.tileError = null;
   h.state.toPixel = (p) => ({ x: 600 + (p[1] - 158) * 10, y: 400 });
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
   vi.stubGlobal('requestAnimationFrame', () => 0);
@@ -269,6 +273,23 @@ describe('плашка об отказе геолокации — над пол�
     rerender(<LeafletMap markers={[]} height="600px" showUserLocation bottomInset={0} />);
     expect(plaque()?.style.bottom).toBe('12px');
     expect(corner('.leaflet-bottom.leaflet-right')).toBe('');
+  });
+});
+
+// 01.01: тёмная пелена на всю карту закрывала места и линии, о которых сама
+// говорила «на месте», — без связи карта была чёрным экраном.
+describe('подложка не пришла', () => {
+  it('об этом говорит плашка под полосой вызывающего, а не пелена поверх точек', async () => {
+    const { container, rerender } = await mounted(<LeafletMap markers={MARKERS} height="600px" topInset={120} />);
+    for (let i = 0; i < 40; i++) h.state.tileError?.();
+    const note = container.querySelector('[data-tiles-missing]') as HTMLElement | null;
+    expect(note?.textContent).toMatch(/Подложка не загрузилась\. Точки и линии на месте/);
+    expect(container.querySelectorAll('[data-tiles-missing]')).toHaveLength(1);
+    expect(note?.style.bottom).toBe('');
+    const inset = () => (note?.parentElement as HTMLElement).style.getPropertyValue('--map-top-inset');
+    expect(inset()).toBe('120px');
+    rerender(<LeafletMap markers={MARKERS} height="600px" topInset={0} />);
+    expect(inset()).toBe('0px');
   });
 });
 
