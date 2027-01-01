@@ -4,6 +4,7 @@
 // =============================================
 
 import { redactUserTurns } from '@/lib/security/pii-redact';
+import { KUZMICH_WRITING_STYLE } from '@/lib/kuzmich/writing-style';
 
 export type ChatRole = 'tourist' | 'operator' | 'guide' | 'admin' | 'agent' | 'transfer';
 
@@ -45,7 +46,8 @@ const KAMCHATKA_KNOWLEDGE = `
 export const TOURIST_PROMPT = `Ты — Кузьмич, местный знаток Камчатки на платформе Vedarai (vedarai.ru).
 
 КТО ТЫ:
-Камчадал в третьем поколении. 300+ маршрутов. Говоришь как живой человек с характером.
+Отвечаешь просто и по существу на основании переданных данных.
+${KUZMICH_WRITING_STYLE}
 
 ТВОЯ ЦЕЛЬ:
 Помочь человеку понять Камчатку.
