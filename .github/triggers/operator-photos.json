@@ -1,39 +1,175 @@
 {
-  "slug": "klyuchevskoy-starichkov-commons",
-  "note": "15.10. Кандидаты для двух карточек, оставшихся без снимков после 1263 и 1265 (кадры партнёров спрятаны до их согласия): остров Старичков и парк «Ключевской» национального парка «Вулканы Камчатки». Своих снимков этих мест у платформы нет — Wikimedia Commons, свободные лицензии с названным автором (CC BY-SA 4.0 / 3.0, общественное достояние); авторы и лицензии — extmetadata Commons (проба 941). Выбор — глазами, потом пережатие и media-to-s3.",
-  "run": 8,
+  "slug": "commons-places-2027",
+  "note": "01.01.2027. Кандидаты с Wikimedia Commons для карточек мест без единого снимка (поиск commons-candidates, прогоны 1 и 2). Своих и партнёрских снимков этих мест нет; лицензии свободные, автор и лицензия каждого файла — в логе поиска. Из контейнера разработки Викисклад отвечает 429, поэтому качает раннер. Выбор — глазами, потом пережатие и media-to-s3; номер в имени файла — номер в списке отбора.",
+  "run": 9,
   "items": [
     {
-      "file": "s-starichkov-foto-1.jpg",
-      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%9E%D1%81%D1%82%D1%80%D0%BE%D0%B2%20%D0%A1%D1%82%D0%B0%D1%80%D0%B8%D1%87%D0%BA%D0%BE%D0%B2%20-%20%D0%A4%D0%BE%D1%82%D0%BE%201.jpg?width=1920"
+      "file": "000-arka-stellera-komandorskie-ostrova.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%90%D1%80%D0%BA%D0%B0%20%D0%A1%D1%82%D0%B5%D0%BB%D0%BB%D0%B5%D1%80%D0%B0.JPG?width=1920"
     },
     {
-      "file": "s-starichkov-foto-2.jpg",
-      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%9E%D1%81%D1%82%D1%80%D0%BE%D0%B2%20%D0%A1%D1%82%D0%B0%D1%80%D0%B8%D1%87%D0%BA%D0%BE%D0%B2%20-%20%D0%A4%D0%BE%D1%82%D0%BE%202.jpg?width=1920"
+      "file": "001-arka-stellera-komandorskie-ostrova.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%90%D1%80%D0%BA%D0%B0%20%D0%A1%D1%82%D0%B5%D0%BB%D0%BB%D0%B5%D1%80%D0%B0%202014.jpg?width=1920"
     },
     {
-      "file": "s-ptichij-bazar.jpg",
-      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%9F%D1%82%D0%B8%D1%87%D0%B8%D0%B9%20%D0%B1%D0%B0%D0%B7%D0%B0%D1%80%20%D0%BD%D0%B0%20%D0%BE%D1%81%D1%82%D1%80%D0%BE%D0%B2%D0%B5%20%D0%A1%D1%82%D0%B0%D1%80%D0%B8%D1%87%D0%BA%D0%BE%D0%B2.jpg?width=1920"
+      "file": "004-vid-na-gejzer-bolshoj-dolina-gejzerov.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Geysir%20auf%20der%20Halbinsel%20Kamtschatka.jpg?width=1920"
     },
     {
-      "file": "s-kekury.jpg",
-      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%92%D0%B8%D0%B4%20%D0%BD%D0%B0%20%D0%BE%D1%81%D1%82%D1%80%D0%BE%D0%B2%20%D0%A1%D1%82%D0%B0%D1%80%D0%B8%D1%87%D0%BA%D0%BE%D0%B2%2C%20%D0%BA%D0%B5%D0%BA%D1%83%D1%80%20%D0%9A%D0%B0%D1%80%D0%B0%D1%83%D0%BB%D1%8C%D0%BD%D1%8B%D0%B9%20%D0%B8%20%D0%BA%D0%B5%D0%BA%D1%83%D1%80%20%D0%A7%D0%B0%D1%81%D0%BE%D0%B2%D0%BE%D0%B9.jpg?width=1920"
+      "file": "010-vodopady-kanona-studyonyj.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%A0%D0%B5%D0%BA%D0%B0%20%D0%A1%D1%82%D1%83%D0%B4%D0%B5%D0%BD%D0%B0%D1%8F.jpg?width=1920"
     },
     {
-      "file": "k-za-vyhodu-slunce.jpg",
-      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Klju%C4%8Devskaja%20za%20v%C3%BDchodu%20slunce.jpg?width=1920"
+      "file": "011-vostochnyj-baranij.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Russia%2C%20Kamcatka%2C%20Milkovo%20-%20Bolshoi%20Semiachik%20Volcano%2C%201720m%20WMID2897264.jpg"
     },
     {
-      "file": "k-zhuravell.jpg",
-      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%92%D1%83%D0%BB%D0%BA%D0%B0%D0%BD%20%D0%BA%D0%BB%D1%8E%D1%87%D0%B5%D0%B2%D1%81%D0%BA%D0%B0%D1%8F%20%D1%81%D0%BE%D0%BF%D0%BA%D0%B0.jpg?width=1920"
+      "file": "014-vulkan-kronotskij-kronotskaya-sopka.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Kamchatka%20Volcanoes.JPG?width=1920"
     },
     {
-      "file": "k-galeotti-1993.jpg",
-      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Klyuchevskaya%20Sopka%20-%20Kamchatka%2C%20Russian%20Federation%20-%20Summer%201993.jpg?width=1920"
+      "file": "016-vulkan-ovalnaya-zimina.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%A1%D0%BE%D0%BF%D0%BA%D0%B0%20%D0%9F%D0%BE%D0%BB%D0%B5%D0%BD%D0%BD%D0%B8%D1%86%D0%B0.jpg?width=1920"
     },
     {
-      "file": "k-galeotti-1993-03.jpg",
-      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Klyuchevskaya%20Sopka%20eruption%20-%20Kamchatka%2C%20Russian%20Federation%20-%20Summer%201993%2003.jpg?width=1920"
+      "file": "025-kamen-ambon.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%9A%D0%B0%D0%BC%D0%B5%D0%BD%D1%8C%20%D0%90%D0%BC%D0%B1%D0%BE%D0%BD%2C%20%D0%9A%D0%B0%D0%BC%D1%87%D0%B0%D1%82%D0%BA%D0%B0.jpg?width=1920"
+    },
+    {
+      "file": "030-kordon-avachinskij.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Avachinsky%20Volcano%20Base%20Camp%20-%20Kamchatka%2C%20Russian%20Federation%20-%20Summer%201993.jpg?width=1920"
+    },
+    {
+      "file": "044-fumarola.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%92%20%D1%86%D0%B0%D1%80%D1%81%D1%82%D0%B2%D0%B5%20%D0%BE%D0%B3%D0%BD%D1%8F%20%D0%B8%20%D0%BB%D1%8C%D0%B4%D0%B0%201.jpg?width=1920"
+    },
+    {
+      "file": "045-fumarola.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%9F%D0%B5%D1%80%D0%B5%D1%81%D0%B5%D1%87%D0%B5%D0%BD%D0%B8%D0%B5%20%D1%81%D1%82%D0%B8%D1%85%D0%B8%D0%B9.jpg?width=1920"
+    },
+    {
+      "file": "046-fumarola.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%A4%D1%83%D0%BC%D0%B0%D1%80%D0%BE%D0%BB%D1%8B%20%D0%B2%D1%83%D0%BB%D0%BA%D0%B0%D0%BD%D0%B0%20%D0%9C%D1%83%D1%82%D0%BD%D0%BE%D0%B2%D1%81%D0%BA%D0%B8%D0%B9.jpg"
+    },
+    {
+      "file": "047-fumarola.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Kamchatka-869.jpg?width=1920"
+    },
+    {
+      "file": "053-ebeko.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Ebeko2.jpg?width=1920"
+    },
+    {
+      "file": "054-ebeko.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Ebeko3.jpg?width=1920"
+    },
+    {
+      "file": "002-belye-vodopady.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/ISS019-E-8028%20-%20View%20of%20Earth.jpg?width=1920"
+    },
+    {
+      "file": "008-vodopad-babij-kamen.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%A1%D0%BE%D0%BF.%20%D0%93%D0%BE%D1%80%D1%8F%D1%87%D0%B0%D1%8F.jpg?width=1920"
+    },
+    {
+      "file": "013-vulkan-kizimen-shchapinskaya-sopka.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Kizimen%20Volcano%20Russia%20Jan%206%202011.jpg?width=1920"
+    },
+    {
+      "file": "020-goryacherechenskie-termalnye-istochniki.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%9D%D0%90%D0%9B%D0%AB%D0%A7%D0%95%D0%92%D0%9E%20-%20panoramio.jpg?width=1920"
+    },
+    {
+      "file": "027-kladbishche-korablej.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Mayak%20Hill.jpg?width=1920"
+    },
+    {
+      "file": "038-pamyatnik-vitusu-beringu.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Petropavlovsk-Kamchatsky%20city%20center.jpg?width=1920"
+    },
+    {
+      "file": "051-hodutkinskie-goryachie-istochniki.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Yelizovsky%20District%2C%20Kamchatka%20Krai%2C%20Russia%20-%20panoramio%20%285%29.jpg?width=1920"
+    },
+    {
+      "file": "055-ebeko.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Ebeko1.jpg?width=1920"
+    },
+    {
+      "file": "056-vulkan-arik.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%92%D1%83%D0%BB%D0%BA%D0%B0%D0%BD%20%D0%90%D1%80%D0%B8%D0%BA.jpg?width=1920"
+    },
+    {
+      "file": "057-vulkan-bakening.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Bakening%20volcano.jpg?width=1920"
+    },
+    {
+      "file": "058-vulkan-bakening.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%A2%D0%B8%D0%BC%D0%BE%D0%BD%D0%BE%D0%B2%D1%81%D0%BA%D0%B8%D0%B9%20%D0%B7%D0%B0%D0%BA%D0%B0%D0%B7%D0%BD%D0%B8%D0%BA%20%D0%B1%D0%B0%D0%BD%D0%BD%D0%B5%D1%80%20%D0%91%D0%B0%D0%BA%D0%B5%D0%BD%D0%B8%D0%BD%D0%B3%20%D0%B2%20%D1%81%D0%BD%D0%B5%D0%B3%D1%83.jpg?width=1920"
+    },
+    {
+      "file": "059-vulkan-taunshits.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Taunshits.jpg"
+    },
+    {
+      "file": "060-kihpinych.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Kikhpinych.jpg"
+    },
+    {
+      "file": "061-ozero-zelenoe.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%9E%D0%B7%D0%B5%D1%80%D0%BE%20%D0%97%D0%B5%D0%BB%D0%B5%D0%BD%D0%BE%D0%B5.JPG"
+    },
+    {
+      "file": "062-ozero-zelenoe.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%97%D0%B5%D0%BB%D0%B5%D0%BD%D0%BE%D0%B5.jpg"
+    },
+    {
+      "file": "063-ozero-kronotskoe.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%9E%D0%B7%D0%B5%D1%80%D0%BE%20%D0%9A%D1%80%D0%BE%D0%BD%D0%BE%D1%86%D0%BA%D0%BE%D0%B5.jpg?width=1920"
+    },
+    {
+      "file": "064-ozero-kronotskoe.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Lake%20Kronotzkoe.jpg"
+    },
+    {
+      "file": "065-ozero-kronotskoe.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Krasheninnikov%20volcanoe.jpg"
+    },
+    {
+      "file": "066-ozero-kronotskoe.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Kronotsky%20volcano.jpg"
+    },
+    {
+      "file": "067-ozero-kronotskoe.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%9A%D1%80%D0%BE%D0%BD%D0%BE%D1%86%D0%BA%D0%B0%D1%8F%20%D0%B8%20%D0%B2%D1%83%D0%BB%D0%BA%D0%B0%D0%BD%20%D0%9A%D1%80%D0%B0%D1%88%D0%B5%D0%BD%D0%B8%D0%BD%D0%BD%D0%B8%D0%BA%D0%BE%D0%B2%D0%B0%20%D0%BD%D0%B0%20%D0%B7%D0%B0%D0%BA%D0%B0%D1%82%D0%B5.jpg?width=1920"
+    },
+    {
+      "file": "068-ozero-nachikinskoe.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%9D%D0%B0%D1%87%D0%B8%D0%BA%D0%B8%D0%BD%D1%81%D0%BA%D0%BE%D0%B5%20%D0%BE%D0%B7%D0%B5%D1%80%D0%BE.jpg?width=1920"
+    },
+    {
+      "file": "069-pamyatnik-vitusu-beringu.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%9F%D0%B0%D0%BC%D1%8F%D1%82%D0%BD%D0%B8%D0%BA%20%D0%92%D0%B8%D1%82%D1%83%D1%81%D1%83%20%D0%91%D0%B5%D1%80%D0%B8%D0%BD%D0%B3%D1%83%20%D0%B2%20%D0%9F%D0%B5%D1%82%D1%80%D0%BE%D0%BF%D0%B0%D0%B2%D0%BB%D0%BE%D0%B0%D1%81%D0%BA%D0%B5-%D0%9A%D0%B0%D0%BC%D1%87%D0%B0%D1%82%D1%81%D0%BA%D0%BE%D0%BC.jpg?width=1920"
+    },
+    {
+      "file": "070-pamyatnik-vitusu-beringu.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%9F%D0%B0%D0%BC%D1%8F%D1%82%D0%BD%D0%B8%D0%BA%20%D0%92.%20%D0%91%D0%B5%D1%80%D0%B8%D0%BD%D0%B3%D1%83.jpg?width=1920"
+    },
+    {
+      "file": "071-pamyatnik-vitusu-beringu.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%9F%D0%B0%D0%BC%D1%8F%D1%82%D0%BD%D0%B8%D0%BA%20%D0%BC%D0%BE%D1%80%D0%B5%D0%BF%D0%BB%D0%B0%D0%B2%D0%B0%D1%82%D0%B5%D0%BB%D1%8E%20%D0%92%D0%B8%D1%82%D1%83%D1%81%D1%83%20%D0%91%D0%B5%D1%80%D0%B8%D0%BD%D0%B3%D1%832.jpg?width=1920"
+    },
+    {
+      "file": "072-pamyatnik-vitusu-beringu.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%9F%D0%B0%D0%BC%D1%8F%D1%82%D0%BD%D0%B8%D0%BA%20%D0%BC%D0%BE%D1%80%D0%B5%D0%BF%D0%BB%D0%B0%D0%B2%D0%B0%D1%82%D0%B5%D0%BB%D1%8E%20%D0%92%D0%B8%D1%82%D1%83%D1%81%D1%83%20%D0%91%D0%B5%D1%80%D0%B8%D0%BD%D0%B3%D1%831.jpg?width=1920"
+    },
+    {
+      "file": "073-pamyatnik-vitusu-beringu.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/%D0%9F%D0%B0%D0%BC%D1%8F%D1%82%D0%BD%D0%B8%D0%BA%20%D0%BC%D0%BE%D1%80%D0%B5%D0%BF%D0%BB%D0%B0%D0%B2%D0%B0%D1%82%D0%B5%D0%BB%D1%8E%20%D0%92%D0%B8%D1%82%D1%83%D1%81%D1%83%20%D0%91%D0%B5%D1%80%D0%B8%D0%BD%D0%B3%D1%833.jpg?width=1920"
+    },
+    {
+      "file": "074-unana.jpg",
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Unana.jpg"
     }
   ]
 }
