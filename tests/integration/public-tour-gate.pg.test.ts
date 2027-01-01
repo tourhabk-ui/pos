@@ -856,10 +856,12 @@ withPg('витрина туров: снятый тур не в плане и н�
         const res = await month.GET(new NextRequest(`http://localhost/api/availability?month=${d.slice(0, 7)}&activity=vseats_store`));
         const body = await res.json() as { days: Array<{ date: string; freeSlots: number | null }> };
         expect(res.status, JSON.stringify(body)).toBe(200);
-        return body.days.find((x) => x.date === d)?.freeSlots;
+        const found = body.days.find((x) => x.date === d);
+        if (found) expect(found).not.toHaveProperty('freeSlots');
+        return found ? found.date : undefined;
       };
-      expect(await monthDay(d2)).toBeNull();
-      expect(await monthDay(d4)).toBe(5);
+      expect(await monthDay(d2)).toBe(d2);
+      expect(await monthDay(d4)).toBe(d4);
       const dayRoute = await import('@/app/api/availability/day/route');
       const dayTour = async (d: string) => {
         const res = await dayRoute.GET(new NextRequest(`http://localhost/api/availability/day?date=${d}&activity=vseats_store`));
@@ -867,8 +869,10 @@ withPg('витрина туров: снятый тур не в плане и н�
         expect(res.status, JSON.stringify(body)).toBe(200);
         return body.tours.find((t) => String(t.tourId) === tour);
       };
-      expect(await dayTour(d2)).toMatchObject({ availableSlots: null, bookedSlots: null, freeSlots: null, maxParticipants: 6, vedarSeats: { tag: VEDAR_SEATS_TAG, dateNote: VEDAR_SEATS_DATE_TEXT } });
-      expect(await dayTour(d4)).toMatchObject({ availableSlots: 5, freeSlots: 5, vedarSeats: null });
+      expect(await dayTour(d2)).toMatchObject({ availabilityLevel: null, vedarSeats: { tag: VEDAR_SEATS_TAG, dateNote: VEDAR_SEATS_DATE_TEXT } });
+      for (const k of ['availableSlots','bookedSlots','freeSlots','maxParticipants','minParticipants']) expect(await dayTour(d2)).not.toHaveProperty(k);
+      expect(await dayTour(d4)).toMatchObject({ availabilityLevel: 'many', vedarSeats: null });
+      for (const k of ['availableSlots','bookedSlots','freeSlots','maxParticipants','minParticipants']) expect(await dayTour(d4)).not.toHaveProperty(k);
       // Форма заявки: в ней дату можно сменить, и дата Ведара тура приходит и в день оператора.
       expect((await dayTour(d2))!.bookingVedarSeats).toEqual({ dateNote: VEDAR_SEATS_DATE_TEXT, dates: [d2] });
       expect((await dayTour(d4))!.bookingVedarSeats).toEqual({ dateNote: VEDAR_SEATS_DATE_TEXT, dates: [d2] });
@@ -879,8 +883,10 @@ withPg('витрина туров: снятый тур не в плане и н�
       const abody = await ares.json() as { data: { availability: Array<{ date: string; spotsLeft: number | null; seatsNote?: string }> } };
       expect(ares.status, JSON.stringify(abody)).toBe(200);
       const at = new Map(abody.data.availability.map((a) => [a.date, a]));
-      expect(at.get(d2)).toMatchObject({ spotsLeft: null, seatsNote: VEDAR_SEATS_TAG });
-      expect(at.get(d4)).toMatchObject({ spotsLeft: 6 });
+      expect(at.get(d2)).toMatchObject({ seatsNote: VEDAR_SEATS_TAG });
+      expect(at.get(d2)).not.toHaveProperty('spotsLeft');
+      expect(at.get(d4)).toBeDefined();
+      expect(at.get(d4)).not.toHaveProperty('spotsLeft');
       expect(at.get(d4)!.seatsNote).toBeUndefined();
 
       // Поиск туров агента-партнёра.

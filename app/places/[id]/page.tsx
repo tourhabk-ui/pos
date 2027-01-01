@@ -285,6 +285,8 @@ export default async function PlaceDetailPage({ params }: Props) {
       // JSON-круг снимает Date и прочее, чего клиентский компонент не ждёт:
       // та же форма, что приходит из /api/places/{id}.
       initialPlace = JSON.parse(JSON.stringify(detail.body.data)) as PlaceData;
+      // Размер группы места остаётся на сервере.
+      delete (initialPlace as PlaceData & { optimalGroupSize?: unknown }).optimalGroupSize;
     }
   }
 

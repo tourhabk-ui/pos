@@ -135,18 +135,18 @@ describe('тур без календаря: запрос мест у опера�
   });
 });
 
-describe('модалка брони на /calendar и /routes/[id] — та же подсказка', () => {
+describe('модалка брони на /calendar и /routes/[id] — общий список участников', () => {
   const props = {
     open: true, onClose: () => {}, tourId: 77, tourName: 'Курильское озеро, 3 дня', operatorName: 'Андрей Запорожец',
-    priceBase: 95000, maxGroupSize: 12, nextDeparture: '2027-07-19',
+    priceBase: 95000, nextDeparture: '2027-07-19',
   };
-  it('TRUE — подсказка под счётчиком; FALSE — нет', async () => {
-    const { unmount } = render(<TourPaymentModal {...props} groupSizeUnlimited />);
-    expect(await screen.findByText(/Больше 12 человек — напишите в пожеланиях/)).toBeInTheDocument();
-    unmount();
+  it('список одинаковый для всех туров и не раскрывает предел тура', async () => {
     render(<TourPaymentModal {...props} />);
-    await screen.findByTestId('booking-date-value');
-    expect(screen.queryByText(/напишите в пожеланиях/)).toBeNull();
+    const select = await screen.findByRole('combobox', { name: /Количество участников/ });
+    const options = select.querySelectorAll('option');
+    expect(options).toHaveLength(100);
+    expect(options[99]!.getAttribute('value')).toBe('100');
+    expect(screen.queryByText(/Группа не ограничена/)).toBeNull();
   });
 });
 
@@ -156,8 +156,8 @@ describe('/zh: переводной конспект называет групп
     expect(groupZh(12, false)).toBe('最多 12 人');
     expect(groupZh(12)).toBe('最多 12 人');
     expect(zhFactDescription({ base_price: null, price_unit: null, duration_hours: null, max_participants: 10, group_size_unlimited: true }))
-      .toContain('人数不限（网站单次申请最多 10 人）');
+      .not.toMatch(/人数|10 人/);
     expect(zhFactDescription({ base_price: null, price_unit: null, duration_hours: null, max_participants: 10 }))
-      .toContain('最多 10 人');
+      .not.toMatch(/10 人/);
   });
 });

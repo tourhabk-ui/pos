@@ -16,7 +16,7 @@ import { activityIcon } from '@/lib/tours/activity-icons';
 import Image from 'next/image';
 import { HeroPhoto } from '@/components/media/HeroPhoto';
 import {
-  MapPin, Clock, Calendar, AlertTriangle, Users, Send,
+  MapPin, Clock, Calendar, AlertTriangle, Send,
   Star, CheckCircle, Phone, ChevronLeft, ChevronRight,
   MessageSquare,
   Download, Navigation, ShieldAlert, ExternalLink, FileText,
@@ -86,7 +86,7 @@ import { WaypointTypeCaption } from '@/components/routes/WaypointTypeCaption';
 import BottomNav from '@/components/shared/BottomNav';
 import { useCatalogReturnHref } from '@/hooks/use-catalog-return';
 import { KUZMICH_MAX_URL, KUZMICH_TELEGRAM_URL } from '@/components/shared/KuzmichActions';
-import { groupRangeShort } from '@/lib/tours/group-size';
+import { publicRouteDetail } from '@/lib/routes/public-route-detail';
 import { offerShownPrice } from '@/lib/routes/route-tour-price';
 
 const LeafletMap = dynamic(() => import('@/components/shared/LeafletMap'), { ssr: false });
@@ -180,16 +180,15 @@ interface Offer {
   priceBase: number | null; priceOld: number | null; priceUnit: string | null;
   durationHours: number | null; durationType: string | null; multiDayCount: number | null;
   difficulty: string | null;
-  maxGroupSize: number | null; minGroupSize: number | null;
-  /** Группа тура не ограничена (1342); нет поля — FALSE. */
-  groupSizeUnlimited?: boolean;
   rating: number | null; reviewCount: number | null;
   included: string[];
   seasonStart: string | null; seasonEnd: string | null;
   operator: { id: string; name: string; slug: string | null; isPublic: boolean | null; rating: number | null; reviewCount: number | null; verified: boolean; };
   tourImage: string | null; operatorHeroImage: string | null;
   /** Ближайшая свободная дата и места на неё — из того же батча, что порядок (правило 1в). */
-  nextDeparture: string | null; nextSlots: number | null;
+  nextDeparture: string | null;
+  /** Порядок сортировки по наличию мест и признак малого числа мест — без чисел мест. */
+  availabilityRank?: number | null; lowAvailability?: boolean;
   /**
    * Ближайшую дату открыл Ведар, а не оператор (метка 1543): числа мест нет
    * (`nextSlots` — null), есть слова сервера — пометка у даты и строка для
@@ -257,7 +256,7 @@ export interface RouteDetail {
   sourceUrl: string | null; sourceName: string | null;
   season: string | null; difficulty: string | null;
   durationDays: number | null; bestMonths: number[] | null;
-  altitude: number | null; groupSizeMax: number | null; dangerLevel: string | null;
+  altitude: number | null; groupSizeMax?: number | null; dangerLevel: string | null;
   equipment: string[] | null; kuzmichReview: string | null;
   photos: string[] | null; offers: Offer[];
   /** Есть реальное фото (wikimedia) в хранилище — AI-генерации не показываются */
@@ -385,16 +384,9 @@ function OfferCard({ offer, activityType, onBook }: {
   const duration = offer.durationHours
     ? formatDuration(offer.durationHours, offer.durationType, offer.multiDayCount)
     : null;
-  const isLowSlots = offer.nextSlots != null && offer.nextSlots > 0 && offer.nextSlots <= 3;
+  const isLowSlots = offer.lowAvailability === true;
   const cardImage = offer.tourImage || offer.operatorHeroImage;
   const seasonStr = formatSeasonDates(offer.seasonStart, offer.seasonEnd);
-  // Группа — общим правилом с карточкой тура (lib/tours/group-size, 1342):
-  // у тура без предела «не ограничена», а не «1–12».
-  const groupLabel = groupRangeShort({
-    min_participants: offer.minGroupSize, max_participants: offer.maxGroupSize,
-    group_size_unlimited: offer.groupSizeUnlimited === true,
-  });
-
   // Фото сбоку — только на планшете, где карточка во всю ширину. С lg она стоит в
   // колонке 360px: в ряд там цена ломалась по одной цифре в строке.
   return (
@@ -490,12 +482,6 @@ function OfferCard({ offer, activityType, onBook }: {
               {duration}
             </span>
           )}
-          {groupLabel && (
-            <span className="flex items-center gap-1">
-              <Users className="w-3.5 h-3.5" style={{ color: accentColor }} />
-              {groupLabel}
-            </span>
-          )}
           {seasonStr && (
             <span className="flex items-center gap-1">
               <Calendar className="w-3.5 h-3.5" style={{ color: accentColor }} />
@@ -553,7 +539,7 @@ function OfferCard({ offer, activityType, onBook }: {
                 {isLowSlots
                   ? <AlertTriangle className="w-3 h-3 inline mr-0.5" />
                   : <CheckCircle className="w-3 h-3 inline mr-0.5" />
-                }{isLowSlots ? `${offer.nextSlots} мест · ` : ''}{nextDate}
+                }{isLowSlots ? 'мало мест · ' : ''}{nextDate}
               </p>
             ))}
             {offer.datesState === 'failed' && (
@@ -686,8 +672,9 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
       .then(r => r.json())
       .then(j => {
         if (j.success) {
-          setRoute(j.data);
-          try { localStorage.setItem(CACHE_KEY, JSON.stringify({ data: j.data, ts: Date.now() })); } catch { /* игнорируем */ }
+          const fresh = publicRouteDetail(j.data as RouteDetail);
+          setRoute(fresh);
+          try { localStorage.setItem(CACHE_KEY, JSON.stringify({ data: fresh, ts: Date.now() })); } catch { /* игнорируем */ }
         } else if (!initialRoute) {
           setNotFound(true);
         }
@@ -700,7 +687,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
           const raw = localStorage.getItem(CACHE_KEY);
           if (raw) {
             const { data, ts } = JSON.parse(raw) as { data: RouteDetail; ts: number };
-            if (Date.now() - ts < CACHE_TTL) { setRoute(data); setFromCache(true); return; }
+            if (Date.now() - ts < CACHE_TTL) { setRoute(publicRouteDetail(data)); setFromCache(true); return; }
           }
         } catch { /* игнорируем */ }
         setNotFound(true);
@@ -1686,7 +1673,6 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                       tourId: o.tourId,
                       tourName: o.tourName,
                       nextDeparture: o.nextDeparture,
-                      nextSlots: o.nextSlots,
                     }))}
                     onDateSelect={(date, tourId) => {
                       setCalendarDate(date);
@@ -2095,8 +2081,6 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
           priceBase={bookingOffer.priceBase}
           priceUnit={bookingOffer.priceUnit}
           duration={{ multi_day_count: bookingOffer.multiDayCount, duration_hours: bookingOffer.durationHours }}
-          maxGroupSize={bookingOffer.maxGroupSize}
-          groupSizeUnlimited={bookingOffer.groupSizeUnlimited === true}
           nextDeparture={calendarDate ?? bookingOffer.nextDeparture}
           vedarSeats={bookingOffer.bookingVedarSeats ?? null}
         />
