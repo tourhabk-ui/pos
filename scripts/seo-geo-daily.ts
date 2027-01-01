@@ -4,15 +4,16 @@
  *
  *   npx tsx scripts/seo-geo-daily.ts [--dry-run]
  *
- * Код выхода: 0 — все три источника записаны (или собраны при --dry-run);
- * 1 — хотя бы один источник не записан, пропущен из-за отсутствия ключа или не собран.
+ * Код выхода: 0 — источники записаны (или собраны при --dry-run) либо пропущены
+ * с предупреждением только из-за отсутствия ключа;
+ * 1 — ошибка API, записи или другой сбой настроенного источника.
  * В журнал идут только имена ключей, состояния и числа.
  */
 import { appendFileSync } from 'node:fs';
 import { kamchatkaToday } from '@/lib/planner/calendar-days';
 import { withGatewayRetry, sleep } from '@/lib/seo/webmaster-submit';
 import type { Fetcher } from '@/lib/seo/webmaster-census';
-import { runDailyAuto } from '@/lib/seo-geo/daily-auto';
+import { runDailyAuto, finishDailyAuto } from '@/lib/seo-geo/daily-auto';
 
 const LABEL = { google: 'Google', yandex: 'Яндекс', metrika: 'Метрика' } as const;
 
@@ -34,11 +35,7 @@ async function main(): Promise<number> {
   const text = lines.join('\n');
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text + '\n');
-  for (const o of result.outcomes) {
-    if (o.state === 'failed') console.log('::error::' + LABEL[o.source] + ': ' + o.text);
-    else if (o.state === 'skipped_no_key') console.log('::warning::' + LABEL[o.source] + ': ' + o.text);
-  }
-  return result.ok ? 0 : 1;
+  return finishDailyAuto(result);
 }
 
 main().then(

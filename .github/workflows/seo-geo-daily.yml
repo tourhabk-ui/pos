@@ -16,21 +16,26 @@ name: Сводка SEO/GEO по дням — автоматический сбо
 # Ключи (только имена):
 #  - YANDEX_WEBMASTER_TOKEN — есть;
 #  - CRON_SECRET — есть;
-#  - Метрика: YANDEX_METRIKA_TOKEN или YANDEX_OAUTH_TOKEN — нет. Токен
-#    Вебмастера Метрика не пускает (HTTP 403 в еженедельном отчёте 22.12);
+#  - Метрика: YANDEX_METRIKA_TOKEN — нет; YANDEX_OAUTH_TOKEN — есть с 01.01.2027,
+#    читает и Вебмастер, и Метрику. Токен Вебмастера Метрика не пускает
+#    (HTTP 403 в еженедельном отчёте 22.12);
 #  - Google: GSC_SERVICE_ACCOUNT_JSON либо GSC_OAUTH_CLIENT_ID +
-#    GSC_OAUTH_CLIENT_SECRET + GSC_OAUTH_REFRESH_TOKEN — нет.
-# Нет ключа — источник пропускается, сохранённые данные не трогаются, прогон
-# красный с предупреждением: «не собрали» не выдаётся за «обновили».
+#    GSC_OAUTH_CLIENT_SECRET + GSC_OAUTH_REFRESH_TOKEN — нет. Данные Google
+#    пока отдельно записывает рутина агента через коннектор Search Console.
+# Нет ключа — источник пропускается с предупреждением ::warning::, сохранённые
+# данные не трогаются: «не собрали» не выдаётся за «обновили». Такой пропуск не
+# делает прогон красным. Ошибки API, записи и настроенных источников завершают
+# прогон с ошибкой.
 #
-# Расписания здесь пока нет намеренно: пока нет ключей Метрики и Google,
-# ежедневный прогон был бы красным каждый день. Расписание добавляется после
-# того, как ключи появятся и ручной прогон станет зелёным. До этого сводку
-# обновляет прежняя рутина.
+# Расписание: каждый день в 18:00 UTC (06:00 следующего дня по Камчатке, UTC+12)
+# с записью на сайт. Ручной запуск по умолчанию пробный. 01.01.2027 ручной
+# прогон успешно записал данные Яндекс Вебмастера и Метрики.
 #
 # Только чтение внешних API. Журнал публичный: значения ключей не печатаются.
 
 on:
+  schedule:
+    - cron: '0 18 * * *' # 06:00 по Камчатке (UTC+12)
   workflow_dispatch:
     inputs:
       dry_run:
@@ -79,7 +84,7 @@ jobs:
           for v in CRON_SECRET YANDEX_WEBMASTER_TOKEN YANDEX_METRIKA_TOKEN YANDEX_OAUTH_TOKEN GSC_SERVICE_ACCOUNT_JSON GSC_OAUTH_CLIENT_ID GSC_OAUTH_CLIENT_SECRET GSC_OAUTH_REFRESH_TOKEN; do
             if [ -n "${!v}" ]; then echo "::add-mask::${!v}"; fi
           done
-          if [ "${DRY_RUN}" = "false" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] || [ "${DRY_RUN}" = "false" ]; then
             npx tsx scripts/seo-geo-daily.ts
           else
             npx tsx scripts/seo-geo-daily.ts --dry-run
