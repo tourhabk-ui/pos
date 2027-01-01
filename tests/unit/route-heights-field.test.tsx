@@ -15,6 +15,9 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
   usePathname: () => '/planning', useSearchParams: () => new URLSearchParams('mode=trail'), useParams: () => ({}),
 }));
+vi.mock('@/lib/offline/useOfflineRegion', () => ({
+  useOfflineRegion: () => ({ status: 'idle', progress: null, regionMeta: null, error: null, download: vi.fn(), remove: vi.fn() }),
+}));
 vi.mock('next/dynamic', () => ({ default: () => () => null }));
 vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: null, isLoading: false, isAuthenticated: false }) }));
 
@@ -93,9 +96,9 @@ describe('экран «На маршруте»', () => {
     await screen.findAllByText('Тропа', {}, { timeout: 10_000 });
   }
   const at = async (lat: number, offM = 0) => { await act(async () => { emit(lat, offM); await vi.advanceTimersByTimeAsync(3000); }); };
-  const online = async () => new Response(JSON.stringify({ success: true, data: {
+  const online = async (reliable = true) => new Response(JSON.stringify({ success: true, data: {
     title: 'Тропа', track: LINE, track_dm: DM, geometrySource: 'osm',
-    relief: { reliable: true, ascentM: 300, descentM: 100, points: RELIEF.points, elevationSource: null },
+    relief: { reliable, ascentM: 300, descentM: 100, points: RELIEF.points, elevationSource: null },
     waypoints: [{ lat: 53.02, lng: LNG, position: 1, placeName: 'Вершина', linkKind: 'waypoint' }],
   } }));
 
@@ -106,13 +109,21 @@ describe('экран «На маршруте»', () => {
   });
 
   it('на линии — остаток от человека, второго такого же графика нет; в стороне — без отметки', { timeout: 30_000 }, async () => {
-    await open(online);
+    await open(() => online());
     await at(53.005);
     expect(text()).toContain('От вас до конца линии↑ 150 м · ↓ 100 м');
     expect(screen.queryByText(/Профиль впереди/)).toBeNull();
     await at(53.005, 900);
     expect(text()).toContain('Весь путь↑ 300 м');
     expect(text()).not.toContain('От вас до конца');
+  });
+
+  it('высоты недостоверны — ни профиля, ни блока; нижняя схема названа схемой', { timeout: 30_000 }, async () => {
+    await open(() => online(false));
+    await at(53.005);
+    expect(document.querySelector('[data-field-route-heights]')).toBeNull();
+    expect(screen.queryByText(/Профиль/)).toBeNull();
+    expect(screen.getByText('Трек маршрута, вид сверху')).toBeTruthy();
   });
 
   it('без сети высоты — из сохранённого пакета', { timeout: 30_000 }, async () => {
