@@ -69,9 +69,13 @@ export async function readPulseLoopFull(nowMs: number = Date.now()): Promise<Pul
   const self: LoopSelf = edits.state === 'read'
     ? { window_days: EDIT_LOOKBACK_DAYS, ...selfImprovementsOf(edits.edits) }
     : { code: edits.code };
+  // Причина — дополнение. Если сами данные шага не прочитаны, не тратить
+  // на неё новые запросы к GitHub.
+  const triageGithubFailed = 'code' in github.loop.triage_days && github.loop.triage_days.code.startsWith('github_');
+  const handGithubFailed = 'code' in github.loop.hand_days && github.loop.hand_days.code.startsWith('github_');
   const [triageReason, handReason] = await Promise.all([
-    readStepReason('issue-triage.yml', 'Run Claude triage').catch(() => null),
-    readStepReason('claude.yml', 'Run Claude').catch(() => null),
+    triageGithubFailed ? null : readStepReason('issue-triage.yml', 'Run Claude triage').catch(() => null),
+    handGithubFailed ? null : readStepReason('claude.yml', 'Run Claude').catch(() => null),
   ]);
   const loop = judgeLoop({
     today: kamchatkaToday(nowMs),
