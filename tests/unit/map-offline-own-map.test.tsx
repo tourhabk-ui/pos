@@ -110,7 +110,7 @@ describe('/map без связи', () => {
   describe('скачанное закрытие видно в карточке', () => {
     const CLOSED = 'Проезд закрыт до схода снега';
     const saved = (over: object) => ({
-      id: 'zapis', title: 'Вулкан Козельский', locationType: 'volcano', lat: 53.23, lng: 158.87,
+      id: 'zapis', title: 'Вулкан Козельский', kind: 'place', locationType: 'volcano', lat: 53.23, lng: 158.87,
       description: '', activeAlerts: [CLOSED], alertsAt: Date.UTC(2026, 11, 30, 3), isOpen: null, ...over,
     });
     const card = () => screen.getByTestId('sheet-safety-status').textContent ?? '';
@@ -119,7 +119,8 @@ describe('/map без связи', () => {
     });
 
     it('номер места на карте и в списке разный — узнаётся по имени и точке', async () => {
-      h.routes = [saved({})];
+      // Маршрут с тем же именем и в той же точке — не место («Лавовая падь»).
+      h.routes = [saved({ id: 'put', kind: 'route', activeAlerts: ['Закрыт маршрут'] }), saved({})];
       phoneHas(AVACHA);
       await open();
       await waitFor(() => expect(h.own.length).toBeGreaterThan(0));

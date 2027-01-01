@@ -187,6 +187,8 @@ interface RoutePoint {
   description: string;
   volcanoStatus?: string | null;
   geometry?: MapMarkerGeometry | null;
+  /** Запись маршрута, а не места: скачанный регион несёт и те и другие, онлайн — только места. */
+  isRoute?: boolean;
   /** Активные ограничения места (#836): офлайн — из пакета, онлайн — из API. */
   restrictions?: string[];
   restrictionsAt?: number | null;
@@ -664,6 +666,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               // Закрытие точки — первым (#2079).
               restrictions:   withClosure(r.activeAlerts ?? [], r.isOpen),
               restrictionsAt: r.alertsAt ?? null,
+              isRoute:        r.kind === 'route',
               aliases:        r.aliases ?? null,
             }));
           setAllRoutes(byPlaceName(points, (p) => p.title));
@@ -778,7 +781,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     // этой сверки карточка осталась бы без скачанного «закрыто». То же имя в
     // той же точке — то же место.
     const same = allRoutes.some((p) => p.id === id) ? null : allRoutes.find((p) =>
-      p.title === hit.name && haversineDistance(p.lat, p.lng, hit.lat, hit.lng) < SAME_PLACE_M);
+      !p.isRoute && p.title === hit.name && haversineDistance(p.lat, p.lng, hit.lat, hit.lng) < SAME_PLACE_M);
     setVedarPlaceHit({ ...hit, id: same?.id ?? id });
   }, [listIdOf, allRoutes]);
   const handleLayerPlaceHover = useCallback((id: string | null) => setHoveredPlaceId(id === null ? null : listIdOf(id)), [listIdOf]);
