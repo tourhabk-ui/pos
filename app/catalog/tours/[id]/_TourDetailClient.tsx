@@ -1289,7 +1289,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
                 onShare={handleShare}
                 shareStatus={shareStatus}
                 wishlistError={wishlistError}
-                className="mt-3"
+                className="mt-3 hidden lg:block"
             />
 
                 {/* Ближайшие даты — сразу под ценой в правой колонке (десктоп);
