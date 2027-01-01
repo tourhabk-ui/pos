@@ -79,7 +79,7 @@ export default function ReliefChart({ points, minM, maxM, source, note, title = 
           (13.12). Колонка стоит рядом с графиком, а не над ним: линия подписей не касается. */}
       <div className="flex w-full h-28 rounded-lg overflow-hidden border border-[var(--border)]"
         style={{ background: 'color-mix(in srgb, var(--success) 6%, var(--bg-card))' }}>
-        <div className="flex w-12 shrink-0 flex-col justify-between border-r border-[var(--border)] bg-[var(--bg-card)] px-1.5 py-1.5 text-[10px] tabular-nums leading-none text-[var(--text-secondary)]" data-testid="relief-axis">
+        <div className="flex w-14 shrink-0 flex-col whitespace-nowrap justify-between border-r border-[var(--border)] bg-[var(--bg-card)] px-1.5 py-1.5 text-[10px] tabular-nums leading-none text-[var(--text-secondary)]" data-testid="relief-axis">
           <span>{top} м</span>
           <span>{bottom} м</span>
         </div>
