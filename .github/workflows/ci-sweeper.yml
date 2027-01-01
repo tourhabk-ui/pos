@@ -580,7 +580,7 @@ jobs:
         # Сторожа: tests/unit/loop-agents-no-token.test.ts,
         # tests/unit/agent-write-jobs.test.ts.
         env:
-          ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'subscription' && '' || vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com' }}
+          ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER != 'subscription' && (vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com') || '' }}
           ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-haiku-5-5' || vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-haiku-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.3' || '' }}
           # AGENTS_PROVIDER=xai: Claude Code сам зовёт лёгкую и среднюю модели
           # (подагенты, служебные запросы) по своим именам claude-*; на api.x.ai
@@ -610,7 +610,7 @@ jobs:
           # xai: пустой XAI_API_KEY НЕ падает на ключ Anthropic (он ушёл бы на api.x.ai) —
           # вместо него идёт заведомо негодная строка, и xAI ответит 401; шаг запуска
           # переходника ещё раньше останавливает прогон с понятной ошибкой.
-          anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'subscription' && '' || vars.AGENTS_PROVIDER == 'openrouter' && secrets.OPENROUTER_API_KEY || vars.AGENTS_PROVIDER == 'xai' && (secrets.XAI_API_KEY || 'XAI_API_KEY-не-задан') || secrets.ANTHROPIC_API_KEY }}
+          anthropic_api_key: ${{ vars.AGENTS_PROVIDER != 'subscription' && (vars.AGENTS_PROVIDER == 'openrouter' && secrets.OPENROUTER_API_KEY || vars.AGENTS_PROVIDER == 'xai' && (secrets.XAI_API_KEY || 'XAI_API_KEY-не-задан') || secrets.ANTHROPIC_API_KEY) || '' }}
           # Подписка Claude (02.01, слово владельца «у нас подписка почему мы пишем grok?»):
           # токен из `claude setup-token`, без ключа API и без ANTHROPIC_BASE_URL — иначе
           # ключ старше токена, а адрес мог бы увести запрос мимо Anthropic.
@@ -747,7 +747,7 @@ jobs:
             process.exit(limit ? 0 : 1);
           ' "$src"; then retry=true; fi
           echo "retry=$retry" >> "$GITHUB_OUTPUT"
-          if [ "" = true ]; then echo "::warning title=subscription-limit::подписка Claude упёрлась в лимит — один повтор на xAI"; else echo "Отказ подписки не похож на лимит — запасной xAI не запускается"; fi
+          if [ "$retry" = true ]; then echo "::warning title=subscription-limit::подписка Claude упёрлась в лимит — один повтор на xAI"; else echo "Отказ подписки не похож на лимит — запасной xAI не запускается"; fi
 
       - name: Переходник xAI для запасного пути — из main
         if: ${{ !cancelled() && steps.sub_limit.outputs.retry == 'true' }}

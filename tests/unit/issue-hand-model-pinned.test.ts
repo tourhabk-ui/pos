@@ -145,10 +145,10 @@ describe('модель руки задана явно', () => {
       // antropic». При AGENTS_PROVIDER=openrouter — OPENROUTER_API_KEY, как
       // было с 03.11. Адрес API переключается тем же условием.
       expect(src).toContain(
-        "anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'subscription' && '' || vars.AGENTS_PROVIDER == 'openrouter' && secrets.OPENROUTER_API_KEY || vars.AGENTS_PROVIDER == 'xai' && (secrets.XAI_API_KEY || 'XAI_API_KEY-не-задан') || secrets.ANTHROPIC_API_KEY }}",
+        "anthropic_api_key: ${{ vars.AGENTS_PROVIDER != 'subscription' && (vars.AGENTS_PROVIDER == 'openrouter' && secrets.OPENROUTER_API_KEY || vars.AGENTS_PROVIDER == 'xai' && (secrets.XAI_API_KEY || 'XAI_API_KEY-не-задан') || secrets.ANTHROPIC_API_KEY) || '' }}",
       );
       expect(src).toContain(
-        "ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'subscription' && '' || vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com' }}",
+        "ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER != 'subscription' && (vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com') || '' }}",
       );
     });
 
@@ -220,7 +220,31 @@ describe('модель руки задана явно', () => {
       // старше токена, и рядом они снова сделали бы отказ нечитаемым.
       const lines = src.match(/^\s*claude_code_oauth_token:.*$/gm) ?? [];
       expect(lines).toEqual(["          claude_code_oauth_token: ${{ vars.AGENTS_PROVIDER == 'subscription' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}"]);
-      expect(src).toContain("anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'subscription' && '' ||");
+      // Вычисляем сами выражения: в GitHub Actions пустая строка ложна, и
+      // `условие && '' || другое` отдаёт «другое».
+      type H = { id?: string; env?: Record<string, unknown>; with?: Record<string, unknown> };
+      const jobs = (load(src) as { jobs: Record<string, { steps: H[] }> }).jobs;
+      const hand = Object.values(jobs).flatMap((j) => j.steps ?? []).find((st) => st.id === 'hand')!;
+      const secrets = { ANTHROPIC_API_KEY: 'k-anthropic', OPENROUTER_API_KEY: 'k-openrouter', XAI_API_KEY: 'k-xai', CLAUDE_CODE_OAUTH_TOKEN: 't-subscription' };
+      const evaluate = (v: unknown, provider: string): string => {
+        const m = String(v ?? '').match(/^\$\{\{\s*(.*)\s*\}\}$/);
+        if (!m) return String(v ?? '');
+        const out = new Function('vars', 'secrets', 'return (' + m[1].replace(/([!=])==/g, '$1==') + ');')({ AGENTS_PROVIDER: provider }, secrets);
+        return out === false || out == null ? '' : String(out);
+      };
+      expect(evaluate(hand.with?.anthropic_api_key, 'subscription')).toBe('');
+      expect(evaluate(hand.env?.ANTHROPIC_BASE_URL, 'subscription')).toBe('');
+      expect(evaluate(hand.with?.claude_code_oauth_token, 'subscription')).toBe('t-subscription');
+      for (const [provider, key, url] of [
+        ['', 'k-anthropic', 'https://api.anthropic.com'],
+        ['anthropic', 'k-anthropic', 'https://api.anthropic.com'],
+        ['openrouter', 'k-openrouter', 'https://openrouter.ai/api'],
+        ['xai', 'k-xai', 'http://127.0.0.1:8787'],
+      ]) {
+        expect(evaluate(hand.with?.anthropic_api_key, provider), provider).toBe(key);
+        expect(evaluate(hand.env?.ANTHROPIC_BASE_URL, provider), provider).toBe(url);
+        expect(evaluate(hand.with?.claude_code_oauth_token, provider), provider).toBe('');
+      }
     });
 
     it(`${wf} — при подписке роли моделей Claude закреплены явно`, () => {
