@@ -28,7 +28,7 @@ export function AutoMapsSwitch({ on, onChange }: { on: boolean; onChange: (on: b
         <span className="text-xs shrink-0 text-[var(--text-secondary)]">{on ? 'включено' : 'выключено'}</span>
       </button>
       <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
-        {`Открыли маршрут — его карта ляжет в телефон сама. Хранятся ${AUTO_MAPS_MAX} последних, вместе до ${AUTO_MAPS_LIMIT_MB} МБ. `}
+        {`Задержались на маршруте — его карта ляжет в телефон сама. Хранятся ${AUTO_MAPS_MAX} последние, вместе до ${AUTO_MAPS_LIMIT_MB} МБ. `}
         По мобильной связи не качаем, но iPhone не говорит, Wi-Fi это или нет.
       </p>
       {note && <p role="status" className="mt-1 text-xs text-[var(--text-secondary)]">{note}</p>}
