@@ -1112,7 +1112,7 @@ export default function MarketplaceClient({
                 </summary>
                 <div className="mt-1 space-y-1 max-w-2xl">
                   <p>{OFFER_ORDER_NOTE_TURNS.ru}</p>
-                  {tripDates && <p>Вы выбрали даты: туры с открытой датой в эти дни стоят первыми, внутри каждой части порядок тот же.</p>}
+                  {tripDates && facetState.sort === 'recommended' && <p>Вы выбрали даты: туры с открытой датой в эти дни стоят первыми, внутри каждой части порядок тот же.</p>}
                   <p>{SORT_CHOICE_NOTE_RU}</p>
                 </div>
               </details>

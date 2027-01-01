@@ -83,10 +83,13 @@ export function tourForTrip(t: TripTour, trip: TripWindow, firstDay: string): { 
     for (let i = 0; i < days; i++) if (closed.has(shiftDate(start, i))) return false;
     return true;
   };
-  const date = t.free.find((d) => d >= from && d <= last && open(d));
-  if (date) return { date };
-  // Ведёт календарь (или не знаем, ведёт ли) — без даты в календаре не зовём.
-  if (t.keeps_schedule !== false) return null;
+  // Ведёт календарь (или не знаем, ведёт ли) — выезд только по нему. Строки тура
+  // «в любой день сезона» календарём не считаются: они закрывают день или
+  // ограничивают места, а дату подтверждает оператор (ревью #5027).
+  if (t.keeps_schedule !== false) {
+    const date = t.free.find((d) => d >= from && d <= last && open(d));
+    return date ? { date } : null;
+  }
   const w = requestWindow(t, firstDay);
   for (let start = from; start <= last; start = shiftDate(start, 1)) {
     if (!open(start) || t.full.includes(start)) continue;

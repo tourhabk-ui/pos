@@ -39,6 +39,9 @@ describe('tourForTrip — помещается ли тур в поездку', (
     expect(tourForTrip(tour(), TRIP, FIRST)).toBeNull();
     expect(tourForTrip(tour({ keeps_schedule: null }), TRIP, FIRST)).toBeNull();
   });
+  it('«в любой день сезона»: строка с местами — не выезд по расписанию', () => {
+    expect(tourForTrip(tour({ keeps_schedule: false, free: ['2027-07-12'] }), TRIP, FIRST)).toEqual({ date: null });
+  });
   it('без календаря — по сезону, дату подтверждает оператор', () => {
     const free = { keeps_schedule: false };
     expect(tourForTrip(tour(free), TRIP, FIRST)).toEqual({ date: null });
@@ -150,6 +153,9 @@ describe('каталог с датами поездки — рендером', (
     expect(screen.getByTestId('trip-summary').textContent).toContain('1 тур с открытой датой; ещё 1 тур — дату подтвердит оператор');
     expect(screen.getByRole('link', { name: 'С датой' }).getAttribute('href')).toBe(`/catalog/tours/tour-2?date=${out}`);
     expect(screen.getByRole('link', { name: 'По заявке' }).getAttribute('href')).toBe('/catalog/tours/tour-1');
+    // Сортировка по цене — выбор человека: о порядке по датам тогда не говорим.
+    fireEvent.change(screen.getByLabelText('Сортировка'), { target: { value: 'price_asc' } });
+    expect(screen.getByTestId('catalog-order-note').textContent).not.toContain('стоят первыми');
     await waitFor(() => expect(window.location.search).toContain(`trip=${from}_${to}`));
     fireEvent.click(screen.getByTestId('trip-dates-button'));
     fireEvent.click(screen.getByRole('button', { name: 'Убрать даты' }));
