@@ -25,8 +25,7 @@ const LEAD_OPEN_SQL = `l.status NOT IN ('lost', 'converted', 'cancelled')`;
  * Живые источники. `$1` — карточки партнёра (uuid[]), `$2` — даты (text[]),
  * `$3` — тур или NULL.
  */
-const SOURCES_CTE = `
-  src AS (
+const SOURCES_SQL = `
     SELECT 'booking'::text AS kind, b.id::text AS id, b.operator_tour_id AS tour_id, b.booking_date AS d,
            b.tourist_name::text AS name, (b.booking_status IN ('confirmed', 'pending_payment')) AS confirmed,
            b.lead_id, NULL::uuid AS seat_id, b.user_id, b.metadata, b.created_at::timestamptz AS created_at
@@ -53,8 +52,7 @@ const SOURCES_CTE = `
      WHERE l.operator_id = ANY($1::uuid[]) AND l.source_data->>'date' = ANY($2::text[])
        AND ${LEAD_OPEN_SQL} AND COALESCE(l.is_self, FALSE) = FALSE AND ${leadReleasedSql('l')}
        AND ($3::bigint IS NULL OR ot.id = $3::bigint)
-       AND NOT EXISTS (SELECT 1 FROM operator_bookings bb WHERE bb.lead_id = l.id AND bb.deleted_at IS NULL)
-  )`;
+       AND NOT EXISTS (SELECT 1 FROM operator_bookings bb WHERE bb.lead_id = l.id AND bb.deleted_at IS NULL)`;
 
 /** Чат туриста по его заявке; нет подтверждённой связи — NULL. */
 const CHANNEL_LATERAL = `
@@ -85,7 +83,7 @@ const CHANNEL_LATERAL = `
   ) ch ON TRUE`;
 
 export const DEPARTURES_SQL = `
-  WITH ${SOURCES_CTE}
+  WITH src AS (${SOURCES_SQL})
   SELECT src.tour_id::text AS tour_id, to_char(src.d, 'YYYY-MM-DD') AS date, ot.title, ot.operator_id::text AS partner_id,
          bool_or(src.confirmed) AS has_booking, bool_or(NOT src.confirmed) AS has_requests,
          ot.multi_day_count, ot.duration_hours
@@ -119,7 +117,7 @@ export async function loadPartnerDepartures(db: Db, partnerIds: readonly string[
 }
 
 export const DEPARTURE_SOURCES_SQL = `
-  WITH ${SOURCES_CTE}
+  WITH src AS (${SOURCES_SQL})
   SELECT src.kind, src.id, src.name, src.confirmed, src.lead_id::text AS lead_id, ch.channel, ch.chat_id
     FROM src ${CHANNEL_LATERAL}
    WHERE $4::text IS NULL OR (src.kind = $4::text AND src.id = $5::text)
