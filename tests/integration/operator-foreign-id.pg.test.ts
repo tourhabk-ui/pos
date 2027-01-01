@@ -85,13 +85,14 @@ const FOREIGN_TABLES: Array<[string, string]> = [
   ['crm_tasks', 'partner_id = $1::uuid'],
   ['partner_api_keys', 'partner_id = $1::uuid'],
   ['tour_seat_requests', 'operator_id = $1::uuid'],
+  ['departure_reschedule_requests', 'partner_id = $1::uuid'],
 ];
 
 withPg('кабинет оператора: чужой номер — «не найдено», чужие строки не тронуты', () => {
   let pool: import('pg').Pool;
   const ids = {
     tour: '', booking: '', payment: '', review: '', mchs: '', member: '', price: '',
-    contact: '', task: '', key: '', seat: '', charter: '',
+    contact: '', task: '', key: '', seat: '', charter: '', move: '',
   };
 
   const snapshot = async () => {
@@ -196,6 +197,19 @@ withPg('кабинет оператора: чужой номер — «не на
        VALUES ($1::bigint, $2, CURRENT_DATE + 20, 2, 'Турист Б', '+79140003030', 'telegram',
                encode(sha256('iso-seat'::bytea), 'hex'), NOW() + INTERVAL '2 hours', NOW())
        RETURNING id::text AS id`, [ids.tour, PARTNER_B],
+    )).rows[0].id;
+    // Заявка «перенос» на запрос мест «Б»: выбранную туристом дату подтверждает только «Б».
+    ids.move = (await pool.query<{ id: string }>(
+      `WITH o AS (
+         INSERT INTO departure_reschedule_offers (partner_id, tour_id, original_date, reason, alt_dates, status, created_via, sent_at)
+         VALUES ($1, $2::bigint, CURRENT_DATE + 20, 'ветер', ARRAY[CURRENT_DATE + 24, CURRENT_DATE + 25], 'sent', 'max', NOW()) RETURNING id
+       ), r AS (
+         INSERT INTO departure_reschedule_recipients (offer_id, source_kind, source_id, answer, answer_date, answered_at, answered_via)
+         SELECT o.id, 'seat_request', $3::text, 'date', CURRENT_DATE + 24, NOW(), 'page' FROM o RETURNING id
+       )
+       INSERT INTO departure_reschedule_requests (recipient_id, partner_id, tour_id, source_kind, source_id, from_date, to_date)
+       SELECT r.id, $1, $2::bigint, 'seat_request', $3::text, CURRENT_DATE + 20, CURRENT_DATE + 24 FROM r
+       RETURNING id::text AS id`, [PARTNER_B, ids.tour, ids.seat],
     )).rows[0].id;
     // Перевозчики «В» и «Г»; заявка на машину целиком адресована «Г».
     await pool.query(
@@ -341,6 +355,9 @@ withPg('кабинет оператора: чужой номер — «не на
     await run('crm key DELETE', () => call(key, 'DELETE', `/api/hub/crm/keys/${ids.key}`, ids.key));
     const seat = await r('hub/crm/seat-requests/[id]/answer');
     await run('seat request answer POST', () => call(seat, 'POST', `/api/hub/crm/seat-requests/${ids.seat}/answer`, ids.seat, { answer: 'no' }));
+    const move = await r('hub/crm/reschedule-requests/[id]');
+    await run('reschedule request GET', () => call(move, 'GET', `/api/hub/crm/reschedule-requests/${ids.move}`, ids.move));
+    await run('reschedule request POST', () => call(move, 'POST', `/api/hub/crm/reschedule-requests/${ids.move}`, ids.move, { despite_warning: true }));
 
     // Вход оператора вне каталогов кабинета (реестр гейтов его не держит):
     // публикация тура из старого раздела «discovery».
@@ -349,7 +366,7 @@ withPg('кабинет оператора: чужой номер — «не на
 
     const notFound = results.filter(([, s]) => s !== 404);
     expect(notFound, `не «не найдено»: ${notFound.map(([n, s]) => `${n} → ${s}`).join('; ')}`).toEqual([]);
-    expect(results).toHaveLength(35);
+    expect(results).toHaveLength(37);
 
     // Перевозчик «В» и заявка на машину перевозчика «Г»: «не ваша» (403) — так
     // задумано у этих двух маршрутов; главное — заявка «Г» не тронута.
@@ -415,6 +432,8 @@ withPg('кабинет оператора: чужой номер — «не на
       await run('generate-tags GET', () => call(tags, 'GET', `/api/operator/tours/${ids.tour}/generate-tags`, ids.tour));
       const contact = await r('hub/crm/contacts/[id]');
       await run('crm contact GET', () => call(contact, 'GET', `/api/hub/crm/contacts/${ids.contact}`, ids.contact));
+      const move = await r('hub/crm/reschedule-requests/[id]');
+      await run('reschedule request GET', () => call(move, 'GET', `/api/hub/crm/reschedule-requests/${ids.move}`, ids.move));
       const notOk = results.filter(([, s]) => s !== 200);
       expect(notOk, `свои строки не читаются: ${notOk.map(([n, s]) => `${n} → ${s}`).join('; ')}`).toEqual([]);
     } finally {

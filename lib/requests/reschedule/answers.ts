@@ -68,11 +68,18 @@ const recipientSql = (where: string): string => `
 
 export const RECIPIENT_BY_TOKEN_SQL = recipientSql('r.token = $1::uuid');
 
-/** Предложение по ключу статуса: заявка ключа, её бронь или её запрос мест; действующее и последнее. */
+/**
+ * Предложение по ключу статуса: заявка ключа, её бронь или её запрос мест; действующее и последнее.
+ * Ответить за туриста может только ключ НОВОЙ заявки (`opens_chat`, 1350): ключ
+ * повтора получил бы любой, кто знает чужой телефон, тур и дату. Запросу мест
+ * повтор ключа не выдаёт, поэтому его ключ годится и без отметки; переданный
+ * другому агенту (`handoff:`) — только статус.
+ */
 export const RECIPIENT_BY_KEY_SQL = `${recipientSql(`
     r.superseded_at IS NULL AND o.status <> 'draft' AND EXISTS (
       SELECT 1 FROM agent_request_keys k
-       WHERE k.key_hash = $1::text AND k.expires_at > NOW() AND (
+       WHERE k.key_hash = $1::text AND k.expires_at > NOW()
+         AND (k.opens_chat OR (k.seat_request_id IS NOT NULL AND k.tool_name NOT LIKE 'handoff:%')) AND (
          (r.source_kind = 'lead' AND r.source_id = k.lead_id::text)
          OR (r.source_kind = 'seat_request' AND r.source_id = k.seat_request_id::text)
          OR (r.source_kind = 'booking' AND EXISTS (

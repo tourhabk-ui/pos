@@ -159,6 +159,17 @@ withPg('перенос выезда: от предложения до новой
     expect((await o.loadOffer(actor(), offer.id))!.status).toBe('sent');
   });
 
+  it('ключ запроса мест отвечает, переданный другому агенту — нет', async () => {
+    const s = await seat('+79990004455', null);
+    await sendDraft();
+    const { requestKeyHash } = await import('@/lib/mcp/request-status');
+    const a = await import('@/lib/requests/reschedule/answers');
+    for (const [key, tool, open] of [['h'.repeat(43), 'handoff:max', false], ['s'.repeat(43), 'create_booking_request', true]] as const) {
+      await pool.query(`INSERT INTO agent_request_keys (key_hash, seat_request_id, tool_name, expires_at) VALUES ($1, $2::uuid, $3, NOW() + INTERVAL '1 day')`, [requestKeyHash(key), s, tool]);
+      expect((await a.readOfferByKey(key)) !== null, tool).toBe(open);
+    }
+  });
+
   it('без чата: не считается отправленным и виден на странице заявки по ключу', async () => {
     const l = await lead(null);
     const offer = await sendDraft();
@@ -167,8 +178,12 @@ withPg('перенос выезда: от предложения до новой
     const { requestKeyHash } = await import('@/lib/mcp/request-status');
     const key = 'k'.repeat(43);
     await pool.query(`DELETE FROM agent_request_keys WHERE key_hash = $1`, [requestKeyHash(key)]);
-    await pool.query(`INSERT INTO agent_request_keys (key_hash, lead_id, tool_name, expires_at) VALUES ($1, $2::uuid, 'create_lead', NOW() + INTERVAL '1 day')`, [requestKeyHash(key), l]);
+    await pool.query(`INSERT INTO agent_request_keys (key_hash, lead_id, tool_name, expires_at, opens_chat) VALUES ($1, $2::uuid, 'create_lead', NOW() + INTERVAL '1 day', FALSE)`, [requestKeyHash(key), l]);
     const a = await import('@/lib/requests/reschedule/answers');
+    // Ключ повтора — только статус: ни прочитать предложение, ни ответить за туриста.
+    expect(await a.readOfferByKey(key)).toBeNull();
+    expect(await a.answerByKey(key, { kind: 'cannot' })).toBeNull();
+    await pool.query(`UPDATE agent_request_keys SET opens_chat = TRUE WHERE key_hash = $1`, [requestKeyHash(key)]);
     expect(await a.readOfferByKey(key)).toMatchObject({ open: true, dates: [{ date: day(5) }, { date: day(6) }, { date: day(8) }] });
     expect(await a.answerByKey(key, { kind: 'date', date: day(7) })).toMatchObject({ recorded: false });
     expect(await a.answerByKey(key, { kind: 'cannot' })).toMatchObject({ recorded: true });
