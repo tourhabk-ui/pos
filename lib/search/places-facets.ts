@@ -10,6 +10,7 @@
  */
 
 import { distanceKm, type GeoPoint } from '@/components/routes/place-horizons';
+import { PKC } from '@/lib/places/distance-to-city';
 import {
   createEmptyFacetState,
   toggleBooleanValue,
@@ -177,7 +178,7 @@ export function isPlaceKidsFriendly(
   return false;
 }
 
-export const PETROPAVLOVSK_ANCHOR: GeoPoint = { lat: 53.0195, lng: 158.6505 };
+export const PETROPAVLOVSK_ANCHOR: GeoPoint = PKC;
 
 export type PlacesSortValue = 'recommended' | 'with_tours' | 'near' | 'title';
 

@@ -19,6 +19,7 @@ import CompactPagination from '@/components/routes/CompactPagination';
 import ScrollFade from '@/components/routes/ScrollFade';
 import type { ParkLite } from '@/lib/parks/list';
 import { knownActivityLabel } from '@/lib/tours/labels';
+import { PKC } from '@/lib/places/distance-to-city';
 import CategoriesStrip from '@/components/routes/CategoriesStrip';
 import type { CategoryLink } from '@/lib/routes/live-categories';
 import { clampPage, rememberCatalogReturn, takeCatalogScroll } from '@/lib/routes/catalog-return';
@@ -129,7 +130,7 @@ const SORT_OPTIONS: { value: SortValue; label: string; routesOnly?: boolean }[] 
 // брали число со статьи-источника без тура за ним. Цена — только кнопка
 // туриста с подписью (правило 1в): подпись — ROUTE_PRICE_NOTE_RU.
 
-const NEAR_PK = { lat: 53.0195, lng: 158.6505 };
+const NEAR_PK = PKC;
 const NEAR_OPTIONS = [
   { value: '',    label: 'Неважно' },
   { value: '50',  label: 'до 50 км' },

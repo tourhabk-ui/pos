@@ -153,7 +153,7 @@ const ACTIVITY_IMAGES: Record<string, string> = {
  * новизна в порядок не входит. Цену включает сам турист, с подписью под выбором.
  */
 const SORT_OPTIONS = [
-  { value: 'recommended', label: 'Сначала со свободными местами' },
+  { value: 'recommended', label: 'Сначала с местами' },
   { value: 'price_asc',   label: 'Цена: дешевле' },
   { value: 'price_desc',  label: 'Цена: дороже' },
 ];

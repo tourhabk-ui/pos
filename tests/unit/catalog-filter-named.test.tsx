@@ -65,7 +65,8 @@ describe('каталог называет включённый тип', () => {
       const urls = vi.mocked(fetch).mock.calls.map((c) => String(c[0]));
       expect(urls.at(-1)).not.toMatch(/has_tours|location_type/);
     });
-    expect(lead()).toContain('364 природных мест');
+    // Число приходит отдельным ответом: до него на месте числа стоит «…».
+    await vi.waitFor(() => expect(lead()).toContain('364 природных мест'));
   });
 
   it('лента подкручена к включённой кнопке и после очистки поиска', async () => {
