@@ -17,7 +17,7 @@ import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { COMPARE_MAX_TOURS, COMPARE_MIN_TOURS } from '@/lib/tours/compare-input';
 import { compareRowsOf, loadCompareFacts, loadComparePhotos } from '@/lib/tours/compare-load';
 import {
-  compareTable, parseCompareIds, parseComparePeople, type CompareTableData,
+  COMPARE_MAX_PEOPLE, compareTable, parseCompareIds, parseComparePeople, type CompareTableData,
 } from '@/lib/tours/compare-page';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 
@@ -103,7 +103,7 @@ export default async function CompareToursPage(props: {
                 <span className="mb-1 block">Сколько вас?</span>
                 <select name="people" defaultValue={people ?? ''} key={people ?? 0} className="ds-input w-44">
                   <option value="">не важно</option>
-                  {Array.from({ length: Math.max(12, people ?? 0) }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}</option>)}
+                  {Array.from({ length: COMPARE_MAX_PEOPLE }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}</option>)}
                 </select>
               </label>
               <button type="submit" className="ds-btn ds-btn-secondary">Посчитать цену на всех</button>

@@ -103,6 +103,33 @@ describe('страница сравнения', () => {
     expect(row('cancellation')).not.toBeNull();
   });
 
+  it('равный итог с разной датой — отличие: строка не прячется, оговорка к дате видна', async () => {
+    facts = [FULL, { ...FULL, id: 70 }];
+    slot.mockImplementation(async (id: number | string) => ({ state: 'found', date: Number(id) === 61 ? '2027-07-20' : '2027-08-02', remaining: 4, vedar: Number(id) !== 61 }));
+    await open({ ids: '61,70', people: '2' });
+    const text = cells('price');
+    expect(text[0]).not.toBe(text[1]);
+    expect(text[0]).toContain('мест хватит на 2 чел.');
+    expect(row('price').textContent).not.toContain('одинаково');
+    fireEvent.click(screen.getByLabelText('Только отличия'));
+    expect(row('price')).not.toBeNull();
+  });
+
+  it('строка даты мест не обещает: у тура без календаря их никто не считал', async () => {
+    facts = [{ ...FULL, keeps_schedule: false }, BARE];
+    await open({ ids: '61,70', people: '3' });
+    expect(row('nearest_date').textContent).toContain('Ближайшая дата на 3 чел.');
+    expect(row('nearest_date').textContent).not.toContain('мест хватит');
+  });
+
+  it('группу до 30 человек можно выбрать; компания без имени названа незаписанной', async () => {
+    await open({ ids: '61,70' });
+    const options = within(screen.getByRole('combobox')).getAllByRole('option').map((o) => (o as HTMLOptionElement).value);
+    expect(options).toContain('30');
+    expect(cells('operator')[1]).toContain('компания не записана');
+    expect(cells('operator')[0]).not.toContain('не записана;');
+  });
+
   it('цены за человека и за группу не объявляются ни одинаковыми, ни разными', async () => {
     facts = [FULL, { ...FULL, id: 70, price_unit: 'per_tour' }];
     await open({ ids: '61,70' });

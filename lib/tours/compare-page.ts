@@ -68,7 +68,7 @@ export interface CompareTableRow {
   mark: string | null;
   /** Оговорка к строке: чего в числе нет. */
   note: string | null;
-  /** У всех туров записано одно и то же: строку прячет «Только отличия». */
+  /** Клетки совпадают целиком, вместе с оговорками: строку прячет «Только отличия». */
   same: boolean;
   cells: CompareTableCell[];
 }
@@ -93,15 +93,18 @@ export function compareTable(
     })),
     rows: COMPARE_PAGE_LINES.map((criterion) => {
       const l = comparisonLine(criterion, { rows, people: opts.people, today: opts.today, base: '' });
-      const keys = l.cells.map((c) => c.cell.key);
+      const words = l.cells.map(({ cell }) => cell.page ?? cell.text);
+      const sameKey = l.cells.every((c) => c.cell.key !== null) && new Set(l.cells.map((c) => c.cell.key)).size === 1;
+      const same = sameKey && new Set(words).size === 1;
       return {
         key: criterion,
         heading: l.pageHeading ?? l.heading,
-        mark: l.pageMark,
+        // Итог один, а дата или цена тура рядом с ним разные: «одинаково» было бы неправдой.
+        mark: sameKey && !same ? null : l.pageMark,
         note: l.pageNote ?? null,
-        same: keys.every((k) => k !== null) && new Set(keys).size === 1,
-        cells: l.cells.map(({ cell }) => ({
-          text: cell.page ?? cell.text,
+        same,
+        cells: l.cells.map(({ cell }, i) => ({
+          text: words[i],
           items: cell.items ?? null,
           missing: cell.key === null,
         })),

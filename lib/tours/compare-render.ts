@@ -188,7 +188,7 @@ function groupPriceCell(row: CompareRow, people: number): Cell {
   const why = g.basis === 'request' ? 'первая дата для заявки; расписания нет'
     : g.vedar === true ? `первая дата для заявки на ${people} чел.; ${VEDAR_SEATS_TAG}`
     : `первая дата, где мест хватит на ${people} чел.`;
-  return { text: `${label} — на ${longDay(g.date)} (${why})${tail}`, key: String(g.total.total), page: `${label}\nна ${longDay(g.date)}${tail.replace('; ', '\n')}` };
+  return { text: `${label} — на ${longDay(g.date)} (${why})${tail}`, key: String(g.total.total), page: `${label}\nна ${longDay(g.date)} (${why})${tail.replace('; ', '\n')}` };
 }
 
 function durationCell(f: CompareTourFacts): Cell {
@@ -291,8 +291,8 @@ function operatorCell(f: CompareTourFacts, base: string): Cell {
     text: `${f.operator_name ?? 'компания не записана'} — ${about}`
       + (page ? `; страница: ${base}${page}` : ''),
     key: f.operator_id ?? `tour:${f.id}`,
-    // Имя страница печатает ссылкой сама.
-    page: about,
+    // Имя страница печатает ссылкой сама; имени нет — сказать об этом больше некому.
+    page: f.operator_name ? about : `компания не записана; ${about}`,
   };
 }
 
@@ -405,6 +405,8 @@ export function comparisonLine(
         heading: rows.some((r) => r.groupSlot?.state === 'found' && r.groupSlot.vedar === true)
           ? `Ближайшая дата для заявки на ${people} чел.`
           : `Ближайшая дата, где мест хватит на ${people} чел.`,
+        // Тур без календаря мест не обещает: что за дата, говорит сама клетка.
+        pageHeading: `Ближайшая дата на ${people} чел.`,
       });
   }
 }
