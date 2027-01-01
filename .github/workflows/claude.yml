@@ -372,6 +372,7 @@ jobs:
           # а не пояснением.
           claude_args: |
             --model ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-opus-5-6' || vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-opus-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || 'claude-opus-5-5' }}
+            ${{ vars.AGENTS_PROVIDER == 'subscription' && '--fallback-model claude-sonnet-5-6,claude-opus-5-5' || '' }}
             --allowedTools "Bash,Read,Write,Edit,Glob,Grep"
             --max-turns 120
           show_full_output: true
@@ -417,6 +418,7 @@ jobs:
             2. Найди и прочитай 2-3 похожих существующих файла — не угадывай паттерны
             3. Проверь типы: npx tsc --noEmit после всех изменений
 
+            ${{ vars.AGENTS_PROVIDER == 'subscription' && 'Подагенты на Sonnet: широкий поиск по репозиторию отдай подагенту poisk, длинный вывод тестов и логов — подагенту razbor-vyvoda. Перед последним обновлением PR один раз просмотри свой итоговый дифф (git diff origin/main...HEAD), исправь найденные регрессии и отсутствующие проверки; не вызывай подагента ради мелкой правки в одном файле.' || '' }}
             ПРОВЕРКИ — ЦЕЛЕВЫЕ, НЕ ВЕСЬ НАБОР:
             Гоняй только затронутые тест-файлы: npx vitest run tests/unit/<файл>.
             Полный `npx vitest run` здесь ЗАПРЕЩЁН: это десятки тысяч тестов,

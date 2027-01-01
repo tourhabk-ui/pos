@@ -639,6 +639,7 @@ jobs:
           github_token: ${{ github.token }}
           claude_args: |
             --model ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-sonnet-5-6' || vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-opus-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.3' || 'claude-opus-5-5' }}
+            ${{ vars.AGENTS_PROVIDER == 'subscription' && '--fallback-model claude-opus-5-6,claude-haiku-5-5' || '' }}
             --allowedTools "Bash,Read,Write,Edit,Glob,Grep"
             --max-turns 40
           show_full_output: true
@@ -660,6 +661,7 @@ jobs:
             целиком не перечитывай) — не угадывай
             паттерны. Почини корень падения минимальным диффом.
 
+            ${{ vars.AGENTS_PROVIDER == 'subscription' && 'Длинный лог или вывод тестов отдай подагенту razbor-vyvoda, широкий поиск по репозиторию — подагенту poisk (оба на Sonnet). Перед сохранением готовой правки просмотри итоговый дифф.' || '' }}
             ПРОВЕРКИ — ЦЕЛЕВЫЕ, НЕ ВЕСЬ НАБОР:
             Перед коммитом прогони npx tsc --noEmit и ТОЛЬКО те тест-файлы, которые
             падали в логе: npx vitest run tests/unit/<файл>.
