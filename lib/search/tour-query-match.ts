@@ -26,7 +26,7 @@
 import { ACTIVITY_LABELS, ACTIVITY_SHORT } from '@/lib/tours/labels';
 // Основа — общая с фильтром get_tours и search коннектора (29.10).
 import { normRu } from './fuzzy';
-import { searchTerms, stemRu } from './query-words';
+import { searchTerms, sopkaTerms, stemRu } from './query-words';
 import {
   MarketplaceToursQuerySchema,
   queryMarketplaceTours,
@@ -79,7 +79,10 @@ export async function findToursForQuery(q: string, limit: number): Promise<Marke
  */
 function onlyMentioned(t: MarketplaceTourRow, text: string): boolean {
   const named = normRu(`${t.title} ${t.main_place_name ?? ''}`);
-  if (named.includes(normRu(text)) || searchTerms(text).every((w) => named.includes(normRu(w)))) return false;
+  const terms = searchTerms(text);
+  const sopka = sopkaTerms(terms);
+  const inName = (w: string, i: number) => named.includes(normRu(w)) || (sopka[i] && named.includes('вулкан'));
+  if (named.includes(normRu(text)) || terms.every(inName)) return false;
   return (t.description ?? '').toLowerCase().includes(text.toLowerCase());
 }
 
