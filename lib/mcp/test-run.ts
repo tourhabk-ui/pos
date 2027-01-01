@@ -19,6 +19,7 @@
  * и отвечает состоянием `test`. Длина пробного ключа не совпадает с длиной
  * настоящего (32 знака), поэтому настоящий ключ пробным не прочитается.
  */
+import type { publicGroupOverSeats } from '@/lib/mcp/booking-capacity';
 import { ANSWER_TEXT_PROPERTY } from '@/lib/mcp/answer-text-schema';
 import { randomBytes } from 'node:crypto';
 import { getPublicBaseUrl } from '@/lib/config';
@@ -105,7 +106,7 @@ export interface WriteStructured {
   /** Главное место тура и его статус — у заявок на тур (lib/safety/tour-place-status). */
   place_status?: TourPlaceEntry[];
   /** Заявка на группу сверх мест — запросом оператору (lib/mcp/booking-capacity). */
-  group?: GroupOverSeats;
+  group?: GroupOverSeats | ReturnType<typeof publicGroupOverSeats>;
   /** Заявка не создана: маршрут закрыт, мест нет, тур не найден… Есть — `accepted` равен 0. */
   error?: WriteError;
 }
@@ -113,7 +114,7 @@ export interface WriteStructured {
 export function writeStructured(
   test: boolean,
   issued: readonly IssuedWrite[],
-  extra: { places?: readonly TourPlaceEntry[]; group?: GroupOverSeats; error?: WriteError } = {},
+  extra: { places?: readonly TourPlaceEntry[]; group?: GroupOverSeats | ReturnType<typeof publicGroupOverSeats>; error?: WriteError } = {},
 ): WriteStructured {
   const places = extra.places ?? [];
   return {
@@ -167,12 +168,12 @@ export const WRITE_OUTPUT_SCHEMA = {
       properties: {
         code: { type: 'string', enum: ['group_over_seats'] },
         tour_id: { type: 'integer' },
-        seats_on_date: { type: ['integer', 'null'], description: 'Free seats on the date; null — no schedule, or the seat count on the date was set by Vedar, not the operator (seats_origin)' },
+        seats_on_date: { type: ['integer', 'null'], description: 'Legacy field; public MCP does not return seat counts' },
         seats_origin: { type: 'string', enum: ['platform_capacity'], description: 'Present only when Vedar, not the operator, opened the date: the operator has not confirmed seats on it, do not promise them' },
-        tour_max: { type: ['integer', 'null'], description: 'Tour group limit; null — not recorded or unlimited' },
+        tour_max: { type: ['integer', 'null'], description: 'Legacy field; public MCP does not return the tour group limit' },
         participants: { type: 'integer' },
       },
-      required: ['code', 'tour_id', 'seats_on_date', 'tour_max', 'participants'],
+      required: ['code', 'tour_id', 'participants'],
     },
     confirmation: {
       type: 'object',

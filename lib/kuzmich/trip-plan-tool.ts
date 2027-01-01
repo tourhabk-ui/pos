@@ -12,6 +12,7 @@
  * пресетные страницы уже публичны и ведут к брони, этого достаточно для MVP.
  */
 
+import { isPublicTourOutput, publicCapacityWarning } from '@/lib/mcp/public-tour-output';
 import { planItemStatus, uncheckedItemsLine, PLAN_ITEM_STATUS, type TourCalendar } from '@/lib/planner/item-status';
 import {
   recommendTrip, parseInterestsFromText, ACTIVITY_CONSTRAINTS, ACTIVITY_NAMES, type DayPlan,
@@ -841,11 +842,14 @@ export function tourAvailabilityLine(
     // объяснение одно на ответ (`VEDAR_SEATS_AGENT_NOTE` под днями).
     const seats = d.vedarSeats === true
       ? `, ${VEDAR_SEATS_TAG}`
-      : d.slotsRemaining != null ? `, свободно мест: ${d.slotsRemaining}` : '';
+      : d.slotsRemaining != null
+        ? (isPublicTourOutput() ? (d.slotsRemaining > 0 ? ', есть места' : ', нет мест') : `, свободно мест: ${d.slotsRemaining}`)
+        : '';
     const other = planDayIso && d.availableDate !== planDayIso
       ? ` — это не ${ddmm(planDayIso)}, день плана можно сдвинуть под тур`
       : '';
-    const warn = d.capacityWarning ? `. ${d.capacityWarning}` : '';
+    const shownWarning = publicCapacityWarning(d.capacityWarning);
+    const warn = shownWarning ? `. ${shownWarning}` : '';
     const proof = checked ?? ' (время проверки не записано — места не подтверждены)';
     return `${id}: ближайшая свободная дата в ваши даты — ${ddmm(d.availableDate)}${seats}${other}${proof}${warn}`;
   }
@@ -853,7 +857,8 @@ export function tourAvailabilityLine(
     // Строка о местах у такого дня бывает только о потолке тура («На выезд тур
     // берёт до N»): она о туре, а не о местах даты, и остаётся, когда чтение
     // записанного плана не смогло сверить метку даты (ревью Bugbot #4207).
-    const ceiling = d.capacityWarning ? `. ${d.capacityWarning}` : '';
+    const shownWarning = publicCapacityWarning(d.capacityWarning);
+    const ceiling = shownWarning ? `. ${shownWarning}` : '';
     return `${id}: занятость сейчас не прочиталась — места не подтверждены, даты не называю, проверьте get_tour_availability по ID${ceiling}`;
   }
   if (keeps === false) {

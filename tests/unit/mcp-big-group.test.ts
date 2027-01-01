@@ -150,7 +150,7 @@ describe('заявка на группу больше мест — запрос�
     expect(r.content[0]!.text).toMatch(/Заявка оператору отправлена запросом на всю группу/);
     expect(r.content[0]!.text).toMatch(/Места не закреплены/);
     expect(r.content[0]!.text).toMatch(/Если он откажет, заявку на группу увидят другие операторы/);
-    expect(r.structuredContent?.group).toEqual({ code: 'group_over_seats', tour_id: 70, seats_on_date: 4, tour_max: null, participants: 24 });
+    expect(r.structuredContent?.group).toEqual({ code: 'group_over_seats', tour_id: 70, participants: 24 });
     expect(new Ajv({ strict: false }).validate(WRITE_OUTPUT_SCHEMA, r.structuredContent)).toBe(true);
   });
 
@@ -175,20 +175,22 @@ describe('заявка на группу больше мест — запрос�
     facts = { max_participants: 12, group_size_unlimited: true, activity_type: 'trekking' };
     const unlimited = await call({ ...BASE, participants: 10 });
     expect(createLeadMock).toHaveBeenCalledTimes(1);
-    expect(unlimited.structuredContent?.group).toEqual({ code: 'group_over_seats', tour_id: 70, seats_on_date: 4, tour_max: null, participants: 10 });
+    expect(unlimited.structuredContent?.group).toEqual({ code: 'group_over_seats', tour_id: 70, participants: 10 });
     createLeadMock.mockClear();
     facts = { max_participants: 12, group_size_unlimited: false, activity_type: 'trekking' };
     const capped = await call({ ...BASE, participants: 10 });
     expect(createLeadMock).not.toHaveBeenCalled();
-    expect(capped.content[0]!.text).toMatch(/только 4 мест, а нужно 10 — заявка не создана/);
+    expect(capped.content[0]!.text).toMatch(/мест на 10 чел. не хватает — заявка не создана/);
   });
 
   it('группа больше потолка тура (до 4) — тоже запрос, с потолком в словах', async () => {
     facts = { max_participants: 4, group_size_unlimited: false, activity_type: 'volcano' };
     const r = await call({ ...BASE, participants: 24 });
     expect(createLeadMock).toHaveBeenCalledTimes(1);
-    expect(r.content[0]!.text).toContain('тур берёт до 4 чел. (так записано у тура), а в группе 24 чел.');
-    expect(r.structuredContent?.group).toMatchObject({ tour_max: 4, seats_on_date: 4 });
+    expect(r.content[0]!.text).toContain('на эту дату по календарю мест на всю группу не хватает, а в группе 24 чел.');
+    expect(r.content[0]!.text).not.toContain('тур берёт до 4');
+    expect(r.structuredContent?.group).not.toHaveProperty('tour_max');
+    expect(r.structuredContent?.group).not.toHaveProperty('seats_on_date');
   });
 
   it('группа входит в потолок, а дата занята — прежний отказ с ближайшими датами', async () => {
@@ -196,7 +198,7 @@ describe('заявка на группу больше мест — запрос�
     avail.remaining = 2;
     const r = await call({ ...BASE, participants: 5 });
     expect(createLeadMock).not.toHaveBeenCalled();
-    expect(r.content[0]!.text).toMatch(/только 2 мест, а нужно 5 — заявка не создана/);
+    expect(r.content[0]!.text).toMatch(/мест на 5 чел. не хватает — заявка не создана/);
     expect(r.structuredContent?.group).toBeUndefined();
   });
 
@@ -251,7 +253,7 @@ describe('дата, где число мест назвал Ведар (1543, п
     facts = { max_participants: 12, group_size_unlimited: false, activity_type: 'trekking' };
     avail.remaining = 8;
     const r = await call({ ...BASE, participants: 2 });
-    expect(r.content[0]!.text).toContain('Сейчас на эту дату свободно 8 мест.');
+    expect(r.content[0]!.text).toContain('Сейчас на эту дату есть места.');
     expect(r.content[0]!.text).not.toContain(VEDAR_SEATS_REQUEST_TEXT);
     expect(lead().comment).not.toContain(VEDAR_SEATS_LEAD_NOTE);
     expect(lead().source_data).not.toHaveProperty('seats_origin');
@@ -271,10 +273,10 @@ describe('дата, где число мест назвал Ведар (1543, п
     avail.remaining = 8;
     const r = await call({ ...BASE, participants: 20 });
     expect(r.structuredContent?.group).toEqual({
-      code: 'group_over_seats', tour_id: 70, seats_on_date: null, seats_origin: 'platform_capacity', tour_max: 8, participants: 20,
+      code: 'group_over_seats', tour_id: 70, seats_origin: 'platform_capacity', participants: 20,
     });
     expect(new Ajv({ strict: false }).validate(WRITE_OUTPUT_SCHEMA, r.structuredContent)).toBe(true);
-    expect(r.content[0]!.text).toContain(`на дату ${VEDAR_SEATS_TAG} (дату открыл Ведар), тур берёт до 8 чел.`);
+    expect(r.content[0]!.text).toContain(`на дату ${VEDAR_SEATS_TAG} (дату открыл Ведар), а в группе 20 чел.`);
     expect(r.content[0]!.text).not.toMatch(/свободно 8/);
     expect(lead().source_data).toMatchObject({ group_over_seats: true, seats_on_date: null, seats_origin: 'platform_capacity' });
   });

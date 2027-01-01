@@ -24,6 +24,7 @@
  * сцена на настоящей базе — tests/integration/public-tour-gate.pg.test.ts.
  */
 
+import { isPublicTourOutput } from '@/lib/mcp/public-tour-output';
 import { CRITERION_HEADING, type Criterion, type UnknownCriterion } from '@/lib/tours/compare-input';
 import { GROUP_TOTAL_EXCLUDES, groupTotalLabel, type GroupTotal } from '@/lib/tours/group-total';
 import { priceWithUnitWords } from '@/lib/tours/price-label';
@@ -204,6 +205,7 @@ function durationCell(f: CompareTourFacts): Cell {
  * сайте назван всегда, когда он есть.
  */
 function groupCell(f: CompareTourFacts): Cell {
+  if (isPublicTourOutput()) return { text: 'размер группы не публикуется', key: null, gap: 'размер группы не публикуется' };
   if (isGroupSizeUnlimited(f)) {
     return { text: unlimitedGroupSentence(f.max_participants).replace(/\.$/, ''), key: `unlimited|${bookingRequestCeiling(f.max_participants, true) ?? ''}` };
   }
@@ -309,7 +311,7 @@ function nearestCell(row: CompareRow, people: number | null, today: string): Cel
         key: s.date,
       };
     }
-    if (s?.state === 'found') return { text: `${longDay(s.date)}, свободно ${s.remaining} — мест хватит на ${people} чел.`, key: s.date };
+    if (s?.state === 'found') return { text: isPublicTourOutput() ? `${longDay(s.date)}, есть места` : `${longDay(s.date)}, свободно ${s.remaining} — мест хватит на ${people} чел.`, key: s.date };
     if (s?.state === 'none') {
       return { text: `в пределах года нет даты, где мест хватит на ${people} чел.; не обещай места`, key: null, gap: `нет даты на ${people} чел.`, page: `в пределах года нет даты, где мест хватит на ${people} чел.` };
     }
