@@ -651,6 +651,53 @@ withPg('PR-студия', () => {
       expect(duplicates.rowCount).toBe(1);
     });
 
+    it('старый ключ после совпадения по URL не плодит дубль на другом написании', async () => {
+      const { recordsFromAgent } = await import('@/lib/pr-studio/agent-publications');
+      const { applyImportedRecords } = await import('@/lib/pr-studio/registry-import');
+      const { publicationSourceKey } = await import('@/lib/pr-studio/publications-import');
+      const stored = 'https://habr.com/ru/articles/agent-stale-key/';
+      await pool.query(
+        `INSERT INTO pr_publications (title, platform, platform_label, status, url, source_key, notes)
+         VALUES ('Старый ключ', 'habr', 'Хабр', 'published', $1, 'publications-list:old:agent-stale', 'ручная строка')`,
+        [stored],
+      );
+      const first = recordsFromAgent([{ platform: 'Хабр', title: 'Старый ключ', url: stored }]);
+      if ('error' in first) throw new Error(first.error);
+      await applyImportedRecords(first.records);
+      const afterFirst = (await pool.query<{ source_key: string }>(
+        `SELECT source_key FROM pr_publications WHERE title = 'Старый ключ'`,
+      )).rows[0];
+      expect(afterFirst.source_key).toBe(publicationSourceKey(stored));
+      const variant = recordsFromAgent([{
+        platform: 'Хабр', title: 'Старый ключ', url: 'https://www.habr.com/ru/articles/agent-stale-key',
+      }]);
+      if ('error' in variant) throw new Error(variant.error);
+      await applyImportedRecords(variant.records);
+      expect((await pool.query(`SELECT 1 FROM pr_publications WHERE title = 'Старый ключ'`)).rowCount).toBe(1);
+    });
+
+    it('другое написание адреса узнаёт строку со старым ключом', async () => {
+      const { recordsFromAgent } = await import('@/lib/pr-studio/agent-publications');
+      const { applyImportedRecords } = await import('@/lib/pr-studio/registry-import');
+      const { publicationSourceKey } = await import('@/lib/pr-studio/publications-import');
+      await pool.query(
+        `INSERT INTO pr_publications (title, platform, platform_label, status, url, source_key, notes)
+         VALUES ('Другое написание', 'habr', 'Хабр', 'published',
+                 'https://habr.com/ru/articles/agent-spelling/', 'publications-list:old:agent-spelling', 'ручная строка')`,
+      );
+      const variant = recordsFromAgent([{
+        platform: 'Хабр', title: 'Другое написание', url: 'https://www.habr.com/ru/articles/agent-spelling',
+      }]);
+      if ('error' in variant) throw new Error(variant.error);
+      expect(await applyImportedRecords(variant.records)).toMatchObject({ inserted: 0 });
+      const row = (await pool.query<{ url: string; source_key: string }>(
+        `SELECT url, source_key FROM pr_publications WHERE title = 'Другое написание'`,
+      )).rows[0];
+      expect(row.url).toBe('https://habr.com/ru/articles/agent-spelling/');
+      expect(row.source_key).toBe(publicationSourceKey('https://habr.com/ru/articles/agent-spelling/'));
+      expect((await pool.query(`SELECT 1 FROM pr_publications WHERE title = 'Другое написание'`)).rowCount).toBe(1);
+    });
+
     it('отклонённая правка URL не двигает ключ и не плодит дубль', async () => {
       const { recordsFromAgent } = await import('@/lib/pr-studio/agent-publications');
       const { applyImportedRecords } = await import('@/lib/pr-studio/registry-import');

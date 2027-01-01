@@ -49,10 +49,11 @@ const markOf = (r: ImportedPublication) => (r.notes ?? '').split(EXTRA_URLS_MARK
 export async function matchExisting(db: Db, records: readonly ImportedPublication[], lock = false): Promise<Map<string, ExistingPublication>> {
   const out = new Map<string, ExistingPublication>();
   if (records.length === 0) return out;
-  const { rows } = await db.query<ExistingRow>(`${EXISTING_SQL}${lock ? ' FOR UPDATE' : ''}`, [
+  const { rows: loaded } = await db.query<ExistingRow>(`${EXISTING_SQL}${lock ? ' FOR UPDATE' : ''}`, [
     records.map((r) => r.sourceKey), records.map(markOf), EXTRA_URLS_MARK, records.flatMap((r) => (r.url ? [r.url] : [])),
     records.flatMap((r) => (r.title ? [r.title] : [])),
   ]);
+  const rows = [...loaded];
   const taken = new Set<string>();
   const claim = (fits: (r: ImportedPublication, row: ExistingRow) => boolean) => {
     for (const r of records) {
@@ -72,6 +73,23 @@ export async function matchExisting(db: Db, records: readonly ImportedPublicatio
   claim((r, x) => !!r.url && x.url === r.url);
   // Публикация вышла: в списке у неё появился адрес, а в реестре она лежит без него.
   claim((r, x) => x.url === null && !!r.title && x.title === r.title && x.platform === r.platform);
+  // Старый ключ и другое написание того же адреса: точный url в выборку не попал.
+  if (records.some((r) => r.url && !out.has(r.sourceKey))) {
+    const extra = await db.query<ExistingRow>(
+      `SELECT id::text AS id, source_key, split_part(notes, $1, 1) AS mark, title, platform, platform_label, status,
+              to_char(COALESCE(published_at, planned_at) AT TIME ZONE 'Asia/Kamchatka', 'YYYY-MM-DD') AS day,
+              url, canonical_url, utm_sets, import_snapshot
+         FROM pr_publications
+        WHERE url IS NOT NULL
+        ORDER BY id${lock ? ' FOR UPDATE' : ''}`,
+      [EXTRA_URLS_MARK],
+    );
+    const seen = new Set(rows.map((x) => x.id));
+    for (const row of extra.rows) {
+      if (!seen.has(row.id)) rows.push(row);
+    }
+    claim((r, x) => !!r.url && !!x.url && publicationSourceKey(x.url) === r.sourceKey);
+  }
   return out;
 }
 
@@ -277,15 +295,13 @@ export async function applyImportedRecords(records: readonly AgentImportedPublic
           'status' in patch || 'date' in patch,
         ]);
       }
-      // Ключ двигаем, если URL записан, либо дополняем отсутствующий ключ,
-      // когда сохранённый адрес совпадает с присланным. Ручной адрес ключ не меняет.
-      const missingKey = have.sourceKey === null || have.sourceKey.startsWith('publications-list:nourl:');
-      if (next.url && have.sourceKey !== publicationSourceKey(next.url) &&
-          ('url' in patch || (missingKey && publicationSourceKey(next.url) === r.sourceKey))) {
+      // Ключ приводим к адресу, только если сохранённый URL — та же публикация.
+      // Ручная смена на другой адрес ключ не двигает: иначе повтор исходной ссылки даст дубль.
+      if (next.url && publicationSourceKey(next.url) === r.sourceKey && have.sourceKey !== r.sourceKey) {
         const keyed = await client.query(
           `UPDATE pr_publications SET source_key = $2::text WHERE id = $1::bigint AND NOT EXISTS (
              SELECT 1 FROM pr_publications x WHERE x.source_key = $2::text AND x.id <> $1::bigint)`,
-          [have.id, publicationSourceKey(next.url)],
+          [have.id, r.sourceKey],
         );
         if ((keyed.rowCount ?? 0) > 0) wrote = true;
       }
