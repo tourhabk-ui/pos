@@ -1517,7 +1517,7 @@ async function shortGroupLines(
 }
 
 /** context — вопрос человека этого хода (resolveTourChoice): явное имя продавца. */
-type AvailabilityArgs = { tour?: string; date_from?: string; days?: string; people?: string; context?: string };
+type AvailabilityArgs = { tour?: string; date_from?: string; days?: string; people?: string; context?: string; forHuman?: boolean };
 
 /**
  * Отказ на явно переданную недату (#2793, аудит MCP 25.10). Пустое поле —
@@ -1554,7 +1554,10 @@ export async function getTourAvailabilityForKuzmich(args: AvailabilityArgs): Pro
   const head = choice.kind === 'ambiguous' ? [ambiguityNote(tourQuery, choice.candidates)] : [];
   const tail = choice.kind === 'one' ? await samePlaceOffersLine(choice.tour) : '';
   // Как подтвердится заявка и свежи ли даты — до заявки, а не после (#4478).
-  return [...head, body, await howConfirmedFor(tour.id), ...(tail ? [tail] : [])].join('\n');
+  const text = [...head, body, await howConfirmedFor(tour.id), ...(tail ? [tail] : [])].join('\n');
+  if (!args.forHuman) return text;
+  const { hideSeatCountsForHuman } = await import('@/lib/kuzmich/chat-seat-words');
+  return hideSeatCountsForHuman(text);
 }
 
 async function availabilityForTour(

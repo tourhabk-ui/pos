@@ -144,7 +144,9 @@ describe('modern-клиент с elicitation.url — окно отправки �
     expect(createLeadMock).toHaveBeenCalledTimes(1);
     const { body } = await modernCall(LEAD, { requestState: first.requestState, inputResponses: { [SEND_INPUT_KEY]: { action: 'accept' } } });
     expect(textOf(body.result!)).toMatch(/^Заявка отправлена: человек сам нажал «Отправить»/);
-    expect(body.result!.structuredContent).toEqual({ test: false, accepted: 0, requests: [] });
+    expect(body.result!.structuredContent).toEqual({
+      test: false, accepted: 0, is_confirmed_booking: false, human_action_required: true, requests: [],
+    });
     // Повтор ничего не отправил сверх нажатия человека.
     expect(createLeadMock).toHaveBeenCalledTimes(1);
   });

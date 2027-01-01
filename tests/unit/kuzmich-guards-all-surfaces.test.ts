@@ -218,6 +218,15 @@ describe('журнал проверок безопасности знает по
   });
 });
 
+describe('T05: вежливость в Telegram и MAX не зовёт модель', () => {
+  it('«спасибо» заканчивается тихо, водопад не вызывается', async () => {
+    const reply = vi.fn();
+    await aiChat({ chatId: 501, text: 'Спасибо!', mode: 'kuzmich', reply, platform: 'tg' });
+    expect(reply).not.toHaveBeenCalled();
+    expect(toolsWaterfall).not.toHaveBeenCalled();
+  });
+});
+
 describe('стрим: запасной ответ проходит тот же выход до того, как уйдёт к человеку (#3412, п. 4)', () => {
   it('цикл не ответил — запасной ответ не показан по токенам сырым: дефекты вырезаны до отправки, 112 — первым', async () => {
     toolsWaterfall.mockResolvedValue(null);

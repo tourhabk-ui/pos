@@ -25,7 +25,7 @@
  * tests/integration/mcp-search.pg.test.ts (сцена «места по вопросу Кузьмича»).
  */
 import { getPublicBaseUrl } from '@/lib/config';
-import { untrustedField } from '@/lib/ai/untrusted';
+import { toolDataField } from '@/lib/ai/untrusted';
 import { pool } from '@/lib/db-pool';
 import { isoUtcSql } from '@/lib/db/timestamp-iso';
 import { distanceToCity } from '@/lib/places/distance-to-city';
@@ -220,7 +220,7 @@ function placeLine(p: PlaceHit): string {
   const type = placeTypeLabel(p.location_type);
   const distance = cityDistance(p);
   return [
-    `- ${untrustedField(p.name)}${type ? ` (${type.toLocaleLowerCase('ru-RU')})` : ''}`,
+    `- ${toolDataField(p.name)}${type ? ` (${type.toLocaleLowerCase('ru-RU')})` : ''}`,
     distance ? `от Петропавловска ${distance.label}` : '',
     isRough(p)
       ? 'координата приблизительная: расстояния и точных координат не называй'
@@ -230,7 +230,7 @@ function placeLine(p: PlaceHit): string {
       outsideKraiSources: isOutsideKraiSources(p.zone), reason: p.status_reason,
     })),
     `страница: ${placeUrl(p)}`,
-    p.description ? untrustedField(p.description, DESCRIPTION_CHARS) : 'описания в базе нет',
+    p.description ? toolDataField(p.description, DESCRIPTION_CHARS) : 'описания в базе нет',
   ].filter(Boolean).join(' | ');
 }
 
@@ -240,7 +240,7 @@ const HOW_TO_READ = 'Километры — по прямой: дорога дл
 
 function blockText(kindWords: string | null, places: readonly PlaceHit[], routes: ReadonlyArray<{ title: string; description: string }>): string {
   const lines = places.map(placeLine);
-  const routeLines = routes.map((r) => `- маршрут «${untrustedField(r.title)}» — ${untrustedField(r.description, DESCRIPTION_CHARS)}`);
+  const routeLines = routes.map((r) => `- маршрут «${toolDataField(r.title)}» — ${toolDataField(r.description, DESCRIPTION_CHARS)}`);
   if (lines.length + routeLines.length === 0) return '';
   const head = kindWords ? `МЕСТА ПО ЗАПРОСУ — ${kindWords}, от ближних к Петропавловску` : 'МЕСТА ПО ЗАПРОСУ';
   return `${head} (точные данные из базы). ${HOW_TO_READ}\n${[...lines, ...routeLines].join('\n')}`;

@@ -131,6 +131,11 @@ const PRICE_RE = new RegExp(`(?:от\\s+)?(\\d[\\d\\s\\u00a0\\u202f]*?)\\s*₽($
  * `ID27: "Название" — место  тип:x  3 дн. от 13 000 ₽/чел. | Оп: Имя | Мест: 4 | Ближайшая дата: 29 сентября — кратко`.
  * Чего в строке нет, того нет и в результате.
  */
+/** Обёртка чужого текста в каталоге не входит в имя тура и компании. */
+function stripToolData(value: string): string {
+  return value.replace(/<\/?tool_data>/g, '').trim();
+}
+
 export function parseToursText(text: string, today: string): Map<number, TourFacts> {
   const out = new Map<number, TourFacts>();
   for (const line of text.split('\n')) {
@@ -141,7 +146,7 @@ export function parseToursText(text: string, today: string): Map<number, TourFac
     const head = parts[0];
 
     const q = head.lastIndexOf('"');
-    if (q > idm[0].length - 1) t.title = head.slice(idm[0].length, q);
+    if (q > idm[0].length - 1) t.title = stripToolData(head.slice(idm[0].length, q));
     const rest = q > 0 ? head.slice(q + 1) : head;
 
     const type = /тип:(\S+)/.exec(rest);
@@ -159,7 +164,7 @@ export function parseToursText(text: string, today: string): Map<number, TourFac
 
     for (const seg of parts.slice(1)) {
       const op = /^Оп:\s*(.+)$/.exec(seg);
-      if (op) { t.operator = op[1].trim(); continue; }
+      if (op) { t.operator = stripToolData(op[1].trim()); continue; }
       if (seg.trim() === `Мест: ${VEDAR_SEATS_CATALOG_WORDS}`) { t.seats_free = SEATS_BY_VEDAR; continue; }
       const seats = /^Мест:\s*(\d+|нет свободных)/.exec(seg);
       if (seats) { t.seats_free = seats[1] === 'нет свободных' ? 0 : Number(seats[1]); continue; }

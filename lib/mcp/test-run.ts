@@ -79,11 +79,18 @@ export function testRunText(would: string, recipient: string | null, key: string
 
 // ── Структурный итог пишущих инструментов ───────────────────────────────────
 
+/**
+ * Черновик записан, бронь не подтверждена. Слово «accepted» внешние модели
+ * читали как «бронь принята» (issue #5002). Повтор и новая заявка по-прежнему
+ * не различаются (анти-оракул 29.09).
+ */
+export const DRAFT_PENDING_OUTCOME = 'draft_pending_human_confirm' as const;
+
 /** Одна заявка, выданная вызовом: ключ, страница, подписка. */
 export interface IssuedWrite {
   tool: string;
-  /** accepted — заявка принята (новая или повтор — не различается, анти-оракул 29.09); test — проба. */
-  outcome: 'accepted' | 'test';
+  /** Черновик ждёт человека; test — проба, ничего не записано. */
+  outcome: typeof DRAFT_PENDING_OUTCOME | 'test';
   status_key: string | null;
   status_page: string | null;
   notify:
@@ -98,8 +105,16 @@ export interface WriteError { code: string; message: string }
 /** structuredContent пишущего инструмента. */
 export interface WriteStructured {
   test: boolean;
-  /** Сколько заявок принято этим вызовом (у поездки целиком — по частям); 0 — ни одной. */
+  /**
+   * Сколько черновиков записал этот вызов (у поездки целиком — по частям); 0 — ни одного.
+   * Имя поля оставлено: старые клиенты считают по нему созданные заявки.
+   * Это не число подтверждённых броней — см. is_confirmed_booking.
+   */
   accepted: number;
+  /** Этот инструмент бронь не подтверждает. Всегда false. */
+  is_confirmed_booking: false;
+  /** Человек должен подтвердить на странице Ведара, либо оператор — ответом. Всегда true. */
+  human_action_required: true;
   requests: IssuedWrite[];
   /** Главное место тура и его статус — у заявок на тур (lib/safety/tour-place-status). */
   place_status?: TourPlaceEntry[];
@@ -117,7 +132,9 @@ export function writeStructured(
   const places = extra.places ?? [];
   return {
     test,
-    accepted: issued.filter((r) => r.outcome === 'accepted').length,
+    accepted: issued.filter((r) => r.outcome === DRAFT_PENDING_OUTCOME).length,
+    is_confirmed_booking: false,
+    human_action_required: true,
     requests: [...issued],
     ...(places.length ? { place_status: [...places] } : {}),
     ...(extra.group ? { group: extra.group } : {}),
@@ -142,7 +159,9 @@ export const WRITE_OUTPUT_SCHEMA = {
   type: 'object',
   properties: {
     test: { type: 'boolean', description: 'Dry run (test: true): nothing stored or sent' },
-    accepted: { type: 'integer', description: 'Requests accepted by this call; 0 — none (reason in the text)' },
+    accepted: { type: 'integer', description: 'Drafts recorded by this call, NOT confirmed bookings; 0 — none (reason in the text)' },
+    is_confirmed_booking: { type: 'boolean', description: 'Always false: this tool never confirms a booking' },
+    human_action_required: { type: 'boolean', description: 'Always true: a person must confirm on the Vedar page, or the operator must accept. Do not tell the person the booking is confirmed' },
     requests: {
       type: 'array',
       description: 'Requests of this call; a trip, per part. Repeating the call within a day creates no second request: a new key to the same one',
@@ -150,7 +169,11 @@ export const WRITE_OUTPUT_SCHEMA = {
         type: 'object',
         properties: {
           tool: { type: 'string', description: 'Tool that created the request' },
-          outcome: { type: 'string', enum: ['accepted', 'test'] },
+          outcome: {
+            type: 'string',
+            enum: ['draft_pending_human_confirm', 'test'],
+            description: 'draft_pending_human_confirm — a draft was recorded, not a booking; a person must confirm. test — dry run, nothing stored',
+          },
           status_key: { type: ['string', 'null'], description: 'Key for get_request_status; null — not issued (key write failed)' },
           status_page: { type: ['string', 'null'], description: 'Request page: give it to the person, never publish' },
           notify: NOTIFY_SCHEMA,
@@ -189,7 +212,7 @@ export const WRITE_OUTPUT_SCHEMA = {
       required: ['code', 'message'],
     },
   },
-  required: ['test', 'accepted', 'requests'],
+  required: ['test', 'accepted', 'is_confirmed_booking', 'human_action_required', 'requests'],
 } as const;
 
 /**
@@ -200,9 +223,9 @@ export const WRITE_OUTPUT_SCHEMA = {
  * writeStructured добавляет их, лишь когда они есть. Схема называет ровно
  * то, что инструмент отдаёт, и не повторяет в tools/list чужие поля.
  */
-const { test, accepted, requests, confirmation, error } = WRITE_OUTPUT_SCHEMA.properties;
+const { test, accepted, is_confirmed_booking, human_action_required, requests, confirmation, error } = WRITE_OUTPUT_SCHEMA.properties;
 export const WRITE_NO_TOUR_OUTPUT_SCHEMA = {
   type: 'object',
-  properties: { test, accepted, requests, confirmation, error },
+  properties: { test, accepted, is_confirmed_booking, human_action_required, requests, confirmation, error },
   required: WRITE_OUTPUT_SCHEMA.required,
 } as const;

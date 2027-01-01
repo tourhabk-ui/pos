@@ -45,6 +45,7 @@ import { buildRAGContext } from '@/lib/ai/rag-context';
 import { getCurrentSafetyStatus, formatSafetyStatusForAgent } from '@/lib/safety/current-status';
 import { mchsPromptBlock } from '@/lib/safety/active-warnings';
 import { finishKuzmichAnswer } from '@/lib/kuzmich/answer-guards';
+import { courtesyLoopDecision } from '@/lib/kuzmich/courtesy-loop-guard';
 import { cleanAIResponse } from '@/lib/kuzmich/clean-answer';
 import { catalogToolRuns } from '@/lib/kuzmich/offer-claim-guard';
 import { withUntrustedRun, wrapUntrusted } from '@/lib/ai/untrusted';
@@ -219,6 +220,17 @@ export async function POST(request: NextRequest) {
     }
 
     const emergency = detectEmergency(message).detected;
+
+    // «Спасибо» и дословный повтор — без модели и без слота лимита (issue #5002).
+    if (!emergency) {
+      const loop = courtesyLoopDecision(message, history);
+      if (loop.stop) {
+        return NextResponse.json(
+          { success: true, data: { answer: '', closed: loop.reason } },
+          { headers: corsHeaders },
+        );
+      }
+    }
 
     // Сутки и доля бюджета (lib/ai/anon-chat-guard, проверка безопасности
     // 26.11): окно на чужом сайте анонимно, и до этого дня один посетитель мог
