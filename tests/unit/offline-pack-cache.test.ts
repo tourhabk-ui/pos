@@ -37,9 +37,9 @@ describe('файл карты в телефоне', () => {
     expect(await savedInPhone([OWN.replace('e=1', 'e=2')], phone([S3]).api)).toEqual([false]);
   });
 
-  it('список файлов не прочитался — остаётся точный ответ', async () => {
+  it('список файлов не прочитался — «не знаю», а не «нет»; найденное по точному адресу остаётся', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
-    expect(await savedInPhone([OWN, S3], phone([S3], async () => { throw new Error('занято'); }).api)).toEqual([false, true]);
+    expect(await savedInPhone([OWN, S3, TILE], phone([S3], async () => { throw new Error('занято'); }).api)).toEqual([null, true, false]);
   });
 
   it('проба карты маршрута: прежний адрес — «на месте», а не «удалена системой»', async () => {

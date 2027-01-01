@@ -38,9 +38,9 @@ export async function savedInPhone(urls: readonly string[], cachesApi: CacheStor
       return tail !== null && tails.has(tail) ? true : h;
     });
   } catch (err) {
-    // Точный ответ уже есть; не узнали только про прежний адрес — докачаем лишнее.
+    // Под точным адресом файла нет, а про прежний спросить не вышло — «не знаю».
     console.error('[offline] список файлов карты не прочитан:', err instanceof Error ? err.name : 'unknown');
-    return exact;
+    return exact.map((h, i) => (h === false && packTail(urls[i]) !== null ? null : h));
   }
 }
 
