@@ -9,7 +9,7 @@
  * Раннер GitHub: места берутся из публичного каталога, БД не нужна. Место, о
  * котором Commons не ответил, названо отдельно и «снимков нет» не читается (§4.0).
  */
-import { searchCommonsByName, searchCommonsPhotos, type WikiCandidate } from '../lib/services/ingest/wikimedia-photos';
+import { commonsNameQueries, searchCommonsByName, searchCommonsPhotos, type WikiCandidate } from '../lib/services/ingest/wikimedia-photos';
 
 export interface BarePlace { slug: string; title: string; type: string; lat: number; lng: number }
 
@@ -47,7 +47,7 @@ export function linesFor(place: BarePlace, near: readonly WikiCandidate[], named
   return lines;
 }
 
-/** Оба поиска по месту; отказ одного не выбрасывает найденное другим. */
+/** Все поиски по месту: рядом и по имени в двух написаниях; отказ одного не выбрасывает найденное другими. */
 export async function findFor(p: BarePlace, pauseMs = PAUSE_MS): Promise<{ lines: string[]; errors: string[] }> {
   const errors: string[] = [];
   const attempt = async (kind: string, run: () => Promise<WikiCandidate[]>): Promise<WikiCandidate[]> => {
@@ -59,8 +59,11 @@ export async function findFor(p: BarePlace, pauseMs = PAUSE_MS): Promise<{ lines
     }
   };
   const near = await attempt('рядом', () => searchCommonsPhotos(p.lat, p.lng, { radiusM: radiusFor(p.type), limit: 10, thumbWidth: 640 }));
-  await sleep(pauseMs);
-  const named = await attempt('по имени', () => searchCommonsByName(p.title, { limit: 8, thumbWidth: 640 }));
+  const named: WikiCandidate[] = [];
+  for (const query of commonsNameQueries(p.title)) {
+    await sleep(pauseMs);
+    named.push(...await attempt(`по имени «${query}»`, () => searchCommonsByName(query, { limit: 8, thumbWidth: 640 })));
+  }
   return { lines: linesFor(p, near, named), errors };
 }
 

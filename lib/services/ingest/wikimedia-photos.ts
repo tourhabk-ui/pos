@@ -214,20 +214,25 @@ async function candidatesOf(
     .filter((c): c is WikiCandidate => c !== null);
 }
 
-/** Слова поиска по имени места: без уточнений в скобках и кавычек, с привязкой к краю. */
-export function commonsNameQuery(placeName: string): string {
+/**
+ * Слова поиска по имени места: без уточнений в скобках и кавычек, с привязкой к краю.
+ * Запроса два: группу «(Камчатка OR Kamchatka)» поиск Commons не понимает и
+ * отвечал общими снимками края на любое имя (прогон 31.12: 9 файлов у 106 мест).
+ */
+export function commonsNameQueries(placeName: string): string[] {
   const name = placeName.replace(/\([^)]*\)/g, ' ').replace(/[«»"—–]/g, ' ').replace(/\s+/g, ' ').trim();
-  return `${name} (Камчатка OR Kamchatka)`;
+  return [`${name} Камчатка`, `${name} Kamchatka`];
 }
 
 /**
  * Свободные фото по ИМЕНИ места: у многих снимков Commons координат нет, и
  * поиск рядом с точкой их не видит. Имя — не доказательство места (тёзки),
- * поэтому расстояние — null, а выбор только глазами.
+ * поэтому расстояние — null, а выбор только глазами. Запрос — один из
+ * `commonsNameQueries`: зовущий ведёт их порознь, и отказ одного не выбрасывает другой.
  */
-export async function searchCommonsByName(placeName: string, opts: Omit<SearchOpts, 'radiusM'> = {}): Promise<WikiCandidate[]> {
+export async function searchCommonsByName(srsearch: string, opts: Omit<SearchOpts, 'radiusM'> = {}): Promise<WikiCandidate[]> {
   const found = (await commonsFetch({
-    action: 'query', list: 'search', srnamespace: '6', srlimit: '15', srsearch: commonsNameQuery(placeName),
+    action: 'query', list: 'search', srnamespace: '6', srlimit: '15', srsearch,
   })) as { query?: { search?: Array<{ title: string }> } };
   const titles = (found.query?.search ?? []).map((h) => h.title);
   if (titles.length === 0) return [];

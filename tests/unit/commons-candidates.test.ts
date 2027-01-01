@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { barePlacesOf, findFor, linesFor, radiusFor, runFailed } from '@/scripts/commons-candidates';
-import { commonsNameQuery, searchCommonsByName, type WikiCandidate } from '@/lib/services/ingest/wikimedia-photos';
+import { commonsNameQueries, searchCommonsByName, type WikiCandidate } from '@/lib/services/ingest/wikimedia-photos';
 
 const cand = (title: string, author: string): WikiCandidate => ({
   title, pageId: 1, distanceM: null, imageUrl: 'https://upload.wikimedia.org/a.jpg', thumbUrl: 'https://upload.wikimedia.org/t.jpg',
@@ -25,7 +25,39 @@ describe('кандидаты фото с Commons', () => {
   });
 
   it('имя для поиска — без скобок и кавычек, с привязкой к краю', () => {
-    expect(commonsNameQuery('Парк «Ключевской» (вид)')).toBe('Парк Ключевской (Камчатка OR Kamchatka)');
+    expect(commonsNameQueries('Парк «Ключевской» (вид)')).toEqual(['Парк Ключевской Камчатка', 'Парк Ключевской Kamchatka']);
+  });
+
+  /** Commons понарошку: рядом пусто, по имени — своё на каждое написание; `broken` отвечает 429. */
+  const commons = (broken?: string) => {
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => {
+      const q = new URL(u).searchParams;
+      if (q.get('list') === 'geosearch') return new Response(JSON.stringify({ query: { geosearch: [] } }));
+      const word = q.get('srsearch');
+      if (word === null) return new Response(JSON.stringify({ query: { pages: Object.fromEntries((q.get('titles') ?? '').split('|').map((t, i) => [i, page(t, 'cc0')])) } }));
+      asked.push(word);
+      if (broken && word.includes(broken)) return new Response('', { status: 429 });
+      return new Response(JSON.stringify({ query: { search: [{ title: 'File:Both.jpg' }, { title: word.includes('Камчатка') ? 'File:Ru.jpg' : 'File:En.jpg' }] } }));
+    }));
+    return asked;
+  };
+  const titlesOf = (lines: string[]) => lines.map((l) => JSON.parse(l.slice(5))[1]);
+
+  it('спрашиваются оба написания края, повтор — один раз', async () => {
+    const asked = commons();
+    const { lines, errors } = await findFor(PLACE, 0);
+    expect(asked).toEqual(['Опала Камчатка', 'Опала Kamchatka']);
+    expect(titlesOf(lines)).toEqual(['File:Both.jpg', 'File:Ru.jpg', 'File:En.jpg']);
+    expect(errors).toEqual([]);
+  });
+
+  it.each([['Kamchatka', 'File:Ru.jpg'], ['Камчатка', 'File:En.jpg']])('отказал запрос «%s» — найденное вторым остаётся, отказ назван', async (broken, kept) => {
+    commons(broken);
+    const { lines, errors } = await findFor(PLACE, 0);
+    expect(titlesOf(lines)).toEqual(['File:Both.jpg', kept]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain(broken);
   });
 
   it('снимок без автора и повтор в список не попадают', () => {
@@ -47,7 +79,7 @@ describe('кандидаты фото с Commons', () => {
     expect((await searchCommonsByName('Опала', { limit: 1 })).map((c) => c.title)).toEqual(['File:Best.jpg']);
   });
 
-  it.each([['geosearch', 'list=geosearch'], ['поиск по имени', 'list=search']])('отказал %s — найденное вторым поиском остаётся, отказ назван', async (_n, broken) => {
+  it.each([['geosearch', 'list=geosearch', 1], ['поиск по имени (оба запроса)', 'list=search', 2]])('отказал %s — найденное вторым поиском остаётся, отказ назван', async (_n, broken, failures) => {
     vi.stubGlobal('fetch', vi.fn(async (u: string) => {
       if (u.includes(broken)) return new Response('', { status: 429 });
       if (u.includes('list=geosearch')) return new Response(JSON.stringify({ query: { geosearch: [{ title: 'File:A.jpg', dist: 5 }] } }));
@@ -56,7 +88,7 @@ describe('кандидаты фото с Commons', () => {
     }));
     const { lines, errors } = await findFor(PLACE, 0);
     expect(lines).toHaveLength(1);
-    expect(errors).toHaveLength(1);
+    expect(errors).toHaveLength(failures);
     expect(errors[0]).toContain('429');
   });
 
