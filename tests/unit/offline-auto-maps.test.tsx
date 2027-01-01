@@ -134,8 +134,9 @@ describe('сохранение', () => {
     allow(); await saveLater('esso');
     const manual = { ...record('esso')! } as SavedMapRecord; delete manual.auto;
     localStorage.setItem(savedMapKey('esso'), JSON.stringify(manual));
-    gets = [];
+    vi.mocked(fetch).mockClear();
     expect(await saveLater('esso')).toEqual({ state: 'manual' });
+    expect(fetch).not.toHaveBeenCalled();
     for (const id of ['avacha', 'kluchi', 'uzon', 'koryak']) await saveLater(id);
     await removeAutoMap('esso');
     expect(record('esso')).toEqual(manual);
