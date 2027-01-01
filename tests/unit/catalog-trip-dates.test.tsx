@@ -41,6 +41,10 @@ describe('tourForTrip — помещается ли тур в поездку', (
   });
   it('«в любой день сезона»: строка с местами — не выезд по расписанию', () => {
     expect(tourForTrip(tour({ keeps_schedule: false, free: ['2027-07-12'] }), TRIP, FIRST)).toEqual({ date: null });
+    // Вне сезона — только день, который оператор открыл сам.
+    const winter = { from: '2027-02-10', to: '2027-02-12' };
+    expect(tourForTrip(tour({ keeps_schedule: false, free: ['2027-02-11'] }), winter, FIRST)).toEqual({ date: null });
+    expect(tourForTrip(tour({ keeps_schedule: false }), winter, FIRST)).toBeNull();
   });
   it('без календаря — по сезону, дату подтверждает оператор', () => {
     const free = { keeps_schedule: false };

@@ -93,6 +93,8 @@ export function tourForTrip(t: TripTour, trip: TripWindow, firstDay: string): { 
   const w = requestWindow(t, firstDay);
   for (let start = from; start <= last; start = shiftDate(start, 1)) {
     if (!open(start) || t.full.includes(start)) continue;
+    // День, который оператор открыл сам, сильнее сезона (lib/tours/request-window).
+    if (t.free.includes(start)) return { date: null };
     if (w.kind === 'season' ? start >= w.from && start <= w.to : w.why !== 'past' || inSeasonMonths(t, start)) return { date: null };
   }
   return null;
