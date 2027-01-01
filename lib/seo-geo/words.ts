@@ -9,11 +9,15 @@ export const REASON_LABEL: Record<TaskReason, string> = {
   other: 'Заведена вручную',
 };
 
-export const TASK_OWNERS = ['syschik', 'flo', 'glo', 'eskiz', 'claude'] as const;
+export const TASK_OWNERS = ['syschik', 'flo', 'glo', 'eskiz', 'claude', 'duet'] as const;
 export type TaskOwner = (typeof TASK_OWNERS)[number];
 export const OWNER_LABEL: Record<TaskOwner, string> = {
-  syschik: 'Сыщик', flo: 'Фло', glo: 'Гло', eskiz: 'Эскиз', claude: 'Клод',
+  syschik: 'Сыщик', flo: 'Фло', glo: 'Гло', eskiz: 'Эскиз', claude: 'Клод', duet: 'Duet',
 };
+/** Исполнители, чья задача уходит issue в tourhabk-ui/pos. */
+export const GITHUB_OWNERS = ['claude', 'duet'] as const satisfies readonly TaskOwner[];
+export const isGithubOwner = (owner: string): owner is (typeof GITHUB_OWNERS)[number] =>
+  (GITHUB_OWNERS as readonly string[]).includes(owner);
 
 export const TASK_STATUSES = ['open', 'done', 'unchecked', 'queued_for_claude'] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];

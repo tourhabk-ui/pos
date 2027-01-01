@@ -6,6 +6,7 @@ import { requireAdmin } from '@/lib/auth/middleware';
 import { secretKind } from '@/lib/seo-geo/comment-guard';
 import { syncClaudeQueue } from '@/lib/seo-geo/github-queue';
 import { TaskPatch } from '@/lib/seo-geo/schema';
+import { isGithubOwner } from '@/lib/seo-geo/words';
 import { getTask, patchTask } from '@/lib/seo-geo/store';
 
 const Id = z.coerce.number().int().positive().max(2_147_483_647);
@@ -24,7 +25,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     const kind = secretKind(body.data.notes);
     if (kind) return fail(`В тексте задачи есть секрет (${kind}). Задача не сохранена и не отправлена.`, 422);
   }
-  if (body.data.owner === 'claude') {
+  if (body.data.owner && isGithubOwner(body.data.owner)) {
     const current = await getTask(id.data);
     if (current) {
       const kind = secretKind([current.notes, current.target_url, current.target_query, body.data.notes].filter(Boolean).join('\n'));
@@ -34,9 +35,9 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   try {
     const r = await patchTask(id.data, body.data);
     if (!r.ok) return fail(r.error, r.code);
-    if (r.task.owner === 'claude' && r.task.status !== 'done' && r.task.status !== 'unchecked') {
+    if (isGithubOwner(r.task.owner) && r.task.status !== 'done' && r.task.status !== 'unchecked') {
       await syncClaudeQueue().catch((err: unknown) => {
-        console.error('[seo-geo] очередь Клода не разобрана:', (err instanceof Error ? err.message : String(err)).slice(0, 200));
+        console.error('[seo-geo] очередь GitHub не разобрана:', (err instanceof Error ? err.message : String(err)).slice(0, 200));
       });
     }
     const fresh = await getTask(id.data);

@@ -1,5 +1,10 @@
 /**
- * Очередь Клода: один issue на задачу, суточный предел, закрытие слитым PR.
+ * Очередь Клода и Duet: один issue на задачу, суточный предел руки (только
+ * для Клода), закрытие слитым PR, комментарии issue Duet — обратно в задачу.
+ *
+ * Duet берёт задачу по метке duet, а не рукой: в его issue нет упоминания
+ * руки, есть маркер, по которому claude.yml руку не запускает. Предела руки у
+ * Duet нет, статус его задачи до создания issue остаётся open.
  *
  * Сначала задача и намерение сохраняются в базе, потом запрос в GitHub.
  * Отправку держит один сессионный замок на одном соединении: пул в тестах
@@ -16,14 +21,14 @@ import { pool } from '@/lib/db-pool';
 import { githubFetch } from '@/lib/agents/evo/github-fetch';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { redactPII } from '@/lib/security/pii-redact';
-import { secretKind } from './comment-guard';
+import { isCourtesyComment, secretKind } from './comment-guard';
 import {
   artifactCount, artifactRunIds, decideQueueCap, HAND_WINDOW_MS, serverHandLimit,
   unmatchedDispatches, type HandRun, type QueueDispatch,
 } from './hand-cap';
 import {
-  CLOSED_NOTE, githubIssueUrl, isClaudeIssueBranch, isHandSkipComment, issueBody, issueTitle,
-  mentionsClosingKeyword, nudgeBody, nudgeMarker, prUrl, stripDispatchControls, taskMarker,
+  CLOSED_NOTE, DUET_LABEL, duetIssueBody, githubIssueUrl, isClaudeIssueBranch, isDuetIssueBranch, isHandSkipComment,
+  issueBody, issueTitle, mentionsClosingKeyword, nudgeBody, nudgeMarker, prUrl, stripDispatchControls, taskMarker,
 } from './issue-text';
 
 const REPO = 'tourhabk-ui/pos';
@@ -31,6 +36,8 @@ const API = 'https://api.github.com';
 const LOCK_KEY = 'seo_geo_claude_dispatch';
 const TIMEOUT_MS = 12_000;
 const MISSING_WRITE = 'Нет пишущего токена GitHub: задайте GITHUB_TOKEN или GITHUB_ISSUES_TOKEN в окружении Timeweb.';
+/** Предел таблицы task_comments: длинный комментарий issue обрезается, а не теряется. */
+const COMMENT_MAX = 2000;
 
 export interface SyncReport {
   busy: boolean;
@@ -38,6 +45,8 @@ export interface SyncReport {
   sent: number;
   nudged: number;
   closed: number;
+  /** Комментарии issue Duet, новые или изменённые, перенесённые в задачу. */
+  comments: number;
   waiting: number;
   errors: number;
 }
@@ -139,16 +148,18 @@ async function loadQueue(client: PoolClient): Promise<Row[]> {
             github_skip_comment_id::text, github_nudged_skip_id::text, dispatch_generation, created_at::text
        FROM seo_geo_tasks
       WHERE status IN ('open', 'queued_for_claude')
-        AND (owner = 'claude' OR github_issue_number IS NOT NULL)
+        AND (owner IN ('claude', 'duet') OR github_issue_number IS NOT NULL)
       ORDER BY created_at, id`,
   );
   return rows;
 }
 
+/** Причина ожидания. Задача Клода встаёт в очередь руки, задача Duet остаётся open. */
 async function setWaiting(client: PoolClient, id: number, reason: string): Promise<void> {
   await client.query(
     `UPDATE seo_geo_tasks
-        SET status = 'queued_for_claude', github_dispatch_error = $2, updated_at = NOW()
+        SET status = CASE WHEN owner = 'claude' THEN 'queued_for_claude' ELSE status END,
+            github_dispatch_error = $2, updated_at = NOW()
       WHERE id = $1 AND status IN ('open', 'queued_for_claude') AND github_issue_number IS NULL`,
     [id, reason.slice(0, 500)],
   );
@@ -170,19 +181,21 @@ async function bindIssue(client: PoolClient, id: number, number: number, url: st
 
 export async function syncClaudeQueue(): Promise<SyncReport> {
   const locked = await withLock((client) => runQueue(client));
-  if ('busy' in locked) return { busy: true, github_called: false, sent: 0, nudged: 0, closed: 0, waiting: 0, errors: 0 };
+  // У отчёта тоже есть поле busy (false): проверка `'busy' in` принимала любой отчёт за «занято» и теряла счёт.
+  if (locked.busy) return { busy: true, github_called: false, sent: 0, nudged: 0, closed: 0, comments: 0, waiting: 0, errors: 0 };
   return locked;
 }
 
 async function runQueue(client: PoolClient): Promise<SyncReport> {
-  const report: SyncReport = { busy: false, github_called: false, sent: 0, nudged: 0, closed: 0, waiting: 0, errors: 0 };
+  const report: SyncReport = { busy: false, github_called: false, sent: 0, nudged: 0, closed: 0, comments: 0, waiting: 0, errors: 0 };
   const tasks = await loadQueue(client);
   if (tasks.length === 0) return report;
 
   const token = readToken();
   const writer = writeAuth();
   const withIssue = tasks.filter((t) => t.github_issue_number !== null);
-  const toSend = tasks.filter((t) => t.owner === 'claude' && t.status === 'queued_for_claude' && t.github_issue_number === null);
+  const toSend = tasks.filter((t) => t.github_issue_number === null
+    && ((t.owner === 'claude' && t.status === 'queued_for_claude') || (t.owner === 'duet' && t.status === 'open')));
 
   if (!token) {
     for (const task of toSend) {
@@ -197,9 +210,11 @@ async function runQueue(client: PoolClient): Promise<SyncReport> {
     report.github_called = true;
     for (const task of withIssue) {
       try {
+        // Комментарии Duet — до закрытия: отчёт «что сделано» часто приходит вместе со слитым PR.
+        if (task.owner === 'duet') report.comments += await importComments(client, task, token);
         const closed = await closeIfMerged(client, task, token);
         if (closed) { report.closed += 1; continue; }
-        await noteSkip(client, task, token);
+        if (task.owner === 'claude') await noteSkip(client, task, token);
       } catch (err) {
         logSwallowedFailure('seo-geo', `сверка issue ${task.github_issue_number}`, err);
         report.errors += 1;
@@ -212,9 +227,11 @@ async function runQueue(client: PoolClient): Promise<SyncReport> {
   const nudgeable = again.filter((t) => t.owner === 'claude' && t.github_issue_number !== null && t.github_skip_comment_id
     && t.github_skip_comment_id !== t.github_nudged_skip_id && t.status === 'queued_for_claude');
 
-  if (pending.length === 0 && nudgeable.length === 0) return report;
+  const duet = again.filter((t) => t.owner === 'duet' && t.status === 'open' && t.github_issue_number === null);
+
+  if (pending.length === 0 && nudgeable.length === 0 && duet.length === 0) return report;
   if (!writer) {
-    for (const task of pending) {
+    for (const task of [...pending, ...duet]) {
       await setWaiting(client, task.id, MISSING_WRITE);
       report.waiting += 1;
     }
@@ -222,6 +239,22 @@ async function runQueue(client: PoolClient): Promise<SyncReport> {
   }
 
   report.github_called = true;
+  // Duet не запускает руку: предел руки к нему не относится.
+  if (duet.length > 0) {
+    const label = await ensureDuetLabel(writer.token);
+    for (const task of duet) {
+      if (!label) {
+        await setWaiting(client, task.id, 'Метка duet на GitHub не создана и не найдена. Задача не отправлена, повтор — следующим разбором.');
+        report.waiting += 1;
+        continue;
+      }
+      const sent = await sendOne(client, task, writer.token);
+      if (sent === 'sent') report.sent += 1;
+      else if (sent === 'waiting') report.waiting += 1;
+      else report.errors += 1;
+    }
+  }
+
   for (const task of pending) {
     const cap = await readCap(client, token);
     if (cap.outcome !== 'allowed') {
@@ -235,6 +268,7 @@ async function runQueue(client: PoolClient): Promise<SyncReport> {
     else report.errors += 1;
   }
 
+  if (nudgeable.length === 0) return report;
   const capAfter = await readCap(client, token);
   for (const task of nudgeable) {
     if (capAfter.outcome !== 'allowed') {
@@ -324,7 +358,7 @@ async function sendOne(client: PoolClient, task: Row, token: string): Promise<'s
     [task.id],
   );
   const row = fresh.rows[0];
-  if (!row || row.owner !== 'claude' || row.status === 'done' || row.status === 'unchecked') return 'waiting';
+  if (!row || row.owner !== task.owner || row.status === 'done' || row.status === 'unchecked') return 'waiting';
   if (row.github_issue_number) return 'sent';
   const kind = publishable(row);
   if (kind) {
@@ -351,19 +385,23 @@ async function sendOne(client: PoolClient, task: Row, token: string): Promise<'s
     [row.id],
   );
   const now = still.rows[0];
-  if (!now || now.owner !== 'claude' || now.status === 'done' || now.status === 'unchecked' || now.dispatch_generation !== row.dispatch_generation) {
+  if (!now || now.owner !== row.owner || now.status === 'done' || now.status === 'unchecked' || now.dispatch_generation !== row.dispatch_generation) {
     return 'waiting';
   }
-  const body = issueBody({
+  const text = {
     id: row.id,
     notes: row.notes ? redactPII(stripDispatchControls(row.notes)) : null,
     target_url: row.target_url,
     target_query: row.target_query ? redactPII(stripDispatchControls(row.target_query)) : null,
-  });
-  const title = issueTitle(row.id, row.target_query ? redactPII(row.target_query) : null, row.target_url);
+  };
+  const isDuet = row.owner === 'duet';
+  const body = isDuet ? duetIssueBody(text) : issueBody(text);
+  // Заголовок Клода не меняем: по нему предел руки сверяет прогоны. У Duet упоминаний руки нет нигде.
+  const query = row.target_query ? redactPII(isDuet ? stripDispatchControls(row.target_query) : row.target_query) : null;
+  const title = issueTitle(row.id, query, isDuet && row.target_url ? stripDispatchControls(row.target_url) : row.target_url);
   const created = await gh(`/repos/${REPO}/issues`, token, {
     method: 'POST',
-    body: JSON.stringify({ title, body }),
+    body: JSON.stringify(isDuet ? { title, body, labels: [DUET_LABEL] } : { title, body }),
   });
   if (!created.ok) {
     const reason = created.kind === 'http'
@@ -395,6 +433,51 @@ async function sendOne(client: PoolClient, task: Row, token: string): Promise<'s
     return 'error';
   }
   return 'sent';
+}
+
+/**
+ * Метка duet: есть — хорошо, нет — создаём. 422 на создании значит, что её
+ * только что создал кто-то другой. Любой другой отказ — задача ждёт.
+ */
+async function ensureDuetLabel(token: string): Promise<boolean> {
+  const found = await gh(`/repos/${REPO}/labels/${DUET_LABEL}`, token);
+  if (found.ok) return true;
+  if (found.kind !== 'http' || found.status !== 404) return false;
+  const made = await gh(`/repos/${REPO}/labels`, token, {
+    method: 'POST',
+    body: JSON.stringify({ name: DUET_LABEL, color: '7B61FF', description: 'Задача для Claude Duet' }),
+  });
+  return made.ok || (made.kind === 'http' && made.status === 422);
+}
+
+/**
+ * Комментарии issue Duet — в комментарии задачи, автор duet, логин GitHub рядом.
+ * Один комментарий GitHub — одна строка (github_comment_id); правка на GitHub
+ * меняет текст. Секрет и одна вежливость не переносятся, как и у комментариев
+ * команды; имя и телефон снимаются. Ничего не пишет в GitHub.
+ */
+async function importComments(client: PoolClient, task: Row, token: string): Promise<number> {
+  if (!task.github_issue_number) return 0;
+  const list = await listComments(task.github_issue_number, token);
+  if (list === 'incomplete') return 0;
+  let changed = 0;
+  for (const c of list) {
+    const text = c.body.trim();
+    if (!text || secretKind(text) || isCourtesyComment(text)) continue;
+    const clean = redactPII(text).trim();
+    if (!clean) continue;
+    const stored = clean.length <= COMMENT_MAX ? clean : `${clean.slice(0, COMMENT_MAX - 1).trimEnd()}…`;
+    const { rowCount } = await client.query(
+      `INSERT INTO task_comments (task_id, author, body, github_comment_id, github_login, created_at)
+       VALUES ($1, 'duet', $2, $3, $4, COALESCE($5::timestamptz, NOW()))
+       ON CONFLICT (github_comment_id) WHERE github_comment_id IS NOT NULL
+       DO UPDATE SET body = EXCLUDED.body
+         WHERE task_comments.body IS DISTINCT FROM EXCLUDED.body AND task_comments.task_id = EXCLUDED.task_id`,
+      [task.id, stored, c.id, c.login.slice(0, 100) || null, c.createdAt],
+    );
+    changed += rowCount ?? 0;
+  }
+  return changed;
 }
 
 async function findMarker(taskId: number, attemptAt: string, token: string): Promise<{ number: number; url: string } | null | 'incomplete'> {
@@ -464,18 +547,19 @@ async function markNudged(client: PoolClient, id: number, skipId: number): Promi
   );
 }
 
-interface GhComment { id: number; login: string; body: string }
+interface GhComment { id: number; login: string; body: string; createdAt: string | null }
 
 async function listComments(issue: number, token: string): Promise<GhComment[] | 'incomplete'> {
   const out: GhComment[] = [];
   for (let page = 1; page <= 4; page += 1) {
     const res = await gh(`/repos/${REPO}/issues/${issue}/comments?per_page=100&page=${page}`, token);
     if (!res.ok || !Array.isArray(res.data)) return 'incomplete';
-    const items = res.data as Array<{ id?: unknown; body?: unknown; user?: { login?: unknown } }>;
+    const items = res.data as Array<{ id?: unknown; body?: unknown; created_at?: unknown; user?: { login?: unknown } }>;
     for (const item of items) {
       const id = Number(item.id);
       if (!Number.isInteger(id) || typeof item.body !== 'string') return 'incomplete';
-      out.push({ id, login: typeof item.user?.login === 'string' ? item.user.login : '', body: item.body });
+      const at = typeof item.created_at === 'string' && Number.isFinite(Date.parse(item.created_at)) ? item.created_at : null;
+      out.push({ id, login: typeof item.user?.login === 'string' ? item.user.login : '', body: item.body, createdAt: at });
     }
     if (items.length < 100) return out;
   }
@@ -489,7 +573,7 @@ async function closeIfMerged(client: PoolClient, task: Row, token: string): Prom
   if (prs === 'incomplete') return false;
   for (const pr of prs) {
     if (!pr.merged || pr.base !== 'main') continue;
-    if (!mentionsClosingKeyword(pr.body, issue) && !isClaudeIssueBranch(pr.head, issue)) continue;
+    if (!mentionsClosingKeyword(pr.body, issue) && !isClaudeIssueBranch(pr.head, issue) && !isDuetIssueBranch(pr.head, issue)) continue;
     const url = prUrl(pr.number);
     const line = CLOSED_NOTE(url);
     const { rowCount } = await client.query(
@@ -527,19 +611,21 @@ async function linkedPulls(issue: number, token: string): Promise<LinkedPr[] | '
     if (items.length < 100) break;
     if (page === 4) return 'incomplete';
   }
-  const refs = await gh(`/repos/${REPO}/git/matching-refs/heads/claude/issue-${issue}`, token);
-  if (refs.ok && Array.isArray(refs.data)) {
-    for (const ref of refs.data as Array<{ ref?: unknown }>) {
-      const name = typeof ref.ref === 'string' ? ref.ref.replace(/^refs\/heads\//, '') : '';
-      if (!isClaudeIssueBranch(name, issue)) continue;
-      const pulls = await gh(`/repos/${REPO}/pulls?head=${encodeURIComponent(`${REPO.split('/')[0]}:${name}`)}&state=all&per_page=20`, token);
-      if (!pulls.ok || !Array.isArray(pulls.data)) return 'incomplete';
-      for (const pull of pulls.data as Array<{ number?: unknown }>) {
-        if (Number.isInteger(Number(pull.number))) numbers.add(Number(pull.number));
+  for (const prefix of ['claude', 'duet'] as const) {
+    const refs = await gh(`/repos/${REPO}/git/matching-refs/heads/${prefix}/issue-${issue}`, token);
+    if (refs.ok && Array.isArray(refs.data)) {
+      for (const ref of refs.data as Array<{ ref?: unknown }>) {
+        const name = typeof ref.ref === 'string' ? ref.ref.replace(/^refs\/heads\//, '') : '';
+        if (!isClaudeIssueBranch(name, issue) && !isDuetIssueBranch(name, issue)) continue;
+        const pulls = await gh(`/repos/${REPO}/pulls?head=${encodeURIComponent(`${REPO.split('/')[0]}:${name}`)}&state=all&per_page=20`, token);
+        if (!pulls.ok || !Array.isArray(pulls.data)) return 'incomplete';
+        for (const pull of pulls.data as Array<{ number?: unknown }>) {
+          if (Number.isInteger(Number(pull.number))) numbers.add(Number(pull.number));
+        }
       }
+    } else if (!refs.ok && refs.status !== 404 && refs.status !== 409) {
+      return 'incomplete';
     }
-  } else if (!refs.ok && refs.status !== 404 && refs.status !== 409) {
-    return 'incomplete';
   }
   const out: LinkedPr[] = [];
   for (const number of numbers) {
