@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import Image from 'next/image';
-import { Car } from 'lucide-react';
+import { Star } from 'lucide-react';
 import { photoSrc } from '@/lib/images/variant';
 
 interface AccommodationCardProps {
@@ -47,18 +47,6 @@ const typeLabels: Record<string, string> = {
   camping: 'Кемпинг',
   glamping: 'Глэмпинг',
   cottage: 'Коттедж',
-};
-
-const amenityIcons: Record<string, React.ReactNode> = {
-  wifi: null,
-  parking: <Car className="w-4 h-4" />,
-  breakfast: null,
-  spa: null,
-  pool: null,
-  gym: null,
-  restaurant: null,
-  bar: null,
-  pets: null,
 };
 
 /**
@@ -135,11 +123,11 @@ export const AccommodationCard: React.FC<AccommodationCardProps> = ({
           <button
             onClick={handleFavoriteClick}
             className={`
-              absolute top-4 right-4 p-2 rounded-full
+              absolute top-4 right-4 w-11 h-11 flex items-center justify-center rounded-full
               transition-all duration-200
               ${isFavorite
                 ? 'bg-[var(--danger)]/90 text-[var(--on-danger)]'
-                : 'bg-[rgba(0,0,0,0.3)] text-[var(--text-muted)] hover:bg-[rgba(0,0,0,0.5)] hover:text-[var(--text-primary)]'}
+                : 'bg-black/50 text-white hover:bg-black/70'}
             `}
             aria-label={isFavorite ? "Убрать из избранного" : "Добавить в избранное"}
           >
@@ -158,24 +146,29 @@ export const AccommodationCard: React.FC<AccommodationCardProps> = ({
             </svg>
           </button>
           
-          {/* Тип и звёзды */}
+          {/* Тип и звёзды. Подпись — белая в обеих темах: фон под ней всегда тёмный,
+              и тёмный текст светлой темы на нём не читался. */}
           <div className="absolute bottom-4 left-4 flex gap-2 flex-wrap">
-            <span className="px-3 py-1 bg-black/70 rounded-full text-xs text-[var(--text-secondary)] font-medium">
+            <span className="px-3 py-1 bg-black/70 rounded-full text-xs text-white font-medium">
               {typeLabels[type] || type}
             </span>
             {isVerified === false && (
-              <span className="px-3 py-1 bg-black/70 rounded-full text-xs text-[var(--warning)] font-medium">
+              <span className="px-3 py-1 bg-black/70 rounded-full text-xs text-white font-medium">
                 Новый объект
               </span>
             )}
             {datesByOwner === true && (
-              <span className="px-3 py-1 bg-black/70 rounded-full text-xs text-[var(--text-secondary)] font-medium">
+              <span className="px-3 py-1 bg-black/70 rounded-full text-xs text-white font-medium">
                 Даты уточняет хозяин
               </span>
             )}
             {starRating && (
-              <span className="px-3 py-1 bg-black/70 rounded-full text-xs text-[var(--accent)] font-medium">
-                {''.repeat(starRating)}
+              <span
+                role="img"
+                aria-label={`Звёзд у отеля: ${starRating}`}
+                className="px-3 py-1 bg-black/70 rounded-full text-xs text-white font-medium inline-flex items-center gap-1"
+              >
+                {starRating} <Star className="w-3 h-3 fill-current" aria-hidden />
               </span>
             )}
           </div>
@@ -206,14 +199,13 @@ export const AccommodationCard: React.FC<AccommodationCardProps> = ({
             {displayAmenities.map((amenity) => (
               <span
                 key={amenity}
-                className="px-2 py-1 bg-[var(--bg-card)] rounded-lg text-xs text-[var(--text-secondary)] flex items-center gap-1"
+                className="px-2 py-1 bg-[var(--bg-hover)] rounded-lg text-xs text-[var(--text-secondary)]"
               >
-                {amenityIcons[amenity]}
-                <span className="capitalize">{amenity}</span>
+                {amenity}
               </span>
             ))}
             {amenities.length > 4 && (
-              <span className="px-2 py-1 bg-[var(--bg-card)] rounded-lg text-xs text-[var(--text-muted)]">
+              <span className="px-2 py-1 bg-[var(--bg-hover)] rounded-lg text-xs text-[var(--text-muted)]">
                 +{amenities.length - 4}
               </span>
             )}
@@ -266,7 +258,8 @@ export const AccommodationCard: React.FC<AccommodationCardProps> = ({
             )}
           </div>
           
-          {/* Кнопка бронирования.
+          {/* Переход на страницу объекта: цены и связь с хозяином — там.
+              Не «Забронировать»: бронь подтверждает хозяин, а у отеля со своим сайтом — его сайт.
               Не кнопка и не своя ссылка: вся карточка уже обёрнута в
               <Link href={`/accommodations/${id}`}> (строка 92), и клик сюда
               ведёт ровно туда же. Раньше здесь стоял <button>, который делал
@@ -285,7 +278,7 @@ export const AccommodationCard: React.FC<AccommodationCardProps> = ({
               group-hover:shadow-lg group-hover:shadow-[var(--accent)]/30
             "
           >
-            Забронировать
+            Подробнее
           </span>
         </div>
       </div>
