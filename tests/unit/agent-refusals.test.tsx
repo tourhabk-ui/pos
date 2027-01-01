@@ -43,4 +43,10 @@ describe('блок в админке', () => {
     render(<AgentRefusals />);
     expect(await screen.findByText(/не прочитано/)).toBeTruthy();
   });
+
+  it('ответ чужой формы — «не прочитано», страница не падает', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response(JSON.stringify({ success: true, data: { visits: 3 } })))));
+    render(<AgentRefusals />);
+    expect(await screen.findByText(/не прочитано/)).toBeTruthy();
+  });
 });
