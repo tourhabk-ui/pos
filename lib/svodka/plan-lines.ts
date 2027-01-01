@@ -18,15 +18,23 @@
  *     с ограниченной видимостью…»). Само закрытие остаётся в ленте сайта и в
  *     мини-приложении с пометкой «Дорога в сообщении не названа».
  *
+ *  4. Открытие без названия дороги («Открытие участка дороги»): это не
+ *     ограничение, и куда теперь можно ехать, из строки не узнать.
+ *
+ * Что уходит в конец: сообщения о снятом ограничении («возобновлено движение на
+ * участке…»). 01.01 две такие строки стояли выше ураганного ветра и лавин.
+ * Строка, где названо и ограничение, остаётся на месте.
+ *
  * Что собирается в одну строку: «Вулкан X: не приближаться» у нескольких
  * вулканов — «Не приближаться к вулканам: X, Y». 01.01 пять таких строк подряд
  * занимали на телефоне треть списка. Граница «не ближе N км к вершине» и
  * запрет со своим основанием остаются отдельными строками.
  */
 
-import { isUnnamedRoadClosure } from '@/lib/safety/unnamed-road-closure';
+import { isRoadLimit, isUnnamedRoadClosure } from '@/lib/safety/unnamed-road-closure';
 import type { AlertBasis } from '@/lib/safety/alert-basis';
 import { reopenedLater } from '@/lib/safety/reopened-later';
+import { isLiftedNotice } from '@/lib/safety/ticker-compact';
 
 const MONTHS: Record<string, number> = {
   января: 1, февраля: 2, марта: 3, апреля: 4, мая: 5, июня: 6,
@@ -115,6 +123,24 @@ export function isBareHazardLabel(title: string): boolean {
   return BARE_RE.test(words);
 }
 
+const BARE_OPENING_RE = /^(?:внимание\s+)?открыти\p{L}*\s+(?:участк\p{L}*\s+)?(?:авто)?(?:дорог|трасс|движени|проезд)\p{L}*$/iu;
+
+/** Открыли дорогу или движение, а где — не сказано. */
+export function isBareRoadOpening(title: string): boolean {
+  return BARE_OPENING_RE.test(title.replace(/[^\p{L}\p{N}]+/gu, ' ').trim());
+}
+
+/** Снятые ограничения — после действующих; порядок внутри каждой части прежний. */
+function liftedLast(plan: { titles: string[]; basis: (AlertBasis | null)[]; reopened: boolean[] }) {
+  const lifted = plan.titles.map((title) => isLiftedNotice({ title }) && !isRoadLimit(title));
+  const order = plan.titles.map((_, i) => i).sort((a, b) => Number(lifted[a]) - Number(lifted[b]) || a - b);
+  return {
+    titles: order.map((i) => plan.titles[i]!),
+    basis: order.map((i) => plan.basis[i] ?? null),
+    reopened: order.map((i) => plan.reopened[i] ?? false),
+  };
+}
+
 const VOLCANO_BAN_RE = /^Вулкан (\p{Lu}[\p{L} -]*): не приближаться$/u;
 
 /** Запреты без основания — одной строкой на месте первого; один запрет остаётся как есть. */
@@ -154,7 +180,7 @@ export function svodkaPlanLines(safety: PlanFeed, now: Date): PlanLines {
   const when: ({ createdAt: string | null } | null)[] = [];
   let vague = 0;
   safety.feedTitles.forEach((title, i) => {
-    if (isExpiredByExplicitDate(title, now)) return;
+    if (isExpiredByExplicitDate(title, now) || isBareRoadOpening(title)) return;
     if (isBareHazardLabel(title) || isUnnamedRoadClosure(title)) {
       vague += 1;
       return;
@@ -163,7 +189,7 @@ export function svodkaPlanLines(safety: PlanFeed, now: Date): PlanLines {
     basis.push(safety.feedBasis?.[i] ?? null);
     when.push(safety.feedWhen?.[i] ?? null);
   });
-  return { ...joinVolcanoBans({ titles, basis, reopened: reopenedLater(titles, when) }), vague };
+  return { ...liftedLast(joinVolcanoBans({ titles, basis, reopened: reopenedLater(titles, when) })), vague };
 }
 
 /**
