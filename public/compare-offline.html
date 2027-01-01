@@ -97,10 +97,12 @@
     var h = el('tr'); var hc = el('th', 'rowhead'); hc.colSpan = have.length; hc.scope = 'colgroup';
     hc.appendChild(document.createTextNode(first.heading));
     var vals = cells.map(function (r) { return r ? r.cell : { text: '—', items: null, missing: true }; });
-    if (have.length > 1 && vals.every(function (c) { return !c.missing; })) {
-      var words = vals.map(function (c) { return c.items ? c.items.join('|') : c.text; });
+    var words = key === 'operator' ? have.map(function (id) { return all[id].column.operatorName || ''; }) : vals.map(function (c) { return c.items ? c.items.join('|') : c.text; });
+    var present = key === 'operator' ? words.every(function (w) { return w !== ''; }) : vals.every(function (c) { return !c.missing; });
+    if (have.length > 1 && present) {
       var same = words.every(function (w) { return w === words[0]; });
-      hc.appendChild(el('span', null, same ? (key === 'operator' ? 'один оператор' : 'одинаково') : (key === 'operator' ? 'разные операторы' : (/included|program|cancellation|pickup/.test(key) ? 'записано по-разному' : 'отличается'))));
+      var mixed = key === 'price' && have.some(function (id) { var r = all[id].rows.filter(function (x) { return x.key === 'price'; })[0]; return r && r.mark && r.mark.indexOf('за разное') !== -1; });
+      hc.appendChild(el('span', null, mixed ? 'цена назначена за разное — напрямую не сравнить' : same ? (key === 'operator' ? 'один оператор' : 'одинаково') : (key === 'operator' ? 'разные операторы' : (/included|program|cancellation|pickup/.test(key) ? 'записано по-разному' : 'отличается'))));
     }
     h.appendChild(hc); tb.appendChild(h);
     var tr = el('tr');

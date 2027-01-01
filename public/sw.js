@@ -1680,8 +1680,22 @@ self.addEventListener('fetch', (event) => {
 const COMPARE_FALLBACK_URL = '/compare-offline.html';
 
 async function compareNavigate(request) {
+  // Слабая связь чаще висит, чем рвётся: если сеть не ответила за срок и
+  // запасная страница уже в памяти, отдаём её, а не ждём обрыва.
+  const network = fetch(request);
+  const hung = Symbol('hung');
+  let timer;
+  const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(hung), NAV_TIMEOUT_MS); });
   try {
-    return await fetch(request);
+    const first = await Promise.race([network, timeout]);
+    clearTimeout(timer);
+    if (first !== hung) return first;
+    const fallback = await caches.match(COMPARE_FALLBACK_URL).catch(() => undefined);
+    if (fallback) {
+      network.catch(() => undefined);
+      return fallback;
+    }
+    return await network;
   } catch {
     // Запасная страница самодостаточна (свой CSS и скрипт): копия Next без сети
     // зависела бы от чанков своей сборки, а после деплоя их уже нет.

@@ -58,8 +58,18 @@ export function CompareOffline() {
     };
     if (isOfflineShell()) build();
     const onOffline = () => build();
+    // Связь вернулась, а страница открыта при связи — снова серверная таблица.
+    const onOnline = () => {
+      if (document.querySelector('meta[name="vedar-offline-shell"]')) return;
+      setOffline(false);
+      document.querySelector('[data-compare-online]')?.removeAttribute('hidden');
+    };
     window.addEventListener('offline', onOffline);
-    return () => window.removeEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
   }, []);
 
   if (!offline || !view) return null;

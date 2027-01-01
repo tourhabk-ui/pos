@@ -386,7 +386,7 @@ export function comparisonLine(
       return line('price', cs, 'value', mixed
         ? {
             mark: `не сравнить напрямую: цена назначена за разное — ${rows.map((r) => `ID${r.facts.id} ${priceUnitWords(r.facts.price_unit)}`).join('; ')}; итог за группу — с people`,
-            pageMark: 'цена назначена за разное — назовите, сколько вас, и итоги можно будет сравнить',
+            pageMark: 'цена назначена за разное — напрямую не сравнить',
           }
         : {});
     }
