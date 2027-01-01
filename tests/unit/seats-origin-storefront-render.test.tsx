@@ -112,6 +112,19 @@ describe('карточка маршрута: тур с датой, котору�
     expect(modal.props.at(-1)!.vedarSeats).toEqual(booking);
   });
 
+  // 01.01: в колонке 360px карточка стояла в ряд с фото, и «15 000 ₽» ломалось по цифре в строке.
+  it('в боковой колонке карточка стоит столбцом, цена не переносится', () => {
+    stubFetch(() => null);
+    render(<RouteDetailClient id="r1" initialRoute={route([offer(1, { priceBase: 15000 })])} initialRelated={[]} />);
+    const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-offer-card]'));
+    expect(cards.length).toBeGreaterThan(0);
+    for (const card of cards) {
+      // В ряд — только с верхней границей lg: без неё ряд доходит до боковой колонки.
+      expect([...card.classList].filter((c) => c.endsWith('flex-row'))).toEqual(['md:max-lg:flex-row']);
+      expect(within(card).getByText(/^15\s000 ₽$/).classList.contains('whitespace-nowrap')).toBe(true);
+    }
+  });
+
   it('у тура оператора форма строки о дате не получает', () => {
     stubFetch(() => null);
     render(<RouteDetailClient id="r1" initialRoute={route([offer(2, { nextSlots: 6 })])} initialRelated={[]} />);

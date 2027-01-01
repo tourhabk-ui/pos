@@ -394,20 +394,23 @@ function OfferCard({ offer, activityType, onBook }: {
     group_size_unlimited: offer.groupSizeUnlimited === true,
   });
 
+  // Фото сбоку — только на планшете, где карточка во всю ширину. С lg она стоит в
+  // колонке 360px: в ряд там цена ломалась по одной цифре в строке.
   return (
     <div
-      className="ds-card overflow-hidden hover:shadow-lg transition-all duration-200 cursor-pointer group flex flex-col md:flex-row md:gap-4"
+      data-offer-card
+      className="ds-card overflow-hidden hover:shadow-lg transition-all duration-200 cursor-pointer group flex flex-col md:max-lg:flex-row md:max-lg:gap-4"
       onClick={onBook}
     >
-      {/* Фото — полная ширина на мобильном, сбоку на десктопном */}
-      <div className="relative w-full md:w-40 md:flex-shrink-0 h-48 md:h-auto overflow-hidden">
+      {/* Фото — полная ширина на телефоне и в боковой колонке, сбоку на планшете */}
+      <div className="relative w-full md:max-lg:w-40 flex-shrink-0 h-48 md:max-lg:h-auto overflow-hidden">
         {cardImage ? (
           <Image
             src={photoSrc(cardImage, 640)}
             alt={offer.tourName}
             fill
             className="object-contain group-hover:scale-110 transition-transform duration-300"
-            sizes="(max-width: 768px) 100vw, 160px"
+            sizes="(max-width: 767px) 100vw, (max-width: 1023px) 160px, 360px"
           />
         ) : (
           <div
@@ -442,7 +445,7 @@ function OfferCard({ offer, activityType, onBook }: {
       </div>
 
       {/* Контент */}
-      <div className="flex-1 p-4 md:p-0 md:py-1 flex flex-col justify-between gap-3">
+      <div className="flex-1 min-w-0 p-4 md:max-lg:p-0 md:max-lg:py-3 md:max-lg:pr-4 flex flex-col justify-between gap-3">
         {/* Оператор + рейтинг */}
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -518,10 +521,10 @@ function OfferCard({ offer, activityType, onBook }: {
 
         {/* Цена + кнопка */}
         <div className="flex items-end justify-between gap-3 mt-auto pt-2 border-t border-[var(--border)]">
-          <div>
+          <div className="min-w-0">
             {price != null && price > 0 ? (
               <div className="flex items-baseline gap-1.5">
-                <span className="font-bold text-lg text-[var(--text-primary)]">
+                <span className="font-bold text-lg text-[var(--text-primary)] whitespace-nowrap">
                   {price.toLocaleString('ru-RU')} ₽
                 </span>
                 {offer.priceUnit && (
@@ -1525,7 +1528,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                     max={maxPrice}
                     value={priceRange[1]}
                     onChange={e => setPriceRange([priceRange[0], Math.max(priceRange[0], Number(e.target.value))])}
-                    className="w-full"
+                    className="w-full accent-[var(--accent)]"
                   />
                 </div>
 
