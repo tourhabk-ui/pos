@@ -258,6 +258,8 @@ withPg('витрина туров: снятый тур не в плане и н�
   it('каталог и его сводка после снятия второго канона: те же два живых тура', async () => {
     const { queryMarketplaceTours, queryCatalogSummary, MarketplaceToursQuerySchema } = await import('@/lib/search/tour-search');
     const r = await queryMarketplaceTours(MarketplaceToursQuerySchema.parse({ limit: 100 }));
+    // Запрос с «сопкой» исполняется на настоящей схеме: тип тура — часть условия (01.01.2027).
+    expect((await queryMarketplaceTours(MarketplaceToursQuerySchema.parse({ limit: 100, search: 'небывалая сопка' }))).total).toBe(0);
     expect(r.tours.filter((t) => t.operator_id === OPERATOR.id).map((t) => String(t.id)).sort()).toEqual(live());
     const s = await queryCatalogSummary();
     const ours = s.byActivity.filter((b) => b.activity_type.startsWith('w2pt_')).map((b) => b.activity_type).sort();

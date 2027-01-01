@@ -151,6 +151,40 @@ export function searchTerms(query: string): string[] {
   return out.slice(0, MAX_TERMS);
 }
 
+/** Слова, которыми называют РОД объекта, во всех падежах: «сопка», «озеро», «бухта». */
+const withEndings = (root: string, endings: string) => endings.split(' ').map((e) => root + (e === '-' ? '' : e));
+const MASC = '- а у ом е ы ов ам ами ах';
+const FEM = 'а ы е у ой ою - ам ами ах';
+const SOPKA_FORMS = [...withEndings('сопк', 'а и е у ой ою ам ами ах'), 'сопок'];
+const KIND_FORMS = [
+  ...SOPKA_FORMS,
+  ...['вулкан', 'мыс', 'перевал', 'водопад', 'залив'].flatMap((w) => withEndings(w, MASC)),
+  ...['гор', 'бухт', 'долин'].flatMap((w) => withEndings(w, FEM)),
+  ...withEndings('рек', 'а и е у ой ою - ам ами ах'),
+  ...withEndings('озер', 'о а у ом е - ам ами ах'),
+  ...withEndings('источник', '- а у ом е и ов ам ами ах'),
+  ...withEndings('пляж', '- а у ем е и ей ам ами ах'),
+];
+/** Сравнивается основа, которую даёт `searchTerms`, и целиком: «Озерновская», «Горелый» — не род. */
+const KIND_TERMS: ReadonlySet<string> = new Set(KIND_FORMS.flatMap((w) => [w, stemRu(w)]));
+const SOPKA_TERMS: ReadonlySet<string> = new Set(SOPKA_FORMS.map(stemRu));
+
+/** Слово запроса (основа из `searchTerms`) называет род объекта, а не сам объект. */
+export function isKindTerm(term: string): boolean {
+  return KIND_TERMS.has(term);
+}
+
+/**
+ * Какие слова запроса — «сопка» при имени собственном. На Камчатке так зовут
+ * вулканы: «Авачинская сопка» — это Вулкан Авачинский, «Козельская сопка» —
+ * вулкан Козельский. Одна «сопка» без имени остаётся сопкой: иначе по ней
+ * пришли бы все вулканы (01.01.2027).
+ */
+export function sopkaTerms(terms: readonly string[]): boolean[] {
+  const named = terms.some((t) => !isKindTerm(t));
+  return terms.map((t) => named && SOPKA_TERMS.has(t));
+}
+
 /** Слова, которые в поиске маршрута называют сам род записи, а не место. */
 const ROUTE_NOISE: ReadonlySet<string> = new Set([
   'маршрут', 'маршрута', 'маршруты', 'маршруту', 'маршрутов', 'трек', 'трека', 'треки',
