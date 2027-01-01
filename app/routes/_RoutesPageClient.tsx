@@ -323,6 +323,15 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
     withToursCount: initialMeta.withToursCount ?? 0,
     party: initialMeta.party,
   });
+  // Для каких фильтров посчитан итог в meta. Пока ответ не пришёл, под новым
+  // набором стоит «…», а не число прежнего. Цену и радиус сервер в первом
+  // рендере не считает: с ними в адресе итог ждёт запроса клиента.
+  const countKey = JSON.stringify([
+    kind, query.trim(), kind === 'route' ? activityType : locationType, difficulty,
+    kind === 'route' ? priceRange : '', nearRadius ? [nearRadius, nearAnchor.lat, nearAnchor.lng] : null,
+    hasTours, kind === 'route' ? [party.selfGuided, party.kids, party.access] : null,
+  ]);
+  const [countedKey, setCountedKey] = useState<string | null>(() => ((kind === 'route' && priceRange) || nearRadius ? null : countKey));
   const [loading,   setLoading]   = useState(false);
   const [dbError,   setDbError]   = useState(initialError);
   // Вкладка «Места» без мест по запросу — маршруты по тому же запросу
@@ -373,6 +382,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
     near?: { lat: number; lng: number; radiusKm: number },
     onlyWithTours?: boolean,
     partyFilter?: RoutePartyFilter,
+    key?: string,
   ) => {
     setLoading(true);
     const params = new URLSearchParams({ page: String(pg), limit: String(LIMIT), sort: srt, kind: k });
@@ -407,6 +417,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
           withToursCount: json.meta.withToursCount ?? 0,
           party: json.meta.party,
         });
+        setCountedKey(key ?? null);
         setDbError(false);
         // Страницы с таким номером больше нет (фильтр сузил выдачу, пока
         // карточка была открыта) — показываем последнюю существующую, а не
@@ -507,9 +518,9 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
       : undefined;
     clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
-      fetchRoutes(query, activityType, locationType, page, sort, difficulty, kind, price_min, price_max, near, hasTours, party);
+      fetchRoutes(query, activityType, locationType, page, sort, difficulty, kind, price_min, price_max, near, hasTours, party, countKey);
     }, query ? 300 : 0);
-  }, [query, activityType, locationType, page, sort, difficulty, priceRange, kind, nearRadius, nearAnchor, hasTours, fetchRoutes, getPriceParams, party]);
+  }, [countKey, query, activityType, locationType, page, sort, difficulty, priceRange, kind, nearRadius, nearAnchor, hasTours, fetchRoutes, getPriceParams, party]);
 
   useEffect(() => {
     if (view === 'map') fetchMapRoutes();
@@ -585,7 +596,8 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
 
   const retryFetch = () => {
     const { price_min, price_max } = getPriceParams();
-    fetchRoutes(query, activityType, locationType, page, sort, difficulty, kind, price_min, price_max);
+    const near = nearRadius ? { lat: nearAnchor.lat, lng: nearAnchor.lng, radiusKm: Number(nearRadius) } : undefined;
+    fetchRoutes(query, activityType, locationType, page, sort, difficulty, kind, price_min, price_max, near, hasTours, party, countKey);
   };
 
   // Href страницы пагинации — зеркало URL-sync выше. Реальные ссылки нужны
@@ -653,6 +665,8 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
   ].filter((n): n is string => n !== null);
   const filterName = filterNames.length > 0 ? filterNames.map(n => `«${n}»`).join(', ') : null;
   const filterLead = filterNames.length > 1 ? 'Включены фильтры' : 'Включён фильтр';
+  const counted = countedKey === countKey;
+  const totalText = counted ? meta.total.toLocaleString('ru-RU') : dbError ? '—' : '…';
   const showAllButton = filterName ? (
     <button
       type="button"
@@ -688,9 +702,9 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
             </h1>
             <p className="mt-1.5 text-sm leading-[1.45] text-[var(--text-secondary)] tabular-nums">
               {filterName
-                ? <>{filterLead} {filterName}: {meta.total.toLocaleString('ru-RU')}</>
-                : <>{meta.total.toLocaleString('ru-RU')} {KIND_TABS.find(t => t.value === 'route')?.desc}</>}
-              {meta.withToursCount > 0 && !hasTours && <> · для {meta.withToursCount.toLocaleString('ru-RU')} есть туры</>}
+                ? <>{filterLead} {filterName}: {totalText}</>
+                : <>{totalText} {KIND_TABS.find(t => t.value === 'route')?.desc}</>}
+              {counted && meta.withToursCount > 0 && !hasTours && <> · для {meta.withToursCount.toLocaleString('ru-RU')} есть туры</>}
             </p>
             {showAllButton}
           </div>
@@ -703,8 +717,8 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
               {KIND_TABS.find(t => t.value === 'place')?.heading}
             </h1>
             <p className="mt-1.5 text-sm leading-[1.45] text-[var(--text-secondary)] tabular-nums">
-              {meta.total.toLocaleString('ru-RU')} мест: вулканы, озёра, источники и бухты.
-              {meta.withToursCount > 0 && <> · для {meta.withToursCount.toLocaleString('ru-RU')} есть туры</>}
+              {totalText} мест: вулканы, озёра, источники и бухты.
+              {counted && meta.withToursCount > 0 && <> · для {meta.withToursCount.toLocaleString('ru-RU')} есть туры</>}
             </p>
             {!searching && (
               <ScrollFade
@@ -798,9 +812,9 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
           <h1 className="ds-h1 mb-1 text-[1.75rem] leading-tight sm:text-[2.5rem]">{KIND_TABS.find(t => t.value === kind)?.heading ?? 'Маршруты и места Камчатки'}</h1>
           <p className="text-[var(--text-secondary)] text-sm md:text-base tabular-nums">
             {filterName
-              ? <>{filterLead} {filterName}: {meta.total.toLocaleString('ru-RU')}</>
-              : <>{meta.total.toLocaleString('ru-RU')} {KIND_TABS.find(t => t.value === kind)?.desc}</>}
-            {meta.withToursCount > 0 && !hasTours && <> · для {meta.withToursCount.toLocaleString('ru-RU')} есть туры</>}
+              ? <>{filterLead} {filterName}: {totalText}</>
+              : <>{totalText} {KIND_TABS.find(t => t.value === kind)?.desc}</>}
+            {counted && meta.withToursCount > 0 && !hasTours && <> · для {meta.withToursCount.toLocaleString('ru-RU')} есть туры</>}
           </p>
           {showAllButton}
         </div>

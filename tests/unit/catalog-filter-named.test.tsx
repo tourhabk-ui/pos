@@ -81,6 +81,27 @@ describe('каталог называет включённый тип', () => {
     left.mockRestore();
   });
 
+  it('ответа ещё нет — «…», а не число прежнего набора', async () => {
+    await open('kind=place&location_type=hot_spring', 55, 9);
+    let answer: (r: Response) => void = () => {};
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((res) => { answer = res; })));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Показать все места' })); });
+    expect(lead()).toContain('… природных мест');
+    expect(lead()).not.toMatch(/55|есть туры/);
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalled());
+    await act(async () => { answer(new Response(JSON.stringify({ success: true, data: [], meta: { total: 364, page: 1, pages: 16, withToursCount: 54 } }))); });
+    expect(lead()).toContain('364 природных мест и достопримечательностей · для 54 есть туры');
+  });
+
+  it('радиус в адресе сервер не считает: его итог не выдаётся за число рядом', async () => {
+    nav.qs = 'kind=place&radius=50';
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+    await act(async () => { render(<RoutesPageClient initialItems={[]} initialMeta={{ total: 364, pages: 16, withToursCount: 54 }} initialError={false} initialKey="" />); });
+    expect(lead()).toContain('Включён фильтр');
+    expect(lead()).toContain(': …');
+    expect(lead()).not.toContain('364');
+  });
+
   it('без фильтра подпись прежняя, кнопки «Показать все» нет', async () => {
     await open('kind=place', 364, 54);
     expect(lead()).toContain('природных мест и достопримечательностей');
