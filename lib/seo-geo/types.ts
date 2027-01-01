@@ -20,6 +20,13 @@ export interface TaskRow {
   overdue: boolean;
   closed_by_measurement_id: number | null;
   notes: string | null;
+  /** Issue в tourhabk-ui/pos. null — ещё не создан. */
+  github_issue_number: number | null;
+  github_issue_url: string | null;
+  /** Почему задача ждёт запуска. Без секретов. null — ожидания нет. */
+  github_dispatch_error: string | null;
+  /** Слитый PR, которым сервер закрыл задачу. Клиент задать не может. */
+  closed_by_pr_url: string | null;
   created_on: string;
   /** Замеры, снятые так же, как исходный, свежие первыми. */
   closers: Array<{ id: number; engine: string; measured_on: string }>;

@@ -68,7 +68,7 @@ const RECENT_SEARCH_ITEMS_SQL = `
 
 export async function loadSeoGeoOverview(): Promise<SeoGeoOverview> {
   const [tasks, measurements, chartMeasurements, utm, publications, crawl, mcp, daily] = await Promise.all([
-    block('очередь задач', () => listTasks({ status: 'open', limit: 500 })),
+    block('очередь задач', () => listTasks({ statuses: ['open', 'queued_for_claude'], limit: 500 })),
     block('журнал замеров', async () => (await pool.query<MeasurementRow>(MEASUREMENTS_SQL)).rows),
     block('графики замеров', loadChartMeasurements),
     block('переходы по UTM', async () => (await pool.query<UtmRow>(UTM_SQL)).rows),

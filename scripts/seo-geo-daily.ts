@@ -35,7 +35,30 @@ async function main(): Promise<number> {
   const text = lines.join('\n');
   console.log(text);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, text + '\n');
-  return finishDailyAuto(result);
+  const code = finishDailyAuto(result);
+  // Не пробный запуск. Отказ очереди не меняет код сводки.
+  // Под VITEST не ходим в сеть: сторож скрипта ждёт выход, а не ответ прода.
+  if (!dryRun && process.env.VITEST !== 'true') await syncClaudeQuietly();
+  return code;
+}
+
+async function syncClaudeQuietly(): Promise<void> {
+  const secret = process.env.CRON_SECRET?.trim();
+  if (!secret) {
+    console.log('Очередь Клода не разобрана: нет CRON_SECRET');
+    return;
+  }
+  try {
+    const res = await fetch('https://vedarai.ru/api/admin/seo-geo/tasks/claude-sync', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
+      body: '{}',
+      signal: AbortSignal.timeout(60_000),
+    });
+    console.log('Очередь Клода: HTTP ' + res.status);
+  } catch (err) {
+    console.error('[seo-geo-daily] очередь Клода не разобрана:', err instanceof Error ? err.name : 'ошибка');
+  }
 }
 
 main().then(
