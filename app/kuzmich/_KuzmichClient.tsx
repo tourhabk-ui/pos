@@ -23,6 +23,8 @@ import { ThinkingText } from '@/components/ui/ThinkingText';
 import { compressImageToLimit } from '@/lib/images/compress-client';
 import BookingAccessLink from '@/components/bookings/BookingAccessLink';
 import SpeakButton from '@/components/kuzmich/SpeakButton';
+import { ChatVoiceButton } from '@/components/kuzmich/ChatVoiceButton';
+import type { VoiceState } from '@/hooks/use-voice-input';
 import { tourPath } from '@/lib/tours/tour-url';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { ASK_PARAM, sanitizeAsk } from '@/lib/kuzmich/ask-link';
@@ -354,6 +356,7 @@ function scrollToChatEnd(end: HTMLElement | null) {
 export default function KuzmichClient() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
+  const [voice, setVoice] = useState<VoiceState>({ listening: false, problem: null });
   const [loading, setLoading] = useState(false);
   const [sessionId, setSessionId] = useState('');
   // История разговора прочитана (или не прочиталась): до этого вопрос из
@@ -830,8 +833,13 @@ export default function KuzmichClient() {
             value={input}
             onChange={e => setInput(e.target.value)}
             onKeyDown={e => !isImeKeyEvent(e.nativeEvent) && e.key === 'Enter' && !e.shiftKey && send(input)}
-            placeholder={imagePreview ? 'Добавьте вопрос или просто отправьте фото...' : 'Спросите про тур, место или погоду…'}
-            className="flex-1 min-w-0 bg-transparent text-[var(--text-primary)] placeholder:text-[var(--text-muted)] text-base sm:text-sm outline-none"
+            placeholder={voice.listening ? 'Говорите…' : imagePreview ? 'Добавьте вопрос или просто отправьте фото...' : 'Спросите про тур, место или погоду…'}
+            className="flex-1 min-w-0 bg-transparent text-[var(--text-primary)] placeholder:text-[var(--text-muted)] text-ellipsis text-base sm:text-sm outline-none"
+          />
+          <ChatVoiceButton
+            hidden={input.trim() !== ''}
+            onState={setVoice}
+            onText={(said) => { setInput((was) => (was.trim() ? `${was.trim()} ${said}` : said)); inputRef.current?.focus(); }}
           />
           <button type="button" onClick={() => send(input)} disabled={!input.trim() && !imageFile}
             aria-label="Отправить"
@@ -839,6 +847,9 @@ export default function KuzmichClient() {
             <Send size={16} aria-hidden="true" />
           </button>
         </div>
+        {voice.problem && !voice.listening && !input.trim() && (
+          <p role="status" className="order-3 px-4 pb-3 text-xs text-[var(--text-secondary)]">{voice.problem}</p>
+        )}
         {waitingApi.waiting.length > 0 && (
           <div className="order-3 px-4 pb-3 flex flex-wrap items-center gap-x-3 gap-y-1" aria-live="polite">
             <p className="text-xs text-[var(--text-muted)]">{waitingStrip(waitingApi.waiting.length)}</p>
