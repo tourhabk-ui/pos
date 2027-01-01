@@ -227,11 +227,13 @@ const LOW_VISIBILITY_RE = /ограниченн[а-яё]*\s+видимост[а-
 /**
  * Строка поста называет закрытие сама, без соседних строк. «Движение было
  * ограничено» — пояснение в новости об открытии (пост 19198, 14.12), а не
- * закрытие: вперёд «возобновили движение» такая строка не встаёт.
+ * закрытие: вперёд «возобновили движение» такая строка не встаёт. «Закрыли» рядом с
+ * «было ограничено» — закрытие: этих глаголов правило прошедшего не знает.
  */
 function lineNamesClosure(line: string): boolean {
-  if (isPastOnlyRoadClosure(line)) return false;
-  return roadRestrictionOf(line.replace(SCHEDULE_PAIR_RE, ' ').replace(LOW_VISIBILITY_RE, ' ')) !== null;
+  const said = line.replace(SCHEDULE_PAIR_RE, ' ').replace(LOW_VISIBILITY_RE, ' ');
+  if (isPastOnlyRoadClosure(said) && !CHANNEL_ROAD_RE.test(said)) return false;
+  return roadRestrictionOf(said) !== null;
 }
 
 /**
