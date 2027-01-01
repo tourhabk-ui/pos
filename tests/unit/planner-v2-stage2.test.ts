@@ -159,7 +159,9 @@ describe('1. Пересобрать 1 день (regenerate-day)', () => {
     expect(asPlace.activityMode).toBe('self');
     expect(asPlace.placeHref).toBe('/places/khalaktyrsky-beach');
     expect(asPlace.priceFrom).toBe(0);
-    expect(applyRegenerateCandidate({ ...d1, pointUnknown: true }, p2.candidate!, { people: 2 }).pointUnknown).toBeUndefined();
+    const moved = applyRegenerateCandidate({ ...d1, pointUnknown: true, weatherPoint: [55.1, 158.1] as [number, number] }, p2.candidate!, { people: 2 });
+    expect(moved.pointUnknown).toBeUndefined();
+    expect(moved.weatherPoint).toBeUndefined();
   });
 });
 

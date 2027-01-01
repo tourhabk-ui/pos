@@ -130,9 +130,12 @@ export function isBareRoadOpening(title: string): boolean {
   return BARE_OPENING_RE.test(title.replace(/[^\p{L}\p{N}]+/gu, ' ').trim());
 }
 
+/** «Сняты ограничения», «запрет отменён» — ограничение здесь названо снятым, а не действующим. */
+const LIFTED_LIMIT_RE = /(?:снят|отмен[её]н|отменил)[а-яё]*\s+(?:все\s+)?(?:ограничени|запрет|режим|закрыти)[а-яё]*|(?:ограничени|запрет|режим|закрыти)[а-яё]*\s+(?:был[аои]?\s+)?(?:снят|отмен[её]н)[а-яё]*/gi;
+
 /** Снятые ограничения — после действующих; порядок внутри каждой части прежний. */
 function liftedLast(plan: { titles: string[]; basis: (AlertBasis | null)[]; reopened: boolean[] }) {
-  const lifted = plan.titles.map((title) => isLiftedNotice({ title }) && !isRoadLimit(title));
+  const lifted = plan.titles.map((title) => isLiftedNotice({ title }) && !isRoadLimit(title.replace(LIFTED_LIMIT_RE, ' ')));
   const order = plan.titles.map((_, i) => i).sort((a, b) => Number(lifted[a]) - Number(lifted[b]) || a - b);
   return {
     titles: order.map((i) => plan.titles[i]!),

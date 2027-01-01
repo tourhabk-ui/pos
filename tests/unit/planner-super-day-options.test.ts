@@ -110,7 +110,8 @@ describe('«Сравнить и заменить»: честные «за» и �
   });
 
   it('«Поставить»: точка дня известна ровно тогда, когда она есть у нового тура', () => {
-    const lost = { ...heli, pointUnknown: true };
+    const lost = { ...heli, pointUnknown: true, weatherPoint: [55.1, 158.1] as [number, number] };
+    expect(dayWithOption(lost, option(), PEOPLE).weatherPoint).toBeUndefined();
     expect(dayWithOption(lost, option(), PEOPLE)).toMatchObject({ coords: [54.4, 160.1] });
     expect(dayWithOption(lost, option(), PEOPLE).pointUnknown).toBeUndefined();
     expect(dayWithOption(heli, option({ coords: null }), PEOPLE).pointUnknown).toBe(true);
