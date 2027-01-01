@@ -24,6 +24,7 @@ import { placeMarkerSvg } from '@/lib/map/place-marker-icons';
 // Цвета пинов — общая таблица (22.10): из неё же берёт цвет легенда
 // планировщика, и легенда показывает ровно тот цвет, каким нарисован пин.
 import { resolveMarkerColor } from '@/lib/map/marker-colors';
+import { onHandGesture, placesOnScreen, type MapAreaSource } from '@/lib/map/places-in-view';
 import { labelPinHtml, labelPinBox } from '@/lib/map/label-pin';
 import { fitDecision, fitPaddingTop, cornerRefitTop } from '@/lib/map/fit-when-sized';
 import { geolocationWatch } from '@/lib/geo/current-position';
@@ -140,6 +141,8 @@ interface LeafletMapProps {
    * что сейчас в mapRef).
    */
   onZoomHandle?: (handle: LeafletZoomHandle | null) => void;
+  /** Ручка нужна, а свои кнопки масштаба не нарисованы: остаются встроенные (карта без связи). */
+  builtInZoom?: boolean;
   /**
    * Кластеры в палитре «Океан» и без кластеров с зума 8 (/map v2, PR 2).
    * По умолчанию — прежний вид кластеров и прежний порог.
@@ -163,7 +166,7 @@ interface LeafletMapProps {
 }
 
 /** Ручка карты — та же форма, что у VedarMapHandle: масштаб для VedarZoomButtons и показ места. */
-export interface LeafletZoomHandle {
+export interface LeafletZoomHandle extends MapAreaSource {
   zoomIn(): void;
   zoomOut(): void;
   getZoom(): number;
@@ -261,6 +264,7 @@ export default function LeafletMap({
   locationPriority = 'highAccuracy',
   autoPanDoneRef,
   onZoomHandle,
+  builtInZoom = false,
   clusterVariant = 'default',
   highlightMarkerId = null,
   onMarkerHover,
@@ -295,26 +299,41 @@ export default function LeafletMap({
   zoomPropRef.current = zoom;
   const onZoomHandleRef = useRef(onZoomHandle);
   onZoomHandleRef.current = onZoomHandle;
-  const ownZoomButtons = onZoomHandle !== undefined;
+  const ownZoomButtons = onZoomHandle !== undefined && !builtInZoom;
+  const handMoveListenersRef = useRef(new Set<() => void>());
+  // Карту двинул человек: Leaflet в moveend этого не говорит, причина отмечается заранее.
+  const byHandRef = useRef(false);
   useEffect(() => {
     const report = onZoomHandleRef.current;
     if (!report) return;
     const handle: LeafletZoomHandle = {
-      zoomIn: () => { mapRef.current?.zoomIn(); },
-      zoomOut: () => { mapRef.current?.zoomOut(); },
+      zoomIn: () => { byHandRef.current = true; mapRef.current?.zoomIn(); },
+      zoomOut: () => { byHandRef.current = true; mapRef.current?.zoomOut(); },
       getZoom: () => mapRef.current?.getZoom() ?? zoomPropRef.current,
       onZoom: (cb) => {
         zoomListenersRef.current.add(cb);
         return () => { zoomListenersRef.current.delete(cb); };
       },
+      onHandMove: (cb) => {
+        handMoveListenersRef.current.add(cb);
+        return () => { handMoveListenersRef.current.delete(cb); };
+      },
+      placesInView: (places, coverTop) => {
+        const map = mapRef.current;
+        if (!map) return new Set();
+        return placesOnScreen(places, (lat, lng) => map.latLngToContainerPoint([lat, lng]), map.getContainer(), coverTop);
+      },
       centerOn: (lat, lng, minZoom) => {
+        byHandRef.current = false;
         focusMinZoomRef.current = minZoom;
         if (mapRef.current) applyFocusRef.current(mapRef.current, [[lat, lng]]);
         else pendingFocusRef.current = [[lat, lng]];
       },
     };
+    const container = containerRef.current;
+    const stopGestures = container ? onHandGesture(container, () => { byHandRef.current = true; }) : null;
     report(handle);
-    return () => { report(null); };
+    return () => { stopGestures?.(); report(null); };
   }, []);
   const clusterRef = useRef<unknown>(null);
   /**
@@ -615,6 +634,13 @@ export default function LeafletMap({
       map.on('zoom', () => {
         const z = map.getZoom();
         zoomListenersRef.current.forEach(cb => cb(z));
+      });
+
+      map.on('dragstart', () => { byHandRef.current = true; });
+      map.on('moveend', () => {
+        if (!byHandRef.current) return;
+        byHandRef.current = false;
+        handMoveListenersRef.current.forEach(cb => cb());
       });
 
       // Отступ верхних углов (topInset) ставит свой эффект ниже — он

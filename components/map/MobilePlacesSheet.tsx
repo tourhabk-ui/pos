@@ -19,6 +19,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ChevronDown, ChevronUp, Navigation, Search, X } from 'lucide-react';
 import { PLACES_BEFORE_CATALOG, type MapCategoryOption, type MapPanelPlace, type MapSearchState } from '@/components/map/MapDesktopPanel';
+import { AREA_EMPTY, AREA_WORDS, MapAreaChips, type MapAreaState } from '@/components/map/MapAreaChips';
 import { MapSearchCatalog } from '@/components/map/MapSearchCatalog';
 import { MapSearchStart, type MapSearchStartProps } from '@/components/map/MapSearchStart';
 import { MapVoiceButton } from '@/components/map/MapVoiceButton';
@@ -68,6 +69,8 @@ export interface MobilePlacesSheetProps {
   /** «С турами» — общий отбор страницы; `places` приходят до него. */
   withTours: boolean;
   onWithTours: (on: boolean) => void;
+  /** Часть карты (#5020): `places` приходят уже отобранными; при запросе не действует. */
+  area: MapAreaState;
   categoryOptions: readonly MapCategoryOption[];
   onSelectPreset: (preset: 'on_route' | 'all' | 'top16') => void;
   onSelectCategory: (id: string) => void;
@@ -102,7 +105,7 @@ function chipClass(on: boolean): string {
 
 export function MobilePlacesSheet({
   places, allCount, onRouteCount, loading, search, start, onSearchFocus, routesKnown, anyWidth = false, searchQuery, onSearchChange, activeFilter, top16Active, withTours, onWithTours,
-  categoryOptions, onSelectPreset, onSelectCategory, distanceTo, onPick, onClose, size, onSize, onHeight,
+  area, categoryOptions, onSelectPreset, onSelectCategory, distanceTo, onPick, onClose, size, onSize, onHeight,
 }: MobilePlacesSheetProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   useOverlayEscape(true, onClose, rootRef);
@@ -133,6 +136,10 @@ export function MobilePlacesSheet({
     return () => wide.removeEventListener?.('change', check);
   }, [anyWidth]);
   const [moreOpen, setMoreOpen] = useState(false);
+  // Кнопка появилась в начале ряда — ряд, прокрученный вбок, показывает его начало.
+  const chipsRef = useRef<HTMLDivElement>(null);
+  const canTakeArea = area.hereCount !== null;
+  useEffect(() => { if (canTakeArea && chipsRef.current) chipsRef.current.scrollLeft = 0; }, [canTakeArea]);
   // Курсор в пустом поле: вместо списка — недавние, виды и ближайшие.
   const [starting, setStarting] = useState(false);
   const [nearest, setNearest] = useState(false);
@@ -140,7 +147,7 @@ export function MobilePlacesSheet({
   const query = searchQuery.trim();
   const category = query ? null : categoryOptions.find((c) => c.id === activeFilter && !top16Active) ?? null;
   const sortNear = nearest && distanceTo !== null;
-  const listKey = `${query}|${activeFilter}|${top16Active}|${withTours}|${sortNear}`;
+  const listKey = `${query}|${activeFilter}|${top16Active}|${withTours}|${sortNear}|${area.on ? places.length : ''}`;
   const [batch, setBatch] = useState({ key: listKey, count: MAP_LIST_BATCH_SIZE });
   const shown = batch.key === listKey ? batch.count : MAP_LIST_BATCH_SIZE;
 
@@ -201,7 +208,9 @@ export function MobilePlacesSheet({
     : category ? category.label
     : activeFilter === ON_ROUTE_FILTER ? 'Места, через которые идёт маршрут'
     : null;
-  const active = withTours ? (scope ? `${scope} · только с турами` : 'Только места с турами') : scope;
+  const kept = withTours ? (scope ? `${scope} · только с турами` : 'Только места с турами') : scope;
+  const active = area.on && !query ? (kept ? `${kept} · в выбранной части карты` : AREA_WORDS) : kept;
+  const wholeKrai = isOn('all') && !withTours && !area.on;
 
   const empty = loading && allCount === 0 ? 'Загружаем места…'
     : allCount === 0 ? 'Список мест не загрузился. Проверьте связь и обновите страницу.'
@@ -209,6 +218,7 @@ export function MobilePlacesSheet({
       : category.count === null ? 'Свежая сводка о толчках не загрузилась.'
       : category.count === 0 ? 'Толчков за сутки в сводке нет.'
       : 'На карте сейчас толчки, а не места.'} Чтобы вернуть список мест, нажмите «Сбросить».`
+    : area.on && !query ? AREA_EMPTY
     : withTours && places.length > 0 ? 'Среди этих мест нет мест с турами.'
     : query ? null
     : 'По этому фильтру мест не найдено.';
@@ -231,6 +241,7 @@ export function MobilePlacesSheet({
       tabIndex={-1}
       aria-labelledby="mobile-places-title"
       data-testid="mobile-places-sheet"
+      data-map-cover
       data-size={size}
       className={`${anyWidth ? 'lg:left-4 lg:right-auto lg:w-[420px]' : 'lg:hidden'} fixed left-0 right-0 z-[680] rounded-t-2xl border border-[var(--border)] bg-[var(--bg-card)] shadow-2xl flex flex-col outline-none`}
       style={{ bottom: 'var(--bottom-nav-h, 0px)', height: SHEET_HEIGHT[size] }}
@@ -285,8 +296,9 @@ export function MobilePlacesSheet({
             <X className="w-5 h-5" />
           </button>
         </div>
-        <div role="group" aria-label="Фильтры списка" className="flex gap-1.5 overflow-x-auto scrollbar-hide px-3 py-2">
-          <button type="button" aria-pressed={isOn('all') && !withTours} onClick={reset} className={chipClass(isOn('all') && !withTours)}>{presets.all}</button>
+        <div ref={chipsRef} role="group" aria-label="Фильтры списка" className="flex gap-1.5 overflow-x-auto scrollbar-hide px-3 py-2">
+          <MapAreaChips area={{ ...area, onTake: () => { setStarting(false); area.onTake(); } }} />
+          <button type="button" aria-pressed={wholeKrai} onClick={reset} className={chipClass(wholeKrai)}>{presets.all}</button>
           {routesKnown && <button type="button" aria-pressed={isOn('on_route')} onClick={() => pickPreset('on_route')} className={chipClass(isOn('on_route'))}>{presets.onRoute}</button>}
           {(toursCount > 0 || withTours) && (
             <button type="button" aria-pressed={withTours} onClick={() => { setStarting(false); onWithTours(!withTours); }} className={chipClass(withTours)}>

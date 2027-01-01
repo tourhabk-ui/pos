@@ -45,6 +45,7 @@ import { ON_ROUTE_FILTER } from '@/lib/places/on-route';
 import { maplibreWorkerUrl } from '@/lib/map/maplibre-worker';
 import { placeMarkerSvg, PLACE_MARKER_SIZE } from '@/lib/map/place-marker-icons';
 import { placeLayerFilterExpr } from '@/lib/map/place-filter';
+import { onHandGesture, placesOnScreen, type MapAreaSource } from '@/lib/map/places-in-view';
 import {
   PLACE_CLUSTER_CIRCLE_LAYER,
   PLACE_CLUSTER_COUNT_LAYER,
@@ -278,7 +279,7 @@ interface VedarMapProps {
   overviewEdges?: boolean;
 }
 
-export interface VedarMapHandle {
+export interface VedarMapHandle extends MapAreaSource {
   zoomIn(): void;
   zoomOut(): void;
   /** Текущий зум карты — для числа рядом с кнопками (владелец 05.09). */
@@ -346,6 +347,9 @@ function applyPlacesVisibility(map: MLMap, visible: boolean): void {
   }
 }
 
+/** Пометка движения, которое человек заказал кнопкой или нажатием: у жеста её ставит сама MapLibre (`originalEvent`). */
+const BY_HAND = { byHand: true } as const;
+
 /**
  * Одна ручка на оба места, где стоят кнопки: на самой карте и в приборном
  * ряду снаружи. Второй объект с теми же методами разошёлся бы при следующей
@@ -353,8 +357,8 @@ function applyPlacesVisibility(map: MLMap, visible: boolean): void {
  */
 function handleFor(map: MLMap): VedarMapHandle {
   return {
-    zoomIn: () => map.zoomIn(),
-    zoomOut: () => map.zoomOut(),
+    zoomIn: () => map.zoomIn(undefined, BY_HAND),
+    zoomOut: () => map.zoomOut(undefined, BY_HAND),
     getZoom: () => map.getZoom(),
     onZoom: (cb) => {
       const tick = () => cb(map.getZoom());
@@ -372,6 +376,18 @@ function handleFor(map: MLMap): VedarMapHandle {
       map.on('moveend', tick);
       return () => { map.off('moveend', tick); };
     },
+    onHandMove: (cb) => {
+      let gesture = false;
+      const stopGestures = onHandGesture(map.getContainer(), () => { gesture = true; });
+      const tick = (e: { originalEvent?: unknown; byHand?: boolean }) => {
+        const byHand = gesture || Boolean(e.originalEvent) || e.byHand === true;
+        gesture = false;
+        if (byHand) cb();
+      };
+      map.on('moveend', tick);
+      return () => { stopGestures(); map.off('moveend', tick); };
+    },
+    placesInView: (places, coverTop) => placesOnScreen(places, (lat, lng) => map.project([lng, lat]), map.getContainer(), coverTop),
     fitLine: (coordinates) => {
       if (coordinates.length < 2) return;
       let west = Infinity; let south = Infinity; let east = -Infinity; let north = -Infinity;
@@ -912,7 +928,7 @@ export default function VedarMap({
             const [clng, clat] = clusterHit.geometry.coordinates as [number, number];
             clusterSrc?.getClusterExpansionZoom(clusterId)
               .then((z) => {
-                if (mapRef.current === map) map.easeTo({ center: [clng, clat], zoom: Math.max(z, map.getZoom() + 1), duration: 500 });
+                if (mapRef.current === map) map.easeTo({ center: [clng, clat], zoom: Math.max(z, map.getZoom() + 1), duration: 500 }, BY_HAND);
               })
               .catch((err: unknown) => {
                 console.error('[VedarMap] зум раскрытия кластера не получен:', err instanceof Error ? err.message : String(err));
