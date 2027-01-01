@@ -15,16 +15,16 @@ const LIMIT = '(?:до|от|не\\s+более|не\\s+больше|не\\s+ме
 
 const PATTERNS = [
   // «Группа — до 14 человек», «в группе не больше 12 человек», «минимальная группа — 5 человек»
-  START + 'групп(?:а|ы|е|у|ой|ами|ам|ах)?[^.!?;\\n|,]{0,25}?' + START + '(?:' + LIMIT + '|из|по)\\s+' + RANGE + '(?![а-яё])(?!\\s*(?:лет|года|год\\b|дн|день|сут|час|мин|км|м' + END + '|руб|тыс|%|₽|январ|феврал|март|апрел|ма[яй]|июн|июл|август|сентябр|октябр|ноябр|декабр))',
+  START + 'групп(?:а|ы|е|у|ой|ами|ам|ах)?[^.!?;\\n|,]{0,25}?' + START + '(?:' + LIMIT + '|из|по)\\s+' + RANGE + '(?![а-яё])(?!\\s*(?:лет|года|год\\b|дн|день|сут|час|мин|км|м' + END + '|руб|тыс|%|°|℃|₽|январ|феврал|март|апрел|ма[яй]|июн|июл|август|сентябр|октябр|ноябр|декабр))',
   START + 'групп(?:а|ы|е|у|ой|ами)?\\s*[—–:-]?\\s*(?:из\\s+)?' + RANGE + '\\s+' + WHO,
   START + RANGE + '\\s+' + WHO + '\\s+(?:в|на)\\s+(?:одной\\s+)?групп',
   // «до 10 человек», «не более 8 участников»
   START + LIMIT + '\\s+' + RANGE + '\\s+' + WHO,
   // «Осталось 3 места», «мест осталось 3», «3 свободных места»
-  START + 'остал(?:ось|ся|ась|ись)\\s+(?:всего\\s+)?(?:только\\s+)?(?:\\d+\\s+)?(?:свободн[а-яёa-z0-9_]*\\s+)?мест(?:[а-яёa-z0-9_]*)\\s*[:—–-]?\\s*\\d*',
-  START + '(?:свободн[а-яёa-z0-9_]*\\s+)?мест(?:а|о)?\\s+осталось\\s*[:—–-]?\\s*\\d*',
-  START + '\\d+\\s+свободн[а-яёa-z0-9_]*\\s+мест',
-  START + 'свободн[а-яёa-z0-9_]*\\s+(?:мест[а-яёa-z0-9_]*\\s*[:—–-]?\\s*)?\\d+\\s*(?:мест[а-яёa-z0-9_]*)',
+  START + 'остал(?:ось|ся|ась|ись)\\s+(?:всего\\s+)?(?:только\\s+)?(?:' + N + '\\s+(?:свободн(?:ое|ых|ые|ого)\\s+)?мест(?:о|а)?|(?:свободн(?:ое|ых|ые|ого)\\s+)?мест(?:о|а)?\\s*[:—–-]?\\s*' + N + ')' + END,
+  START + '(?:свободн(?:ое|ых|ые)\\s+)?мест(?:о|а)?\\s+осталось\\s*[:—–-]?\\s*' + N + END,
+  START + N + '\\s+свободн(?:ое|ых|ые|ого)\\s+мест(?:о|а)?' + END,
+  START + 'свободн(?:ое|ых|ые|ого)\\s+мест(?:о|а)?\\s*[:—–-]?\\s*' + N + END,
   '\\bup to\\s+\\d+\\s+(?:people|persons|participants|guests|travelers|travellers|passengers)\\b',
   '\\b(?:groups?|party)\\s+(?:of\\s+)?(?:up to\\s+)?\\d+(?:\\s*[-–]\\s*\\d+)?\\b',
   '\\b\\d+\\s+(?:seats?|spots?)\\s+(?:left|remaining)\\b',
@@ -57,7 +57,20 @@ function cleanSegment(segment: string): string {
 
   // Граница предложения — после знака конца и необязательных ссылок на источники.
   const parts = body.match(/(?:[^.!?\n]|[.!?](?=\S))+(?:[.!?]+(?:\s*\[\d+\])*)?[ \t]*|[.!?]+[ \t]*/g) ?? [body];
-  const kept = parts.filter((p) => !hasGroupSizeText(p));
+  const sentences: string[] = [];
+  for (const part of parts) {
+    const prev = sentences[sentences.length - 1];
+    const abbreviation = prev && /(?:^|[\s(«])(?:ул|г|о|п|д|р|оз|пос|им|просп|напр|см|ср|т|е|к|ст|рис|табл|[А-ЯЁA-Z])\.\s+$/i.test(prev);
+    const continues = /^[\s*_]*(?:[а-яёa-z0-9])/.test(part);
+    const introducesName = prev && /(?:^|[\s(«])(?:ул|г|о|п|д|р|оз|пос|им|просп|[А-ЯЁA-Z])\.\s+$/.test(prev);
+    const previousIsYear = prev && /\d\s+г\.\s+$/.test(prev);
+    if (prev && ((introducesName && !previousIsYear) || (abbreviation && continues))) {
+      sentences[sentences.length - 1] = prev + part;
+    } else {
+      sentences.push(part);
+    }
+  }
+  const kept = sentences.filter((p) => !hasGroupSizeText(p));
   body = kept.join('').trimEnd();
 
   if (!body.trim()) return '';
@@ -87,10 +100,38 @@ export function withoutGroupSize(text: string | null): string | null {
     const cleaned = cleanSegment(line);
     if (cleaned) {
       out.push(cleaned);
+    } else if (/^\s*(?:[-*+]|\d+\.)\s+/.test(line)) {
+      // Удалённый пункт не должен разрывать список.
+      continue;
     } else if (out.length && out[out.length - 1] !== '' ) {
       // Пустая строка вместо удалённого абзаца разделит соседние абзацы.
       out.push('');
     }
   }
   return out.join('\n').replace(/\n{3,}/g, '\n\n');
+}
+
+/** Заголовок остаётся непустым: удаляется только фраза с числом. */
+export function titleWithoutGroupSize(title: string): string {
+  if (!hasGroupSizeText(title)) return title;
+  let result = title;
+  for (const p of PATTERNS) {
+    result = result.replace(new RegExp(p.source + '(?:\\s+' + WHO + ')?', 'gi'), '');
+  }
+  result = result
+    .replace(/\(\s*\)/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .replace(/\s*([,:;—–-])(?:\s*[,:;—–-])*\s*$/g, '')
+    .replace(/^\s*[,:;—–-]+\s*/, '')
+    .replace(/\s+([,:;!?])/g, '$1')
+    .replace(/\s+(?:для|на|в|во|с|и)\s*$/i, '')
+    .trim();
+  return result && !hasGroupSizeText(result) ? result : 'Статья о Камчатке';
+}
+
+/** Пустые метаданные возвращаются как null, чтобы сработал запасной текст. */
+export function metaWithoutGroupSize(text: string | null): string | null {
+  if (!text) return text;
+  const cleaned = withoutGroupSize(text);
+  return cleaned.trim() ? cleaned : null;
 }

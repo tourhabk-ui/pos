@@ -24,7 +24,7 @@
 import { pool } from '@/lib/db-pool';
 import { isRedirectedArticle } from '@/lib/articles/article-redirects';
 import { STATIC_SECTION_ARTICLES, getStaticArticle } from '@/lib/articles/static-articles';
-import { withoutGroupSize } from '@/lib/articles/no-group-size';
+import { withoutGroupSize, titleWithoutGroupSize, metaWithoutGroupSize } from '@/lib/articles/no-group-size';
 
 export interface Article {
   id: string;
@@ -60,10 +60,10 @@ interface Row {
 function publicArticle<T extends Article>(a: T): T {
   return {
     ...a,
-    title: withoutGroupSize(a.title),
+    title: titleWithoutGroupSize(a.title),
     body: withoutGroupSize(a.body),
-    metaTitle: withoutGroupSize(a.metaTitle),
-    metaDescription: withoutGroupSize(a.metaDescription),
+    metaTitle: metaWithoutGroupSize(a.metaTitle),
+    metaDescription: metaWithoutGroupSize(a.metaDescription),
   };
 }
 
@@ -140,7 +140,7 @@ export async function listArticleLinks(): Promise<ArticleLink[]> {
     ...STATIC_SECTION_ARTICLES.filter((a) => !seen.has(a.slug)).map((a) => ({
       slug: a.slug, title: a.title, topic: a.topic, source_url: a.sourceUrl,
     })),
-  ]).filter((item) => !isRedirectedArticle(item.slug));
+  ]).filter((item) => !isRedirectedArticle(item.slug)).map((item) => ({ ...item, title: titleWithoutGroupSize(item.title) }));
 }
 
 /** Статья по адресу. null — статьи нет (страница отдаст 404). */

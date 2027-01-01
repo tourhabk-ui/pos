@@ -6,7 +6,7 @@ const queryMock = vi.fn();
 vi.mock('@/lib/db-pool', () => ({ pool: { query: (...a: unknown[]) => queryMock(...a) } }));
 
 import { hasGroupSizeText, withoutGroupSize } from '@/lib/articles/no-group-size';
-import { getArticle, listArticles } from '@/lib/articles/queries';
+import { getArticle, listArticles, listArticleLinks } from '@/lib/articles/queries';
 
 const row = {
   id: '1', slug: 'zima', title: 'Зима на Камчатке',
@@ -28,6 +28,23 @@ describe('статьи без размера группы и остатка ме
     const all = await listArticles();
     expect(all.find((x) => x.slug === 'zima')?.body).toBe(a?.body);
     expect(queryMock.mock.calls.every((c) => !/\b(?:UPDATE|DELETE)\b/i.test(String(c[0])))).toBe(true);
+  });
+
+  it('сохраняет обычные слова, сокращения и списки', () => {
+    const safe = 'Осталось место для палатки. На базе остался местный гид. Место осталось прежним. Местный гид знает дорогу.';
+    expect(withoutGroupSize(safe)).toBe(safe);
+    expect(withoutGroupSize('Сбор на ул. Ленина, группа до 8 человек. Возьмите воду.')).toBe('Возьмите воду.');
+    expect(withoutGroupSize('- Первый\n- Осталось 3 места\n- Последний')).toBe('- Первый\n- Последний');
+  });
+
+  it('сохраняет заголовки и запасные значения метаданных', async () => {
+    queryMock.mockResolvedValue({ rows: [{ ...row, title: 'Рыбалка: группы до 8 человек', meta_title: 'Группа до 8 человек.', meta_description: 'Осталось 3 места.' }] });
+    const a = await getArticle('zima');
+    expect(a?.title).toBe('Рыбалка');
+    expect(a?.metaTitle).toBeNull();
+    expect(a?.metaDescription).toBeNull();
+    const links = await listArticleLinks();
+    expect(links.find((x) => x.slug === 'zima')?.title).toBe('Рыбалка');
   });
 
   it('распознаёт разные формулировки', () => {
