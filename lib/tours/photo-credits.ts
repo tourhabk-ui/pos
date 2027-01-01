@@ -43,7 +43,12 @@ export function tourPhotoCreditLine(captions: readonly (string | null)[]): strin
     const name = c.slice('Фото: '.length);
     if (authors.some(a => sameAuthor(a, name))) continue;
     const longer = authors.findIndex(a => sameAuthor(name, a));
-    if (longer >= 0) authors[longer] = name;
+    if (longer >= 0) { authors[longer] = name; continue; }
+    // «Имя Фамилия. Кратер» и «Имя Фамилия. Перевал» — один автор, места разные.
+    // Одно слово до точки — инициал («А. Б. Петров»), по нему не сводим.
+    const who = name.split('. ')[0] ?? name;
+    const same = who.includes(' ') ? authors.findIndex(a => a.startsWith(`${who}. `)) : -1;
+    if (same >= 0) authors[same] = who;
     else authors.push(name);
   }
   return authors.length > 0 ? `Фото: ${authors.join(', ')}` : null;
