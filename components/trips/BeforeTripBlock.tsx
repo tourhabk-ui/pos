@@ -51,7 +51,7 @@ function DayFacts({ d, allRead, shared }: { d: BeforeTripDay; allRead: boolean; 
         </p>
       ))}
       {all.length === 0 && allRead && d.weather_state !== 'no_point' && (
-        <p className="text-[var(--text-secondary)]">Предупреждений на этот день нет.</p>
+        <p className="text-[var(--text-secondary)]">Предупреждений на этот день нет{d.park_unchecked ? '. Открыт ли парк, проверить не смогли: маршрут дня не записан.' : '.'}</p>
       )}
     </li>
   );

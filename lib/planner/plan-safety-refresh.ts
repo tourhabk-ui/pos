@@ -26,7 +26,7 @@
  */
 
 import { pool } from '@/lib/db-pool';
-import { applyPlanParkStatus, type PlanParkQuery } from './park-status';
+import { applyPlanParkStatus, SEASONAL_CLOSURE_NOTE, type PlanParkQuery } from './park-status';
 import { loadActiveWarnings, type ActiveWarningLoad } from '@/lib/safety/active-warnings';
 import {
   isOfferingNote, MCHS_UNREAD_NOTE, notesForPlanDay, offeringSentence, splitWarningsForTrip, warningDigest,
@@ -57,12 +57,22 @@ const isMchsNote = isOfferingNote;
 /** Строка парка на дне плана (parkNoteForDay). */
 export function isParkNote(text: string): boolean {
   return text.startsWith('Закрытие парка по сводке от ')
+    || text.includes(SEASONAL_CLOSURE_NOTE)
     || text.startsWith('Статус парка на этот день не известен:')
     || text.endsWith('. Уточните у дирекции парка, открыты ли маршруты, до выхода.');
 }
 
 // Зоны дня (у переезда — обе) — dayZones из official-alerts: одно правило на
 // сводки МЧС и штормовые предупреждения.
+
+/**
+ * Проверяются ли парки у дня: правило судит по маршруту или туру. Сохранённая
+ * поездка до 01.01.2027 маршрут самостоятельного дня не хранила — такой день
+ * не проверить, и его прежняя строка о закрытии остаётся.
+ */
+export function parkCheckable(d: { routeId?: string; realTour?: { tourId?: string } | null }): boolean {
+  return Boolean(d.routeId || d.realTour?.tourId);
+}
 
 /** Дни, на которые сводки МЧС ставятся (как у движка): занятие и переезд. */
 const MCHS_DAY_TYPES: ReadonlySet<string> = new Set(['activity', 'travel']);
@@ -98,7 +108,7 @@ export async function refreshDatedSafety(
 
   if (movedPlan.length > 0) {
     // Пробный проход на копиях: при отказе чтения прежние строки остаются.
-    const trial = movedPlan.map((d) => ({ ...d, dayWarnings: notesOf(d).filter((t) => !isParkNote(t)) }));
+    const trial = movedPlan.map((d) => ({ ...d, dayWarnings: notesOf(d).filter((t) => !parkCheckable(d) || !isParkNote(t)) }));
     const park = await applyPlanParkStatus(trial, (n) => dateOfTripDay(arrivalIso, n), deps.parkQuery);
     if (!park.unread) {
       for (const t of trial) {

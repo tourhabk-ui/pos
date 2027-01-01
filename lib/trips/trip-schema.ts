@@ -45,6 +45,8 @@ export const TripDayPlanSchema = z.object({
   /** Род дня: без него смета не отличит прилёт от тура. Старые поездки — без. */
   type: z.enum(['arrival', 'activity', 'travel', 'rest', 'buffer', 'departure']).optional(),
   realTour: TripRealTourSchema.optional(),
+  /** Маршрут самостоятельного дня: по нему перепроверяется закрытие парка (#5033). */
+  routeId: z.string().uuid().optional().catch(undefined),
   realPrice: z.number().min(0).max(100_000_000).optional(),
   priceMissing: z.string().max(300).optional(),
   availableDate: z.string().date().optional(),

@@ -116,6 +116,8 @@ export interface BeforeTripDay {
   weather_state: 'ok' | 'later' | 'unavailable' | 'no_point';
   /** Закрытия парков, штормовые и паводковые предупреждения, сводки МЧС на этот день. */
   warnings: string[];
+  /** Занятие без записанного маршрута и тура: открыт ли парк, проверить не по чему. */
+  park_unchecked: boolean;
   /** Вулканы рядом с точкой дня, у которых код оранжевый или красный. */
   volcanoes: string[];
 }

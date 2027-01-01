@@ -7,6 +7,9 @@ import { render, screen, cleanup } from '@testing-library/react';
 import React from 'react';
 import { loadBeforeTrip, VOLCANO_CODES_SQL, VOLCANO_CODES_UNREAD_NOTE, type BeforeTripDeps, type VolcanoCodeRow } from '@/lib/trips/before-trip';
 import { OFFICIAL_ALERTS_UNREAD_NOTE, type PlanOfficialAlert } from '@/lib/planner/official-alerts';
+import { PLAN_PARK_ALERTS_SQL, SEASONAL_CLOSURE_NOTE } from '@/lib/planner/park-status';
+import { TripDayPlanSchema } from '@/lib/trips/trip-schema';
+import { checkTripNow, type TripNowDeps } from '@/lib/trips/trip-now';
 import { MCHS_UNREAD_NOTE } from '@/lib/safety/mchs-bulletin';
 import { BeforeTripBlock } from '@/components/trips/BeforeTripBlock';
 import type { BeforeTrip, TripDayForecast } from '@/lib/trips/trip-now-types';
@@ -25,6 +28,7 @@ const FORECAST: TripDayForecast = { date: '', tempMin: -12, tempMax: -6, windKmh
 
 let official: PlanOfficialAlert[] | 'fail';
 let codes: VolcanoCodeRow[] | 'fail';
+let closedRefs: Array<['route' | 'tour', string]>;
 let mchsOk: boolean;
 let forecast: TripDayForecast | null;
 const asked: Array<readonly [number, number]> = [];
@@ -32,7 +36,14 @@ const asked: Array<readonly [number, number]> = [];
 const deps = (): BeforeTripDeps => ({
   safety: {
     loadWarnings: async () => (mchsOk ? { ok: true, warnings: [] } : { ok: false, warnings: [] }) as Awaited<ReturnType<BeforeTripDeps['safety']['loadWarnings']>>,
-    parkQuery: async <T,>(sql: string): Promise<{ rows: T[] }> => {
+    parkQuery: async <T,>(sql: string, params: unknown[]): Promise<{ rows: T[] }> => {
+      if (sql === PLAN_PARK_ALERTS_SQL) {
+        const [routes, tours] = params as [string[], string[]];
+        return { rows: closedRefs.filter(([k, id]) => (k === 'route' ? routes : tours).includes(id)).map(([ref_kind, ref_id]) => ({
+          ref_kind, ref_id, alert_id: 'p1', alert_type: 'park_closure', title: 'Парк «Налычево» закрыт', description: null,
+          affected_parks: ['Налычево'], published_iso: '2026-12-31T00:00:00.000Z', expires_iso: '2027-01-20T00:00:00.000Z',
+        })) as unknown as T[] };
+      }
       const pick = sql === VOLCANO_CODES_SQL ? codes : sql.includes("alert_type = 'flood'") ? official : [];
       if (pick === 'fail') throw Object.assign(new Error('down'), { code: '57P01' });
       return { rows: pick as unknown as T[] };
@@ -50,7 +61,7 @@ const DAYS = [
 const load = (arrival: string | null = '2027-01-03', days: typeof DAYS = DAYS) => loadBeforeTrip({ arrival_date: arrival, days }, deps());
 
 beforeEach(() => {
-  official = [STORM]; codes = [volcano()]; mchsOk = true; forecast = FORECAST; asked.length = 0;
+  closedRefs = []; official = [STORM]; codes = [volcano()]; mchsOk = true; forecast = FORECAST; asked.length = 0;
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.useRealTimers(); });
@@ -94,6 +105,40 @@ describe('loadBeforeTrip', () => {
     expect(asked).toEqual([]);
   });
 
+  it('закрытие парка приходит и самостоятельному дню по маршруту, и дню с туром', async () => {
+    closedRefs = [['route', 'r-1'], ['tour', '45']];
+    const days = [{ ...DAYS[1], day: 1, routeId: 'r-1' }, { ...DAYS[1], day: 2, realTour: { tourId: '45' } }, { ...DAYS[1], day: 3 }];
+    const r = (await loadBeforeTrip({ arrival_date: '2027-01-03', days }, deps()))!;
+    expect(r.days.map((d) => d.warnings.some((w) => w.includes('Налычево')))).toEqual([true, true, false]);
+    expect(r.days.map((d) => d.park_unchecked)).toEqual([false, false, true]);
+  });
+
+  it('маршрут дня не записан — прежняя строка о закрытии не снимается; записан и парк открыт — снимается', async () => {
+    const saved = 'Закрытие парка по сводке от 30.12: «Налычево» закрыт до 20.01.';
+    const at = async (over: object) => (await loadBeforeTrip({ arrival_date: '2027-01-03', days: [{ ...DAYS[1], day: 1, dayWarnings: [saved], ...over }] }, deps()))!.days[0].warnings;
+    expect(await at({})).toEqual([saved]);
+    expect(await at({ routeId: 'r-1' })).toEqual([]);
+    const season = `По сводке от 30.11 ${SEASONAL_CLOSURE_NOTE}. Самостоятельный выход на тропы парка уточните у дирекции.`;
+    expect(await at({ dayWarnings: [season] })).toEqual([season]);
+    expect(await at({ dayWarnings: [season], realTour: { tourId: '45' } })).toEqual([]);
+  });
+
+  it('паводок на день сплава не теряется — и здесь, и в «Сейчас на ваши даты»', async () => {
+    official = [{ ...STORM, alert_type: 'flood', severity: 1, title: 'Подъём воды на реке Быстрая', affected_zones: ['northern'] }];
+    const day = { ...DAYS[1], day: 1, activityType: 'rafting' };
+    expect((await loadBeforeTrip({ arrival_date: '2027-01-03', days: [day] }, deps()))!.days[0].warnings[0]).toContain('Подъём воды');
+    expect((await loadBeforeTrip({ arrival_date: '2027-01-03', days: [{ ...day, activityType: 'hiking' }] }, deps()))!.days[0].warnings).toEqual([]);
+    const now = await checkTripNow({ arrival_date: '2027-01-03', days: [{ ...day, coords: [55.93, 158.7] as [number, number] }] }, deps() as unknown as TripNowDeps);
+    expect(now.state === 'checked' && now.days[0].added[0]).toContain('Подъём воды');
+  });
+
+  it('сохранённая поездка хранит маршрут дня; негодный номер не мешает сохранить', () => {
+    const day = { day: 1, zone: 'northern', title: 'Эссо', activityType: 'hiking', priceFrom: 0, priceTo: 0, coords: [55.9, 158.7], defaultTransport: 'walking' };
+    const id = '11111111-1111-4111-8111-111111111111';
+    expect(TripDayPlanSchema.parse({ ...day, routeId: id }).routeId).toBe(id);
+    expect(TripDayPlanSchema.parse({ ...day, routeId: 'x' }).routeId).toBeUndefined();
+  });
+
   it('не прочитали — сказано словами, «всё прочитано» не говорится', async () => {
     official = 'fail';
     let r = (await load())!;
@@ -134,6 +179,11 @@ describe('BeforeTripBlock', () => {
   it('источники не прочитаны — «предупреждений нет» не говорится', async () => {
     codes = 'fail'; official = [];
     expect(show((await load())!).textContent).not.toContain('Предупреждений на этот день нет');
+  });
+
+  it('маршрут дня не записан — о парке сказано «не смогли проверить»', async () => {
+    const c = show((await load())!);
+    expect(c.querySelector('[data-before-day="2"]')!.textContent).toContain('Открыт ли парк, проверить не смогли');
   });
 
   it('прогноза нет — так и сказано', async () => {

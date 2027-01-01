@@ -19,7 +19,7 @@ import type { DayPlan } from '@/lib/planner/engine';
 import { dateOfTripDay } from '@/lib/planner/flow-balance';
 import { isOfficialAlertNote, OFFICIAL_ALERTS_UNREAD_NOTE } from '@/lib/planner/official-alerts';
 import { PARK_STATUS_UNREAD_NOTE } from '@/lib/planner/park-status';
-import { DEFAULT_SAFETY_DEPS, isParkNote, refreshDatedSafety, type SafetyRefreshDeps } from '@/lib/planner/plan-safety-refresh';
+import { DEFAULT_SAFETY_DEPS, isParkNote, parkCheckable, refreshDatedSafety, type SafetyRefreshDeps } from '@/lib/planner/plan-safety-refresh';
 import { distanceKm } from '@/lib/geo/kamchatka';
 import { KVERT_POLL_STALE_MS } from '@/lib/kuzmich/volcano-tool';
 import { CORRIDOR_VOLCANO_KM } from '@/lib/safety/corridor';
@@ -41,6 +41,9 @@ export interface BeforeTripPlanDay {
   coords?: readonly number[];
   pointUnknown?: boolean;
   weatherPoint?: readonly number[];
+  activityType?: string;
+  routeId?: string;
+  realTour?: { tourId?: string } | null;
 }
 
 export interface VolcanoCodeRow {
@@ -138,6 +141,10 @@ export async function loadBeforeTrip(
   // Только строки, зависящие от даты: «нужен гид» и «что взять» уже стоят на дне.
   const copies = dated.map(({ d, day, title, zone }) => ({
     day, title, zone, type: d.type ?? 'activity', description: d.description ?? '',
+    // По ним правила узнают парк дня и день на воде (паводок).
+    ...(d.routeId ? { routeId: d.routeId } : {}),
+    ...(d.activityType ? { activityType: d.activityType } : {}),
+    ...(d.realTour?.tourId ? { realTour: { tourId: String(d.realTour.tourId) } } : {}),
     dayWarnings: (d.dayWarnings ?? []).filter((t) => isParkNote(t) || isOfficialAlertNote(t) || isOfferingNote(t)),
   }));
   const [safety, volcanoes, forecasts] = await Promise.all([
@@ -156,6 +163,7 @@ export async function loadBeforeTrip(
     const point = pointOf(d);
     return {
       day, date, title, ...forecasts[i], warnings: copies[i].dayWarnings,
+      park_unchecked: copies[i].type === 'activity' && !parkCheckable(d),
       volcanoes: point === null ? [] : (volcanoes ?? [])
         .filter((v) => distanceKm({ lat: point[0], lng: point[1] }, v) <= CORRIDOR_VOLCANO_KM).map((v) => v.line),
     };
