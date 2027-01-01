@@ -252,6 +252,11 @@ function SearchSummary({ stats, days, engine, setEngine, metric, setMetric }: { 
   const tp: EnginePeriod | null = periods ? periods[tileEngine] : null;
   const combined = engine === 'both' && periods ? combinedPeriods(periods.google, periods.yandex) : null;
   const compared = combined ?? tp;
+  // В «Оба» позиция одного поисковика может сравниваться, даже если сумма не сравнивается.
+  const anyPositionCompared = engine === 'both' && periods !== null && (['google', 'yandex'] as const).some((e) => {
+    const p = periods[e];
+    return p.current.complete && p.previous.complete && p.current.position !== null && p.previous.position !== null;
+  });
   const later = engine === 'both' && windows.both
     ? (['google', 'yandex'] as const).filter((e) => windows[e] && windows[e]!.to > windows.both!.to)
     : [];
@@ -276,7 +281,7 @@ function SearchSummary({ stats, days, engine, setEngine, metric, setMetric }: { 
       {w && (
         <p className="mt-2 text-xs text-[var(--text-muted)]" data-summary="search-dates">
           {engine === 'both' ? 'Общие даты: ' : ENGINE_LABEL[engine] + ': '}<Nowrap>{range(w)}</Nowrap>
-          {periods && compared && compared.current.complete && compared.previous.complete
+          {periods && compared && ((compared.current.complete && compared.previous.complete) || anyPositionCompared)
             ? <>, сравнение с <Nowrap>{sd(w.prevFrom)}–{sd(w.prevTo)}</Nowrap></>
             : null}
         </p>
@@ -287,7 +292,7 @@ function SearchSummary({ stats, days, engine, setEngine, metric, setMetric }: { 
         <>
           {engine === 'both' && (
             <p className="mt-2 text-xs text-[var(--text-muted)]">
-              Сумма Google и Яндекса за общие даты. Позиции — отдельно по каждому поисковику.
+              Сумма Google и Яндекса за общие даты.
               {later.map((e) => ' ' + ENGINE_LABEL[e] + ' до ' + sd(windows[e]!.to) + ' — в режиме ' + ENGINE_LABEL[e] + '.').join('')}
             </p>
           )}

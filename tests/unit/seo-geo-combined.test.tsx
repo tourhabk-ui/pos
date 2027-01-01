@@ -92,7 +92,9 @@ describe('режим «Оба»: сумма поисковиков', () => {
     const search = document.querySelector('[data-summary="search"]') as HTMLElement;
     fireEvent.click(within(search).getByRole('button', { name: 'Оба' }));
     expect(search.querySelector('[data-summary="tiles-partial"]')?.textContent).toContain('Яндекс');
-    expect(search.querySelector('[data-summary="search-dates"]')?.textContent).not.toContain('сравнение с');
+    // Позиция Google по-прежнему сравнивается, поэтому даты сравнения остаются видны.
+    expect(search.querySelector('[data-summary="search-dates"]')?.textContent).toContain('сравнение с 17.12–23.12');
+    expect(norm(search.querySelector('[data-summary="position-google"]')?.textContent)).toBe('Google 18,8↑ 7 · хуже');
     expect(norm(within(search).getByRole('button', { name: /^Клики/ }).textContent)).toBe('Клики · всего139');
   });
 
