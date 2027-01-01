@@ -5,7 +5,7 @@ import { verifySessionToken } from '@/lib/auth/jwt';
 import { Header } from '@/components/layout/Header';
 import { Footer } from '@/components/layout/Footer';
 import { newsChannelForRequest } from '@/lib/seo/news-channel';
-import { PlannerClient } from './_PlannerClient';
+import { PlannerLazy } from './PlannerLazy';
 import { PlannerLoginGate } from '@/components/planner/PlannerLoginGate';
 import { PLANNER_NAME } from '@/lib/navigation/tool-names';
 
@@ -35,7 +35,7 @@ export default async function PlannerPage() {
       <Header />
       {session?.status === 'valid' ? (
         <Suspense>
-          <PlannerClient initialUserId={session.payload.userId} />
+          <PlannerLazy initialUserId={session.payload.userId} />
         </Suspense>
       ) : (
         <>

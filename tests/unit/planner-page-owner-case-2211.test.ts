@@ -127,7 +127,7 @@ describe('/planner: кейс владельца 24.11–04.12', () => {
     const notInPlanAt = src.indexOf('notInPlanLines(recommendation.warnings ?? []');
     const notesAt = src.indexOf('planItems={splitPlanShape(recommendation.warnings ?? []).aboutPlan');
     const safetyAt = src.indexOf('SafetyBlock items={safetyBlock(days');
-    const daysAt = src.indexOf('Reorder.Group');
+    const daysAt = src.indexOf('<dayKit.List');
     expect(notInPlanAt).toBeGreaterThan(0);
     expect(notInPlanAt).toBeLessThan(daysAt);
     expect(safetyAt).toBeGreaterThan(daysAt);

@@ -82,7 +82,7 @@ async function buildPlan() {
 describe('доступность экрана', () => {
   it('день открывается с клавиатуры: Enter на строке дня — правка', async () => {
     await buildPlan();
-    const row = screen.getByRole('button', { name: /^День 2: Мутновский вулкан — открыть правку$/ });
+    const row = await screen.findByRole('button', { name: /^День 2: Мутновский вулкан — открыть правку$/ });
     fireEvent.keyDown(row, { key: 'Enter' });
     expect(screen.getByRole('button', { name: /^День 2: Мутновский вулкан — закрыть правку$/ }).getAttribute('aria-expanded')).toBe('true');
   });
