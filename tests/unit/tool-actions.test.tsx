@@ -160,6 +160,43 @@ describe('экран SOS и страница без сети', () => {
   });
 });
 
+describe('SOS без сети', () => {
+  const back = () => { online = true; window.dispatchEvent(new Event('online')); };
+
+  it('экран SOS открыт без сети: со связью уходят оба шага, по одному разу', () => {
+    online = false;
+    nav.path = '/sos';
+    const { rerender } = render(<ToolActionTracker />);
+    nav.path = '/places/1';
+    rerender(<ToolActionTracker />);
+    back();
+    back();
+    expect(calls()).toEqual([['tool_offline_open'], ['tool_sos_open']]);
+  });
+
+  it('кнопка SOS нажата без сети: счёт есть, переход кнопке не мешает', () => {
+    nav.path = '/map';
+    const own = vi.fn((e: React.MouseEvent) => e.preventDefault());
+    render(<><ToolActionTracker /><a href="/sos" onClick={own}>SOS</a></>);
+    fireEvent.click(screen.getByText('SOS'));
+    expect(calls()).toEqual([]);
+    online = false;
+    fireEvent.click(screen.getByText('SOS'));
+    expect(own).toHaveBeenCalledTimes(2);
+    back();
+    expect(calls()).toEqual([['tool_offline_open'], ['tool_sos_open']]);
+  });
+
+  it('вернулся со связью на тот же экран SOS — открытие одно, а не два', () => {
+    online = false;
+    nav.path = '/sos';
+    render(<ToolActionTracker />).unmount();
+    online = true;
+    render(<ToolActionTracker />);
+    expect(calls()).toEqual([['tool_offline_open'], ['tool_sos_open']]);
+  });
+});
+
 describe('табло рейсов', () => {
   it('поиск — один раз за открытие и без текста', () => {
     render(<FlightBoardSearch />);
@@ -244,5 +281,21 @@ describe('словарь и строка воронки', () => {
     expect(failed).toBeNull();
     render(<ToolActionsLine tools={failed} visits={40} />);
     expect(document.body.textContent).toContain('не сосчитано');
+  });
+});
+
+describe('маяк: браузер не взял событие', () => {
+  it('sendBeacon ответил false — уходит обычный запрос; взял — второго нет', async () => {
+    const { funnelBeacon } = await vi.importActual<typeof import('@/lib/funnel/beacon')>('@/lib/funnel/beacon');
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const sendBeacon = vi.fn(() => true);
+    vi.stubGlobal('navigator', { ...navigator, sendBeacon });
+    funnelBeacon('tool_sos_open');
+    expect(fetchMock).not.toHaveBeenCalled();
+    sendBeacon.mockReturnValue(false);
+    funnelBeacon('tool_sos_open');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]).toEqual(['/api/funnel', expect.objectContaining({ method: 'POST', keepalive: true, body: JSON.stringify({ step: 'tool_sos_open', entity_id: null }) })]);
   });
 });

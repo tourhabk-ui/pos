@@ -20,6 +20,14 @@ import { logSwallowedFailure } from '@/lib/observability/swallowed';
 
 const SOS_SCREENS = ['/sos', '/m/sos'];
 
+/** Сеть есть: отправить ждавшее. true — среди открытого без сети был SOS. */
+function sendOfflineOpen(): boolean {
+  const was = takeOfflineOpen();
+  if (was) funnelBeacon('tool_offline_open');
+  if (was === 'sos') funnelBeacon('tool_sos_open');
+  return was === 'sos';
+}
+
 export default function ToolActionTracker() {
   const pathname = usePathname();
   const foreign = isForeignSurface(pathname);
@@ -31,6 +39,9 @@ export default function ToolActionTracker() {
         const link = e.target instanceof Element ? e.target.closest('a[href]') : null;
         const hit = link ? toolClickOf(link.getAttribute('href'), window.location.pathname) : null;
         if (hit) funnelBeacon(hit.step, hit.entityId);
+        // Без сети кнопка SOS уводит на статичную /emergency или свою панель:
+        // счётчика там нет, поэтому отметка — по самому нажатию.
+        if (link && !navigator.onLine && SOS_SCREENS.includes(link.getAttribute('href') ?? '')) markOfflineOpen('sos');
       } catch (err) {
         logSwallowedFailure('funnel', 'нажатие полезного действия', err);
       }
@@ -45,16 +56,16 @@ export default function ToolActionTracker() {
     // офлайна и не человек, открывший SOS.
     const instead = pageBehindSos(window.location.hash) !== null;
     if (!navigator.onLine) {
-      if (!instead) markOfflineOpen();
+      if (!instead) markOfflineOpen(SOS_SCREENS.includes(pathname) ? 'sos' : 'page');
       return;
     }
-    if (takeOfflineOpen()) funnelBeacon('tool_offline_open');
-    if (!instead && SOS_SCREENS.includes(pathname)) funnelBeacon('tool_sos_open');
+    const sosSent = sendOfflineOpen();
+    if (!sosSent && !instead && SOS_SCREENS.includes(pathname)) funnelBeacon('tool_sos_open');
   }, [pathname, foreign]);
 
   useEffect(() => {
     if (foreign) return;
-    const onOnline = () => { if (takeOfflineOpen()) funnelBeacon('tool_offline_open'); };
+    const onOnline = () => { sendOfflineOpen(); };
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
   }, [foreign]);

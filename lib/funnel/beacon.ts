@@ -23,8 +23,8 @@ export function funnelBeacon(step: FunnelStep, entityId?: string, channel?: Cont
   try {
     const body = JSON.stringify({ step, entity_id: entityId ?? null, ...(channel ? { source: channel } : {}) });
     if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
-      navigator.sendBeacon('/api/funnel', new Blob([body], { type: 'application/json' }));
-      return;
+      // false — очередь браузера переполнена: событие он не взял, пробуем обычный запрос.
+      if (navigator.sendBeacon('/api/funnel', new Blob([body], { type: 'application/json' })) !== false) return;
     }
     void fetch('/api/funnel', {
       method: 'POST',
