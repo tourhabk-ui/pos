@@ -838,7 +838,13 @@ describe('pg-тесты доходят до CI', () => {
     // форму, а первый прогон этого файла на сервере поймал двойной счёт
     // спрашивающих. Своя база `asked_not_found_test`, весь job kernel-pg
     // остался зелёным в обычное время: размен ещё честен.
-    const SEQUENTIAL_BUDGET = 91;
+    // Девяносто второй (02.01, #5040) — `route-observations`: наблюдения
+    // туристов у маршрута. Модерация, окно 14 дней и расстояние до опорных
+    // точек считает SQL на сервере (unnest, LATERAL, haversine) — мок ответил бы
+    // на любую форму. Своя база `route_observations_test`, четыре сцены; на CI
+    // файл прошёл за 0,2 с, весь job kernel-pg с 92 файлами — 4 мин: размен
+    // ещё честен.
+    const SEQUENTIAL_BUDGET = 92;
     const count = readdirSync(INTEGRATION).filter((f) => f.endsWith('.pg.test.ts')).length;
     expect(
       count,
