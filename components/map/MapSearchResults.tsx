@@ -13,6 +13,7 @@
  */
 import { useEffect, useRef, type RefObject } from 'react';
 import { MapPin } from 'lucide-react';
+import { PlaceWantButton } from '@/components/places/PlaceWantButton';
 import { FoundTitle, PlaceFacts, PlacesNotFound, SearchReadingNote } from '@/components/map/MapSearchText';
 import { MapSearchCatalog } from '@/components/map/MapSearchCatalog';
 import { MapSearchStart, type MapSearchStartProps } from '@/components/map/MapSearchStart';
@@ -88,17 +89,20 @@ export function MapSearchResults({ query, places, distanceTo, total, loading, se
         <ul className="divide-y divide-[var(--border)]">
           {places.slice(0, MAP_SEARCH_SHOWN).map((place) => (
             <li key={place.id}>
-              <button
-                type="button"
-                onClick={() => onPick(place)}
-                className="flex w-full min-h-[44px] items-center gap-3 px-4 py-2 text-left hover:bg-[var(--bg-hover)]"
-              >
-                <MapPin className="w-4 h-4 shrink-0" style={{ color: PLACE_KIND_COLOR[place.locationType ?? 'other'] ?? PLACE_KIND_COLOR.other }} aria-hidden="true" />
-                <span className="min-w-0">
-                  <span className="block text-sm font-semibold text-[var(--text-primary)]"><FoundTitle title={place.title} foundAs={place.foundAs} query={search.mark} /></span>
-                  <PlaceFacts place={place} metres={distanceTo ? distanceTo(place) : null} />
-                </span>
-              </button>
+              <div className="flex w-full items-center hover:bg-[var(--bg-hover)]">
+                <button
+                  type="button"
+                  onClick={() => onPick(place)}
+                  className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 px-4 py-2 text-left"
+                >
+                  <MapPin className="w-4 h-4 shrink-0" style={{ color: PLACE_KIND_COLOR[place.locationType ?? 'other'] ?? PLACE_KIND_COLOR.other }} aria-hidden="true" />
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold text-[var(--text-primary)]"><FoundTitle title={place.title} foundAs={place.foundAs} query={search.mark} /></span>
+                    <PlaceFacts place={place} metres={distanceTo ? distanceTo(place) : null} />
+                  </span>
+                </button>
+                <PlaceWantButton placeId={place.id} name={place.title} />
+              </div>
             </li>
           ))}
           {places.length > MAP_SEARCH_SHOWN && (

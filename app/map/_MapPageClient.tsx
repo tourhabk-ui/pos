@@ -84,6 +84,7 @@ import { addRecentPlace, readRecentPlaces, removeRecentPlace, type RecentPlace }
 import type { MapSearchStartProps } from '@/components/map/MapSearchStart';
 import { MapVoiceButton } from '@/components/map/MapVoiceButton';
 import { useMapCatalogSearch } from '@/hooks/use-map-catalog-search';
+import { useLocalWishlistIds } from '@/hooks/use-wishlist';
 import { isImeKeyEvent } from '@/lib/ui/ime';
 import { MCHS_TOP16_PLACES } from '@/lib/mchs-top16';
 import {
@@ -804,6 +805,16 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     () => (found ? visibleListPlaces : inArea(beforeTours)).map((p) => ({ ...p, notice: p.restrictions?.[0] ?? p.parkClosure ?? null })),
     [found, visibleListPlaces, beforeTours, inArea],
   );
+  const savedIds = useLocalWishlistIds('place');
+  const savedSet = useMemo(() => new Set(savedIds), [savedIds]);
+  const catalogPlaces = useMemo(
+    () => allRoutes.map((p) => ({ ...p, notice: p.restrictions?.[0] ?? p.parkClosure ?? null })),
+    [allRoutes],
+  );
+  const savedPlacePoints = useMemo(
+    () => catalogPlaces.filter((p) => savedSet.has(p.id)).map((p) => ({ id: p.id, title: p.title, lat: p.lat, lng: p.lng })),
+    [catalogPlaces, savedSet],
+  );
   const distanceTo = useMemo(
     () => (showMyLocation && userPos ? (p: MapPanelPlace) => haversineDistance(userPos.lat, userPos.lng, p.lat, p.lng) : null),
     [showMyLocation, userPos],
@@ -945,8 +956,9 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       geometry:    styleGeometry(r.geometry),
       // В офлайне: показываем балун (без suppressBalloon) — человек должен видеть описание точки без клика на маршрут-страницу (нет интернета)
       suppressBalloon: false,
+      saved: savedSet.has(r.id),
     };
-  }), [filtered, filterNow, userPos]);
+  }), [filtered, filterNow, userPos, savedSet]);
 
   // Stable merged marker array — memoized so LeafletMap's useEffect doesn't
   // fire (and destroy+recreate the map) when _MapPageClient re-renders for
@@ -1010,6 +1022,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       onSelectPreset={handleSelectPreset}
       onSelectCategory={handleSelectCategory}
       distanceTo={distanceTo}
+      catalog={catalogPlaces}
       onPick={handlePickFound}
       onClose={closeMobileList}
       size={listSize}
@@ -1410,6 +1423,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                         placesFilter={layerKind}
                       placesOnly={layerOnly}
                         placesVisible={!quakesMode}
+                        savedPlacePoints={savedPlacePoints}
                         onDiagnostic={setMapDiag}
                         onUnavailable={setVedarFailure}
                         diagnosticOutside
@@ -1555,6 +1569,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                       onQuakeClick={setQuakeHit}
                       closurePoints={overlays.mchsClosures ? closurePoints : undefined}
                       top16Points={overlays.mchsTop16 ? top16Points : undefined}
+                      savedPlacePoints={savedPlacePoints}
                       placesFilter={layerKind}
                       placesOnly={layerOnly}
                       placesVisible={!quakesMode}
