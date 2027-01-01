@@ -31,7 +31,7 @@
  *
  * Сторожа: tests/unit/route-tour-photos.test.tsx, tests/integration/route-tour-photos.pg.test.ts.
  */
-import { unstable_cache } from 'next/cache';
+import { unstable_cache } from '@/lib/cache/display-cache';
 import { pool } from '@/lib/db-pool';
 import { shownPhotoSql } from '@/lib/images/origin';
 import { galleryShownSql } from '@/lib/places/gallery-shown';
