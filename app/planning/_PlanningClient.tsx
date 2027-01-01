@@ -32,7 +32,8 @@ import {
   coarseFixStatus, coarseFixOriginText,
   type CompassState,
 } from '@/lib/on-route/fix-quality';
-import { remainingRelief, distanceAlongTrack } from '@/lib/routes/relief';
+import { remainingRelief, distanceAlongTrack, placeOnTrack } from '@/lib/routes/relief';
+import { RouteHeights } from '@/components/field/RouteHeights';
 import { connectivityState } from '@/lib/on-route/connectivity';
 import {
   trackFidelityLabel, trackFidelityStyle, type TrackFidelity,
@@ -1112,13 +1113,13 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
       console.warn('[field-pack] зоны опасности не обновлены — в поле останется прежний кеш');
     }
     const now = Date.now();
-    const manifest: FieldPackManifest = {
+    const manifest = {
       routeId,
       routeVersion: routeVersion ?? 1,
       title: activeRouteTitle,
       createdAt: now,
       updatedAt: now,
-      route: { track, trackDm, geometrySource: geometrySource ?? null },
+      route: { track, trackDm, geometrySource: geometrySource ?? null, relief },
       waypoints,
       tiles: mapPlan ? {
         total: mapPlan.tiles, failed: failedTiles, droppedZooms: mapPlan.dropped,
@@ -1127,11 +1128,11 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
       } : null,
       safety,
       storage: { persistent: persisted },
-    };
+    } satisfies FieldPackManifest;
     try { await saveFieldPack(manifest); } catch { /* квота/приватный режим — покажет verify */ }
     setPack(manifest);
     try { setPackStates(await verifyFieldPack(manifest)); } catch { /* ignore */ }
-  }, [mapPlan, track, trackDm, geometrySource, waypoints, activeRouteTitle, routeVersion]);
+  }, [mapPlan, track, trackDm, geometrySource, relief, waypoints, activeRouteTitle, routeVersion]);
 
   /** Поднять и перепроверить сохранённый пакет маршрута. */
   const refreshPackStates = useCallback((routeId: string) => {
@@ -1386,6 +1387,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
           setTrack(pack.route.track);
           setTrackDm(pack.route.trackDm);
           setGeometrySource(pack.route.geometrySource);
+          // В старом пакете высот нет: у того же маршрута известное не стираем.
+          setRelief(prev => pack.route.relief ?? (routeChanged ? null : prev));
           setRouteVersion(pack.routeVersion);
         }).catch(() => {
           if (!hadCache) setRouteLoadError('Нет связи, а офлайн-пакет для этого маршрута ещё не сохранён');
@@ -2723,8 +2726,15 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     const toM = distanceAlongTrack(track, nextWp.lat, nextWp.lng, trackDm);
     if (fromM === null || toM === null || toM <= fromM) return null;
     const r = remainingRelief(relief.points, fromM, toM);
-    return r.points.length >= 2 ? r : null;
+    // До самого конца — то же скажет график всего пути с отметкой «вы здесь».
+    return r.points.length >= 2 ? { ...r, toEnd: toM >= relief.points[relief.points.length - 1].dM - 200 } : null;
   }, [relief, track, trackDm, coords, nextWp]);
+
+  // Место на профиле всего пути — только на линии и по живому GPS.
+  const placeOnPath = useMemo(() => {
+    if (!track || !trackDm || !coords || !figuresLive || approach?.userOffTrack !== false || approach.dataConflict) return null;
+    return placeOnTrack(track, trackDm, coords);
+  }, [track, trackDm, coords, figuresLive, approach]);
 
   /**
    * Состояние восстановления. Считается движком (lib/on-route/recovery) из
@@ -5368,7 +5378,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             идёт СХЕМА ТОЧЕК, и она подписана схемой: прежний график рисовал
             широту по вертикали и на маршруте с севера на юг выглядел ровным
             спуском — рельеф, которого нет (аудит 09.08). */}
-        {ahead && (
+        {ahead && !(ahead.toEnd && placeOnPath?.kind === 'at') && (
           <div className="w-full">
             <div className="flex items-center justify-between mb-1.5">
               <p className="text-[var(--text-muted)] text-xs uppercase tracking-wide">
@@ -5414,6 +5424,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             </div>
           </div>
         )}
+
+        {hasRoute && !calculatedPreview && relief && <RouteHeights relief={relief} place={placeOnPath} />}
 
         {/* Схема маршрута */}
         <div className="w-full">

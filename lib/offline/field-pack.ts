@@ -72,6 +72,11 @@ export interface PackSafetySnapshot {
   guidanceKnown?: boolean;
 }
 
+export interface PackRelief {
+  reliable: boolean; ascentM: number; descentM: number;
+  points: { dM: number; zM: number }[]; source: string | null;
+}
+
 export interface FieldPackManifest {
   routeId: string;
   /** Редакция маршрута на момент сборки (kamchatka_routes.route_version). */
@@ -84,6 +89,11 @@ export interface FieldPackManifest {
     track: Array<[number, number]> | null;
     trackDm: number[] | null;
     geometrySource: string | null;
+    /**
+     * Высоты пути: без них в поле нет ни профиля, ни «сколько ещё вверх».
+     * Нет поля — пакет собран до 01.01.2027; null — высот нет в данных.
+     */
+    relief?: PackRelief | null;
   };
   waypoints: Array<{ lat: number; lng: number; name: string }>;
   tiles: PackTilesInfo | null;
@@ -101,7 +111,10 @@ export interface PackAssetState {
 /** Снимок условий старше суток — устарел: пересмотреть перед выходом. */
 export const SAFETY_SNAPSHOT_STALE_MS = 24 * 60 * 60 * 1000;
 
-export async function saveFieldPack(manifest: FieldPackManifest): Promise<void> {
+/** Читать можно и старый пакет без высот, записать без них — нельзя: типом. */
+export async function saveFieldPack(
+  manifest: FieldPackManifest & { route: { relief: PackRelief | null } },
+): Promise<void> {
   await saveFieldPackRecord({ routeId: manifest.routeId, manifest });
 }
 
