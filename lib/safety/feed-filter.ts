@@ -27,10 +27,15 @@
  *    опасность» и «На Камчатке объявлена лавинная опасность», 25.12) — одна
  *    строка, если и районы у них записаны одинаково. Строка с местом или
  *    датами — уже другое сообщение и остаётся.
+ *  - Одно датированное объявление другим порядком слов («Со 2 по 5 января на
+ *    территории края будет действовать лавинная опасность» и «О лавинной
+ *    опасности, которая будет действовать на территории края со 2 по 5
+ *    января», 01.01) — тоже одна строка: даты и все значащие слова те же.
  */
 
 import { APPROACH_TITLE_RE } from '@/lib/safety/approach-title';
 import { normalizeAlertText } from '@/lib/safety/ticker-compact';
+import { stemRu } from '@/lib/search/query-words';
 
 /**
  * Признаки локального бытового происшествия или адресной помощи в городе,
@@ -150,6 +155,26 @@ export function isSameAnnouncement(titleA: string, titleB: string): boolean {
   return a !== '' && a === topic(titleB);
 }
 
+/** Связки фразы: о явлении, месте и сроке они ничего не говорят. */
+const LINK_WORD_RE = /^(?:о|об|с|со|по|на|в|котор[а-я]*|буд[а-я]*|действ[а-я]*)$/;
+
+/**
+ * Одно объявление с датами, сказанное в другом порядке слов. Сверяются числа
+ * (по порядку) и набор основ значащих слов целиком: лишнее место, «отменена»
+ * или другая дата — уже другое объявление. Без дат правило не работает.
+ */
+export function isSameDatedNotice(titleA: string, titleB: string): boolean {
+  const parse = (s: string) => {
+    const words = tokenize(normalizeAlertText(s)).filter((w) => !LINK_WORD_RE.test(w));
+    return {
+      numbers: words.filter((w) => /^\d+$/.test(w)).join(' '),
+      stems: [...new Set(words.filter((w) => !/^\d+$/.test(w)).map(stemRu))].sort().join(' '),
+    };
+  };
+  const [a, b] = [parse(titleA), parse(titleB)];
+  return a.numbers !== '' && a.stems !== '' && a.numbers === b.numbers && a.stems === b.stems;
+}
+
 function sameZones(a: FeedRowLike, b: FeedRowLike): boolean {
   const key = (r: FeedRowLike) => [...new Set(r.zones ?? [])].sort().join('|');
   return key(a) === key(b);
@@ -218,8 +243,13 @@ export function filterAndDedupeFeedRows<T extends FeedRowLike>(rows: readonly T[
     for (let i = 0; i < out.length; i++) {
       const rel = nearDuplicateRelation(out[i].title, row.title);
       if (!rel) {
-        if (!sameZones(out[i], row) || !isSameAnnouncement(out[i].title, row.title)) continue;
-        const [keep, drop] = row.title.length > out[i].title.length ? [row, out[i]] : [out[i], row];
+        if (!sameZones(out[i], row)) continue;
+        // Обёртка добавляет, где объявлено, — остаётся длинный заголовок. Тот же
+        // набор слов в другом порядке — остаётся короткий, он без «которая будет».
+        const wrapped = isSameAnnouncement(out[i].title, row.title);
+        if (!wrapped && !isSameDatedNotice(out[i].title, row.title)) continue;
+        const rowWins = wrapped ? row.title.length > out[i].title.length : row.title.length < out[i].title.length;
+        const [keep, drop] = rowWins ? [row, out[i]] : [out[i], row];
         out[i] = strongerOf(mergeRowMeta(keep, drop), drop);
       } else if (rel === 'b_refines') {
         out[i] = mergeRowMeta(row, out[i]);

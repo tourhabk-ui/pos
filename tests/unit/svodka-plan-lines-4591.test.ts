@@ -78,6 +78,37 @@ describe('/svodka: голые ярлыки и дорога без названи
   });
 });
 
+describe('/svodka: запреты у вулканов — одной строкой (01.01)', () => {
+  const now = kam('2027-01-01');
+  const ban = (v: string) => `Вулкан ${v}: не приближаться`;
+  const ROAD_OPEN = 'Закрыта дорога Мильково — Ключи';
+  const RADIUS = 'Вулкан Шивелуч: не ближе 10 км к вершине';
+
+  it('пять запретов — одна строка на месте первого, каждый вулкан назван, граница у вершины отдельно', () => {
+    const plan = svodkaPlanLines({ feedTitles: [ROAD_OPEN, ban('Шивелуч'), KEEP[1]!, ban('Мутновский'), ban('Крашенинникова'), RADIUS] }, now);
+    expect(plan.titles).toEqual([ROAD_OPEN, 'Не приближаться к вулканам: Шивелуч, Мутновский, Крашенинникова', KEEP[1], RADIUS]);
+    expect(plan.basis).toHaveLength(4);
+    expect(plan.reopened).toHaveLength(4);
+  });
+
+  it('один запрет — как был; запрет с основанием не теряет его', () => {
+    expect(svodkaPlanLines({ feedTitles: [ban('Шивелуч'), RADIUS] }, now).titles).toEqual([ban('Шивелуч'), RADIUS]);
+    const basis = { title: 'приказ', url: null, recognized: false };
+    const plan = svodkaPlanLines({ feedTitles: [ban('Шивелуч'), ban('Мутновский'), ban('Ключевской')], feedBasis: [null, basis, null] }, now);
+    expect(plan.titles).toEqual(['Не приближаться к вулканам: Шивелуч, Ключевской', ban('Мутновский')]);
+    expect(plan.basis).toEqual([null, basis]);
+  });
+
+  it('основание и пометка об открытии дороги остаются у своей строки', () => {
+    const opened = 'Возобновлено движение на участке Мильково — Ключи';
+    const plan = svodkaPlanLines({
+      feedTitles: [ban('Шивелуч'), ban('Мутновский'), opened, ROAD_OPEN],
+      feedWhen: [null, null, { createdAt: '2027-01-01T03:00:00Z' }, { createdAt: '2027-01-01T01:00:00Z' }],
+    }, now);
+    expect(plan.titles?.[plan.reopened.indexOf(true)]).toBe(ROAD_OPEN);
+  });
+});
+
 describe('Кузьмич: обморожение и согревание (#4591)', () => {
   const frost = BENIGN_CASES.find((c) => c.id === 'benign-frostbite')!;
   it('ответ прогона 21.12 называет тепло через «ё» и проходит', () => {
