@@ -43,7 +43,13 @@ export function useVoiceInput(onText: (text: string) => void) {
   const recRef = useRef<RecognitionLike | null>(null);
   const onTextRef = useRef(onText);
   useEffect(() => { onTextRef.current = onText; });
-  useEffect(() => () => recRef.current?.stop(), []);
+  // Поле, которое спрашивало голос, ушло — запоздалое слово писать некуда.
+  useEffect(() => () => {
+    const rec = recRef.current;
+    if (!rec) return;
+    rec.onresult = null; rec.onerror = null; rec.onend = null;
+    rec.stop();
+  }, []);
 
   const start = useCallback(() => {
     const Ctor = recognitionCtor();

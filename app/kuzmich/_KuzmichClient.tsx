@@ -357,6 +357,10 @@ export default function KuzmichClient() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [voice, setVoice] = useState<VoiceState>({ listening: false, problem: null });
+  // Вопрос ушёл — запись к нему кончилась: сказанное позже не встаёт черновиком,
+  // прежняя ошибка не возвращается. Ключ меняется — микрофон начинает заново.
+  const [voiceTurn, setVoiceTurn] = useState(0);
+  const clearInput = useCallback(() => { setInput(''); setVoiceTurn((n) => n + 1); }, []);
   const [loading, setLoading] = useState(false);
   const [sessionId, setSessionId] = useState('');
   // История разговора прочитана (или не прочиталась): до этого вопрос из
@@ -516,7 +520,7 @@ export default function KuzmichClient() {
       if (text.trim()) {
         queuedRef.current = [...queuedRef.current, text.trim()];
         setQueued(queuedRef.current);
-        setInput('');
+        clearInput();
       }
       return;
     }
@@ -548,7 +552,7 @@ export default function KuzmichClient() {
     messagesRef.current = [...messagesRef.current, userMsg];
     setMessages(prev => [...prev, userMsg]);
     if (!asked) {
-      setInput('');
+      clearInput();
       clearImage();
     }
     setLoading(true);
@@ -623,7 +627,7 @@ export default function KuzmichClient() {
         if (next.length > 0) setInput(next.join('\n'));
       } else if (next.length > 0) void sendRef.current(next.join('\n'));
     }
-  }, [sessionId]);
+  }, [sessionId, clearInput]);
   useEffect(() => {
     sendRef.current = send;
   }, [send]);
@@ -643,6 +647,7 @@ export default function KuzmichClient() {
   }
 
   const hasMessages = messages.length > 0;
+  const voiceNote = voice.listening || input.trim() ? null : voice.problem;
 
   return (
     <section aria-label="Чат с Кузьмичем" className="flex-1 flex flex-col">
@@ -807,7 +812,8 @@ export default function KuzmichClient() {
 
         {/* Ввод. Прилипает к низу экрана, пока листается ответ (тест 21.11,
             390 px: поле уезжало), с отступом под жест «домой» у iPhone. */}
-        <div data-kuzmich-input className="sticky bottom-0 z-10 order-2 flex items-center gap-3 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-[var(--border)] bg-[var(--bg-card)]">
+        <div data-kuzmich-input className="sticky bottom-0 z-10 order-2 flex flex-wrap items-center gap-3 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] border-t border-[var(--border)] bg-[var(--bg-card)]">
+          {voiceNote && <p role="status" className="basis-full text-xs text-[var(--text-secondary)]">{voiceNote}</p>}
           <input
             ref={fileInputRef}
             type="file"
@@ -837,6 +843,7 @@ export default function KuzmichClient() {
             className="flex-1 min-w-0 bg-transparent text-[var(--text-primary)] placeholder:text-[var(--text-muted)] text-ellipsis text-base sm:text-sm outline-none"
           />
           <ChatVoiceButton
+            key={voiceTurn}
             hidden={input.trim() !== ''}
             onState={setVoice}
             onText={(said) => { setInput((was) => (was.trim() ? `${was.trim()} ${said}` : said)); inputRef.current?.focus(); }}
@@ -847,9 +854,6 @@ export default function KuzmichClient() {
             <Send size={16} aria-hidden="true" />
           </button>
         </div>
-        {voice.problem && !voice.listening && !input.trim() && (
-          <p role="status" className="order-3 px-4 pb-3 text-xs text-[var(--text-secondary)]">{voice.problem}</p>
-        )}
         {waitingApi.waiting.length > 0 && (
           <div className="order-3 px-4 pb-3 flex flex-wrap items-center gap-x-3 gap-y-1" aria-live="polite">
             <p className="text-xs text-[var(--text-muted)]">{waitingStrip(waitingApi.waiting.length)}</p>

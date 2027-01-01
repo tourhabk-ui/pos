@@ -11,7 +11,7 @@ vi.mock('next/image', () => ({ default: (p: { alt: string }) => <img alt={p.alt}
 vi.mock('@/lib/funnel/beacon', () => ({ funnelBeacon: () => {} }));
 import KuzmichClient from '@/app/kuzmich/_KuzmichClient';
 
-interface Rec { onresult?: (e: unknown) => void; onerror?: (e?: { error?: string }) => void; onend?: () => void }
+interface Rec { onresult?: ((e: unknown) => void) | null; onerror?: (e?: { error?: string }) => void; onend?: () => void }
 let rec: Rec = {};
 let posts = 0;
 let online = true;
@@ -86,6 +86,30 @@ describe('микрофон в чате Кузьмича', () => {
     expect(screen.getByText(/Голос не распознан/)).toBeTruthy();
     fireEvent.change(field(), { target: { value: 'п' } });
     expect(screen.queryByText(/Голос не распознан/)).toBeNull();
+  });
+
+  it('вопрос ушёл во время записи — сказанное позже не становится черновиком', async () => {
+    withSpeech();
+    await act(async () => { render(<KuzmichClient />); });
+    fireEvent.click(mic()!);
+    fireEvent.change(field(), { target: { value: 'Погода?' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Отправить' })); });
+    expect(posts).toBe(1);
+    expect(rec.onresult).toBeNull();
+    expect(field().value).toBe('');
+    expect(field().placeholder).not.toBe('Говорите…');
+  });
+
+  it('причина стоит в самом поле ввода и после отправки не возвращается', async () => {
+    withSpeech();
+    await act(async () => { render(<KuzmichClient />); });
+    fireEvent.click(mic()!);
+    act(() => { rec.onerror?.({ error: 'network' }); });
+    expect(screen.getByText(/нет связи с сервисом/).closest('[data-kuzmich-input]')).toBeTruthy();
+    fireEvent.change(field(), { target: { value: 'Погода?' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Отправить' })); });
+    expect(field().value).toBe('');
+    expect(screen.queryByText(/нет связи с сервисом/)).toBeNull();
   });
 
   it('связи нет — кнопки нет, связь вернулась — есть', async () => {
