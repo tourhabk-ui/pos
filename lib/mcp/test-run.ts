@@ -19,6 +19,7 @@
  * и отвечает состоянием `test`. Длина пробного ключа не совпадает с длиной
  * настоящего (32 знака), поэтому настоящий ключ пробным не прочитается.
  */
+import { ANSWER_TEXT_PROPERTY } from '@/lib/mcp/answer-text-schema';
 import { randomBytes } from 'node:crypto';
 import { getPublicBaseUrl } from '@/lib/config';
 import type { RequestKind, ConsentPurpose } from '@/lib/mcp/request-status-schema';
@@ -141,6 +142,7 @@ const NOTIFY_SCHEMA = {
 export const WRITE_OUTPUT_SCHEMA = {
   type: 'object',
   properties: {
+    text: ANSWER_TEXT_PROPERTY,
     test: { type: 'boolean', description: 'Dry run (test: true): nothing stored or sent' },
     accepted: { type: 'integer', description: 'Requests accepted by this call; 0 — none (reason in the text)' },
     requests: {
@@ -200,9 +202,9 @@ export const WRITE_OUTPUT_SCHEMA = {
  * writeStructured добавляет их, лишь когда они есть. Схема называет ровно
  * то, что инструмент отдаёт, и не повторяет в tools/list чужие поля.
  */
-const { test, accepted, requests, confirmation, error } = WRITE_OUTPUT_SCHEMA.properties;
+const { text, test, accepted, requests, confirmation, error } = WRITE_OUTPUT_SCHEMA.properties;
 export const WRITE_NO_TOUR_OUTPUT_SCHEMA = {
   type: 'object',
-  properties: { test, accepted, requests, confirmation, error },
+  properties: { text, test, accepted, requests, confirmation, error },
   required: WRITE_OUTPUT_SCHEMA.required,
 } as const;

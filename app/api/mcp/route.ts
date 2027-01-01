@@ -88,6 +88,7 @@ import { nothingFound } from '@/lib/mcp/nothing-found';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import type { WrongToolErrorCode } from '@/lib/mcp/census-wrong-tool';
 import type { PublicToolOutcome } from '@/lib/mcp/tool-outcome';
+import { withAnswerText } from '@/lib/mcp/answer-text';
 import { CONNECTOR_TOOL_NAMES, runConnectorTool } from '@/lib/mcp/connector-tools';
 import { REQUEST_STATUS_TOOL_NAME, runRequestStatusTool, requestStatusPageUrl, HUMAN_CONSENT_SOURCE } from '@/lib/mcp/request-status';
 import { CHANGE_REQUEST_TOOL_NAME, runChangeRequestTool } from '@/lib/mcp/change-request';
@@ -1680,7 +1681,8 @@ async function handleToolsCall(
     case 'refused':
     case 'failed': {
       const structured = outcome.kind === 'failed' ? undefined : outcome.structured;
-      return jsonrpcSuccess(id, { content: [{ type: 'text', text: outcome.text }], ...(structured ? { structuredContent: structured } : {}), isError: true });
+      const content = [{ type: 'text', text: outcome.text }];
+      return jsonrpcSuccess(id, { content, ...(structured ? { structuredContent: withAnswerText(toolName, structured, content) } : {}), isError: true });
     }
     case 'ok': {
       const { text } = outcome;
@@ -1699,7 +1701,9 @@ async function handleToolsCall(
       if (handoff) content.push({ type: 'text', text: `${HANDOFF_SEPARATOR}Продолжить в Ведаре: ${handoff.url}` });
       // structuredContent — у инструментов с outputSchema (search/fetch для
       // ChatGPT): ревизия 2025-06-18 велит дублировать его текстом, что и так есть.
-      return jsonrpcSuccess(id, outcome.structured ? { content, structuredContent: outcome.structured } : { content });
+      // И обратно: текст — полем, иначе клиент, показывающий модели одни поля,
+      // теряет опасности и коды вулканов (lib/mcp/answer-text).
+      return jsonrpcSuccess(id, outcome.structured ? { content, structuredContent: withAnswerText(toolName, outcome.structured, content) } : { content });
     }
   }
 }
@@ -2163,13 +2167,15 @@ async function handleModernToolsCall(
       const ip = clientIp(request);
       logRateLimited({ tool: toolName, ip, userAgent: request.headers.get('user-agent') ?? '', self: isSelfMcpCaller(request.nextUrl) });
       const refusal = limitRefusal('read', ip, toolName);
-      return jsonrpcSuccess(id, { content: [{ type: 'text', text: refusal.text }], ...(refusal.structured ? { structuredContent: refusal.structured } : {}), isError: true });
+      const content = [{ type: 'text', text: refusal.text }];
+      return jsonrpcSuccess(id, { content, ...(refusal.structured ? { structuredContent: withAnswerText(toolName, refusal.structured, content) } : {}), isError: true });
     }
     const answer = await answerSendRetry({ tool: toolName, args: params.arguments, params });
     if (answer.kind === 'state_refused') return jsonrpcError(id, -32602, answer.message);
+    const content = [{ type: 'text', text: answer.text }];
     return jsonrpcSuccess(id, {
-      content: [{ type: 'text', text: answer.text }],
-      structuredContent: answer.structured,
+      content,
+      structuredContent: withAnswerText(toolName, { ...answer.structured }, content),
       ...(answer.isError ? { isError: true } : {}),
     });
   }
