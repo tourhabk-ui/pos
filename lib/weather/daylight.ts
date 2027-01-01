@@ -89,7 +89,6 @@ export interface RoundTripInput {
   distanceNote?: string | null;
   elevationGainM: number | null | undefined;
   activityType: string | null | undefined;
-  difficulty?: string | null;
 }
 
 const ON_FOOT = new Set(['trekking', 'winter_hiking']);
@@ -102,7 +101,8 @@ const ON_FOOT = new Set(['trekking', 'winter_hiking']);
  * «Начните до…» по такому числу приводит человека вниз в темноте. Поэтому
  * число годится, только когда паспорт назвал, в одну сторону длина или в обе,
  * и записанных часов не меньше, чем на весь путь даёт модель хода
- * (lib/on-route/eta). Иначе времени старта нет вовсе.
+ * (lib/on-route/eta) самым медленным шагом: сложность в записи бывает другим
+ * словом или спорит с длиной. Иначе времени старта нет вовсе.
  */
 export function roundTripHours(r: RoundTripInput): number | null {
   const hours = Number(r.durationHours);
@@ -114,7 +114,7 @@ export function roundTripHours(r: RoundTripInput): number | null {
   const full = note.includes('в одну сторону') ? km * 2 : note.includes('в обе стороны') ? km : null;
   if (full === null) return null;
   const gain = Number(r.elevationGainM) > 0 ? Number(r.elevationGainM) : 0;
-  const model = full / baseSpeedKmh('foot', r.difficulty) + gain / 600 + gain / 1500;
+  const model = full / baseSpeedKmh('foot', 'hard') + gain / 600 + gain / 1500;
   return hours >= model ? hours : null;
 }
 
@@ -161,11 +161,12 @@ export function fieldDaylight(nowMs: number, lat: number | null | undefined, lng
   const sun = sunTimes(kamchatkaDate(new Date(nowMs)), lat, lng);
   if (!sun) return null;
   const now = kamchatkaMinute(nowMs);
-  if (now < sun.sunrise) return { text: `Рассвет в ${clock(sun.sunrise)}, закат в ${clock(sun.sunset)}`, late: null };
   if (now >= sun.sunset) return { text: `Солнце село в ${clock(sun.sunset)}`, late: null };
   const left = sun.sunset - now;
   return {
-    text: `До заката ${spanWords(left)} (${clock(sun.sunset)})`,
+    text: now < sun.sunrise
+      ? `Рассвет в ${clock(sun.sunrise)}, закат в ${clock(sun.sunset)}`
+      : `До заката ${spanWords(left)} (${clock(sun.sunset)})`,
     late: etaHours !== null && etaHours * 60 > left ? 'По этой оценке до точки дойдёте уже после заката.' : null,
   };
 }

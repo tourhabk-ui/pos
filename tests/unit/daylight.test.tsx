@@ -8,6 +8,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { renderToString } from 'react-dom/server';
 import { clock, daylightLine, fieldDaylight, roundTripHours, routeDaylight, spanWords, sunTimes } from '@/lib/weather/daylight';
 import { planDayDaylight } from '@/lib/planner/day-daylight';
+import { TripDayPlanSchema } from '@/lib/trips/trip-schema';
 import { RouteDaylightNote } from '@/components/routes/RouteDaylightNote';
 
 const PKC = [53.02, 158.65] as const;
@@ -59,6 +60,10 @@ describe('длительность туда и обратно', () => {
   it('часы записаны только в одну сторону — не годятся', () => {
     expect(r({ durationHours: 1, distanceKm: 8, distanceNote: 'в одну сторону', activityType: 'winter_hiking' })).toBeNull();
     expect(r({ durationHours: 4, distanceKm: 13.5, distanceNote: 'в одну сторону' })).toBeNull();
+  });
+  it('мерим самым медленным шагом, что бы ни стояло в сложности', () => {
+    expect(r({ durationHours: 4, distanceKm: 12, distanceNote: 'в обе стороны' })).toBe(4);
+    expect(r({ durationHours: 3.8, distanceKm: 12, distanceNote: 'в обе стороны', difficulty: 'easy' })).toBeNull();
   });
   it('сторона не названа, машина, снегоход, многодневный, пусто — не годятся', () => {
     expect(r({ durationHours: 6, distanceKm: 12 })).toBeNull();
@@ -117,7 +122,8 @@ describe('на маршруте', () => {
     expect(f('15:07', null)?.late).toBeNull();
   });
   it('до рассвета и после заката', () => {
-    expect(f('08:00', 1)?.text).toMatch(/^Рассвет в 9:3/);
+    expect(f('08:00', 1)).toEqual({ text: expect.stringMatching(/^Рассвет в 9:3/), late: null });
+    expect(f('08:00', 10)?.late).not.toBeNull();
     expect(f('19:00', 1)).toEqual({ text: expect.stringMatching(/^Солнце село в 17:1/), late: null });
   });
 });
@@ -128,7 +134,12 @@ describe('день плана', () => {
     expect(planDayDaylight(d, '2026-12-30')).toBe(daylightLine('2027-01-01', 56.32, 160.84));
     expect(planDayDaylight(d, '2026-12-30T00:00:00.000Z')).toMatch(/^Светло с 9:(49|50) до 16:(49|50)$/);
   });
-  it('без даты, без точки и в свободный день — строки нет', () => {
+  it('сохранённая поездка помнит, что точка подставлена', () => {
+    const saved = TripDayPlanSchema.parse({ day: 1, zone: 'avachinsky', title: 'Тур', activityType: 'trekking', priceFrom: 0, priceTo: 0, coords: [...PKC], defaultTransport: 'jeep', pointUnknown: true });
+    expect(planDayDaylight(saved, '2027-01-01')).toBeNull();
+  });
+  it('без даты, без точки, с подставленной точкой и в свободный день — строки нет', () => {
+    expect(planDayDaylight({ day: 1, activityType: 'trekking', coords: [...PKC], pointUnknown: true }, '2027-01-01')).toBeNull();
     expect(planDayDaylight({ day: 1, activityType: 'trekking', coords: [...PKC] }, null)).toBeNull();
     expect(planDayDaylight({ day: 1, activityType: 'trekking' }, '2027-01-01')).toBeNull();
     expect(planDayDaylight({ day: 1, activityType: 'rest', coords: [...PKC] }, '2027-01-01')).toBeNull();

@@ -39,6 +39,8 @@ export const TripDayPlanSchema = z.object({
   priceFrom: z.number().min(0),
   priceTo: z.number().min(0),
   coords: z.tuple([z.number(), z.number()]),
+  /** Точки у тура нет, `coords` — подставленный город: светлое время дня по ней не считают (#5036). */
+  pointUnknown: z.boolean().optional(),
   defaultTransport: TRANSPORT,
   /** Род дня: без него смета не отличит прилёт от тура. Старые поездки — без. */
   type: z.enum(['arrival', 'activity', 'travel', 'rest', 'buffer', 'departure']).optional(),

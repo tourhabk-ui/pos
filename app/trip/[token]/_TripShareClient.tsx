@@ -36,6 +36,8 @@ interface DayPlan {
   priceFrom: number;
   priceTo: number;
   coords: [number, number];
+  /** Точки у тура нет, `coords` — подставленный город (движок плана). */
+  pointUnknown?: boolean;
   defaultTransport: string;
   /** Тур дня от движка — цена с единицей (lib/planner/day-price, #2304). */
   realPrice?: number;
