@@ -5,6 +5,7 @@
  * режем. Это проверка для тестов и журнала, а не обрезка ответа.
  */
 import { stripTags } from '@/lib/html/text';
+import { isLiveSourceFooterLine } from '@/lib/kuzmich/live-source-line';
 
 export const MESSENGER_WORD_LIMIT = 100;
 
@@ -12,7 +13,7 @@ export const MESSENGER_WORD_LIMIT = 100;
 export function proseOf(text: string): string {
   return stripTags(text)
     .split('\n')
-    .filter((l) => !/^\s*(?:[-•–]\s|\d+[.)]\s|\d+\s·)/.test(l))
+    .filter((l) => !/^\s*(?:[-•–]\s|\d+[.)]\s|\d+\s·)/.test(l) && !isLiveSourceFooterLine(l))
     .join('\n')
     .replace(/https?:\/\/\S+/g, ' ');
 }

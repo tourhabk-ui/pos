@@ -86,6 +86,8 @@ export interface ZoneWeather {
    * погоды без времени нет права называться «сегодня».
    */
   observedAt: string | null;
+  /** Когда мы получили этот ответ. На кэше — момент первого приёма, не сборки страницы. */
+  fetchedAt?: string | null;
 }
 
 /** «2026-12-05T12:00» по Камчатке (UTC+12, без летнего времени) → момент ISO; не разобралось — null. */
@@ -134,6 +136,7 @@ export async function getZoneWeather(key: ZoneKey): Promise<ZoneWeather | null> 
       elevationM: elev == null ? null : Math.round(elev),
       descRu: wmoDescriptionRu(code) ?? '',
       observedAt: kamchatkaLocalToIso(c?.time),
+      fetchedAt: new Date().toISOString(),
     };
     _cache.set(key, { data: weather, at: Date.now() });
     return weather;
@@ -184,17 +187,41 @@ async function fetchZoneWeather(key: ZoneKey): Promise<string> {
  * Detects Kamchatka zones mentioned in query text and returns zone-specific weather.
  * Returns empty string if no zones detected.
  */
-export async function getZoneWeatherForText(query: string): Promise<string> {
-  if (!query || query.length < 3) return '';
+function zonesNamedIn(query: string): ZoneKey[] {
   const lower = query.toLowerCase();
-
   const matched: ZoneKey[] = [];
   for (const key of Object.keys(ZONES) as ZoneKey[]) {
-    if (ZONES[key].keywords.some(kw => lower.includes(kw))) {
+    if (ZONES[key].keywords.some((kw) => lower.includes(kw))) {
       matched.push(key);
       if (matched.length >= 2) break;
     }
   }
+  return matched;
+}
+
+/** Метка Open-Meteo для заранее загруженной погоды зоны. Пусто — зона в вопросе не названа. */
+export async function zoneWeatherLive(query: string, now: number = Date.now()): Promise<import('@/lib/kuzmich/live-source-line').LiveStamp[]> {
+  const matched = zonesNamedIn(query);
+  if (matched.length === 0) return [];
+  const rows = await Promise.all(matched.map((k) => getZoneWeather(k)));
+  if (rows.every((r) => r === null)) {
+    return [{ kind: 'weather', source: 'Open-Meteo', verb: 'received', at: null, unavailable: true }];
+  }
+  const times = rows.map((r) => r?.fetchedAt).filter((t): t is string => !!t);
+  const at = times.length > 0 ? [...times].sort().pop() ?? null : null;
+  const age = at ? now - Date.parse(at) : null;
+  return [{
+    kind: 'weather',
+    source: 'Open-Meteo',
+    verb: 'received',
+    at,
+    saved: age !== null && age > 2 * 60_000,
+  }];
+}
+
+export async function getZoneWeatherForText(query: string): Promise<string> {
+  if (!query || query.length < 3) return '';
+  const matched = zonesNamedIn(query);
   if (!matched.length) return '';
 
   const results = await Promise.all(matched.map(k => fetchZoneWeather(k)));

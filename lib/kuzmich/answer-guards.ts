@@ -43,6 +43,7 @@ import { fixWrongZhPlaceNames, type ZhNameFix } from '@/lib/zh/place-names';
 import { guardOfferClaims, OFFER_HONEST_LINE } from '@/lib/kuzmich/offer-claim-guard';
 import { budgetHeadingLines } from '@/lib/kuzmich/tour-list-complete';
 import { fixBrandName, isNonTravelQuestion } from '@/lib/kuzmich/agent-off-topic';
+import { appendLiveSourceLine, stampsFromRuns, usedLiveStamps, type LiveStamp } from '@/lib/kuzmich/live-source-line';
 
 /** Где прозвучал ответ. Имя идёт в лог и в журнал проверок безопасности. */
 export type GuardSurface = 'telegram' | 'max' | 'web' | 'web-stream' | 'widget' | 'a2a';
@@ -77,6 +78,13 @@ export interface FinishInput {
    * второй блок под ответом был бы повтором.
    */
   sos?: boolean;
+  /**
+   * Источники заранее загруженного контекста хода (погода зоны, ленты).
+   * Показываются, только если вопрос или ответ про них. Инструменты — в `toolRuns.live`.
+   */
+  preloadedLive?: readonly LiveStamp[] | null;
+  /** Момент «сейчас» для подписи времени. В проде — часы сервера. */
+  now?: Date;
 }
 
 export interface FinishedAnswer {
@@ -191,11 +199,20 @@ export function finishKuzmichAnswer(raw: FinishInput): FinishedAnswer {
     : offered;
   // Вопрос «как оставить заявку» про названный тур — адрес карточки из вывода инструмента.
   const flagged = (input.lang ?? 'ru') === 'ru' ? appendTourApplyLink(routed, input.question, input.toolRuns) : routed;
+  // Строка источника — после проверок текста и до блока 112: блок не меняется,
+  // строка модели того же вида заменяется нашей (#5032).
+  const stamped = appendLiveSourceLine(flagged, usedLiveStamps({
+    question: input.question,
+    answer: flagged,
+    toolStamps: stampsFromRuns(input.toolRuns),
+    preloaded: input.preloadedLive ?? [],
+    nonTravel,
+  }), input.now);
 
   if (input.sos === false) {
-    return { text: flagged, emergency: false, distanceRemoved: distance.removed, safety, delivery };
+    return { text: stamped, emergency: false, distanceRemoved: distance.removed, safety, delivery };
   }
-  const sos = withSosBlock(flagged, input.question, input.lang ?? 'ru');
+  const sos = withSosBlock(stamped, input.question, input.lang ?? 'ru');
   return { text: sos.text, emergency: sos.emergency, distanceRemoved: distance.removed, safety, delivery };
 }
 
