@@ -7,6 +7,7 @@ import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { bookingFormToken } from '@/lib/bookings/form-token-client';
 import { photoSrc } from '@/lib/images/variant';
+import { PhoneInput } from '@/components/shared/PhoneInput';
 
 interface TourItem {
   item_id: string;
@@ -424,7 +425,7 @@ export default function SelectionClient({ code }: { code: string }) {
                     </div>
                     <div>
                       <label className="ds-label" htmlFor="selection-phone">Телефон *</label>
-                      <input id="selection-phone" className="ds-input" required type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+7 900 000 00 00" />
+                      <PhoneInput id="selection-phone" className="ds-input" required type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+7 900 000 00 00" />
                     </div>
                     <div>
                       <label className="ds-label" htmlFor="selection-email">Email *</label>

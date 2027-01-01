@@ -32,6 +32,7 @@ import { checkStayDates, submitStayRequest } from '@/lib/stay/stay-request-servi
 import { busyWithin, guestBusyText } from '@/lib/stay/busy-dates';
 import { issueRequestKey, requestPageLinks, STAY_FORM_KEY_NAME } from '@/lib/mcp/request-status';
 import { visitorFromHeaders } from '@/lib/funnel/record';
+import { leadPhone, LEAD_PHONE_INVALID } from '@/lib/leads/lead-phone';
 
 export const dynamic = 'force-dynamic';
 
@@ -45,8 +46,12 @@ const Schema = z.object({
   check_out:  z.string().regex(DATE, 'Укажите дату выезда'),
   guests:     z.coerce.number().int().min(1, 'Минимум 1 гость').max(50, 'Не больше 50 гостей'),
   name:       z.string().overwrite(oneLine).min(2, 'Имя: минимум 2 символа').max(120),
-  phone:      z.string().trim().min(10, 'Телефон слишком короткий').max(20, 'Телефон слишком длинный')
-                .regex(/^[+\d\s()-]+$/, 'Телефон: только цифры, пробелы, скобки и дефис'),
+  phone:      z.string().trim().max(30, LEAD_PHONE_INVALID).transform((v, ctx) => {
+    // По «12345» исполнителю некуда звонить: судит то же правило, что остальные заявки.
+    const phone = leadPhone(v);
+    if (!phone) { ctx.addIssue({ code: 'custom', message: LEAD_PHONE_INVALID }); return z.NEVER; }
+    return phone;
+  }),
   comment:    z.string().trim().max(1000, 'Комментарий: не больше 1000 символов').optional(),
   pd_consent: z.literal(true, { message: 'Нужно согласие на обработку персональных данных' }),
 });
