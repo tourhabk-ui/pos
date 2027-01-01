@@ -102,7 +102,7 @@ export default function TourDateField({ tourId, tourTitle, value, onChange, inpu
   // offers — в зависимостях эффекта календаря: новый массив на каждый рендер
   // зациклил бы перезапрос слотов.
   const calendarOffers = useMemo(
-    () => [{ tourId, tourName: tourTitle ?? '', nextDeparture: null, nextSlots: null }],
+    () => [{ tourId, tourName: tourTitle ?? '', nextDeparture: null }],
     [tourId, tourTitle],
   );
 

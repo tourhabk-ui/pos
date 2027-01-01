@@ -40,7 +40,7 @@ describe('одна сборка карточки на API и страницу', 
     expect(PAGE).toMatch(/loadRouteDetail\(route\.id, \{ explain: false, countView: false \}\)/);
     expect(PAGE).toMatch(/initialRoute=\{initialRoute\}/);
     // Через JSON — та же форма, что отдаёт API.
-    expect(PAGE).toMatch(/JSON\.parse\(JSON\.stringify\(detail\.data\)\)/);
+    expect(PAGE).toMatch(/JSON\.parse\(JSON\.stringify\(publicRouteDetail\(detail\.data\)\)\)/);
   });
 
   it('отказ сборки на сервере не роняет страницу и не молчит', () => {
