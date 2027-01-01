@@ -938,8 +938,10 @@ export const LIVE_STATUS_CSS = `
 .kh-live.kh-safety .alerts li i{align-self:flex-start;width:8px;height:8px;margin-top:6px}
 .kh-live.kh-safety .alerts .atx{font-size:14px;min-width:0}
 .kh-live.kh-safety .alerts .adesc{font-size:13px;line-height:1.4;color:var(--text-secondary)}
-.kh-live.kh-safety .alerts .ago{flex-basis:100%;padding-left:18px;font:400 12px/1.3 var(--font-outfit),system-ui,sans-serif}
+.kh-live.kh-safety .alerts .ago{flex-basis:100%;white-space:normal;padding-left:18px;font:400 12px/1.3 var(--font-outfit),system-ui,sans-serif}
 .kh-live.kh-safety .ticker.scroll:not(.open){height:190px}
+/* Стрелка «развернуть» стоит в правом нижнем углу — место под неё у каждой строки. */
+.kh-live.kh-safety .ticker:not(.open) .alerts li{padding-right:44px}
 .kh-live.kh-safety .ticker.open .alerts li:first-child .atx{padding-right:36px}
 .kh-live.kh-safety .ticker-more{min-height:44px;padding:0;font-size:13px;color:var(--ocean)}
 @media (prefers-reduced-motion:reduce){.kh-live.kh-safety .ticker.scroll:not(.open){height:auto}}
