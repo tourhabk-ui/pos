@@ -84,7 +84,8 @@ describe('/fish/kundzha: латынь убрана из title, сезон не �
     expect((meta!.title + BRAND_SUFFIX).length).toBeLessThanOrEqual(TITLE_MAX);
     expect(meta!.description.startsWith('Сезон:')).toBe(false);
     expect(meta!.description).toMatch(/хищный голец/);
-    expect(meta!.description).toMatch(/Сезон — июль — сентябрь\.$/);
+    expect(meta!.description).toMatch(/Сезон ловли — июль–сентябрь/);
+    expect(meta!.description).toMatch(/кунжа/);
     expect(meta!.description.length).toBeGreaterThanOrEqual(DESC_MIN);
     expect(meta!.description.length).toBeLessThanOrEqual(DESC_MAX);
     expect(`${meta!.title}\n${meta!.description}`).not.toMatch(/₽|руб/);

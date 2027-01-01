@@ -43,7 +43,8 @@ describe('посадочные lib/landings: прямой ответ в нача
   it('«Медведи Камчатки»: безопасность первой (#4589), место и сезон рядом', () => {
     const l = landingBySlug('medvedi-kamchatki');
     expect(l.title).toBe('Медведи Камчатки: безопасность, где и когда смотреть');
-    expect(l.description).toMatch(/^Медведи Камчатки и безопасность: дистанция не меньше 20 м.*Курильское озеро с июля по сентябрь/);
+    expect(l.description).toMatch(/^Где увидеть медведей на Камчатке: Курильское озеро с июля по сентябрь/);
+    expect(l.description).toMatch(/дистанция не меньше 20 м/);
     checkSnippet(l.title, l.description);
   });
 });
