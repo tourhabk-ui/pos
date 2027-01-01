@@ -76,7 +76,7 @@ export function FacetSections<T>({
               type="button"
               aria-expanded={isOpen}
               onClick={() => toggleSection(spec.id)}
-              className="flex w-full items-center justify-between gap-2 text-left min-h-[32px]"
+              className="flex w-full items-center justify-between gap-2 text-left min-h-[44px]"
             >
               <span className="text-[13px] font-semibold text-[var(--text-primary)]">
                 {spec.label}

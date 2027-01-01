@@ -94,18 +94,31 @@ const PINNED_OPENROUTER = 'anthropic/claude-opus-5.5';
  * По умолчанию руки по-прежнему на Anthropic; xai включается переменной.
  */
 const PINNED_XAI = 'grok-4.7';
+/**
+ * 01.01: снижение расхода xAI. grok-4.3 — из каталога xAI (GET api.x.ai/v1/models,
+ * прогон xai-claude-path-probe 48836552646) и docs.x.ai/developers/pricing:
+ * $1.25 / $0.20 (кэш) / $2.50 за млн против $2 / $0.50 / $6 у grok-4.7.
+ * Лёгкие роли и основная модель разметки идут на ней; код пишет grok-4.7.
+ */
+const PINNED_XAI_LIGHT = 'grok-4.3';
+const CHEAPER_XAI_HANDS: readonly string[] = [
+  '.github/workflows/claude.yml',
+  '.github/workflows/issue-triage.yml',
+  '.github/workflows/ci-sweeper.yml',
+];
 
 describe('модель руки задана явно', () => {
   for (const wf of HANDS) {
     const src = readFileSync(join(process.cwd(), wf), 'utf-8');
 
     it(`${wf} — модель в claude_args, а не по умолчанию action`, () => {
+      const xaiMain = wf === '.github/workflows/issue-triage.yml' || wf === '.github/workflows/ci-sweeper.yml' ? PINNED_XAI_LIGHT : PINNED_XAI;
       // С 03.11 модель выбирается переключателем провайдера (AGENTS_PROVIDER).
       // С 10.12 (слово владельца «переключи на antropic») по умолчанию —
       // Anthropic, `claude-opus-5-5`; при AGENTS_PROVIDER=openrouter — та же
       // голова `anthropic/claude-opus-5.5`. Строка замороженная целиком.
       expect(src).toContain(
-        `--model \${{ vars.AGENTS_PROVIDER == 'openrouter' && '${PINNED_OPENROUTER}' || vars.AGENTS_PROVIDER == 'xai' && '${PINNED_XAI}' || '${PINNED}' }}`,
+        `--model \${{ vars.AGENTS_PROVIDER == 'openrouter' && '${PINNED_OPENROUTER}' || vars.AGENTS_PROVIDER == 'xai' && '${xaiMain}' || '${PINNED}' }}`,
       );
     });
 
@@ -122,12 +135,20 @@ describe('модель руки задана явно', () => {
       );
     });
 
-    it(`${wf} — при AGENTS_PROVIDER=xai все роли моделей ведут на ${PINNED_XAI}, переходник берётся из main`, () => {
+    it(`${wf} — при AGENTS_PROVIDER=xai роли моделей закреплены явно`, () => {
       // Иначе Claude Code пошёл бы на api.x.ai с именем claude-haiku-… /
       // claude-sonnet-… и получил бы 404 на первом же служебном запросе.
       for (const v of ['ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL', 'CLAUDE_CODE_SUBAGENT_MODEL']) {
-        expect(src).toMatch(new RegExp(`${v}: \\$\\{\\{[^}]*AGENTS_PROVIDER == 'xai' && '${PINNED_XAI}'`));
+        const light = v === 'ANTHROPIC_DEFAULT_HAIKU_MODEL' || v === 'CLAUDE_CODE_SUBAGENT_MODEL';
+        const expected = (light && CHEAPER_XAI_HANDS.includes(wf)) || wf === '.github/workflows/ci-sweeper.yml' ? PINNED_XAI_LIGHT : PINNED_XAI;
+        expect(src).toMatch(new RegExp(`${v}: \\$\\{\\{[^}]*AGENTS_PROVIDER == 'xai' && '${expected}'`));
       }
+    });
+
+    it(`${wf} — принудительная модель подагентов только при xai там, где она удешевлена`, () => {
+      const force = "CLAUDE_CODE_SUBAGENT_MODEL_FORCE: ${{ vars.AGENTS_PROVIDER == 'xai' && '1' || '' }}";
+      if (CHEAPER_XAI_HANDS.includes(wf)) expect(src).toContain(force);
+      else expect(src).not.toContain('CLAUDE_CODE_SUBAGENT_MODEL_FORCE');
     });
 
     it(`${wf} — переходник xAI берётся из main отдельной выборкой и запускается именно оттуда`, () => {

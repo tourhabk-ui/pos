@@ -440,7 +440,7 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
           </p>
           <a className="tel" href={`tel:${PKC_INFO_PHONE.replace(/[^\d+]/g, '')}`} aria-label={PKC_INFO_PHONE}>
             <PhoneIcon />
-            <span>Справочная аэропорта: {PKC_INFO_PHONE}</span>
+            <span>Справочная аэропорта: <span className="whitespace-nowrap">{PKC_INFO_PHONE}</span></span>
           </a>
         </section>
 

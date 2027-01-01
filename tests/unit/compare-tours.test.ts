@@ -536,27 +536,21 @@ describe('исполнитель: резолвер, витрина, повтор
     expect(resolveMock).not.toHaveBeenCalled();
   });
 
-  it('итог за людей — groupTotalOn на первую дату, где мест хватит; без расписания — на первую дату окна', async () => {
+  it('число людей сравнение не учитывает: итог на компанию и «мест хватит» не называются', async () => {
     slotMock.mockResolvedValue({ state: 'found', date: '2027-07-19', remaining: 4 });
-    groupTotalMock.mockImplementation(async (tour: { id: number }) => ({ kind: 'total', total: tour.id === 901 ? 3000 : 36000 }));
+    groupTotalMock.mockResolvedValue({ kind: 'total', total: 3000 });
     const t = await compareToursForKuzmich({ tours: '901, 902', criteria: 'цена, ближайшая дата', people: '2' });
-    expect(slotMock).toHaveBeenCalledWith(901, 2, TODAY);
-    expect(slotMock).toHaveBeenCalledTimes(1);
-    expect(groupTotalMock).toHaveBeenCalledWith(expect.objectContaining({ id: 901 }), '2027-07-19', 2);
-    expect(groupTotalMock).toHaveBeenCalledWith(expect.objectContaining({ id: 902 }), '2027-07-15', 2);
-    expect(t).toContain('ID901: итого за 2 чел.: 3 000 ₽ — на 19 июля 2027 (первая дата, где мест хватит на 2 чел.)');
-    expect(t).toContain('ID902: итого за 2 чел.: 36 000 ₽ — на 15 июля 2027 (первая дата для заявки; расписания нет)');
-    expect(t).toContain('ID901: 19 июля 2027, свободно 4 — мест хватит на 2 чел.');
+    expect(slotMock).not.toHaveBeenCalled();
+    expect(groupTotalMock).not.toHaveBeenCalled();
+    expect(t).toContain('Число людей сравнение не учитывает');
+    expect(t).not.toMatch(/\d+ чел\.|мест хватит|Цена за|свободно \d/);
+    expect(t).toContain('ID901: 15');
   });
 
-  it('дата на группу с меткой (1543): цена и ближайшая дата говорят «для заявки», числа и «мест хватит» нет', async () => {
-    slotMock.mockResolvedValue({ state: 'found', date: '2027-07-19', remaining: 4, vedar: true });
-    groupTotalMock.mockImplementation(async (tour: { id: number }) => ({ kind: 'total', total: tour.id === 901 ? 3000 : 36000 }));
-    const t = await compareToursForKuzmich({ tours: '901, 902', criteria: 'цена, ближайшая дата', people: '2' });
-    expect(t).toContain('ID901: итого за 2 чел.: 3 000 ₽ — на 19 июля 2027 (первая дата для заявки на 2 чел.; места не подтверждены оператором)');
-    expect(t).toContain('ID901: 19 июля 2027, места не подтверждены оператором — дату открыл Ведар;');
-    expect(t).toContain('Ближайшая дата для заявки на 2 чел.');
-    expect(t).not.toMatch(/мест хватит|свободно 4/);
+  it('строка «Группа» в ответе сравнения не выводится', async () => {
+    const t = await compareToursForKuzmich({ tours: '901, 902', criteria: 'цена, группа' });
+    expect(t).toContain('Размер группы сравнение не называет.');
+    expect(t).not.toMatch(/предел группы|одна заявка на сайте/);
   });
 
   it('продавец и часть слов — сравнения нет, номера туров в ответе, тур за человека не выбран', async () => {
@@ -579,26 +573,6 @@ describe('исполнитель: резолвер, витрина, повтор
     }
   });
 
-  it('итог за людей: «не смог проверить расписание», «даты не прочитались» и «нет даты» — разные исходы (§4.0)', async () => {
-    poolQuery.mockImplementation(async () => ({ rows: [facts({ keeps_schedule: null }), BETA] }));
-    groupTotalMock.mockResolvedValue({ kind: 'total', total: 36000 });
-    const unknownSchedule = await compareToursForKuzmich({ tours: '901, 902', criteria: 'цена', people: '2' });
-    expect(unknownSchedule).toContain('ID901: итог не посчитан: не смог проверить, ведёт ли тур расписание');
-    expect(unknownSchedule).not.toMatch(/ID901: [^\n]*расписания нет/);
-    expect(groupTotalMock).not.toHaveBeenCalledWith(expect.objectContaining({ id: 901 }), expect.anything(), expect.anything());
-    expect(slotMock).not.toHaveBeenCalled();
-
-    poolQuery.mockImplementation(async () => ({ rows: [ALFA, BETA] }));
-    slotMock.mockResolvedValue({ state: 'failed' });
-    const failed = await compareToursForKuzmich({ tours: '901, 902', criteria: 'цена', people: '2' });
-    expect(failed).toContain('ID901: итог не посчитан: даты не прочитались');
-    expect(failed).not.toMatch(/ID901: [^\n]*нет даты/);
-
-    slotMock.mockResolvedValue({ state: 'none' });
-    const none = await compareToursForKuzmich({ tours: '901, 902', criteria: 'цена', people: '2' });
-    expect(none).toContain('ID901: итог не посчитан: в пределах года нет даты, где мест хватит на 2 чел.');
-  });
-
   it('дата во входе названа в ответе: итог на неё — get_tour_availability (ревью 29.10)', async () => {
     const v = validateToolArgs('compare_tours', { tours: '901, 902', people: '2', date: '2027-08-01' });
     expect(v.ok).toBe(true);
@@ -616,12 +590,11 @@ describe('исполнитель: резолвер, витрина, повтор
     expect(resolveMock).not.toHaveBeenCalled();
   });
 
-  it('число людей не распознано — сказано, итог не считается', async () => {
+  it('число людей не распознано — итог всё равно не считается', async () => {
     const t = await compareToursForKuzmich({ tours: '901, 902', people: 'много' });
-    expect(t).toContain('Число людей «много» не распознано (нужно 1–30)');
+    expect(t).toContain('Число людей сравнение не учитывает');
     expect(groupTotalMock).not.toHaveBeenCalled();
   });
-
   it('неизвестный критерий назван в ответе', async () => {
     const t = await compareToursForKuzmich({ tours: '901, 902', criteria: 'цена, безопасность' });
     expect(t).toMatch(/Не сравниваю: «безопасность» — правила безопасности тура — get_tour_details/);

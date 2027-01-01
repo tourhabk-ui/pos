@@ -29,6 +29,8 @@ import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
 import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
 import { STAY_REQUEST_FORM_TOOL, toolParam } from '@/lib/webmcp/form-attrs';
 import { useWebMcpFormSync } from '@/hooks/use-webmcp-form-sync';
+import { PhoneInput } from '@/components/shared/PhoneInput';
+import { leadPhoneProblem } from '@/lib/leads/lead-phone';
 
 type Delivered = 'owner' | 'platform' | 'none';
 
@@ -155,6 +157,8 @@ export function StayRequestForm({ accommodationId, phoneLabel, ownerOnMax }: {
       setError(guestBusyText(chosenBusy));
       return;
     }
+    const phoneProblem = leadPhoneProblem(phone);
+    if (phoneProblem) { setError(phoneProblem); return; }
     setSending(true);
     setError(null);
     try {
@@ -258,12 +262,12 @@ export function StayRequestForm({ accommodationId, phoneLabel, ownerOnMax }: {
         <input type="text" name="name" {...toolParam('Имя человека, оставляющего заявку')} required minLength={2} maxLength={120} autoComplete="name" value={name}
                onChange={e => setName(e.target.value)} className="ds-input w-full" />
       </label>
-      <label className="block">
-        <span className="ds-label">Телефон</span>
-        <input type="tel" name="phone" {...toolParam('Телефон для связи с хозяином, например +7 900 000 00 00')} required minLength={10} maxLength={20} autoComplete="tel" inputMode="tel"
+      <div>
+        <label htmlFor="stay-request-phone" className="ds-label">Телефон</label>
+        <PhoneInput id="stay-request-phone" type="tel" name="phone" {...toolParam('Телефон для связи с хозяином, например +7 900 000 00 00')} required minLength={10} maxLength={30} autoComplete="tel" inputMode="tel"
                placeholder="+7 900 000-00-00" value={phone}
                onChange={e => setPhone(e.target.value)} className="ds-input w-full" />
-      </label>
+      </div>
       <label className="block">
         <span className="ds-label">Комментарий (необязательно)</span>
         <textarea name="comment" {...toolParam('Комментарий хозяину, необязательно')} maxLength={1000} rows={2} value={comment}

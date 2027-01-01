@@ -23,8 +23,8 @@
 import { containsPattern, escapeLike } from '@/lib/db/like';
 import { oldNameMatchSql } from '@/lib/history/public';
 import { MATCHES_NAME_OR_ALIAS, NOT_MERGED } from '@/lib/places/aliases';
-import { requiredTermGroups, searchTerms } from './query-words';
-import { fuzzyMatchSql, normRu } from './fuzzy';
+import { isKindTerm, requiredTermGroups, searchTerms, sopkaTerms } from './query-words';
+import { fuzzyMatchSql, namedVolcanoSql, normRu } from './fuzzy';
 
 export interface SearchQuery {
   sql: string;
@@ -36,14 +36,28 @@ export interface SearchQuery {
  * шаблоном «содержит», $(n+2)..$(2n+1) — те же слова нормализованными для
  * нечёткого совпадения (lib/search/fuzzy, 21.11), последний — предел.
  * `cond(p, n)` — условие совпадения одного слова.
+ *
+ * Имя важнее рода (01.01.2027). Слова весили одинаково, и по «авачинская
+ * сопка» первой стояла Сопка Горячая, а Авачинского вулкана среди маршрутов
+ * не было вовсе. Когда в запросе есть и имя, и род, первый ключ порядка —
+ * совпавшие имена (`nameFirst`). `volcano` — чем запись доказывает, что она
+ * вулкан: так ей отвечает «сопка» при имени.
  */
-function byWords(q: string, limit: number, cond: (param: string, norm: string) => string) {
+function byWords(q: string, limit: number, cond: (param: string, norm: string) => string, volcano: string) {
   const terms = searchTerms(q);
   const k = terms.length;
-  const conds = terms.map((_, i) => cond(`$${i + 2}`, `$${i + 2 + k}`));
+  const sopka = sopkaTerms(terms);
+  const conds = terms.map((_, i) => {
+    const own = cond(`$${i + 2}`, `$${i + 2 + k}`);
+    return sopka[i] ? `${own} OR ${volcano}` : own;
+  });
+  const count = (list: readonly string[]) => list.map((c) => `(${c})::int`).join(' + ');
+  const names = conds.filter((_, i) => !isKindTerm(terms[i]));
+  const mixed = names.length > 0 && names.length < terms.length;
   return {
     where: conds.map((c) => `(${c})`).join(' OR '),
-    hits: conds.map((c) => `(${c})::int`).join(' + '),
+    hits: count(conds),
+    nameFirst: mixed ? `(${count(names)}) DESC, ` : '',
     limit: `$${2 * k + 2}`,
     params: [escapeLike(q.trim()), ...terms.map(containsPattern), ...terms.map(normRu), limit] as Array<string | number>,
   };
@@ -55,7 +69,7 @@ function byWords(q: string, limit: number, cond: (param: string, norm: string) =
  * `old_name`: выдача подписывает его как старое.
  */
 export function placesSearchQuery(q: string, limit: number): SearchQuery {
-  const w = byWords(q, limit, (p, n) => `(${MATCHES_NAME_OR_ALIAS('p', p)} OR ${fuzzyMatchSql('p.name', n)})`);
+  const w = byWords(q, limit, (p, n) => `(${MATCHES_NAME_OR_ALIAS('p', p)} OR ${fuzzyMatchSql('p.name', n)})`, `${namedVolcanoSql('p.name')} OR p.location_type = 'volcano'`);
   return {
     sql: `SELECT p.id, p.name AS title, p.location_type, (${w.hits}) AS hits, old.name AS old_name
        FROM places p
@@ -63,7 +77,7 @@ export function placesSearchQuery(q: string, limit: number): SearchQuery {
       WHERE p.is_visible = TRUE AND ${NOT_MERGED('p')}
         AND (${w.where} OR old.name IS NOT NULL)
       ORDER BY (old.name IS NOT NULL) DESC,
-               hits DESC,
+               ${w.nameFirst}hits DESC,
                CASE WHEN p.name ILIKE $1 THEN 0 ELSE 1 END,
                LENGTH(p.name) ASC
       LIMIT ${w.limit}`,
@@ -77,13 +91,13 @@ export function placesSearchQuery(q: string, limit: number): SearchQuery {
  * (COALESCE(ark_id, id)): по нему строится ссылка /routes/[id].
  */
 export function routesSearchQuery(q: string, limit: number): SearchQuery {
-  const w = byWords(q, limit, (p, n) => `(title ILIKE ${p} OR ${fuzzyMatchSql('title', n)})`);
+  const w = byWords(q, limit, (p, n) => `(title ILIKE ${p} OR ${fuzzyMatchSql('title', n)})`, namedVolcanoSql('title'));
   return {
     sql: `SELECT COALESCE(ark_id, id) AS id, title, category, (${w.hits}) AS hits
        FROM kamchatka_routes
       WHERE is_visible = TRUE AND merged_into_id IS NULL
         AND (${w.where})
-      ORDER BY hits DESC,
+      ORDER BY ${w.nameFirst}hits DESC,
                CASE WHEN title ILIKE $1 THEN 0 ELSE 1 END,
                LENGTH(title) ASC
       LIMIT ${w.limit}`,
@@ -125,15 +139,15 @@ export function routePickMatch(q: string): RoutePickMatch {
   return { matches, params };
 }
 
-/** Парки: справочник маленький, до трёх строк. */
+/** Парки: справочник маленький, до трёх строк. Вулканом парк не бывает, даже «Вулканы Камчатки». */
 export function parksSearchQuery(q: string): SearchQuery {
-  const w = byWords(q, 3, (p, n) => `(display_name ILIKE ${p} OR ${fuzzyMatchSql('display_name', n)})`);
+  const w = byWords(q, 3, (p, n) => `(display_name ILIKE ${p} OR ${fuzzyMatchSql('display_name', n)})`, 'FALSE');
   return {
     sql: `SELECT slug, display_name, (${w.hits}) AS hits
        FROM parks
       WHERE is_active = TRUE
         AND (${w.where})
-      ORDER BY hits DESC,
+      ORDER BY ${w.nameFirst}hits DESC,
                CASE WHEN display_name ILIKE $1 THEN 0 ELSE 1 END,
                display_name
       LIMIT ${w.limit}`,

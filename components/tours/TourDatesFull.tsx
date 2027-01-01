@@ -22,7 +22,7 @@ export default function TourDatesFull({
   selectionHint?: string | null;
 }) {
   // Новый массив на каждый рендер зациклил бы перезапрос слотов.
-  const offers = useMemo(() => [{ tourId, tourName: tourTitle, nextDeparture: null, nextSlots: null }], [tourId, tourTitle]);
+  const offers = useMemo(() => [{ tourId, tourName: tourTitle, nextDeparture: null }], [tourId, tourTitle]);
   return (
     <AvailabilityCalendar
       offers={offers}

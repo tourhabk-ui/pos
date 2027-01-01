@@ -73,10 +73,10 @@ describe('сайт партнёра — его витрина', () => {
     expect(screen.getByRole('link', { name: /Позвонить: \+7 914 782-22-22/ }).getAttribute('href')).toBe('tel:+79147822222');
   });
 
-  it('группа тура не ограничена (1342) — «группа не ограничена», а не «5–10 чел.»', () => {
+  it('группа тура не ограничена (1342) — размер группы не показывается', () => {
     show(data({}, [tour({ group_size_unlimited: true })]));
     const c = within(screen.getByRole('article', { name: 'Осенняя рыбалка на кижуча' }));
-    expect(c.getByText('группа не ограничена')).toBeTruthy();
+    expect(c.queryByText('группа не ограничена')).toBeNull();
     expect(c.queryByText('группа 5–10 чел.')).toBeNull();
   });
 
@@ -89,7 +89,7 @@ describe('сайт партнёра — его витрина', () => {
     const price = tourPriceText({ base_price: '28000', price_unit: 'per_day_per_person' }).replace(/\s/g, ' ');
     expect(price).toMatch(/^28 000 ₽ \S/);
     expect(c.getByText((_, el) => el?.tagName === 'P' && (el.textContent ?? '').replace(/\s/g, ' ') === price)).toBeTruthy();
-    expect(c.getByText('группа 5–10 чел.')).toBeTruthy();
+    expect(c.queryByText('группа 5–10 чел.')).toBeNull();
     expect(c.getByText('+ Размещение на базе')).toBeTruthy();
     expect(c.getByText('— Трансфер до базы и обратно — отдельно, от 7 000 ₽')).toBeTruthy();
     expect(c.getByRole('link', { name: /Свободные даты на Ведаре/ }).getAttribute('href'))

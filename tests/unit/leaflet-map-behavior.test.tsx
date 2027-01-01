@@ -43,10 +43,17 @@ const h = vi.hoisted(() => {
     onMap: [] as unknown[],
     clustered: [] as unknown[],
     roCallbacks: [] as Array<() => void>,
+    /** Слои подложки по порядку появления; событие — как его сообщил бы Leaflet. */
+    tileLayers: [] as Array<(type: string, tile?: number) => void>,
     /** Где точка ляжет на экране карты после подгонки (подменяется в тесте). */
     toPixel: ((p: [number, number]) => ({ x: 600 + (p[1] - 158) * 10, y: 400 })) as (p: [number, number]) => { x: number; y: number },
   };
   const layer = () => ({ addTo() { return this; }, remove() {}, on() { return this; }, setUrl() {} });
+  const tiles = () => {
+    const on: Array<[string, (e: { tile: unknown }) => void]> = [];
+    state.tileLayers.push((type, tile) => { for (const [t, cb] of on) if (t === type) cb({ tile }); });
+    return { ...layer(), on(type: string, cb: (e: { tile: unknown }) => void) { on.push([type, cb]); return this; } };
+  };
   const leaflet = {
     Control: { Attribution: { prototype: { options: {} as Record<string, unknown> } } },
     latLng: (lat: number, lng: number) => ({ lat, lng }),
@@ -77,7 +84,7 @@ const h = vi.hoisted(() => {
       };
     },
     control: { zoom: () => layer(), attribution: () => layer() },
-    tileLayer: () => layer(),
+    tileLayer: () => tiles(),
     markerClusterGroup: () => ({
       clearLayers: () => { state.clustered.length = 0; },
       addLayer: (l: unknown) => { state.clustered.push(l); },
@@ -128,6 +135,7 @@ beforeEach(() => {
   h.state.onMap = [];
   h.state.clustered = [];
   h.state.roCallbacks = [];
+  h.state.tileLayers = [];
   h.state.toPixel = (p) => ({ x: 600 + (p[1] - 158) * 10, y: 400 });
   vi.stubGlobal('ResizeObserver', FakeResizeObserver);
   vi.stubGlobal('requestAnimationFrame', () => 0);
@@ -269,6 +277,66 @@ describe('плашка об отказе геолокации — над пол�
     rerender(<LeafletMap markers={[]} height="600px" showUserLocation bottomInset={0} />);
     expect(plaque()?.style.bottom).toBe('12px');
     expect(corner('.leaflet-bottom.leaflet-right')).toBe('');
+  });
+});
+
+// 01.01: тёмная пелена на всю карту закрывала места и линии, о которых сама
+// говорила «на месте», — без связи карта была чёрным экраном.
+describe('подложка не пришла', () => {
+  /** Слой просит тайлы и получает на каждый один и тот же ответ. */
+  const tiles = (layer: number, from: number, to: number, answer: 'tileload' | 'tileerror') => {
+    const say = h.state.tileLayers[layer];
+    for (let i = from; i < to; i++) { say('tileloadstart', i); say(answer, i); }
+  };
+  const noTiles = () => tiles(0, 0, 40, 'tileerror');
+  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 5)); });
+
+  it('об этом говорит плашка ниже середины карты, а не пелена поверх точек', async () => {
+    const told = vi.fn();
+    const { container } = await mounted(<LeafletMap markers={MARKERS} height="600px" onTilesMissing={told} />);
+    noTiles();
+    const note = container.querySelector('[data-tiles-missing]') as HTMLElement | null;
+    expect(note?.textContent).toMatch(/Подложка не загрузилась, точки и линии на месте/);
+    expect(container.querySelectorAll('[data-tiles-missing]')).toHaveLength(1);
+    // Не на всю карту, не под панелями верха (легенда планера, приборы на
+    // маршруте) и не на точке «вы здесь» в центре.
+    expect(note?.style.bottom).toBe('');
+    expect(note?.style.top).toBe('calc(50% + 28px)');
+    expect(told.mock.calls).toEqual([[true]]);
+    // Тёмный фон — у самой карты, под точками: иначе стеклянные панели не читаются.
+    expect((note?.parentElement as HTMLElement).style.background).toBe('rgb(42, 54, 66)');
+
+    // Часть тайлов — ещё не подложка; пришли все — слова и фон сняты, экран об этом узнал.
+    const host = note?.parentElement as HTMLElement;
+    tiles(0, 40, 45, 'tileload');
+    await settle();
+    expect(container.querySelector('[data-tiles-missing]')).toBeTruthy();
+    for (let i = 0; i < 40; i++) h.state.tileLayers[0]('tileunload', i);
+    await settle();
+    expect(container.querySelector('[data-tiles-missing]')).toBeNull();
+    expect(host.style.background).toBe('');
+    expect(told.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it('основу переключили — слова снимает и новый слой', async () => {
+    const told = vi.fn();
+    const ui = (base: 'scheme' | 'relief') => <LeafletMap markers={MARKERS} height="600px" baseLayer={base} onTilesMissing={told} />;
+    const { container, rerender } = await mounted(ui('scheme'));
+    noTiles();
+    rerender(ui('relief'));
+    expect(container.querySelector('[data-tiles-missing]')).toBeTruthy();
+    tiles(h.state.tileLayers.length - 1, 0, 6, 'tileload');
+    await settle();
+    expect(container.querySelector('[data-tiles-missing]')).toBeNull();
+    expect(told.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it('карту убрали — экран не остаётся со словами о прежней', async () => {
+    const told = vi.fn();
+    const { unmount } = await mounted(<LeafletMap markers={MARKERS} height="600px" onTilesMissing={told} />);
+    noTiles();
+    unmount();
+    expect(told.mock.calls).toEqual([[true], [false]]);
   });
 });
 

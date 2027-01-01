@@ -69,6 +69,7 @@ jobs:
     # самим экшеном, — чтобы отличить «рука не дошла до модели» от потери.
     outputs:
       hand_outcome: ${{ steps.hand.outcome }}
+      provider_blocked: ${{ steps.verdict.outputs.provider_blocked }}
       execution_file: ${{ steps.hand.outputs.execution_file }}
       # Номера собраны ДО агента: править список он уже не может.
       numbers: ${{ steps.pending.outputs.numbers }}
@@ -79,6 +80,21 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+
+      # Классификатор отказа — из main до агента: агент может переписать файлы
+      # рабочей копии, а итог разбора решает по этому скрипту.
+      - name: Классификатор отказа — из main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: scripts/hand-failure-kind.mjs
+          sparse-checkout-cone-mode: false
+          path: .hand-kind
+          persist-credentials: false
+
+      - name: Классификатор отказа — вне рабочей копии
+        run: cp .hand-kind/scripts/hand-failure-kind.mjs "$RUNNER_TEMP/hand-failure-kind.mjs"
 
       - name: Collect untriaged issues
         id: pending
@@ -153,6 +169,9 @@ jobs:
       - name: Run Claude triage
         id: hand
         if: steps.pending.outputs.count != '0'
+        # Отказ шага сам прогон не красит: итог решает шаг «Итог разбора» ниже.
+        # Нет кредитов у провайдера (402) — предупреждение, а не красный прогон.
+        continue-on-error: true
         uses: anthropics/claude-code-action@a1c1ca95b1c7d4bc259239f197fef687e3c00ebf # v1, ставит Claude Code 2.1.358
         # У агента нет токена GitHub с правом записи (22.12, слово владельца
         # «го»). Экшен сам пишет токен в .git/config (configureGitAuth: origin
@@ -167,13 +186,16 @@ jobs:
         # tests/unit/agent-write-jobs.test.ts.
         env:
           ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com' }}
-          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-haiku-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-haiku-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.3' || '' }}
           # AGENTS_PROVIDER=xai: Claude Code сам зовёт лёгкую и среднюю модели
           # (подагенты, служебные запросы) по своим именам claude-*; на api.x.ai
-          # таких нет, поэтому все роли ведут на grok-4.7. Вне xai пусто — как было.
+          # таких нет, поэтому основная модель разметки, HAIKU и подагенты идут на
+          # более дешёвой grok-4.3, а SONNET и OPUS остаются на grok-4.7. Вне xai пусто — как было.
           ANTHROPIC_DEFAULT_SONNET_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
           ANTHROPIC_DEFAULT_OPUS_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
-          CLAUDE_CODE_SUBAGENT_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
+          CLAUDE_CODE_SUBAGENT_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.3' || '' }}
+          # Без FORCE подагент с model: sonnet (poisk, razbor-vyvoda) остаётся на grok-4.7.
+          CLAUDE_CODE_SUBAGENT_MODEL_FORCE: ${{ vars.AGENTS_PROVIDER == 'xai' && '1' || '' }}
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
           # Предел ответа модели за один ход (слово владельца 19.11 «go»).
           # Разбор пишет короткий JSON, а без предела Claude Code просит
@@ -213,7 +235,7 @@ jobs:
           # экшен выпускает себе токен приложения с правом записи.
           github_token: ${{ github.token }}
           claude_args: |
-            --model ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-opus-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || 'claude-opus-5-5' }}
+            --model ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-opus-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.3' || 'claude-opus-5-5' }}
             --allowedTools "Read,Write,Glob,Grep"
             --max-turns 60
           show_full_output: true
@@ -238,6 +260,11 @@ jobs:
             2. Объём — один лейбл: size-S (до пары файлов), size-M (несколько
                файлов, без миграций схемы), size-L (миграции БД, авторизация,
                архитектура, много файлов). При сомнении — больший размер.
+            Если задача явно больше одного прогона руки (120 ходов): много
+            несвязанных правок, несколько подсистем — добавь лейблы size-L,
+            needs-owner и «разбить» и начни комментарий со слова «Разбить».
+            Такую задачу руке целиком не отдавать.
+
             3. Маршрутизация:
                - type-safety ИЛИ type-money ИЛИ size-L → добавь лейбл needs-owner.
                  Конвейер НЕ запускать.
@@ -266,6 +293,32 @@ jobs:
             {"kind": "environment" | "task", "summary": "<одна строка>", "detail": "<подробности>"}
             Шаг после тебя покажет его владельцу предупреждением в прогоне.
 
+      # ── Итог разбора: нет кредитов — не красный прогон (01.01) ─────────────
+      # Бесплатного запасного провайдера для Claude Code в репозитории нет:
+      # OpenRouter отвечал 401, DeepSeek пуст (#4943), Anthropic без купленных
+      # кредитов отвечает 400. Поэтому при 402 / spending-limit разбор
+      # пропускается с предупреждением «нет кредитов <провайдер>», задачи
+      # остаются без метки triaged до следующего раза. Другой отказ руки —
+      # красный, как раньше. Файл выполнения читается только как текст,
+      # скрипт из рабочей копии не исполняет ничего сверх этого.
+      - name: Итог разбора
+        id: verdict
+        if: always() && steps.hand.outcome == 'failure'
+        env:
+          HAND_EXECUTION_FILE: ${{ steps.hand.outputs.execution_file }}
+          PROVIDER: ${{ vars.AGENTS_PROVIDER || 'anthropic' }}
+        run: |
+          src="${HAND_EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}"
+          kind=$(node "$RUNNER_TEMP/hand-failure-kind.mjs" "$src" 2>/dev/null || echo other)
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          if [ "$kind" = "spending_limit" ]; then
+            echo "provider_blocked=true" >> "$GITHUB_OUTPUT"
+            echo "::warning title=provider-credits::нет кредитов ${PROVIDER}: провайдер ответил 402 / spending-limit, ночной разбор пропущен; бесплатного запасного провайдера нет"
+            exit 0
+          fi
+          echo "::error::Ночной разбор не выполнен — причина в шаге «Run Claude triage» (${kind})"
+          exit 1
+
       # ── Сообщение агента о проблеме (аудит инструкций 11.12, п. 3) ─────────
       # Агенту без человека нужен способ сказать «среда мешает» или «задача
       # неясна», иначе он молчит или обходит помеху. Он пишет
@@ -293,6 +346,32 @@ jobs:
             exit 0
           fi
           echo "::warning title=Агент сообщил о проблеме::$msg"
+
+      # Отметки для страницы «Пульса»: причина видна в списке шагов без чтения лога.
+      - name: 'Пульс: нет кредитов xAI'
+        if: always() && steps.verdict.outputs.provider_blocked == 'true' && vars.AGENTS_PROVIDER == 'xai'
+        continue-on-error: true
+        run: 'true'
+
+      - name: 'Пульс: нет кредитов Anthropic'
+        if: always() && steps.verdict.outputs.provider_blocked == 'true' && (vars.AGENTS_PROVIDER == '' || vars.AGENTS_PROVIDER == 'anthropic')
+        continue-on-error: true
+        run: 'true'
+
+      - name: 'Пульс: нет кредитов OpenRouter'
+        if: always() && steps.verdict.outputs.provider_blocked == 'true' && vars.AGENTS_PROVIDER == 'openrouter'
+        continue-on-error: true
+        run: 'true'
+
+      - name: 'Пульс: нет кредитов провайдера'
+        if: always() && steps.verdict.outputs.provider_blocked == 'true' && vars.AGENTS_PROVIDER != '' && vars.AGENTS_PROVIDER != 'xai' && vars.AGENTS_PROVIDER != 'anthropic' && vars.AGENTS_PROVIDER != 'openrouter'
+        continue-on-error: true
+        run: 'true'
+
+      - name: 'Пульс: лимит ходов'
+        if: always() && steps.verdict.outputs.kind == 'max_turns'
+        continue-on-error: true
+        run: 'true'
 
       # ── Расход руки — в книги (аудит 15.10, AC-1) ──────────────────────
       # К работе учёта usage-books уезжают ОДНИ СЧЁТЧИКИ, а не файл выполнения.
@@ -403,6 +482,7 @@ jobs:
           gh label create needs-owner    --color D93F0B --description "Решение за владельцем (safety/деньги/крупное)" 2>/dev/null
           gh label create size-S         --color C2E0C6 --description "Мелкая задача" 2>/dev/null
           gh label create size-M         --color FBCA04 --description "Средняя задача" 2>/dev/null
+          gh label create 'разбить'      --color B60205 --description "Задачу нужно разбить на части, рука не берёт целиком" 2>/dev/null
           gh label create size-L         --color B60205 --description "Крупная задача" 2>/dev/null
           gh label create type-bug       --color D73A4A --description "Баг" 2>/dev/null
           gh label create type-feature   --color A2EEEF --description "Фича" 2>/dev/null
@@ -419,7 +499,7 @@ jobs:
           NUMBERS: ${{ needs.triage.outputs.numbers }}
         run: |
           set -euo pipefail
-          allowed='["type-bug","type-feature","type-content","type-infra","type-safety","type-money","size-S","size-M","size-L","needs-owner","agent-proposal","triaged"]'
+          allowed='["type-bug","type-feature","type-content","type-infra","type-safety","type-money","size-S","size-M","size-L","needs-owner","agent-proposal","triaged","разбить"]'
           # Одна строка на задачу, лейблы повторов складываются. Безопасность,
           # деньги и крупное решает владелец: needs-owner ставится, а
           # agent-proposal снимается кодом, а не словами промпта. Без типа или
@@ -434,10 +514,13 @@ jobs:
                 | {number, labels: $l, comment: ((.comment // "") | tostring | .[0:1500])})
             | group_by(.number) | .[]
             | (map(.labels) | add) as $l
-            | (($l | any(. == "needs-owner" or . == "type-safety" or . == "type-money" or . == "size-L"))
+            | (($l | any(. == "needs-owner" or . == "type-safety" or . == "type-money" or . == "size-L" or . == "разбить"))
                or ($l | any(startswith("type-")) | not) or ($l | any(startswith("size-")) | not)) as $owner
             | {number: .[0].number,
-               labels: ((if $owner then $l + ["needs-owner"] - ["agent-proposal"] else $l end) + ["triaged"] | unique),
+               labels: ((if $owner then
+                         (if ($l | index("разбить")) != null then ($l - ["size-S","size-M"]) + ["size-L","needs-owner"] - ["agent-proposal"]
+                          else $l + ["needs-owner"] - ["agent-proposal"] end)
+                        else $l end) + ["triaged"] | unique),
                comment: (map(.comment | select(. != "")) | .[0] // "")}' "$RUNNER_TEMP/agent/triage.json" > "$RUNNER_TEMP/rows.jsonl"
           while read -r row; do
             n=$(jq -r .number <<<"$row")
@@ -446,6 +529,70 @@ jobs:
             gh issue edit "$n" --add-label "$labels"
             [ -z "$comment" ] || gh issue comment "$n" --body "$comment"
           done < "$RUNNER_TEMP/rows.jsonl"
+
+  # ── Задачи, на которых рука упёрлась в лимит ходов (01.01) ──────────────
+  # Отдельная работа без агента: идёт и тогда, когда у провайдера нет кредитов.
+  # Причина — аннотации экшена; номер задачи — артефакт hand-handoff-<номер>.
+  triage-oversized:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      issues: write
+    steps:
+      - name: Задачи выше лимита ходов — разбить
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          since=$(date -u -d '7 days ago' +%Y-%m-%d)
+          runs=$(gh api "repos/$REPO/actions/workflows/claude.yml/runs?status=failure&created=%3E%3D$since&per_page=100" \
+            --jq '.workflow_runs[] | select(.event != "push") | .id') || {
+            echo "::warning::Прогоны руки не прочитаны — крупные задачи не проверены"; exit 0; }
+          seen=" "
+          gh label create 'разбить' --color B60205 --description "Задачу нужно разбить на части, рука не берёт целиком" 2>/dev/null || true
+          gh label create size-L --color B60205 --description "Крупная задача" 2>/dev/null || true
+          gh label create needs-owner --color D93F0B --description "Решение за владельцем (safety/деньги/крупное)" 2>/dev/null || true
+          for run in $runs; do
+            job=$(gh api "repos/$REPO/actions/runs/$run/jobs?per_page=100" --jq '[.jobs[] | select(.name == "claude")][0].id // empty') || continue
+            [ -n "$job" ] || continue
+            hit=$(gh api "repos/$REPO/check-runs/$job/annotations?per_page=100" \
+              --jq '[.[] | select(.message | startswith("Execution failed: Reached maximum number of turns ("))] | length') || continue
+            [ "$hit" != "0" ] || continue
+            n=$(gh api "repos/$REPO/actions/runs/$run/artifacts?per_page=100" \
+              --jq '[.artifacts[].name | select(test("^hand-handoff-[0-9]+$")) | sub("^hand-handoff-"; "")][0] // empty') || continue
+            if ! [[ "$n" =~ ^[0-9]+$ ]]; then
+              echo "Прогон руки $run упёрся в лимит ходов, номер задачи не найден"
+              continue
+            fi
+            case "$seen" in *" $n "*) continue;; esac
+            seen="$seen$n "
+            echo "::warning title=hand-max-turns::задача #$n упёрлась в лимит ходов (прогон руки $run)"
+            info=$(gh api "repos/$REPO/issues/$n") || continue
+            [ "$(jq -r '.state' <<<"$info")" = open ] || continue
+            [ "$(jq -r '.pull_request == null' <<<"$info")" = true ] || continue
+            # Уже размечена — повторно не трогаем.
+            if jq -e '[.labels[].name] | index("разбить") != null' <<<"$info" >/dev/null; then
+              continue
+            fi
+            # Владелец мог снять метку и вернуть задачу руке. Историю не прочли — не меняем.
+            history=$(gh api --paginate "repos/$REPO/issues/$n/events?per_page=100" \
+              --jq '.[] | select(.event == "labeled") | .label.name') || continue
+            if grep -qx 'разбить' <<<"$history"; then
+              continue
+            fi
+            gh api -X POST "repos/$REPO/issues/$n/labels" -f 'labels[]=size-L' -f 'labels[]=needs-owner' -f 'labels[]=разбить' >/dev/null || continue
+            for l in size-M size-S agent-proposal; do
+              gh api -X DELETE "repos/$REPO/issues/$n/labels/$l" >/dev/null 2>&1 || true
+            done
+            gh issue comment "$n" --body "Рука упёрлась в лимит ходов на этой задаче (прогон $GITHUB_SERVER_URL/$REPO/actions/runs/$run). Задачу нужно разбить на части: поставлены size-L, needs-owner и «разбить», agent-proposal снят." || true
+          done
 
   # ── Расход руки — в книги llm_usage_log (аудит 15.10, AC-1) ─────────────
   #

@@ -57,6 +57,7 @@ import { publicTourSql } from '@/lib/tours/public-visibility';
 import { nearestFreeDateInWindowSql, nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { untrustedField } from '@/lib/ai/untrusted';
+import { askedNotFoundLines, queryAskedNotFound, type AskedNotFoundSummary } from '@/lib/analytics/asked-not-found';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -144,6 +145,8 @@ interface PlatformMetrics {
   // Details
   newLeads: LeadDetail[] | null;
   toursNoSlots: { total: number; items: TourNoSlot[] } | null;
+  /** Что ИИ-агенты спрашивали через MCP и не нашли за неделю (#5019). */
+  askedNotFound: AskedNotFoundSummary | null;
   /** Что не прочиталось — имена для журнала прогона. */
   unread: string[];
 }
@@ -219,6 +222,7 @@ async function collectMetrics(period: DigestPeriod): Promise<PlatformMetrics> {
     kuzmichAnswersDay,
     newLeads,
     toursNoSlots,
+    askedNotFound,
   ] = await Promise.all([
     count('заявки за сутки', `SELECT COUNT(*) AS cnt FROM leads WHERE ${realLead} AND ${during('created_at')}`, day),
     count('заявки за неделю', `SELECT COUNT(*) AS cnt FROM leads WHERE ${realLead} AND ${during('created_at')}`, week),
@@ -263,6 +267,9 @@ async function collectMetrics(period: DigestPeriod): Promise<PlatformMetrics> {
         items: r.rows.map((t): TourNoSlot => ({ id: t.id, title: t.title, operator_name: t.operator_name })),
       };
     }),
+
+    // Пустые ответы MCP за неделю — список работы для данных и страниц (#5019).
+    read('пустые ответы MCP', () => queryAskedNotFound()),
   ]);
 
   return {
@@ -275,6 +282,7 @@ async function collectMetrics(period: DigestPeriod): Promise<PlatformMetrics> {
     kuzmichAnswersDay,
     newLeads,
     toursNoSlots,
+    askedNotFound,
     unread,
   };
 }
@@ -518,6 +526,10 @@ export async function GET(request: NextRequest) {
     const more = noSlots.total - noSlots.items.length;
     lines.push(``, `В сезоне, но без свободных дат на ${NO_SLOTS_DAYS} дней — ${noSlots.total}: ${names}${more > 0 ? ` и ещё ${more}` : ''}`);
   }
+
+  // ── Спрашивали — не нашли (#5019) ─────────────────────────────────────────
+  // Запросы агентов — чужой текст: экранируется каждая строка.
+  lines.push(``, ...askedNotFoundLines(metrics.askedNotFound, UNREAD).map(escapeLine));
 
   // ── Блок с лидами ─────────────────────────────────────────────────────────
   if (metrics.newLeads === null) {

@@ -9,6 +9,7 @@ import {
   type MapBaseLayer,
   type MapOverlaysState,
 } from '@/lib/map/map-layers';
+import { AREAS_GAPS_RU } from '@/lib/map/protected-areas';
 
 export interface MapLayersPopoverProps {
   open: boolean;
@@ -20,6 +21,8 @@ export interface MapLayersPopoverProps {
   satelliteNotice?: string | null;
   quakeCount?: number;
   closuresCount?: number;
+  /** Границы территорий не прочитались: пустая карта без них не значит «заповедников нет». */
+  areasFailed?: boolean;
   triggerRef?: React.RefObject<HTMLButtonElement | null>;
 }
 
@@ -27,7 +30,7 @@ export interface MapLayersPopoverProps {
  * Единый поповер «Слои» для /map v2 (PR 3).
  *
  * - Основа (один вариант): Схема / Рельеф / Спутник.
- * - Поверх карты (переключатели): Закрытия / Землетрясения / Топ-16 МЧС.
+ * - Поверх карты (переключатели): Закрытия / Землетрясения / Топ-16 МЧС / Заповедники и парки.
  * - На 390 px не перекрывает SOS · 112 и полосу безопасности (max-height + скролл).
  * - Все кнопки не ниже 44 px, закрывается по Escape и клику снаружи.
  */
@@ -41,6 +44,7 @@ export function MapLayersPopover({
   satelliteNotice,
   quakeCount,
   closuresCount,
+  areasFailed = false,
   triggerRef,
 }: MapLayersPopoverProps) {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -176,6 +180,14 @@ export function MapLayersPopover({
             );
           })}
         </div>
+        {!areasFailed && overlays.protectedAreas && (
+          <p className="mt-1 text-xs leading-snug text-[var(--text-muted)]">{AREAS_GAPS_RU}</p>
+        )}
+        {areasFailed && overlays.protectedAreas && (
+          <p role="status" className="mt-2 rounded-lg border border-[var(--warning)] bg-[var(--bg-primary)] px-2.5 py-2 text-xs leading-snug text-[var(--text-primary)]">
+            Границы заповедников и парков не загрузились.
+          </p>
+        )}
       </div>
     </div>
   );

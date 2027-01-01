@@ -22,6 +22,7 @@ import {
 } from '@/lib/map/v2-helpers';
 import { MapCategoryOptions } from '@/components/map/MapCategoryOptions';
 import { FoundTitle, PlacesNotFound, SearchReadingNote } from '@/components/map/MapSearchText';
+import { AREA_EMPTY, AREA_WORDS, MapAreaChips, type MapAreaState } from '@/components/map/MapAreaChips';
 import { MapSearchCatalog } from '@/components/map/MapSearchCatalog';
 import { MapToursToggle } from '@/components/map/MapToursToggle';
 import type { CatalogSearch } from '@/hooks/use-map-catalog-search';
@@ -68,6 +69,8 @@ export interface MapSearchState {
 export const PLACES_BEFORE_CATALOG = 5;
 
 export interface MapDesktopPanelProps {
+  /** Часть карты (#5020): `places` приходят уже отобранными; при запросе не действует. */
+  area?: MapAreaState;
   collapsed: boolean;
   onToggleCollapse: () => void;
   searchQuery: string;
@@ -94,6 +97,7 @@ export interface MapDesktopPanelProps {
 }
 
 export function MapDesktopPanel({
+  area,
   collapsed,
   onToggleCollapse,
   searchQuery,
@@ -116,7 +120,7 @@ export function MapDesktopPanel({
   onHoverPlace,
   hoveredPlaceId = null,
 }: MapDesktopPanelProps) {
-  const filterKey = `${activeFilter}|${top16Active ? '1' : '0'}|${withTours ? '1' : '0'}|${searchQuery}`;
+  const filterKey = `${activeFilter}|${top16Active ? '1' : '0'}|${withTours ? '1' : '0'}|${searchQuery}|${area?.on ? places.length : ''}`;
   const [batchState, setBatchState] = useState<{ key: string; count: number }>({
     key: filterKey,
     count: MAP_LIST_BATCH_SIZE,
@@ -218,7 +222,7 @@ export function MapDesktopPanel({
                   type="button"
                   onClick={() => onSelectPreset('all')}
                   className={`min-h-[40px] px-1 py-1.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap tabular-nums border ${
-                    !top16Active && activeFilter === 'all' && !withTours
+                    !top16Active && activeFilter === 'all' && !withTours && !area?.on
                       ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
                       : 'bg-[var(--bg-card)] text-[var(--text-primary)] border-[var(--border)] hover:bg-[var(--bg-hover)]'
                   }`}
@@ -258,6 +262,13 @@ export function MapDesktopPanel({
                 <MapToursToggle on={withTours} count={toursCount} onChange={onWithTours} />
               )}
 
+              {area && (area.hereCount !== null || area.on) && (
+                <div role="group" aria-label="Места по видимой части карты" className="flex flex-wrap items-center gap-1.5">
+                  <MapAreaChips area={area} />
+                  {area.on && <p role="status" className="text-xs text-[var(--text-secondary)] tabular-nums">{`${AREA_WORDS}: ${places.length}`}</p>}
+                </div>
+              )}
+
               {/* Кнопка «Спросить Кузьмича про этот район» */}
               <Link
                 href={kuzmichHref}
@@ -280,7 +291,7 @@ export function MapDesktopPanel({
                 </>
               ) : places.length === 0 ? (
                 <p className="text-sm text-[var(--text-muted)] py-4 text-center">
-                  {allCount > 0
+                  {area?.on ? AREA_EMPTY : allCount > 0
                       ? 'По этому фильтру мест не найдено. Попробуйте выбрать «Все».'
                       : 'Список мест не загрузился. Проверьте связь и обновите страницу.'}
                 </p>

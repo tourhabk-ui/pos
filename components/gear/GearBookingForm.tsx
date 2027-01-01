@@ -12,6 +12,8 @@ import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { GEAR_REQUEST_FORM_TOOL, toolParam } from '@/lib/webmcp/form-attrs';
 import { useWebMcpFormSync } from '@/hooks/use-webmcp-form-sync';
 import { photoSrc } from '@/lib/images/variant';
+import { PhoneInput } from '@/components/shared/PhoneInput';
+import { leadPhoneProblem } from '@/lib/leads/lead-phone';
 
 interface GearItem {
   id: string;
@@ -128,7 +130,8 @@ export function GearBookingForm({ gear, onBookingComplete, onCancel }: GearBooki
 
     if (!form.name.trim()) newErrors.name = 'Введите имя';
     if (!form.email.trim()) newErrors.email = 'Введите email';
-    if (!form.phone.trim()) newErrors.phone = 'Введите телефон';
+    const phoneProblem = form.phone.trim() ? leadPhoneProblem(form.phone) : 'Введите телефон';
+    if (phoneProblem) newErrors.phone = phoneProblem;
     if (!form.startDate) newErrors.startDate = 'Выберите дату начала';
     if (!form.endDate) newErrors.endDate = 'Выберите дату окончания';
 
@@ -312,7 +315,7 @@ export function GearBookingForm({ gear, onBookingComplete, onCancel }: GearBooki
 
             <div>
               <label htmlFor="gear-booking-phone" className="block text-sm font-medium mb-2">Телефон *</label>
-              <input
+              <PhoneInput
                 id="gear-booking-phone"
                 name="phone"
                 {...toolParam('Телефон для связи с прокатом, например +7 900 000 00 00')}

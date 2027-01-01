@@ -98,6 +98,7 @@ export const DEVICE_STORAGE: readonly DeviceStorageEntry[] = [
   { file: 'app/watch/WatchClient.tsx', personal: 'own-session', holds: 'телефон руководителя группы — им открывается контроль выхода' },
   { file: 'app/request-resume/_ResumeClient.tsx', personal: 'own-session', holds: 'ключ заявки и её комментарий до отправки' },
   { file: 'lib/leads/lead-draft.ts', personal: 'own-session', holds: 'введённое в форму заявки (имя, телефон, комментарий, даты) на время входа перед заявкой; стирается, как только форма его подставила' },
+  { file: 'lib/kuzmich/shared-post.ts', personal: 'own-session', keys: ['vedar_shared_post'], holds: 'пост, которым человек поделился в Ведар, — от страницы /share до чата Кузьмича; чат его сразу стирает' },
   { file: 'lib/kuzmich/offline-queue.ts', personal: 'own-session', holds: 'вопросы Кузьмичу, заданные без сети, до отправки' },
 
   // --- его данные нарочно остаются на устройстве
@@ -114,6 +115,8 @@ export const DEVICE_STORAGE: readonly DeviceStorageEntry[] = [
   { file: 'hooks/useOfflineGPS.ts', personal: 'own-device', holds: 'последняя координата устройства', why: 'SOS и карта без сети' },
   { file: 'contexts/GeoContext.tsx', personal: 'own-device', holds: 'место устройства и режим геолокации', why: 'погода и обстановка рядом без повторного вопроса' },
   { file: 'lib/offline/last-fix.ts', personal: 'own-device', holds: 'точная последняя координата устройства и её точность на 30 суток', why: 'экран поля открывает нужный район, а экраны SOS показывают последнее место (не старше суток), пока телефон ищет себя' },
+  { file: 'lib/tours/compare-selection.ts', personal: 'none', keys: ['vedar_compare_tours'], holds: 'номера туров, отмеченных для сравнения (до четырёх)' },
+  { file: 'lib/tours/compare-snapshots.ts', personal: 'none', keys: ['vedar_compare_snapshots'], holds: 'снимки публичных фактов туров для сравнения без сети (название, цена, длительность, сезон, оператор — только имя)' },
   { file: 'lib/on-route/wp-progress.ts', personal: 'own-device', holds: 'номер пройденной точки маршрута', why: 'прогресс на маршруте без сети' },
   { file: 'lib/safety/register-submit.ts', personal: 'own-device', holds: 'случайный ключ повтора формы контроля возвращения', why: 'повтор той же формы узнаёт свою запись, а не создаёт вторую (§10)' },
   {
@@ -155,6 +158,7 @@ export const DEVICE_STORAGE: readonly DeviceStorageEntry[] = [
   { file: 'lib/client-errors/report.ts', personal: 'none', holds: 'очередь отчётов об ошибках: сообщение и адрес без строки запроса' },
   { file: 'lib/legal/consent.ts', personal: 'none', holds: 'выбор в окне согласия на cookie' },
   { file: 'lib/mesh/volcano-mesh.ts', personal: 'none', holds: 'случайный номер устройства' },
+  { file: 'lib/offline/auto-maps.ts', personal: 'none', holds: 'разрешение сохранять карты последних маршрутов и отметка о такой карте: маршрут, вес, дата' },
   { file: 'lib/offline/route-facts.ts', personal: 'none', holds: 'факты сохранённого маршрута: опасности, снаряжение, регистрация МЧС, медпомощь у точек, предупреждения' },
   { file: 'lib/offline/route-map-save.ts', personal: 'none', holds: 'отметка сохранённой карты маршрута' },
   { file: 'lib/preparation/storage.ts', personal: 'none', holds: 'план подготовки к маршруту: длительность, опыт, снаряжение' },

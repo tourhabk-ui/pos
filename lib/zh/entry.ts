@@ -148,7 +148,6 @@ export function zhFactDescription(t: {
   const bits = [
     priceZh(t),
     durationZh(t),
-    groupZh(t.max_participants, t.group_size_unlimited),
     seasonZh(t.season_start, t.season_end),
   ].filter((x): x is string => Boolean(x));
   const facts = bits.length > 0 ? bits.join('，') : '价格、时长与季节未填写';

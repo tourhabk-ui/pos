@@ -35,9 +35,10 @@
  * пакеты карты — растровая закачка OSM остаётся выключенной (M0, 28.08), но
  * полевой экран её больше не зовёт.
  */
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { preparePackStorage } from '@/lib/offline/route-map-save';
 
 const ROOT = process.cwd();
 const SRC = readFileSync(join(ROOT, 'app/planning/_PlanningClient.tsx'), 'utf-8');
@@ -93,12 +94,23 @@ describe('у сохранения карты нет немых выходов', 
 
   const lib = libSaveBody();
 
-  it('нет service worker — сказано, что сохранять нечем', () => {
-    expect(lib).toMatch(/!navigator\.serviceWorker\) \{\s*return \{ ok: false, error: '/);
+  // Проверка хранилища — одна на маршрут и на регион (01.01.2027), судится вызовом.
+  const worker = (active: unknown) => Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { ready: Promise.resolve({ active }) } });
+  const storage = (v: unknown) => Object.defineProperty(navigator, 'storage', { configurable: true, value: v });
+  afterEach(() => { vi.unstubAllGlobals(); Reflect.deleteProperty(navigator, 'serviceWorker'); Reflect.deleteProperty(navigator, 'storage'); });
+
+  it('сохранение маршрута спрашивает о хранилище и отдаёт его отказ', () => {
+    expect(lib).toMatch(/const room = await preparePackStorage\(plan\.mb\);\s*if \(!room\.ok\) return room;/);
+    expect(lib.indexOf('preparePackStorage(')).toBeLessThan(lib.indexOf('await downloadPackFiles'));
   });
 
-  it('service worker ещё не активен — сказано, а не проглочено', () => {
-    expect(lib).toMatch(/if \(!reg\.active\) \{\s*return \{ ok: false, error: '/);
+  it('нет service worker — сказано, что сохранять нечем', async () => {
+    expect(await preparePackStorage(10)).toEqual({ ok: false, error: expect.stringContaining('нет service worker') });
+  });
+
+  it('service worker ещё не активен — сказано, а не проглочено', async () => {
+    worker(null); vi.stubGlobal('caches', {});
+    expect(await preparePackStorage(10)).toEqual({ ok: false, error: expect.stringContaining('ещё не проснулось') });
   });
 
   it('исключение не глушится пустым catch', () => {
@@ -114,8 +126,18 @@ describe('у сохранения карты нет немых выходов', 
     expect(body.indexOf('setTileDl(null)')).toBeLessThan(body.indexOf('if (!res.ok)'));
   });
 
-  it('нет Cache Storage — сказано, что хранить негде', () => {
-    expect(lib).toMatch(/if \(typeof caches === 'undefined'\) \{\s*return \{ ok: false, error: '/);
+  it('нет Cache Storage — сказано, что хранить негде', async () => {
+    worker({});
+    expect(await preparePackStorage(10)).toEqual({ ok: false, error: expect.stringContaining('нет Cache Storage') });
+  });
+
+  it('места мало — отказ с числами; хватает или неизвестно — можно', async () => {
+    worker({}); vi.stubGlobal('caches', {});
+    storage({ estimate: async () => ({ quota: 100e6, usage: 50e6 }) });
+    expect(await preparePackStorage(60)).toEqual({ ok: false, error: 'Не хватит места: карта ~60 МБ, свободно ~50 МБ' });
+    expect(await preparePackStorage(20)).toMatchObject({ ok: true });
+    storage(undefined);
+    expect(await preparePackStorage(60)).toEqual({ ok: true, persisted: false });
   });
 });
 
@@ -169,12 +191,6 @@ describe('полевой экран сохраняет СВОИ пакеты и 
     expect(lib).toMatch(/Сохранено \$\{res\.saved\} из \$\{plan\.tiles\} файлов карты — не легли/);
     expect(body).toMatch(/setSaveMapError\(res\.warning\)/);
     expect(body).toMatch(/assemblePack\(routeId, res\.failed\.length, res\.persisted\)/);
-  });
-
-  it('место проверяется до закачки, а не после сотни мегабайт', () => {
-    expect(lib.indexOf('navigator.storage?.estimate')).toBeGreaterThan(-1);
-    expect(lib.indexOf('navigator.storage?.estimate')).toBeLessThan(lib.indexOf('await downloadPackFiles'));
-    expect(lib).toMatch(/Не хватит места: карта ~\$\{plan\.mb\} МБ/);
   });
 });
 

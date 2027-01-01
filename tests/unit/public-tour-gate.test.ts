@@ -201,7 +201,7 @@ describe('каждый публичный роут туров спрашивае
 // Проверка MCP 29.09: публичный MCP и Кузьмич — тоже витрина. Резолвер тура
 // смотрел только is_active и deleted_at: черновик находился картой и заявкой.
 describe('туры на пути Кузьмича и MCP — через тот же шлюз', () => {
-  const FILES = ['lib/kuzmich/tour-availability-tool.ts', 'lib/kuzmich/core.ts', 'lib/kuzmich/tour-compare-tool.ts'];
+  const FILES = ['lib/kuzmich/tour-availability-tool.ts', 'lib/kuzmich/core.ts', 'lib/tours/compare-load.ts'];
   it('каждый FROM operator_tours в них зовёт publicTourSql', () => {
     for (const f of FILES) {
       const src = readFileSync(join(process.cwd(), f), 'utf-8');
@@ -623,7 +623,7 @@ const TOURIST_SELECTIONS: Record<string, string> = {
   'lib/kuzmich/core.ts': 'общий мозг Кузьмича',
   'lib/tours/on-storefront.ts': 'какие туры каталога на витрине сейчас — для блока «Туры по вопросу» Кузьмича',
   'lib/kuzmich/tour-availability-tool.ts': 'инструмент дат Кузьмича',
-  'lib/kuzmich/tour-compare-tool.ts': 'сравнение 2–4 туров для Кузьмича, MCP и A2A (compare_tours)',
+  'lib/tours/compare-load.ts': 'сравнение 2–4 туров: инструмент compare_tours (Кузьмич, MCP, A2A) и страница /catalog/compare',
   'lib/ai/booking-intent.ts': 'туры в чате по намерению',
   'lib/telegram/tourist-tours.ts': 'кнопки туров в Telegram-боте туриста',
   'lib/kuzmich/engagement.ts': 'напоминание туристу о туре в Telegram',

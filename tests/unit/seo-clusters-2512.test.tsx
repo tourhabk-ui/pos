@@ -71,7 +71,7 @@ describe('/fish', () => {
   });
   it('лид помечен «Коротко.», в разделе о путёвке — видимая ссылка на инструкцию', () => {
     const intro = render(<FishIndexIntro reviewedDate="2026-12-25" />);
-    expect(intro.container.querySelector('[data-lead-answer]')!.textContent).toMatch(/^Коротко\. На Камчатке водятся тихоокеанские лососи/);
+    expect(intro.container.querySelector('[data-lead-answer]')!.textContent).toMatch(/^Коротко\. Рыбалка на Камчатке бывает речной, морской и зимней подлёдной/);
     cleanup();
     render(<FishPutevka />);
     const link = screen.getByRole('link', { name: 'Как оформить и закрыть путёвку через Госуслуги41' });

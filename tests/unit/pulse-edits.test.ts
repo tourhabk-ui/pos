@@ -40,7 +40,6 @@ import {
   HAND_LOGIN,
   claimedFromList,
   editsListUrl,
-  EDIT_LIST_PAGES_MAX,
   fetchPulseEdits,
   readPulseEdits,
   resetPulseEditsCache,
@@ -342,11 +341,106 @@ describe('чтение целиком: GitHub, затем память', () => {
     expect(one.state === 'read' && one.edits.map((e) => e.pr)).toEqual([4100]);
     expect(gh.calls).toHaveLength(1);
 
-    // Все страницы полные и в окне — отказ.
+    // Слишком много результатов поиска — отказ, а не заниженный счёт.
+    resetPulseEditsCache();
     gh.calls.length = 0;
-    gh.reply = pages(Array.from({ length: EDIT_LIST_PAGES_MAX + 1 }, (_, p) => filler(100, 10000 + p * 100)));
+    gh.reply = async () => ({
+      ok: true, status: 200,
+      json: async () => new URL(gh.calls.at(-1)!).pathname === '/search/issues'
+        ? { total_count: 1001, incomplete_results: false, items: [] }
+        : filler(100),
+    });
     expect(await fetchPulseEdits(NOW)).toEqual({ state: 'failed', code: 'page_full' });
-    expect(gh.calls).toHaveLength(EDIT_LIST_PAGES_MAX);
+    expect(gh.calls).toHaveLength(3);
+  });
+
+  it('история за 60 дней берётся из снимка, дальше читаются только изменения', async () => {
+    const { PULSE_CLAIMS_BASELINE } = await import('@/lib/agents/pulse/pulse-edits-baseline');
+    const base = Date.parse(PULSE_CLAIMS_BASELINE.as_of);
+    const now = base + 2 * 3600_000;
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const make = (number: number, at: number, body: string) =>
+      ({ number, body, merged_at: iso(at), updated_at: iso(at), user: { login: HAND_LOGIN } });
+    const old = Array.from({ length: 99 }, (_, i) => make(9000 + i, base - 3600_000, 'Пульс: <ключ>'));
+    const added = make(7000, base + 3600_000, 'Пульс: tour_seasons');
+    gh.reply = okList([added, ...old]);
+    const first = await fetchPulseEdits(now);
+    expect(first.state === 'read' && first.edits.map((e) => [e.pr, e.by_hand])).toEqual([
+      [7000, true],
+      ...PULSE_CLAIMS_BASELINE.claims.filter((c) => c.keys.includes('tour_seasons')).map((c) => [c.number, c.by_hand]),
+    ]);
+    expect(gh.calls).toHaveLength(1);
+
+    // Следующее чтение: заявка на первой странице не исчезла, хотя теперь там только новые PR.
+    gh.calls.length = 0;
+    const newer = Array.from({ length: 100 }, (_, i) => make(10000 + i, now + 1800_000, 'подсказка'));
+    newer[99] = make(10099, now + 1000, 'подсказка');
+    newer[98] = make(10098, now - 120_000, 'подсказка');
+    gh.reply = okList(newer);
+    const second = await fetchPulseEdits(now + 3600_000);
+    expect(second.state === 'read' && second.edits.some((e) => e.pr === 7000)).toBe(true);
+    expect(gh.calls).toHaveLength(1);
+
+    // Автор убрал заявку из описания — она больше не считается.
+    gh.calls.length = 0;
+    gh.reply = okList([{ ...added, body: 'без заявки', updated_at: iso(now + 3700_000) }, ...old]);
+    const third = await fetchPulseEdits(now + 7200_000);
+    expect(third.state === 'read' && third.edits.some((e) => e.pr === 7000)).toBe(false);
+    expect(gh.calls).toHaveLength(1);
+  });
+
+  it('длинная история без снимка ищется поиском с отдельным лимитом', async () => {
+    const filler = Array.from({ length: 100 }, (_, i) =>
+      ({ number: 9000 + i, body: '', merged_at: '2026-12-03T13:00:00Z', updated_at: '2026-12-03T13:00:00Z' }));
+    let search: unknown = {
+      total_count: 2,
+      incomplete_results: false,
+      items: [
+        { number: 4100, body: claimedItem.body, pull_request: { merged_at: claimedItem.merged_at }, user: { login: HAND_LOGIN } },
+        { number: 4200, body: 'Пульс: <ключ>', pull_request: { merged_at: claimedItem.merged_at } },
+      ],
+    };
+    gh.reply = async () => ({
+      ok: true, status: 200,
+      json: async () => new URL(gh.calls.at(-1)!).pathname === '/search/issues' ? search : filler,
+    });
+    const r = await fetchPulseEdits(NOW);
+    expect(r.state === 'read' && r.edits.map((e) => [e.pr, e.by_hand])).toEqual([[4100, true]]);
+    expect(gh.calls.map((u) => new URL(u).pathname)).toEqual([
+      '/repos/tourhabk-ui/pos/pulls', '/repos/tourhabk-ui/pos/pulls', '/search/issues',
+    ]);
+    const q = new URL(gh.calls[2]!).searchParams.get('q');
+    expect(q).toContain('repo:tourhabk-ui/pos is:pr is:merged in:body Пульс');
+    expect(JSON.stringify(r)).not.toContain(SECRET_TEXT);
+
+    resetPulseEditsCache();
+    gh.calls.length = 0;
+    search = { total_count: 1, incomplete_results: true, items: [] };
+    expect(await fetchPulseEdits(NOW)).toEqual({ state: 'failed', code: 'search_incomplete' });
+    expect(db.queries.filter((x) => x.sql.includes('agent_run_history')).length).toBe(1);
+  });
+
+  it('исчерпанный лимит останавливает новые запросы до сброса и отличается в журнале', async () => {
+    const reset = Math.floor(Date.now() / 1000) + 600;
+    gh.reply = async () => new Response(JSON.stringify({ message: 'API rate limit exceeded' }), {
+      status: 403,
+      headers: { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) },
+    });
+    expect(await fetchPulseEdits(NOW)).toEqual({ state: 'failed', code: 'github_http_403' });
+    expect(await fetchPulseEdits(NOW)).toEqual({ state: 'failed', code: 'github_http_403' });
+    expect(gh.calls).toHaveLength(1);
+    expect(console.error).toHaveBeenCalledWith(
+      '[vedar-pulse] GitHub: превышен лимит запросов', 'core', 403, new Date(reset * 1000).toISOString(),
+    );
+
+    resetPulseEditsCache();
+    gh.calls.length = 0;
+    gh.reply = async () => new Response(JSON.stringify({ message: 'Resource not accessible by personal access token' }), {
+      status: 403, headers: { 'x-ratelimit-remaining': '50' },
+    });
+    await fetchPulseEdits(NOW);
+    await fetchPulseEdits(NOW);
+    expect(gh.calls).toHaveLength(2);
   });
 
   it('память отказала — код SQLSTATE, откат, соединение в пул не возвращается', async () => {
