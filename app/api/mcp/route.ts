@@ -603,12 +603,12 @@ async function requestSeatsFromOperator(a: {
     // ok=false в журнале (до 29.09 журнал считал его успехом).
     if (reason === 'check_failed' || reason === 'delivery_failed') {
       const failure = SEAT_REQUEST_FAILURE[reason]!;
-      throw new McpUserError(`${failure.error} Запрос мест по туру "${a.tourTitle}" на ${a.date} не отправлен. Можно оставить заявку через create_lead.`, `seats_${reason}`);
+      throw new McpUserError(`${failure.error} Запрос мест по туру "${a.tourTitle}" на ${a.date} не отправлен. Можно оставить заявку на подбор через create_trip_request (selection).`, `seats_${reason}`);
     }
     const failure = reason === 'duplicate'
       ? { error: SEAT_REQUEST_DUPLICATE_TEXT }
       : SEAT_REQUEST_FAILURE[reason] ?? SEAT_REQUEST_FAILURE.check_failed!;
-    return notCreated(a.ctx, `seats_${reason}`, `${failure.error} Запрос мест по туру "${a.tourTitle}" на ${a.date} не отправлен. Можно оставить заявку через create_lead — менеджер свяжется с оператором сам.`);
+    return notCreated(a.ctx, `seats_${reason}`, `${failure.error} Запрос мест по туру "${a.tourTitle}" на ${a.date} не отправлен. Можно оставить заявку на подбор через create_trip_request (selection) — менеджер свяжется с оператором сам.`);
   }
   const deadline = result.deadlineAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kamchatka' });
   const keyTail = await issueKeyWithNotify({ seatRequestId: result.requestId }, BOOKING_REQUEST_TOOL.name, a.notifyUrl, 'request', { onIssued: collectIssued(a.ctx, BOOKING_REQUEST_TOOL.name) });
@@ -616,7 +616,7 @@ async function requestSeatsFromOperator(a: {
     + `Места этим запросом НЕ закреплены, и это не оплата: если оператор ответит «Есть места», заявка подтвердится, ${seatRequestPaymentNote()}. `
     + `Передайте человеку эту ссылку (в ней ключ доступа, храните её только у него): ${statusUrl(result.statusToken)} `
     + (a.hasComment ? 'Комментарий оператору не передан — в запросе мест только тур, дата и число человек. ' : '')
-    + 'Если оператор не ответит за 2 часа, это не значит, что мест нет — можно оставить заявку через create_lead.'
+    + 'Если оператор не ответит за 2 часа, это не значит, что мест нет — можно оставить заявку на подбор через create_trip_request (selection).'
     + a.parkNote
     + keyTail;
 }
@@ -709,7 +709,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
   if (choice.kind === 'ambiguous') {
     ctx.wrongToolCode = 'tour_ambiguous';
     return notCreated(ctx, 'tour_ambiguous', [
-      `По запросу «${tourQuery}» подходят туры разных компаний — заявка не создана. Повторите create_booking_request с номером тура (поле tour):`,
+      `По запросу «${tourQuery}» подходят туры разных компаний — заявка не создана. Повторите create_trip_request с номером тура (поле tour):`,
       ...candidateLines(choice.candidates),
       'Порядок списка — правило платформы, а не рекомендация. Спросите человека, какой тур и какая компания ему нужны.',
     ].join('\n'));
@@ -721,7 +721,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
   if (choice.kind === 'seller' || choice.kind === 'weak') {
     ctx.wrongToolCode = 'tour_ambiguous';
     return notCreated(ctx, 'tour_ambiguous', [
-      `По запросу «${tourQuery}» ${choiceListReason(choice)} — заявка не создана. Повторите create_booking_request с номером тура (поле tour).`,
+      `По запросу «${tourQuery}» ${choiceListReason(choice)} — заявка не создана. Повторите create_trip_request с номером тура (поле tour).`,
       ...choiceListLines(tourQuery, choice),
       'Спросите человека, какой тур ему нужен; не выбирайте тур и компанию за него.',
     ].join('\n'));

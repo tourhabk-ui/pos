@@ -19,9 +19,14 @@
  * и карточка A2A.
  */
 import { describe, it, expect } from 'vitest';
-import { LISTED_REQUEST_TOOL_NAMES, MCP_SERVER_INFO, PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES, CHANGE_TOOL_NAMES } from '@/lib/mcp/public-tools';
+import { LISTED_REQUEST_TOOL_NAMES, HIDDEN_REQUEST_TOOL_NAMES, MCP_SERVER_INFO, PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES, CHANGE_TOOL_NAMES } from '@/lib/mcp/public-tools';
 import { A2A_DESCRIPTION } from '@/lib/a2a/agent-card';
 import { requestCountClaims } from '@/lib/mcp/sister-repos';
+import { buildAgentCard } from '@/lib/a2a/agent-card';
+import { SERVER_INSTRUCTIONS } from '@/lib/mcp/server-instructions';
+import { llmsEnFile } from '@/lib/mcp/en-layer';
+import { llmsZhFile, MCP_DESCRIPTION_ZH } from '@/lib/mcp/zh-layer';
+import { vedarSkillMarkdown } from '@/lib/agent/vedar-skill';
 
 /**
  * Пишут, но не заявки: черновик без человека и без ПД. Изменение заявки по
@@ -72,5 +77,29 @@ describe('тексты для агентов: заявки и черновики
     }
     expect(A2A_DESCRIPTION).toMatch(/anonymous plan draft for 7 days/);
     expect(A2A_DESCRIPTION).toMatch(/сохраняют черновик плана: анонимно, на 7 дней/);
+  });
+});
+
+/**
+ * Прежние имена (#4293) сервер исполняет ради хостов, которые держат старый
+ * список. Но ни один текст не должен учить им нового агента: имени нет в
+ * tools/list, и совет «позови create_lead» ведёт в никуда.
+ */
+describe('прежние имена заявок агенту не называются', () => {
+  const BASE = 'https://vedarai.ru';
+  const TEXTS: Record<string, string> = {
+    'tools/list': JSON.stringify(PUBLIC_MCP_TOOLS),
+    'инструкция сервера': SERVER_INSTRUCTIONS,
+    'карточка A2A': JSON.stringify(buildAgentCard(BASE)),
+    'llms-en.txt': llmsEnFile(BASE),
+    'llms-zh.txt': llmsZhFile(BASE, false),
+    'описание на китайском': MCP_DESCRIPTION_ZH,
+    'навык Ведара': vedarSkillMarkdown(false),
+  };
+  it.each(Object.keys(TEXTS))('%s', (where) => {
+    expect(HIDDEN_REQUEST_TOOL_NAMES.size).toBe(5);
+    expect([...HIDDEN_REQUEST_TOOL_NAMES].filter((n) => TEXTS[where]!.includes(n))).toEqual([]);
+    // Навык Ведара имён намеренно не называет: «Read tool names from tools/list at runtime».
+    if (where !== 'навык Ведара') expect(TEXTS[where]).toContain('create_trip_request');
   });
 });

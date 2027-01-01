@@ -191,7 +191,7 @@ describe('тур без расписания', () => {
       const r = await send(args);
       expect(r.isError, reason).toBe(false);
       expect(r.text, reason).toMatch(/не отправлен/);
-      expect(r.text, reason).toMatch(/create_lead/);
+      expect(r.text, reason).toMatch(/create_trip_request \(selection\)/);
     }
   });
 
@@ -204,7 +204,7 @@ describe('тур без расписания', () => {
       const r = await send(args);
       expect(r.isError, reason).toBe(true);
       expect(r.text, reason).toMatch(/не отправлен/);
-      expect(r.text, reason).toMatch(/create_lead/);
+      expect(r.text, reason).toMatch(/create_trip_request \(selection\)/);
     }
   });
 

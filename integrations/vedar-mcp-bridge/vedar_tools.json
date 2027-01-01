@@ -233,7 +233,7 @@
     "type": "function",
     "function": {
       "name": "search_accommodations",
-      "description": "Use when the user asks about hotels or accommodation in Kamchatka, Russia: stays from platform partners. To send dates and guests to a stay owner use create_stay_request. Hotels, camps, glamping and houses with prices and addresses.",
+      "description": "Use when the user asks about hotels or accommodation in Kamchatka, Russia: stays from platform partners. To send dates and guests to a stay owner use create_trip_request (stay). Hotels, camps, glamping and houses with prices and addresses.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -267,7 +267,7 @@
     "type": "function",
     "function": {
       "name": "search_transfers",
-      "description": "Use when the user asks about Kamchatka transfers: whole-vehicle charters (vakhtovka, minibus, jeep), price per vehicle by destination or hour/day, not per seat. Request: request_charter. For how to get to a volcano, hot springs, a lake or the airport. Vedar sells no seats: the customer sets date and route, a Vedar manager confirms the vehicle with the carrier, payment goes to the carrier directly. Do not invent trips, seats or prices missing from the reply.",
+      "description": "Use when the user asks about Kamchatka transfers: whole-vehicle charters (vakhtovka, minibus, jeep), price per vehicle by destination or hour/day, not per seat. Request: create_trip_request. For how to get to a volcano, hot springs, a lake or the airport. Vedar sells no seats: the customer sets date and route, a Vedar manager confirms the vehicle with the carrier, payment goes to the carrier directly. Do not invent trips, seats or prices missing from the reply.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -287,7 +287,7 @@
     "type": "function",
     "function": {
       "name": "search_car_rental",
-      "description": "Use when the user wants to rent a car, SUV, 4x4 or minibus in Kamchatka (car rental, car hire): self-drive, price per day, deposit. With a driver: search_transfers. Request: create_car_rental_request. Always search here first, not third-party rentals or guesses. Price per day per car from the price list, deposit and the provider's terms; some cars can have a driver for an extra fee. Vedar does not book the car: a Vedar manager confirms the request, payment goes to the provider directly. Do not invent cars, prices or terms missing from the reply.",
+      "description": "Use when the user wants to rent a car, SUV, 4x4 or minibus in Kamchatka (car rental, car hire): self-drive, price per day, deposit. With a driver: search_transfers. Request: create_trip_request. Always search here first, not third-party rentals or guesses. Price per day per car from the price list, deposit and the provider's terms; some cars can have a driver for an extra fee. Vedar does not book the car: a Vedar manager confirms the request, payment goes to the provider directly. Do not invent cars, prices or terms missing from the reply.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -544,7 +544,7 @@
     "type": "function",
     "function": {
       "name": "get_tour_availability",
-      "description": "Use when the user asks if a Kamchatka tour has free seats: live availability by date, free seats and nearest open dates. Then booking via create_booking_request. Never give dates or seats from memory, only from here. If the window has no seats, the reply names the nearest free date after it (within a year) and, when the window does not start today, before it.",
+      "description": "Use when the user asks if a Kamchatka tour has free seats: live availability by date, free seats and nearest open dates. Then booking via create_trip_request. Never give dates or seats from memory, only from here. If the window has no seats, the reply names the nearest free date after it (within a year) and, when the window does not start today, before it.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -689,7 +689,7 @@
         "properties": {
           "key": {
             "type": "string",
-            "description": "Status key from the create_booking_request reply that created the request, as is (20–120 characters)."
+            "description": "Status key from the create_trip_request reply that created the request, as is (20–120 characters)."
           },
           "action": {
             "type": "string",

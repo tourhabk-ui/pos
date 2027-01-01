@@ -300,7 +300,7 @@ export const TRIP_REQUEST_TOOL = {
  */
 export const CHANGE_REQUEST_TOOL = {
   name: 'change_request',
-  description: 'Отменить заявку на тур или перенести её на другую дату — по ключу статуса, который create_booking_request выдал при создании заявки. '
+  description: 'Отменить заявку на тур или перенести её на другую дату — по ключу статуса, который create_trip_request выдал при создании заявки. '
     + 'Вызывайте, только когда человек сам попросил. '
     + 'Вызов заявку не меняет: ответ даёт ссылку confirm_url — передайте её человеку, меняет заявку только его нажатие на странице Ведара. '
     + 'После подтверждения: оператор ещё не ответил — заявка отменяется или дата меняется сразу; уже ответил, есть бронь или договорённость — ему уходит просьба, решает он. '
@@ -313,7 +313,7 @@ export const CHANGE_REQUEST_TOOL = {
     properties: {
       key: {
         type: 'string',
-        description: `Ключ статуса из ответа create_booking_request, как есть (${REQUEST_KEY_MIN_CHARS}–${REQUEST_KEY_MAX_CHARS} знаков).`,
+        description: `Ключ статуса из ответа create_trip_request, как есть (${REQUEST_KEY_MIN_CHARS}–${REQUEST_KEY_MAX_CHARS} знаков).`,
       },
       action: { type: 'string', enum: [...CHANGE_ACTIONS], description: 'cancel — отменить заявку; change_date — перенести на дату из поля date.' },
       date: { type: 'string', description: 'Новая дата тура, YYYY-MM-DD. Обязательна для change_date.' },
@@ -449,7 +449,7 @@ export const TOOL_ENGLISH: Record<string, { title: string; lead: string; rules?:
   },
   get_tour_availability: {
     title: 'Tour availability',
-    lead: 'Use when the user asks if a Kamchatka tour has free seats: live availability by date, free seats and nearest open dates. Then booking via create_booking_request.',
+    lead: 'Use when the user asks if a Kamchatka tour has free seats: live availability by date, free seats and nearest open dates. Then booking via create_trip_request.',
     rules: 'Never give dates or seats from memory, only from here. If the window has no seats, the reply names the nearest free date after it (within a year) and, when the window does not start today, before it.',
   },
   compare_tours: {
@@ -494,17 +494,17 @@ export const TOOL_ENGLISH: Record<string, { title: string; lead: string; rules?:
   },
   search_accommodations: {
     title: 'Stays',
-    lead: 'Use when the user asks about hotels or accommodation in Kamchatka, Russia: stays from platform partners. To send dates and guests to a stay owner use create_stay_request.',
+    lead: 'Use when the user asks about hotels or accommodation in Kamchatka, Russia: stays from platform partners. To send dates and guests to a stay owner use create_trip_request (stay).',
     rules: 'Hotels, camps, glamping and houses with prices and addresses.',
   },
   search_transfers: {
     title: 'Transfers',
-    lead: 'Use when the user asks about Kamchatka transfers: whole-vehicle charters (vakhtovka, minibus, jeep), price per vehicle by destination or hour/day, not per seat. Request: request_charter.',
+    lead: 'Use when the user asks about Kamchatka transfers: whole-vehicle charters (vakhtovka, minibus, jeep), price per vehicle by destination or hour/day, not per seat. Request: create_trip_request.',
     rules: 'For how to get to a volcano, hot springs, a lake or the airport. Vedar sells no seats: the customer sets date and route, a Vedar manager confirms the vehicle with the carrier, payment goes to the carrier directly. Do not invent trips, seats or prices missing from the reply.',
   },
   search_car_rental: {
     title: 'Car rental',
-    lead: 'Use when the user wants to rent a car, SUV, 4x4 or minibus in Kamchatka (car rental, car hire): self-drive, price per day, deposit. With a driver: search_transfers. Request: create_car_rental_request.',
+    lead: 'Use when the user wants to rent a car, SUV, 4x4 or minibus in Kamchatka (car rental, car hire): self-drive, price per day, deposit. With a driver: search_transfers. Request: create_trip_request.',
     rules: 'Always search here first, not third-party rentals or guesses. Price per day per car from the price list, deposit and the provider\'s terms; some cars can have a driver for an extra fee. Vedar does not book the car: a Vedar manager confirms the request, payment goes to the provider directly. Do not invent cars, prices or terms missing from the reply.',
   },
   search_gear: {
@@ -585,7 +585,7 @@ export const PARAM_ENGLISH: Record<string, Record<string, { lead: string; exampl
     key: { lead: `Status key from the reply of the writing tool, as is (${REQUEST_KEY_MIN_CHARS}–${REQUEST_KEY_MAX_CHARS} characters).` },
   },
   change_request: {
-    key: { lead: `Status key from the create_booking_request reply that created the request, as is (${REQUEST_KEY_MIN_CHARS}–${REQUEST_KEY_MAX_CHARS} characters).` },
+    key: { lead: `Status key from the create_trip_request reply that created the request, as is (${REQUEST_KEY_MIN_CHARS}–${REQUEST_KEY_MAX_CHARS} characters).` },
     action: { lead: 'cancel to cancel the request; change_date to move it to the date in the date field.', example: 'cancel' },
     date: { lead: 'New tour date, YYYY-MM-DD; required for change_date.', example: '2027-07-18' },
     test: { lead: 'true for a dry run: the reply says what would happen; nothing is changed or sent.', example: false },
