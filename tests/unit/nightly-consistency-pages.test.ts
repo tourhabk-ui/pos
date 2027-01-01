@@ -108,12 +108,13 @@ describe('страница не ответила — спрашивается е
   });
 
   /** Настоящий шаг в настоящем bash; подложены только curl и sleep. `fails` — сколько раз страница 2 молчит. */
-  function collect(fails: number) {
+  function collect(fails: number, how: 'silent' | 'refusal' = 'silent') {
     const dir = mkdtempSync(join(tmpdir(), 'nightly-'));
     try {
       const bin = join(dir, 'bin');
       mkdirSync(bin);
       for (let p = 1; p <= PAGES; p++) writeFileSync(join(dir, `answer-${p}`), rpc(p));
+      writeFileSync(join(dir, 'refusal'), JSON.stringify({ jsonrpc: '2.0', id: 2, result: { isError: true, content: [{ type: 'text', text: 'Повторите позже.' }] } }));
       writeFileSync(join(bin, 'sleep'), '#!/bin/sh\n');
       writeFileSync(join(bin, 'curl'), `#!/usr/bin/env bash
 OUT=; PAGE=; prev=
@@ -124,7 +125,7 @@ for a in "$@"; do
 done
 [ -z "$PAGE" ] && { echo ok > "$OUT"; printf 200; exit 0; }
 echo "$PAGE" >> asked
-if [ "$PAGE" = 2 ] && [ "$(grep -c '^2$' asked)" -le ${fails} ]; then printf 000; exit 28; fi
+if [ "$PAGE" = 2 ] && [ "$(grep -c '^2$' asked)" -le ${fails} ]; then ${how === 'silent' ? 'printf 000; exit 28' : 'cp refusal "$OUT"; printf 200; exit 0'}; fi
 cp "answer-$PAGE" "$OUT"; printf 200
 `);
       for (const f of ['sleep', 'curl']) chmodSync(join(bin, f), 0o755);
@@ -147,6 +148,11 @@ cp "answer-$PAGE" "$OUT"; printf 200
     const r = collect(2);
     expect(r).toMatchObject({ code: 0, tours: TOTAL, problem: null });
     expect(r.asked.filter((p) => p === '2')).toHaveLength(3);
+  });
+
+  it('отказ инструмента с кодом 200 — не страница: спрашиваем ещё, в каталог не клеим', () => {
+    expect(collect(1, 'refusal')).toMatchObject({ tours: TOTAL, problem: null });
+    expect(collect(99, 'refusal').problem).toBe(`страница 2 из ${PAGES} не получена (HTTP 200, отказ инструмента)`);
   });
 
   it('молчит все три раза — отказ назван, дальше не листаем', () => {

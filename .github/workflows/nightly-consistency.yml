@@ -91,7 +91,12 @@ jobs:
           mcp_try() {
             for TRY in 1 2 3; do
               CODE=$(mcp_page "$1" "$2")
-              if [ "$CODE" = "200" ] && jq -e '.result.content | length > 0' "$2" >/dev/null 2>&1; then return 0; fi
+              if [ "$CODE" = "200" ] && jq -e '.result.isError == true' "$2" >/dev/null 2>&1; then
+                # Отказ инструмента приходит с кодом 200 и текстом в content — это не страница туров.
+                CODE="200, отказ инструмента"
+              elif [ "$CODE" = "200" ] && jq -e '.result.content | length > 0' "$2" >/dev/null 2>&1; then
+                return 0
+              fi
               echo "MCP: страница $1, попытка $TRY из 3 — HTTP $CODE"
               if [ "$TRY" -lt 3 ]; then sleep 10; fi
             done
