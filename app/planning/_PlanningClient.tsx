@@ -1252,7 +1252,11 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
       if (crumbsRouteRef.current !== routeId) return;
       const note = takeAutoMapNote(routeId);
       if (note) setSaveMapError(note);
-      try { setSavedMap(parseSavedMap(localStorage.getItem(savedMapKey(routeId)))); } catch (err) { logSwallowedFailure('trail', 'read saved map', err); }
+      try {
+        const rec = parseSavedMap(localStorage.getItem(savedMapKey(routeId)));
+        setSavedMap(rec);
+        if (!note && rec?.failedFiles === 0) setSaveMapError(null); // карта легла — прежняя причина неверна
+      } catch (err) { logSwallowedFailure('trail', 'read saved map', err); }
     };
     window.addEventListener(SAVED_MAP_EVENT, reread);
     return () => window.removeEventListener(SAVED_MAP_EVENT, reread);

@@ -612,15 +612,15 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   /** Итог закачки словами: причина отказа, недокачанное или вес сохранённого. */
   const [dlNote, setDlNote] = useState<string | null>(null);
   const [savedTick, setSavedTick] = useState(0);
-  /** Закачка кнопкой: пока идёт и после неё итог на экране — её, а не прежней пробы. */
-  const manualDl = useRef({ run: 0, busy: false });
+  /** Закачка кнопкой: пока она идёт, запись не перечитываем; missed — за это время карта легла сама. */
+  const manualDl = useRef({ run: 0, busy: false, missed: false });
   const regionPacks = useMemo(() => builtRegionPacks(mapPackBaseUrl), [mapPackBaseUrl]);
 
   // Карта уже в телефоне (с этой кнопки или с полевого экрана — запись одна).
   // Запись — заявление закачки; на месте ли карта сейчас, говорит проба
   // Cache Storage (#2558, #2789): неполная или вычищенная — «Повторить».
   useEffect(() => {
-    if (manualDl.current.busy) return;
+    if (manualDl.current.busy) { manualDl.current.missed = true; return; }
     const { run } = manualDl.current;
     let rec: ReturnType<typeof parseSavedMap> = null;
     try {
@@ -663,7 +663,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
    */
   const downloadOfflineBundle = useCallback(async () => {
     if (dlState === 'downloading' || dlState === 'loading') return;
-    manualDl.current = { run: manualDl.current.run + 1, busy: true };
+    manualDl.current = { run: manualDl.current.run + 1, busy: true, missed: false };
     try {
       setDlState('loading');
       setDlNote(null);
@@ -678,6 +678,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
       setDlNote(`Карта маршрута в телефоне: ${saved.rec.mb} МБ`);
     } finally {
       manualDl.current.busy = false;
+      if (manualDl.current.missed) setSavedTick((n) => n + 1);
     }
   }, [id, dlState, regionPacks]);
 

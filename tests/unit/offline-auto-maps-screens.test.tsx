@@ -61,6 +61,8 @@ describe('экраны узнают о карте', () => {
     window.history.replaceState(null, '', '/planning?mode=trail');
     render(<PlanningClient mapPackBaseUrl="/" />);
     expect((await screen.findAllByText(/Мобильная связь — карту сами не качаем/, undefined, { timeout: 10_000 })).length).toBeGreaterThan(0);
+    await landed();
+    await waitFor(() => expect(screen.queryByText(/Мобильная связь — карту сами не качаем/)).toBeNull());
   });
 
   it('чек-лист подготовки: карта легла — пункт отмечен без перезагрузки', { timeout: 30_000 }, async () => {
@@ -73,15 +75,20 @@ describe('экраны узнают о карте', () => {
     await waitFor(() => expect(done()).toBe(before + 1));
   });
 
-  it('карточка: закачка кнопкой не подменяется итогом карты, которая легла сама', async () => {
+  it('карточка: закачка кнопкой не подменяется, а после неё виден итог карты, которая легла сама', async () => {
     const route = { id: ID, category: 'trekking', title: 'Скалы Три Брата', description: 'Текст.', lat: 52.89, lng: 158.69, photos: [], offers: [], waypoints: [{ id: 'a', name: 'Старт', lat: 53.1, lng: 157.5 }, { id: 'b', name: 'Финиш', lat: 53.2, lng: 157.5 }] } as unknown as RouteDetail;
     render(<RouteDetailClient id={ID} initialRoute={route} initialRelated={[]} mapPackBaseUrl="/" />);
+    const fail = () => act(async () => h.finish({ ok: false, error: 'Не хватило места' }));
     fireEvent.click(screen.getByRole('button', { name: 'Скачать для похода' }));
+    await screen.findByText(/^Карта 0\/0/);
+    await fail();
+    expect(screen.getByText('Не хватило места')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
     await screen.findByText(/^Карта 0\/0/);
     await landed();
     expect(screen.queryByText('Готово к офлайн')).toBeNull();
-    await act(async () => h.finish({ ok: false, error: 'Не хватило места' }));
-    expect(screen.getByText('Не хватило места')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Повторить' })).toBeTruthy();
+    await fail();
+    expect(await screen.findByText('Готово к офлайн')).toBeTruthy();
+    expect(screen.queryByText('Не хватило места')).toBeNull();
   });
 });
