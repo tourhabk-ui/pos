@@ -72,10 +72,11 @@ export const HEADERS: Record<string, string> = {
   target_step: 'Целевой шаг',
   visit_target: 'Целевой шаг визита',
   suspected_bot: 'Подозрение на автоматику',
+  offline_sos: 'SOS вместо страницы без сети',
 };
 
 export const HEADERS_NO_UTM: Record<string, string> = Object.fromEntries(
-  Object.entries(HEADERS).filter(([k]) => !['utm_source', 'utm_medium', 'utm_campaign', 'target_step', 'visit_target'].includes(k)),
+  Object.entries(HEADERS).filter(([k]) => !['utm_source', 'utm_medium', 'utm_campaign', 'target_step', 'visit_target', 'offline_sos'].includes(k)),
 );
 const HEADERS_LEGACY: Record<string, string> = Object.fromEntries(
   Object.entries(HEADERS_NO_UTM).filter(([k]) => k !== 'suspected_bot'),

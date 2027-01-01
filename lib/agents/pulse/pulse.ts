@@ -46,6 +46,7 @@ import { PARK_STATUS_FRESH_HOURS } from '@/lib/parks/park-route-status';
 import { DECLINE_REASONS, DECLINE_REASON_LABEL, isDeclineReason } from '@/lib/requests/decline-reasons';
 import { UNATTENDED_LEAD_STATUSES } from '@/lib/types/statuses';
 import { WIDGET_CHAT_PSEUDO_LEAD_SQL } from '@/lib/leads/widget-chat-pseudo';
+import { LIVE_TOURIST, SUSPECTED_MIN_REPEATS, SUSPECTED_ROWS, suspectedCte } from '@/lib/analytics/suspected-bot';
 
 /** Потолок одного запроса пульса: пул общий с SOS и оплатой. */
 export const PULSE_STATEMENT_TIMEOUT_MS = 3_000;
@@ -212,12 +213,24 @@ SELECT COUNT(*)::int AS variants_total,
                           AND status_read_at >= NOW() - make_interval(hours => $1::int))::int AS closed_fresh
   FROM park_approved_routes`;
 
-/** 6. Просмотры людей: тот же фильтр, что у переписи посещений (`is_bot` и `is_self`). */
-export const TRAFFIC_SQL = `
+/**
+ * 6. Просмотры людей по правилу «живой турист» (#4944) — тому же, что у сводки
+ * суток, дайджеста и журнала: без ботов, своих и подозрения на автоматику.
+ * До 01.01 здесь были только is_bot и is_self, и строка Пульса расходилась с
+ * дайджестом на серии повторов. $1 — порог повтора.
+ */
+/**
+ * Единственный CTE в SQL Пульса — общий признак автоматики из
+ * lib/analytics/suspected-bot. Он читает строки просмотров внутри, наружу Пульс
+ * берёт только два счёта; сторож пульса разбирает запрос уже без этого CTE.
+ */
+export const TRAFFIC_LIVE_CTE = suspectedCte(W14, '$1');
+
+export const TRAFFIC_SQL = `${TRAFFIC_LIVE_CTE}
 SELECT COUNT(*) FILTER (WHERE created_at > ${W7})::int AS views_7,
        COUNT(*) FILTER (WHERE created_at <= ${W7})::int AS views_prev
-  FROM page_views
- WHERE is_bot = FALSE AND is_self = FALSE
+  FROM ${SUSPECTED_ROWS}
+ WHERE ${LIVE_TOURIST}
    AND created_at > ${W14}`;
 
 /**
@@ -398,7 +411,7 @@ export const PULSE_SOURCES: readonly PulseSourceSpec[] = Object.freeze([
     writer_agent: null,
     kind: 'sql',
     sql: TRAFFIC_SQL,
-    params: () => [],
+    params: () => [SUSPECTED_MIN_REPEATS],
   },
   {
     key: 'fruitless_agents',
