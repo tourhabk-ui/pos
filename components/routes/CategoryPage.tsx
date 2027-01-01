@@ -12,6 +12,7 @@ import { shownDifficultyCode } from '@/lib/routes/difficulty-scale';
 import { stripFillerLead } from '@/lib/text/filler-lead';
 import { clipAtWord } from '@/lib/text/clip-at-word';
 import Link from 'next/link';
+import { pageContainer } from '@/lib/layout/page-width';
 import { ChevronRight } from 'lucide-react';
 
 /**
@@ -167,7 +168,7 @@ export default async function CategoryPage({ category, zone }: { category: strin
   return (
     <>
       <Header />
-      <div className="ds-page pt-20 pb-10">
+      <div className={`${pageContainer('showcase')} ds-page pt-20 pb-10`}>
 
         {/* Breadcrumb */}
         <nav className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] mb-6">
