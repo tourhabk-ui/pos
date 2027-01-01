@@ -128,6 +128,8 @@ const HERO_PHONE_SRC = '/images/hero/vulkan-osenyu.jpg';
 import { plural } from '@/lib/home/data-freshness';
 import { tourPhotoPosition } from '@/lib/tours/photo-focus';
 import { tourPath } from '@/lib/tours/tour-url';
+import { TripDates } from '@/components/marketplace/TripDates';
+import { parseTrip, readTrip, tripLabel, tripParam, type TripWindow } from '@/lib/tours/trip-window';
 import { ANY_DATE_LINE, acceptsAnyDate, onRequestLine } from '@/lib/tours/request-window';
 import { anyDayCatalogLine } from '@/lib/tours/schedule-kind';
 import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
@@ -335,12 +337,15 @@ function TourCard({
   isLiked,
   onToggleLike,
   priority = false,
+  tripDate,
 }: {
   tour: Tour;
   isLiked: boolean;
   onToggleLike: (tourId: number) => void;
   /** Первая карточка — элемент LCP витрины на телефоне: грузится сразу. */
   priority?: boolean;
+  /** Каталог отобран по дням поездки: дата выезда или null — дату подтвердит оператор. */
+  tripDate?: string | null;
 }) {
   const activity = activityLabel(tour.activity_type, true);
   // 640-вариант: оптимизатор Next выключен, без нарезки карточка каталога
@@ -398,7 +403,7 @@ function TourCard({
         : AVAILABILITY_LABEL[availability]);
   const priceOld = tour.price_old ? Number(tour.price_old) : null;
   const basePrice = cardPrice(tour);
-  const href = tourPath(tour);
+  const href = tripDate ? `${tourPath(tour)}?date=${tripDate}` : tourPath(tour);
   return (
     // Фото сверху, текст под ним — решение владельца 29.09; с 11.12 карточка
     // простая: ни стекла, ни рейла иконок, ни затемнения. Текст стоит сплошным
@@ -467,13 +472,18 @@ function TourCard({
             оператор» (владелец 11.12 «да»). Только настоящая будущая дата из
             данных; нет её — строки нет. Без бейджей и чипов, цвет — тот же
             приглушённый токен, что у строки выше. */}
-        {nearestDate && (
+        {tripDate !== undefined && (
+          <p data-testid="tour-trip-date" className="mt-0.5 text-sm text-[var(--text-primary)]">
+            {tripDate ? `Выезд ${nearestDateDayMonth(tripDate, '')} — в дни вашей поездки` : 'Дату в эти дни подтвердит оператор'}
+          </p>
+        )}
+        {tripDate === undefined && nearestDate && (
           <p data-testid="tour-nearest-date" className="mt-0.5 text-sm text-[var(--text-secondary)]">
             Ближайшая дата: {nearestDate}
           </p>
         )}
 
-        {availability !== 'dates' && (
+        {tripDate === undefined && availability !== 'dates' && (
           <p data-testid="tour-availability" className="mt-1 text-[13px] leading-snug text-[var(--text-secondary)]">{availabilityText}</p>
         )}
 
@@ -621,6 +631,8 @@ export default function MarketplaceClient({
     const params = new URLSearchParams(window.location.search);
     const shouldOpen = params.get('open_filters') === '1';
     const parsed = parseFacetStateFromParams(params, 'recommended');
+    // Даты из старой ссылки могли пройти: тогда каталог открывается без них.
+    if (parsed.single.trip && !parseTrip(parsed.single.trip, kamchatkaDate(new Date()))) delete parsed.single.trip;
     setFacetState(parsed);
     setSearchInput(parsed.search);
 
@@ -735,8 +747,43 @@ export default function MarketplaceClient({
       .catch((err) => console.warn('[catalog] избранное не загружено', err instanceof Error ? err.message : err));
   }, []);
 
+  // Дни поездки: какие туры в них помещаются, отвечает сервер — он знает
+  // свободные места. Не ответил — туры не прячем и говорим об этом словами.
+  const trip = facetState.single.trip ?? '';
+  const [tripTours, setTripTours] = useState<{ trip: string; tours: Record<string, string | null> | null } | null>(null);
+  const [tripAttempt, setTripAttempt] = useState(0);
+  useEffect(() => {
+    if (!trip) { setTripTours(null); return; }
+    let cancelled = false;
+    const [from, to] = trip.split('_');
+    setTripTours(null);
+    fetch(`/api/hub/marketplace/tours/trip?from=${from}&to=${to}`)
+      .then(async (r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const data = (await r.json()) as { tours?: Record<string, string | null> };
+        if (!data.tours) throw new Error('ответ без туров');
+        if (!cancelled) setTripTours({ trip, tours: data.tours });
+      })
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        console.error('[catalog] туры на даты поездки не загрузились', e instanceof Error ? e.message : e);
+        setTripTours({ trip, tours: null });
+      });
+    return () => { cancelled = true; };
+  }, [trip, tripAttempt]);
+  const tripDates = trip && tripTours?.trip === trip ? tripTours.tours : null;
+  const tripFailed = trip !== '' && tripTours?.trip === trip && tripTours.tours === null;
+  const tripLoading = trip !== '' && tripTours?.trip !== trip;
+
   // Фасетная оценка в памяти (<1 мс для 77–300 туров)
-  const specs = useMemo(() => buildCatalogFacetSpecs(allTours), [allTours]);
+  const specs = useMemo(() => [
+    ...buildCatalogFacetSpecs(allTours),
+    {
+      id: 'trip', label: 'Даты поездки', kind: 'single' as const, hiddenInSections: true,
+      matches: (tour: Tour) => tripDates === null || String(tour.id) in tripDates,
+      chipLabel: (value: string) => { const t = readTrip(value); return t ? tripLabel(t) : value; },
+    },
+  ], [allTours, tripDates]);
   const evaluation = useMemo(
     () => evaluateFacets(allTours, specs, facetState, matchCatalogTourSearch),
     [allTours, specs, facetState],
@@ -750,8 +797,10 @@ export default function MarketplaceClient({
     if (facetState.sort === 'price_desc') {
       return [...list].sort((a, b) => Number(b.base_price) - Number(a.base_price));
     }
+    // Порядок витрины тот же; на дни поездки вперёд выходят туры с датой в календаре.
+    if (tripDates) return [...list].sort((a, b) => Number(tripDates[a.id] === null) - Number(tripDates[b.id] === null));
     return list;
-  }, [evaluation.filtered, facetState.sort]);
+  }, [evaluation.filtered, facetState.sort, tripDates]);
 
   const unfiltered =
     evaluation.activeCount === 0 &&
@@ -771,6 +820,16 @@ export default function MarketplaceClient({
 
   const updateFacetState = useCallback((next: FacetState) => {
     setFacetState(next);
+    setPage(1);
+  }, []);
+
+  const setTrip = useCallback((next: TripWindow | null) => {
+    setFacetState((prev) => {
+      const single = { ...prev.single };
+      if (next) single.trip = tripParam(next);
+      else delete single.trip;
+      return { ...prev, single };
+    });
     setPage(1);
   }, []);
 
@@ -919,13 +978,16 @@ export default function MarketplaceClient({
   const emptyTitle =
     activityFilter && !facetState.search && evaluation.activeCount === 1
       ? 'Готовых туров по направлению пока нет'
-      : 'Туров по этому запросу нет';
+      : trip ? 'На эти даты туров нет' : 'Туров по этому запросу нет';
 
   const filteredCount = sortedTours.length;
   // Описания ещё едут: «туров нет» говорить рано, поиск видел только названия.
   const searchingTexts = textsMissing && !textsFailed && facetState.search.trim() !== '';
   const applyLabel = searchingTexts ? 'Показать туры' : `Показать ${filteredCount} ${plural(filteredCount, 'тур', 'тура', 'туров')}`;
   const totalCount = Math.max(allTours.length, serverTotal);
+  const tripParsed = readTrip(trip);
+  const tripOpen = tripDates ? sortedTours.filter((t) => tripDates[t.id]).length : 0;
+  const tripAsk = filteredCount - tripOpen;
 
   return (
     <div className="ds-page pb-8 !pt-[calc(env(safe-area-inset-top,0px)+52px)]">
@@ -956,12 +1018,12 @@ export default function MarketplaceClient({
             <h2 className="sr-only">Список туров</h2>
 
             {/* Строка поиска (с WebMCP-атрибутами) */}
-            <div className="mb-3">
+            <div className="mb-3 flex flex-wrap gap-2">
               <form
                 role="search"
                 action="/catalog"
                 method="get"
-                className="relative w-full"
+                className="relative min-w-0 flex-1"
                 {...CATALOG_SEARCH_FORM_TOOL}
                 onSubmit={(e) => {
                   if (isAgentInvokedSubmit(e.nativeEvent)) return;
@@ -997,6 +1059,7 @@ export default function MarketplaceClient({
                   </button>
                 )}
               </form>
+              <TripDates trip={tripParsed} onChange={setTrip} />
             </div>
 
             {/* Горизонтальная лента быстрых пресетов */}
@@ -1049,15 +1112,30 @@ export default function MarketplaceClient({
                 </summary>
                 <div className="mt-1 space-y-1 max-w-2xl">
                   <p>{OFFER_ORDER_NOTE_TURNS.ru}</p>
+                  {tripDates && facetState.sort === 'recommended' && <p>Вы выбрали даты: туры с открытой датой в эти дни стоят первыми, внутри каждой части порядок тот же.</p>}
                   <p>{SORT_CHOICE_NOTE_RU}</p>
                 </div>
               </details>
-              {!unfiltered && !loading && (
+              {!unfiltered && !loading && !tripLoading && (
                 <p className="text-xs font-medium text-[var(--text-secondary)] tabular-nums" aria-live="polite">
                   {searchingTexts ? 'Ищем в описаниях…' : `${filteredCount} из ${totalCount} ${plural(totalCount, 'тура', 'туров', 'туров')}`}
                 </p>
               )}
             </div>
+
+            {tripFailed && (
+              <p role="alert" className="mb-3 text-sm text-[var(--text-primary)]">
+                Даты туров не загрузились, показаны туры на любые даты.{' '}
+                <button type="button" onClick={() => setTripAttempt((n) => n + 1)} className="min-h-[44px] underline">Повторить</button>
+              </p>
+            )}
+            {tripDates && tripParsed && filteredCount > 0 && (
+              <p role="status" data-testid="trip-summary" className="mb-3 text-sm text-[var(--text-primary)]">
+                {tripLabel(tripParsed)}:{' '}
+                {tripOpen > 0 ? `${tripOpen} ${plural(tripOpen, 'тур', 'тура', 'туров')} с открытой датой` : 'открытых дат в календарях нет'}
+                {tripAsk > 0 ? `; ${tripOpen > 0 ? 'ещё ' : ''}${tripAsk} ${plural(tripAsk, 'тур', 'тура', 'туров')} — дату подтвердит оператор` : ''}.
+              </p>
+            )}
 
             {textsMissing && textsFailed && facetState.search.trim() !== '' && (
               <p role="status" className="mb-3 text-sm text-[var(--text-secondary)]">
@@ -1072,7 +1150,7 @@ export default function MarketplaceClient({
             )}
 
             {/* Карточки туров */}
-            {loading || (searchingTexts && filteredCount === 0) ? (
+            {loading || tripLoading || (searchingTexts && filteredCount === 0) ? (
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-5">
                 {Array.from({ length: 6 }).map((_, i) => (
                   <div key={i} className="rounded-2xl border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden animate-pulse">
@@ -1136,6 +1214,7 @@ export default function MarketplaceClient({
                       isLiked={likedMap.has(tour.id)}
                       onToggleLike={handleToggleLike}
                       priority={i === 0}
+                      tripDate={tripDates ? tripDates[tour.id] : undefined}
                     />
                   </FragmentWithBanner>
                 ))}
