@@ -627,11 +627,6 @@ jobs:
           PAUSE: '10'
           PROVIDER_BLOCKED: ${{ needs.claude.outputs.provider_blocked }}
         run: |
-          # Нет кредитов у провайдера — рука пропущена, а не сломана: не красный.
-          if [ "${PROVIDER_BLOCKED:-}" = "true" ]; then
-            echo "::warning title=provider-credits::нет кредитов у провайдера (402 / spending-limit): рука пропущена, задача ждёт следующего запуска"
-            exit 0
-          fi
           for try in 1 2 3; do
             notes=""
             if job=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" --jq '[.jobs[] | select(.name == "claude")][0].id // empty') && [ -n "$job" ] \
@@ -642,6 +637,14 @@ jobs:
             sleep "$PAUSE"
           done
           if [ -z "$notes" ]; then echo "::error::Рука упала, а причину GitHub не отдал — не засчитано"; exit 1; fi
+          # Нет кредитов у провайдера — рука пропущена, а не сломана. Сверяем с
+          # аннотациями экшена: другой отказ не превращается в пропуск.
+          api=$(printf '%s\n' 'Claude result reported subtype success with is_error:true (run did not complete successfully)' \
+            'Action failed with error: Claude execution failed: result is_error:true' 'Process completed with exit code 1.' | sort)
+          if [ "${PROVIDER_BLOCKED:-}" = "true" ] && [ "$(sort <<< "$notes")" = "$api" ]; then
+            echo "::warning title=provider-credits::нет кредитов у провайдера (402 / spending-limit): рука пропущена, задача ждёт следующего запуска"
+            exit 0
+          fi
           # Ровно три записи: две от экшена с одним и тем же числом ходов и код
           # выхода от раннера. Лишняя — не засчитано.
           over=$(grep -xE -m1 'Claude reported a successful result after [0-9]+ turns, exceeding the configured maximum of [0-9]+' <<< "$notes" || true)

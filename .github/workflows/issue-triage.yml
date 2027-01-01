@@ -257,10 +257,10 @@ jobs:
             2. Объём — один лейбл: size-S (до пары файлов), size-M (несколько
                файлов, без миграций схемы), size-L (миграции БД, авторизация,
                архитектура, много файлов). При сомнении — больший размер.
-            Если в задаче уже стоит size-L и needs-owner после того, как рука
-            упёрлась в лимит ходов, или задача явно больше одного прогона руки
-            (много несвязанных правок, несколько подсистем) — size-L и в
-            комментарии слово «разбить»: такую задачу руке целиком не отдавать.
+            Если задача явно больше одного прогона руки (120 ходов): много
+            несвязанных правок, несколько подсистем — добавь лейблы size-L,
+            needs-owner и «разбить» и начни комментарий со слова «Разбить».
+            Такую задачу руке целиком не отдавать.
 
             3. Маршрутизация:
                - type-safety ИЛИ type-money ИЛИ size-L → добавь лейбл needs-owner.
@@ -452,6 +452,7 @@ jobs:
           gh label create needs-owner    --color D93F0B --description "Решение за владельцем (safety/деньги/крупное)" 2>/dev/null
           gh label create size-S         --color C2E0C6 --description "Мелкая задача" 2>/dev/null
           gh label create size-M         --color FBCA04 --description "Средняя задача" 2>/dev/null
+          gh label create 'разбить'      --color B60205 --description "Задачу нужно разбить на части, рука не берёт целиком" 2>/dev/null
           gh label create size-L         --color B60205 --description "Крупная задача" 2>/dev/null
           gh label create type-bug       --color D73A4A --description "Баг" 2>/dev/null
           gh label create type-feature   --color A2EEEF --description "Фича" 2>/dev/null
@@ -468,7 +469,7 @@ jobs:
           NUMBERS: ${{ needs.triage.outputs.numbers }}
         run: |
           set -euo pipefail
-          allowed='["type-bug","type-feature","type-content","type-infra","type-safety","type-money","size-S","size-M","size-L","needs-owner","agent-proposal","triaged"]'
+          allowed='["type-bug","type-feature","type-content","type-infra","type-safety","type-money","size-S","size-M","size-L","needs-owner","agent-proposal","triaged","разбить"]'
           # Одна строка на задачу, лейблы повторов складываются. Безопасность,
           # деньги и крупное решает владелец: needs-owner ставится, а
           # agent-proposal снимается кодом, а не словами промпта. Без типа или
@@ -483,10 +484,13 @@ jobs:
                 | {number, labels: $l, comment: ((.comment // "") | tostring | .[0:1500])})
             | group_by(.number) | .[]
             | (map(.labels) | add) as $l
-            | (($l | any(. == "needs-owner" or . == "type-safety" or . == "type-money" or . == "size-L"))
+            | (($l | any(. == "needs-owner" or . == "type-safety" or . == "type-money" or . == "size-L" or . == "разбить"))
                or ($l | any(startswith("type-")) | not) or ($l | any(startswith("size-")) | not)) as $owner
             | {number: .[0].number,
-               labels: ((if $owner then $l + ["needs-owner"] - ["agent-proposal"] else $l end) + ["triaged"] | unique),
+               labels: ((if $owner then
+                         (if ($l | index("разбить")) != null then ($l - ["size-S","size-M"]) + ["size-L","needs-owner"] - ["agent-proposal"]
+                          else $l + ["needs-owner"] - ["agent-proposal"] end)
+                        else $l end) + ["triaged"] | unique),
                comment: (map(.comment | select(. != "")) | .[0] // "")}' "$RUNNER_TEMP/agent/triage.json" > "$RUNNER_TEMP/rows.jsonl"
           while read -r row; do
             n=$(jq -r .number <<<"$row")
@@ -529,12 +533,12 @@ jobs:
             job=$(gh api "repos/$REPO/actions/runs/$run/jobs?per_page=100" --jq '[.jobs[] | select(.name == "claude")][0].id // empty') || continue
             [ -n "$job" ] || continue
             hit=$(gh api "repos/$REPO/check-runs/$job/annotations?per_page=100" \
-              --jq '[.[] | select(.message | test("^Execution failed: Reached maximum number of turns \\([0-9]+\\)$"))] | length') || continue
+              --jq '[.[] | select(.message | startswith("Execution failed: Reached maximum number of turns ("))] | length') || continue
             [ "$hit" != "0" ] || continue
             n=$(gh api "repos/$REPO/actions/runs/$run/artifacts?per_page=100" \
               --jq '[.artifacts[].name | select(test("^hand-handoff-[0-9]+$")) | sub("^hand-handoff-"; "")][0] // empty') || continue
             if ! [[ "$n" =~ ^[0-9]+$ ]]; then
-              echo "::warning::Прогон руки $run упёрся в лимит ходов, номер задачи не найден"
+              echo "Прогон руки $run упёрся в лимит ходов, номер задачи не найден"
               continue
             fi
             case "$seen" in *" $n "*) continue;; esac
@@ -543,13 +547,14 @@ jobs:
             info=$(gh api "repos/$REPO/issues/$n") || continue
             [ "$(jq -r '.state' <<<"$info")" = open ] || continue
             [ "$(jq -r '.pull_request == null' <<<"$info")" = true ] || continue
-            # Уже размечена — повторно не трогаем: владелец мог вернуть задачу руке.
+            # Уже размечена — повторно не трогаем.
             if jq -e '[.labels[].name] | index("разбить") != null' <<<"$info" >/dev/null; then
-              # Метку сняли? Нет метки — только если её никогда не было.
               continue
             fi
-            if gh api --paginate "repos/$REPO/issues/$n/events?per_page=100" \
-                --jq '.[] | select(.event == "labeled") | .label.name' 2>/dev/null | grep -qx 'разбить'; then
+            # Владелец мог снять метку и вернуть задачу руке. Историю не прочли — не меняем.
+            history=$(gh api --paginate "repos/$REPO/issues/$n/events?per_page=100" \
+              --jq '.[] | select(.event == "labeled") | .label.name') || continue
+            if grep -qx 'разбить' <<<"$history"; then
               continue
             fi
             gh api -X POST "repos/$REPO/issues/$n/labels" -f 'labels[]=size-L' -f 'labels[]=needs-owner' -f 'labels[]=разбить' >/dev/null || continue
