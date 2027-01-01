@@ -60,10 +60,12 @@ export async function readToday(headers: Headers, deps: Deps): Promise<Denied | 
     // Список заявок «перенос» не должен ронять выезды: его отказ назван отдельно.
     const [data, pending] = await Promise.all([
       loadTodayTrips(ids, now),
-      loadPendingRequests(ids, now).catch((err: unknown) => { logFail('заявки на перенос не прочитаны', err); return null; }),
+      // Свои и чужие — отдельно: заявки кабинета, где человек менеджер, не вытеснят те, на которые отвечает он.
+      Promise.all([mine, ids.filter((id) => !owned.has(id))].map(async (part) => (part.length > 0 ? (await loadPendingRequests(part, now)).slice(0, 10) : [])))
+        .then((parts) => parts.flat()).catch((err: unknown) => { logFail('заявки на перенос не прочитаны', err); return null; }),
     ]);
     // Менеджер команды видит заявку, но без имени и без кнопок: отвечает владелец.
-    const requests = await Promise.all((pending ?? []).slice(0, 10).map(async (r): Promise<RequestView> => {
+    const requests = await Promise.all((pending ?? []).map(async (r): Promise<RequestView> => {
       const own = owned.has(r.partnerId);
       return {
         ...requestCard(r, await requestCheck(r)), id: r.id, own, name: own && who.platform === 'max' ? r.name : null,

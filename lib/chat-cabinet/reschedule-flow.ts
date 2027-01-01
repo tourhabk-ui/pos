@@ -113,7 +113,9 @@ export async function requestScreen(c: RescheduleCtx, id: string, notice?: strin
   const r = await loadRequest([c.partnerId], id);
   if (!r || r.status !== 'pending') return noticeScreen(r?.status === 'confirmed' ? confirmedWords(r) : GONE);
   // Имя туриста — только владельцу и только в MAX: менеджер команды видит карточку без него.
-  return requestView(r, requestHtml(r, await requestCheck(r), c.owner && c.channel === 'max'), c, notice);
+  const check = await requestCheck(r);
+  const html = c.owner ? requestHtml(r, check, c.channel === 'max') : requestHtml(r, check, false, 'в кабинете на сайте');
+  return requestView(r, html, c, notice);
 }
 
 function requestView(r: RescheduleRequest, html: string, c: RescheduleCtx, notice?: string): CabinetScreen {

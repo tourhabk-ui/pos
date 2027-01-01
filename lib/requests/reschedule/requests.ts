@@ -20,7 +20,7 @@ import { escapeLine } from '@/lib/text/escape-html';
 import { checkDeparture, situationWords, stampWords, warningTitle, type DepartureCheck } from '@/lib/trips/departure-warnings';
 import { dayWords } from '@/lib/requests/reschedule/rules';
 import type { RequestCard } from '@/lib/requests/reschedule/screen-types';
-import { db, logFail, outOfTime, SEND_TIMEOUT_MS, sendToTourist, within, type DeliverDeps, type OfferActor } from '@/lib/requests/reschedule/offers';
+import { db, logFail, ifLandsLate, outOfTime, SEND_TIMEOUT_MS, sendToTourist, within, type DeliverDeps, type OfferActor } from '@/lib/requests/reschedule/offers';
 import { lockSource, MOVE_BOOKING_SQL, MOVE_LEAD_SQL, MOVE_SEAT_SQL, type Db, type SourceKind } from '@/lib/requests/reschedule/sources';
 
 export interface RescheduleRequest {
@@ -101,7 +101,8 @@ export const requestCheck = async (r: RescheduleRequest): Promise<DepartureCheck
   (r.toDate ? checkDeparture(r.tourId, r.toDate, r.durationDays) : null);
 
 /** Текст карточки для чата; `withName` — только MAX и кабинет владельца. */
-export function requestHtml(r: RescheduleRequest, check: DepartureCheck | null, withName: boolean): string {
+/** `where` — где имя увидит читающий, если здесь его нет: менеджеру команды его не показывает и MAX. */
+export function requestHtml(r: RescheduleRequest, check: DepartureCheck | null, withName: boolean, where = 'в MAX и в кабинете на сайте'): string {
   const c = requestCard(r, check);
   const who = withName && r.name ? `<b>${escapeLine(r.name)}</b>` : 'Турист';
   return [
@@ -109,7 +110,7 @@ export function requestHtml(r: RescheduleRequest, check: DepartureCheck | null, 
     [`${who} ${r.toDate ? `выбирает <b>${dayWords(r.toDate)}</b>` : c.answer}`, `«${escapeLine(c.tour)}» · ${c.was}`, c.answeredAt].join('\n'),
     ...(c.warnings.length > 0 ? [`На ${dayWords(r.toDate!)}: ${c.warnings.map(escapeLine).join('\n')}`] : []),
     c.note,
-    ...(withName ? [] : ['Имя туриста — в MAX и в кабинете на сайте.']),
+    ...(withName ? [] : [`Имя туриста — ${where}.`]),
   ].join('\n\n');
 }
 
@@ -227,6 +228,11 @@ const CLAIM_CONFIRMED_SQL = `
             to_char(q.from_date, 'YYYY-MM-DD') AS from_date, to_char(q.to_date, 'YYYY-MM-DD') AS to_date,
             (q.source_kind = 'booking' AND EXISTS (SELECT 1 FROM operator_bookings b WHERE b.id::text = q.source_id AND b.booking_status IN ('confirmed', 'pending_payment'))) AS booked`;
 
+const TOURIST_TOLD_SQL = `
+  UPDATE departure_reschedule_requests
+     SET tourist_notified_at = CASE WHEN $2::boolean THEN NOW() END, claimed_until = CASE WHEN $2::boolean THEN NULL ELSE NOW() + INTERVAL '10 minutes' END
+   WHERE id = $1::uuid`;
+
 /** «Перенос подтверждён» туристу — один раз; недошедшее повторяет крон. */
 export async function notifyTourists(input: { requestId?: string } = {}, deps: DeliverDeps = {}): Promise<{ picked: number; sent: number }> {
   if (outOfTime(deps)) return { picked: 0, sent: 0 };
@@ -244,14 +250,12 @@ export async function notifyTourists(input: { requestId?: string } = {}, deps: D
       `«${escapeLine(r.title)}»: новая дата выезда — <b>${dayWords(r.to_date)}</b>, было ${dayWords(r.from_date)}.`,
       ...(r.booked ? [] : ['Это дата вашей заявки. Саму заявку организатор подтверждает отдельно.']),
     ].join('\n\n');
-    const res = await within(send({ channel: r.channel, chatId: r.chat_id }, html, []), SEND_TIMEOUT_MS, { ok: false, code: 'timeout' })
+    const sending = send({ channel: r.channel, chatId: r.chat_id }, html, []);
+    const res = await within(sending, SEND_TIMEOUT_MS, { ok: false, code: 'timeout' })
       .catch((err: unknown) => { logFail('сообщение о подтверждении не отправлено', err); return { ok: false as const, code: 'exception' }; });
     if (res.ok) sent += 1;
-    await db.query(
-      `UPDATE departure_reschedule_requests
-          SET tourist_notified_at = CASE WHEN $2::boolean THEN NOW() END, claimed_until = CASE WHEN $2::boolean THEN NULL ELSE NOW() + INTERVAL '10 minutes' END
-        WHERE id = $1::uuid`, [r.id, res.ok],
-    );
+    await db.query(TOURIST_TOLD_SQL, [r.id, res.ok]);
+    if (!res.ok && res.code === 'timeout') ifLandsLate(sending, () => db.query(TOURIST_TOLD_SQL, [r.id, true]));
   }
   const left = rows.slice(picked);
   if (left.length > 0) {
@@ -323,8 +327,8 @@ export const PARTNER_TIMEOUT_MS = 30_000;
  */
 export const RESCHEDULE_START_BUDGET_MS = 140_000;
 
-/** Добивка: предложения туристам, подтверждения туристам, заявки партнёрам. Отказ базы — исключение. */
-export async function retryUndelivered(deps: DeliverDeps = {}): Promise<{ offers: number; confirmations: number; partners: number }> {
+/** Добивка (`out_of_time` — срок вышел, остальное — следующему прогону): предложения туристам, подтверждения туристам, заявки партнёрам. Отказ базы — исключение. */
+export async function retryUndelivered(deps: DeliverDeps = {}): Promise<{ offers: number; confirmations: number; partners: number; out_of_time: boolean }> {
   const { deliverOffers } = await import('@/lib/requests/reschedule/offers');
   const offers = await deliverOffers({}, deps);
   const confirmations = await notifyTourists({}, deps);
@@ -335,5 +339,5 @@ export async function retryUndelivered(deps: DeliverDeps = {}): Promise<{ offers
     const told = notifyPartner(r.id).catch((err: unknown) => { logFail('партнёру не сообщено', err); return false; });
     if (await within(told, PARTNER_TIMEOUT_MS, false)) partners += 1;
   }
-  return { offers: offers.sent, confirmations: confirmations.sent, partners };
+  return { offers: offers.sent, confirmations: confirmations.sent, partners, out_of_time: outOfTime(deps) };
 }

@@ -392,6 +392,14 @@ export const CLAIM_RECIPIENTS_SQL = `
             (r.source_kind = 'lead' OR (r.source_kind = 'booking' AND EXISTS (
                SELECT 1 FROM operator_bookings b WHERE b.id::text = r.source_id AND b.lead_id IS NOT NULL))) AS can_write`;
 
+/**
+ * Сообщение, не уложившееся в срок, могло всё-таки дойти: тогда оно отмечается
+ * дошедшим, и добивка (не раньше чем через 10 минут) не шлёт его второй раз.
+ */
+export function ifLandsLate(sending: Promise<{ ok: boolean }>, mark: () => Promise<unknown>): void {
+  void sending.then((r) => (r.ok ? mark() : undefined)).catch((err: unknown) => logFail('позднее сообщение не отмечено', err));
+}
+
 /** Захваченное, но не начатое — вернуть как было: попытки не случилось. */
 const RELEASE_SQL = `
   UPDATE departure_reschedule_recipients SET claimed_until = NULL, attempts = GREATEST(attempts - 1, 0) WHERE id = ANY($1::uuid[])`;
@@ -462,14 +470,21 @@ export async function deliverOffers(input: { offerId?: string; now?: Date }, dep
     done.push(r);
     const words = { tourTitle: r.title, originalDate: r.original_date, reason: r.reason, altDates: r.alt_dates, altWarned: r.alt_warned };
     let res: Awaited<ReturnType<SendMessage>>;
+    const sending = send({ channel: r.channel, chatId: r.chat_id }, offerHtml(words), touristButtons(r.token, words, r.can_write));
     try {
-      res = await within(send({ channel: r.channel, chatId: r.chat_id }, offerHtml(words), touristButtons(r.token, words, r.can_write)), SEND_TIMEOUT_MS, { ok: false, code: 'timeout' });
+      res = await within(sending, SEND_TIMEOUT_MS, { ok: false, code: 'timeout' });
     } catch (err) {
       logFail('сообщение туристу не отправлено', err);
       res = { ok: false, code: 'exception' };
     }
     if (res.ok) sent += 1;
     await db.query(DELIVERED_SQL, [r.id, res.ok, res.ok ? null : res.code.slice(0, 40)]);
+    if (!res.ok && res.code === 'timeout') {
+      ifLandsLate(sending, async () => {
+        await db.query(DELIVERED_SQL, [r.id, true, null]);
+        await db.query(OFFER_STATUS_SQL, [[r.offer_id]]);
+      });
+    }
   }
   const left = rows.slice(done.length);
   if (left.length > 0) await db.query(RELEASE_SQL, [left.map((r) => r.id)]);

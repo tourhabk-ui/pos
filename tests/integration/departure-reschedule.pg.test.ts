@@ -295,6 +295,27 @@ withPg('перенос выезда: от предложения до новой
     expect(await one('SELECT partner_notified_at IS NOT NULL AS told, claimed_until FROM departure_reschedule_requests WHERE id = $1', [id])).toEqual({ told: true, claimed_until: null });
   });
 
+  it('сообщение дошло после срока: отмечено дошедшим, второй раз не уходит', async () => {
+    const o = await offers();
+    await booking('confirmed', 701);
+    refuse = new Set(['701']);
+    const offer = await sendDraft();
+    await pool.query('UPDATE departure_reschedule_recipients SET claimed_until = NULL');
+    refuse = new Set();
+    let land = (): void => undefined;
+    const slow = async (...a: Parameters<typeof send>) => { await new Promise<void>((r) => { land = r; }); return send(...a); };
+    const real = globalThis.setTimeout;
+    const timers = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => real(fn, ms === o.SEND_TIMEOUT_MS ? 20 : ms)) as never);
+    try { expect((await o.deliverOffers({ offerId: offer.id }, { send: slow })).sent).toBe(0); } finally { timers.mockRestore(); }
+    const state = () => one('SELECT delivery, last_error FROM departure_reschedule_recipients WHERE offer_id = $1', [offer.id]);
+    expect(await state()).toEqual({ delivery: 'failed', last_error: 'timeout' });
+    land();
+    await vi.waitFor(async () => expect(await state()).toEqual({ delivery: 'sent', last_error: null }));
+    await vi.waitFor(async () => expect((await o.loadOffer(actor(), offer.id))!.status).toBe('sent'));
+    expect((await o.deliverOffers({ offerId: offer.id }, { send })).picked).toBe(0);
+    expect(sent).toHaveLength(1);
+  });
+
   it('срок крона вышел посреди рассылки: начатое доходит, остальное не считается попыткой', async () => {
     const o = await offers();
     await booking('confirmed', 701);
@@ -417,6 +438,7 @@ withPg('перенос выезда: от предложения до новой
       const member = await f.requestScreen(ctx({ owner: false }), id);
       expect(member).toMatchObject({ text: expect.stringContaining(f.RESCHEDULE_OWNER_ONLY), pd: false });
       expect(member.text).not.toContain(NAME);
+      expect(member.text).toContain('Имя туриста — в кабинете на сайте');
       expect(member.rows.flat().some((b) => /Подтвердить/.test(b.text))).toBe(false);
     });
 
@@ -484,6 +506,24 @@ withPg('перенос выезда: от предложения до новой
       };
       expect(await mine(max)).toMatchObject({ own: true, name: NAME, confirm: expect.stringContaining('Подтвердить') });
       expect(await mine(member)).toMatchObject({ own: false, name: null, confirm: null });
+      // Владелец одного кабинета и менеджер другого: чужие свежие заявки не вытесняют свою.
+      const ownerUser = (await one<{ id: string }>(`INSERT INTO users (email, name, password_hash, role, max_user_id) VALUES ('owner@test', 'Владелец', 'x', 'tourist', 4001) RETURNING id::text`)).id;
+      await pool.query(`INSERT INTO operator_members (partner_id, user_id, status, accepted_at, max_chat_id) VALUES ($1, $2::uuid, 'active', now(), 4001)`, [stranger, ownerUser]);
+      const foreign = await newTour(stranger);
+      const { id: foreignOffer } = await one<{ id: string }>(
+        `INSERT INTO departure_reschedule_offers (partner_id, tour_id, original_date, reason, alt_dates, status, created_via)
+         VALUES ($1, $2::bigint, $3::date, 'ветер', $4::text[]::date[], 'sent', 'max') RETURNING id::text`, [stranger, foreign, D, [day(5), day(6)]]);
+      for (let i = 0; i < 12; i += 1) {
+        const { id: rec } = await one<{ id: string }>(
+          `INSERT INTO departure_reschedule_recipients (offer_id, source_kind, source_id) VALUES ($1, 'booking', $2) RETURNING id::text`, [foreignOffer, String(900000 + i)]);
+        await pool.query(
+          `INSERT INTO departure_reschedule_requests (recipient_id, partner_id, tour_id, source_kind, source_id, from_date, to_date)
+           VALUES ($1, $2, $3::bigint, 'booking', $4, $5::date, $6::date)`, [rec, stranger, foreign, String(900000 + i), D, day(5)]);
+      }
+      const both = await m.readToday(max, { query });
+      if (both.outcome !== 'ok') throw new Error(both.outcome);
+      expect(both.requests.filter((r) => !r.own)).toHaveLength(10);
+      expect(both.requests.some((r) => r.own && r.name === NAME)).toBe(true);
     });
 
     it('удаление аккаунта стирает чат получателя, ответ партнёру остаётся', async () => {
