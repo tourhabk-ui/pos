@@ -42,7 +42,7 @@ export default function ParksStrip({ initialParks = null }: { initialParks?: Par
         <Link
           key={p.slug}
           href={`/park/${p.slug}`}
-          className="shrink-0 rounded-full border border-[var(--border)] bg-[var(--bg-hover)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-all duration-200 hover:border-[var(--success)] hover:text-[var(--success)]"
+          className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-[var(--border)] bg-[var(--bg-hover)] px-4 text-sm font-medium text-[var(--text-primary)] transition-all duration-200 hover:border-[var(--success)] hover:text-[var(--success)]"
         >
           {p.displayName.replace(/^Природный парк /, '').replace(/[«»]/g, '')}
         </Link>
