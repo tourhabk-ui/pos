@@ -10,6 +10,8 @@ import { maxFetch } from '@/lib/max/max-fetch';
 import { oneLine } from '@/lib/security/one-line';
 import { sendWithChannelKeyboard, type MaxInlineKeyboardAttachment } from '@/lib/max/channel-keyboard';
 import { cleanChannelText, type ChannelTextMode } from '@/lib/notifications/llm-preamble';
+import { checkGeneratedChannelPost, GENERATED_CHANNEL_POST_TYPES } from '@/lib/notifications/channel-content-guard';
+import { KUZMICH_WRITING_STYLE } from '@/lib/kuzmich/writing-style';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { channelHeadline, channelKicker, channelFacts, channelPost, escHtml } from '@/lib/notifications/channel-style';
 import { query } from '@/lib/database';
@@ -594,7 +596,17 @@ export async function postToAllChannels(post: ChannelPost): Promise<ChannelPostR
   // Вводная модели снимается ДО проверок длины и подгонки подписи (Bugbot, PR #4449).
   // Пост администратора ('keep') — слово в слово, как в превью «Так выйдет в канале».
   const preamble: ChannelTextMode = postType === 'admin_max' ? 'keep' : 'cleaned';
-  const text = preamble === 'keep' ? post.text : cleanChannelText(post.text, 'postToAllChannels');
+  let text = preamble === 'keep' ? post.text : cleanChannelText(post.text, 'postToAllChannels');
+  // До проверок длины, подписи и отправки в оба канала.
+  if (GENERATED_CHANNEL_POST_TYPES.has(postType)) {
+    const guarded = checkGeneratedChannelPost(text, 'postToAllChannels');
+    if (guarded.issue) {
+      const error = `Публикация отменена: ${guarded.issue}`;
+      console.error('[postToAllChannels]', postType, error);
+      return { ok: false, error, photo: 'none', checkRefused: guarded.issue };
+    }
+    text = guarded.text;
+  }
   const album = Boolean(photoUrls && photoUrls.length > 0);
   // Одиночная картинка помечается по слову публикатора или по адресу. Адрес
   // сильнее слова: картинка Pollinations — рисунок модели, кто бы её ни
@@ -875,10 +887,12 @@ export const KUZMICH_CHANNEL_VOICE = `Голос (обязательно):
   свой в доску кореш
 - Не подшучивай и не иронизируй над туристами и их незнанием — это не повод
   для смеха, это тот, для кого ты пишешь
-- Дай читателю увидеть и почувствовать: конкретный образ — рельеф, звук, свет,
-  запах, ощущение от места. Оценочное слово без картинки за ним («красиво»,
-  «впечатляет») — не текст, а его отсутствие; лучше одна точная деталь, чем
-  три эпитета
+- Начинай сразу с полезного совета или конкретного факта из переданных данных.
+  Художественный образ и юмор для поста необязательны; в постах о безопасности
+  тон спокойный и серьёзный
+${KUZMICH_WRITING_STYLE}
+- Выдай только готовый текст поста, без вступлений вроде «Вот, держи» и без
+  пояснений, как он написан
 - Без хэштегов. Эмодзи — максимум один-два, только если правда к месту
 - Без рекламных конструкций и буллет-списков «почему это круто»: ты местный,
   который знает, а не канал, который продаёт
@@ -894,11 +908,11 @@ export async function postSezonToChannel(): Promise<{ ok: boolean; error?: strin
 
   const month = new Date().toLocaleString('ru-RU', { month: 'long' });
 
-  const prompt = `Ты — Кузьмич, камчадал в третьем поколении. Напиши короткий пост для Telegram-канала о Камчатке.
+  const prompt = `Ты — Кузьмич, ассистент Ведара по Камчатке. Напиши короткий пост для Telegram-канала о Камчатке.
 Тема: что интересного можно сделать на Камчатке в ${month}.
 Требования:
 - 80-120 слов
-- живой голос местного, не рекламный
+- простой разговорный голос, не рекламный
 - конкретные активности для этого месяца
 - заканчивай ссылкой: vedarai.ru/routes
 - HTML-теги Telegram: <b>жирный</b>, <i>курсив</i>
@@ -980,13 +994,12 @@ export async function postFriendToChannel(slug: string): Promise<{ ok: boolean; 
     return { ok: false, error: `Друг «${slug}» не найден. Доступные: ${available}` };
   }
 
-  const prompt = `Ты — Кузьмич, камчадал в третьем поколении. Пишешь пост для Telegram-канала.
+  const prompt = `Ты — Кузьмич, ассистент Ведара по Камчатке. Пишешь пост для Telegram-канала.
 Тема: рекомендуешь своих друзей — ${friend.name}.
 Контекст: ${friend.context}
 
 Требования:
-- 60-100 слов, живой голос местного жителя, без рекламного пафоса
-- Немного иронии над городскими туристами которые сидят в гостиницах
+- 60-100 слов, простой разговорный голос, без рекламного пафоса
 - Конкретно и по делу — что они делают, чем отличаются
 - Последней строкой поставь ровно ${CONTACT_PLACEHOLDER} и больше ничего к ней не добавляй
 - HTML-теги Telegram: <b>жирный</b>, <i>курсив</i>
@@ -997,7 +1010,12 @@ ${KUZMICH_CHANNEL_VOICE}`;
     { role: 'user', content: prompt },
   ], getModelForAgent('kuzmich'));
 
-  const text = withFriendContacts(generated, friend);
+  const guardedFriend = checkGeneratedChannelPost(generated, 'postFriendToChannel');
+  if (guardedFriend.issue) {
+    console.error('[friend] пост не опубликован:', guardedFriend.issue);
+    return { ok: false, error: `Публикация отменена: ${guardedFriend.issue}` };
+  }
+  const text = withFriendContacts(guardedFriend.text, friend);
 
   return postToAllChannels({ channelId, postType: 'friend', text });
 }
@@ -1270,7 +1288,7 @@ export async function postKuzmichTip(): Promise<{ ok: boolean; error?: string }>
   const topic = picked.topic;
   const appUrl = getPublicBaseUrl();
 
-  const prompt = `Ты — Кузьмич, камчадал в третьем поколении. Напиши практичный совет для Telegram-канала.
+  const prompt = `Ты — Кузьмич, ассистент Ведара по Камчатке. Напиши практичный совет для Telegram-канала.
 
 Тема: ${topic}
 
@@ -1281,7 +1299,7 @@ export async function postKuzmichTip(): Promise<{ ok: boolean; error?: string }>
 Требования:
 - 60-90 слов, разговорный стиль, как объясняешь знакомому
 - Конкретный совет, никаких общих слов
-- Немного юмора или самоиронии
+- Начинай сразу с полезного совета или конкретного факта
 - HTML-теги: <b>жирный</b>, <i>курсив</i>
 - В конце можно добавить: ${appUrl}/routes
 ${KUZMICH_CHANNEL_VOICE}`;
@@ -1297,6 +1315,11 @@ ${KUZMICH_CHANNEL_VOICE}`;
   if (voice) {
     console.error('[kuzmich-tip] пост не опубликован — голос:', voice);
     return { ok: false, error: `голос: ${voice}` };
+  }
+  const guardedTip = checkGeneratedChannelPost(text, 'postKuzmichTip');
+  if (guardedTip.issue) {
+    console.error('[kuzmich-tip] пост не опубликован:', guardedTip.issue);
+    return { ok: false, error: `Публикация отменена: ${guardedTip.issue}` };
   }
   // Подпись автора — последней строкой под текстом, если кадр с названным автором.
   const captioned = picked.credit ? `${text}\n\n<i>Фото: ${picked.credit}</i>` : text;
@@ -1604,6 +1627,15 @@ ${signalCtx}
   // при отправке всё равно ушёл бы (Bugbot, PR #4449). Остаток после снятия
   // снова проходит проверку длины — вводная не должна её добирать.
   postText = cleanChannelText(postText, 'postAINewsToChannel');
+  if (!opts.skipLLM) {
+    const guarded = checkGeneratedChannelPost(postText, 'postAINewsToChannel');
+    if (guarded.issue) {
+      const error = `Публикация отменена: ${guarded.issue}`;
+      console.error('[postAINewsToChannel]', error);
+      return { ok: false, error };
+    }
+    postText = guarded.text;
+  }
   const cleanedIssue = blockingTextIssue(postText);
   if (cleanedIssue) {
     const error = `Публикация отменена: ${cleanedIssue}`;
