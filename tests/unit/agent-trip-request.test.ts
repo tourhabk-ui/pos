@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { runTripRequest } from '@/lib/agent/trip-request';
 import { McpUserError } from '@/lib/mcp/jsonrpc';
-import { planChatRequest, parseChatContact } from '@/lib/kuzmich/chat-request';
+import { humanChatConfirm, planChatRequest, parseChatContact } from '@/lib/kuzmich/chat-request';
 import { requestOutcome, SEAT_REQUEST_DUPLICATE_TEXT } from '@/lib/agent/request-outcome';
 
 const NOTE = 'Заявка передана, подтвердит человек.';
@@ -77,6 +77,36 @@ describe('строка поездки: адресат не получает сл
     const comment = sentTo(d.requestStay);
     expect(comment).not.toMatch(/\n|КОНЕЦ|пишите на почту/);
     expect(comment).toContain('прокат «Джип Ответьте сюда');
+  });
+});
+
+describe('слова человеку после «Отправить» знают каждую часть (ревью #5117)', () => {
+  const all = {
+    tour: '36', tour_date: '2099-11-09', stay: 'Кутха', check_in: '2099-11-09', check_out: '2099-11-11',
+    transfer_destination: 'Елизово', transfer_date: '2099-11-09', car: 'Джип', car_date_from: '2099-11-09', car_date_to: '2099-11-11',
+    selection: 'вулкан в августе', name: 'Тест', phone: '+79990000000', consent: true,
+  };
+  const withCharter = () => ({ ...deps(), requestCharter: vi.fn(async () => `Заявка перевозчику создана. ${NOTE}`) });
+  const refuse = (why: string) => vi.fn(async () => { throw new McpUserError(why, 'x'); });
+
+  it('все пять частей прочитаны из ответа', async () => {
+    const o = requestOutcome((await runTripRequest(all, withCharter() as never)).text);
+    expect(o.kind === 'created' && o.legs.map((l) => l.name).sort()).toEqual(['car', 'selection', 'stay', 'tour', 'transfer']);
+  });
+
+  it('отказ проката и подбора человек видит с причиной', async () => {
+    const r = await runTripRequest(all, { ...withCharter(), rentCar: refuse('Такой машины нет.'), createLead: refuse('Менеджер недоступен.') } as never);
+    const said = humanChatConfirm(r.text);
+    expect(said).toMatch(/Не создано: прокат машины — Такой машины нет\./);
+    expect(said).toMatch(/Не создано: подбор тура — Менеджер недоступен\./);
+  });
+
+  it('прокат и подбор без других частей: созданы — «создана», отклонены — «не создана»', async () => {
+    const { car, car_date_from, car_date_to, selection, name, phone, consent } = all;
+    const two = { car, car_date_from, car_date_to, selection, name, phone, consent };
+    expect(requestOutcome((await runTripRequest(two, deps() as never)).text).kind).toBe('created');
+    const none = await runTripRequest(two, { ...deps(), rentCar: refuse('Такой машины нет.'), createLead: refuse('Менеджер недоступен.') } as never);
+    expect(requestOutcome(none.text)).toMatchObject({ kind: 'not_created', reason: expect.stringContaining('прокат машины — Такой машины нет') });
   });
 });
 

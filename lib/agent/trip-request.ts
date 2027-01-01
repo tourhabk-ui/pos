@@ -17,13 +17,13 @@
 import { randomBytes } from 'node:crypto';
 import { pickHeadcount } from '@/lib/agent/headcount';
 import { getPublicBaseUrl } from '@/lib/config';
-import { textFailed, textRepeated } from '@/lib/agent/request-outcome';
+import { LEG_LABEL, textFailed, textRepeated, type LegName } from '@/lib/agent/request-outcome';
 import { planAttachNote, type PlanAttach } from '@/lib/leads/plan-from-draft';
 import { McpUserError, MCP_INTERNAL_ERROR_TEXT } from '@/lib/mcp/jsonrpc';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { OPERATOR_NO_CHANNEL_MARK, OPERATOR_REACH_UNKNOWN_MARK } from '@/lib/mcp/request-confirm-note';
 
-export type LegKind = 'tour' | 'stay' | 'transfer' | 'car' | 'selection';
+export type LegKind = LegName;
 
 export interface TripLegResult {
   kind: LegKind;
@@ -331,7 +331,6 @@ export async function runTripRequest(raw: Record<string, unknown>, deps: TripDep
     return { tripId, legs, tripUrl: null, text: legs[0].text + notes };
   }
 
-  const LABEL: Record<LegKind, string> = { tour: 'Тур', stay: 'Жильё', transfer: 'Машина', car: 'Прокат', selection: 'Подбор тура' };
   // Фраза у части может быть своим вариантом (оператор без мессенджера) —
   // вырезается любой, а строка о передаче остаётся в тексте части.
   const strip = (t: string) => (deps.confirmNote ? t.split(deps.confirmNote).join('') : t)
@@ -372,6 +371,6 @@ export async function runTripRequest(raw: Record<string, unknown>, deps: TripDep
     if (!deps.draft) return `${l.ok ? done : 'НЕ создано'}. ${strip(l.text)}`;
     return l.ok ? `уйдёт — ${strip(l.text).replace(DRAFT_PART, '')}` : `НЕ уйдёт. ${strip(l.text)}`;
   };
-  const body = legs.map((l) => `— ${LABEL[l.kind]}: ${part(l)}`).join('\n');
+  const body = legs.map((l) => `— ${LEG_LABEL[l.kind]}: ${part(l)}`).join('\n');
   return { tripId, legs, tripUrl, text: `${head}\n${body}${tripNote}${okCount > 0 && !deps.test ? finalNote : ''}` };
 }
