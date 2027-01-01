@@ -389,7 +389,6 @@ const KNOWN_HAND_COPIES: Record<string, { n: number; why: string }> = {
   'lib/bookings/reserve.ts': { n: 2, why: `${NOT_SHOWCASE}: дверь брони по номеру тура под FOR UPDATE — тур витрины или черновик своего оператора; тестовый профиль (1495) свои туры проверочно бронирует. Компонент брони — правка двери по §5 отдельным планом` },
   'lib/eco/compensation.ts': { n: 1, why: `${NOT_SHOWCASE}: порог эко «активный оператор», не показ тура` },
   'lib/guides/team-queries.ts': { n: 1, why: `${NOT_SHOWCASE}: кабинет гида и команды` },
-  'lib/leads/create.ts': { n: 1, why: `${NOT_SHOWCASE}: атрибуция лида оператору, тур не показывается` },
   'lib/safety/safety-selfcheck.ts': { n: 1, why: `${NOT_SHOWCASE}: самопроверка «есть покупаемый тур», диагностика` },
   'lib/seat-requests/service.ts': { n: 2, why: `${NOT_SHOWCASE}: дверь запроса мест по номеру тура — тур витрины или черновик своего оператора (тестовый стенд 24.10); отбора туров для показа здесь нет` },
   'lib/services/routes/route-description-cache.ts': { n: 1, why: `${NOT_SHOWCASE}: писатель кэша описаний` },

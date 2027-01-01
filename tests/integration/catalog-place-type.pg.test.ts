@@ -325,6 +325,20 @@ withPg('поиск маршрута по виду места пути', () => {
       await legacy(off.id);
       await tour(pub, off.id, 2000, 'per_person', { active: false });
 
+      // Форма шлёт номер карточки, тур привязан `route_id` к номеру строки — так
+      // записаны живые туры. И маршрут с турами двух компаний.
+      // Цена за группу: в «от» и в сортировку эти туры не идут.
+      const direct = await route('Ц Привязка route_id', true);
+      const directTour = await tour(pub, two.id, 90000, 'per_group');
+      await pool.query('UPDATE operator_tours SET agent_route_id = NULL, route_id = $2::uuid WHERE id = $1::bigint', [directTour, direct.id]);
+      id.directCard = direct.ark_id!;
+      const pub2 = await partner('ц-вторая-на-витрине', true);
+      const both = await route('Ц Две компании', false);
+      await legacy(both.id);
+      await tour(pub, both.id, 50000, 'per_group');
+      await tour(pub2, both.id, 51000, 'per_group');
+      Object.assign(id, { pub, row: row.ark_id!, none: none.id, hidden: hidden.id, off: off.id, both: both.id });
+
       // Тур, привязанный к МЕСТУ (номер места есть в старой таблице знаний):
       // у места цены нет (§9) — ни на карточке, ни в фильтре.
       const place = await pool.query<{ ark_id: string }>(
@@ -402,6 +416,12 @@ withPg('поиск маршрута по виду места пути', () => {
       expect(by['Ц Два тура']).toBe(9500);
       expect(by['Ц Номера разошлись']).toBe(12000);
       expect(by['Ц Без тура']).toBeNull();
+    });
+
+    it('заявка с карточки: адресат — единственная компания её туров; две, ни одной или снятая с витрины — без адресата (01.01)', async () => {
+      const { soleRouteOperator } = await import('@/lib/leads/route-operator');
+      for (const k of ['two', 'ark', 'row', 'directCard']) expect(await soleRouteOperator(id[k]!), k).toBe(id.pub);
+      for (const k of ['none', 'hidden', 'off', 'both']) expect(await soleRouteOperator(id[k]!), k).toBeNull();
     });
 
     it('карточка маршрута: туры по номеру карточки находятся, цена тура — base_price, не зачёркнутая', async () => {
