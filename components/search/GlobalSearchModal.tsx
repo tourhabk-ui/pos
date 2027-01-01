@@ -159,7 +159,7 @@ export function GlobalSearchModal() {
   const sections = matched.first.map(sectionItem);
   const moreSections = loading ? [] : matched.after.map(sectionItem);
   const allItems: SearchResult[] = query.trim()
-    ? [...sections, ...results, ...moreSections]
+    ? [...sections, ...results.filter((r) => ![...sections, ...moreSections].some((s) => s.href === r.href)), ...moreSections]
     : QUICK_LINKS.map((q, i) => ({ ...q, id: String(i), subtitle: undefined }));
 
   const handleKeyDown = (e: React.KeyboardEvent) => {

@@ -72,6 +72,9 @@ describe('раздел по запросу', () => {
     ['машину в аэропорт под заказ', '/transfers'],
     ['машины под заказ', '/transfers'],
     ['вход в кабинет', '/auth/login'],
+    ['гостиница близ аэропорта', '/accommodations'],
+    ['когда приедем', '/kogda-ehat-na-kamchatku'],
+    ['прокат курток', '/gear'],
     ['прокат в городе на сутки', '/car-rental'],
   ])('«%s» → %s', (q, href) => {
     expect(hrefs(q)[0]).toBe(href);
@@ -120,6 +123,13 @@ describe('поиск в шапке', () => {
     expect(tour.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(push).toHaveBeenCalledWith('/catalog/tours/t1');
+  });
+
+  it('раздел, который сервер тоже нашёл, показан один раз', async () => {
+    answer([{ id: 'p', type: 'page', title: 'Карта Камчатки', href: '/map' }, { id: 't1', type: 'tour', title: 'Тур', href: '/catalog/tours/t1' }]);
+    await type('карта');
+    await screen.findByText('Тур', { selector: 'p' });
+    expect(screen.getAllByText('Карта Камчатки')).toHaveLength(1);
   });
 
   it('сервер не ответил — раздел всё равно виден', async () => {

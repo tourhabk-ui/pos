@@ -39,7 +39,7 @@ export const SITE_SECTIONS: readonly SiteSection[] = [
   { href: '/car-rental', title: 'Аренда автомобилей', subtitle: 'Машина без водителя',
     words: ['автомобил', '=авто', 'машин', '=car'], general: ['прокат', 'аренд', 'rent'] },
   { href: '/gear', title: 'Аренда снаряжения', subtitle: 'Палатки, спальники, одежда',
-    words: ['снаряж', 'палатк', 'палаток', 'спальник', 'рюкзак', 'gear'], general: ['прокат', 'аренд', 'rent'], also: ['одежд', 'куртк', 'ботин'] },
+    words: ['снаряж', 'палатк', 'палаток', 'спальник', 'рюкзак', 'gear'], general: ['прокат', 'аренд', 'rent'], also: ['одежд', 'куртк', 'курток', 'ботин'] },
   { href: '/weather', title: 'Погода на Камчатке', subtitle: 'Прогноз по часам и на неделю',
     words: ['погод', 'прогноз', 'температур', 'weather', 'forecast'] },
   { href: '/svodka', title: 'Сводка обстановки', subtitle: 'Предупреждения МЧС, вулканы, дороги',
@@ -69,7 +69,7 @@ const MAX_SECTIONS = 2;
 
 /** Слова, которые предмета не называют: рядом с ними общее слово остаётся главным. */
 const FILLER: readonly string[] = [
-  'сколько', 'лучше', 'нужно', 'надо', 'можно', '=мне', '=нам', '=себя', 'соб', 'есть', 'ехать', 'поехать', 'приех', 'лететь', 'летать', 'прилет',
+  'сколько', 'лучше', 'нужно', 'надо', 'можно', '=мне', '=нам', '=себя', 'соб', 'есть', 'ехать', 'поехать', 'поед', 'приех', 'приед', 'приезж', 'съезд', 'лететь', 'летать', 'прилет', 'прилеч',
   'добра', 'доеха', 'поездк', 'путешеств', 'отпуск', 'отдых', 'камчатк', 'kamchatka', 'елизов', 'петропавловск', '=город', '=города', '=городе', '=году',
   'сутк', 'недел', '=день', '=дня', '=дней', 'месяц',
 ];
@@ -96,7 +96,7 @@ export function sectionsForQuery(query: string): SectionMatch {
   const scored = SITE_SECTIONS.map((section, i) => {
     const general = section.general ?? [];
     const own = words.filter((w) => anyOf(w, section.words)).length
-      + section.words.filter((p) => p.includes(' ') && text.includes(p)).length;
+      + section.words.filter((p) => p.includes(' ') && ` ${text} `.includes(` ${p} `)).length;
     const generalHits = words.filter((w) => anyOf(w, general)).length;
     const foreign = words.some((w) => !QUERY_STOP_WORDS.has(w) && !/^\d+$/.test(w)
       && !anyOf(w, section.words) && !anyOf(w, general) && !anyOf(w, section.also ?? []) && !anyOf(w, FILLER));
