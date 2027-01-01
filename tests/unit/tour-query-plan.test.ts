@@ -79,3 +79,12 @@ describe('строка поиска каталога', () => {
     expect(inCatalog('туры на луну')).toEqual([]);
   });
 });
+
+describe('«сопка» у тура с коротким именем вулкана', () => {
+  it('тур с типом «вулкан» назван запросом и стоит выше упоминания в описании', async () => {
+    const row = (id: number, title: string, location_type: string) =>
+      ({ id, title, location_type, description: 'Видна козельская сопка', season_start: null, season_end: null, duration_type: 'day' });
+    queryMock.mockResolvedValue({ tours: [row(1, 'Мыс Маячный', 'coast'), row(2, 'Козельский', 'volcano')], total: 2, day: '2027-01-01' });
+    expect((await findToursForQueryCounted('козельская сопка', 5)).tours.map((t) => t.id)).toEqual([2, 1]);
+  });
+});

@@ -151,15 +151,27 @@ export function searchTerms(query: string): string[] {
   return out.slice(0, MAX_TERMS);
 }
 
-/**
- * Основы слов, которыми называют РОД объекта: «сопка», «озеро», «бухта».
- * Сравнение целиком, а не началом: «Озерновская», «Горелый», «город» — не род.
- */
-const KIND_TERM = /^(?:вулка?н?а?|сопка?|гор[аыуе]|озера?|бухт[аы]?|источн(?:и|ик|ика)?|мыса?|перева?л?|водопа?д?|пляж|долин?|зали(?:в|ва)?|рек[аиуео]?)$/;
+/** Слова, которыми называют РОД объекта, во всех падежах: «сопка», «озеро», «бухта». */
+const withEndings = (root: string, endings: string) => endings.split(' ').map((e) => root + (e === '-' ? '' : e));
+const MASC = '- а у ом е ы ов ам ами ах';
+const FEM = 'а ы е у ой ою - ам ами ах';
+const SOPKA_FORMS = [...withEndings('сопк', 'а и е у ой ою ам ами ах'), 'сопок'];
+const KIND_FORMS = [
+  ...SOPKA_FORMS,
+  ...['вулкан', 'мыс', 'перевал', 'водопад', 'залив'].flatMap((w) => withEndings(w, MASC)),
+  ...['гор', 'бухт', 'долин'].flatMap((w) => withEndings(w, FEM)),
+  ...withEndings('рек', 'а и е у ой ою - ам ами ах'),
+  ...withEndings('озер', 'о а у ом е - ам ами ах'),
+  ...withEndings('источник', '- а у ом е и ов ам ами ах'),
+  ...withEndings('пляж', '- а у ем е и ей ам ами ах'),
+];
+/** Сравнивается основа, которую даёт `searchTerms`, и целиком: «Озерновская», «Горелый» — не род. */
+const KIND_TERMS: ReadonlySet<string> = new Set(KIND_FORMS.flatMap((w) => [w, stemRu(w)]));
+const SOPKA_TERMS: ReadonlySet<string> = new Set(SOPKA_FORMS.map(stemRu));
 
 /** Слово запроса (основа из `searchTerms`) называет род объекта, а не сам объект. */
 export function isKindTerm(term: string): boolean {
-  return KIND_TERM.test(term);
+  return KIND_TERMS.has(term);
 }
 
 /**
@@ -170,7 +182,7 @@ export function isKindTerm(term: string): boolean {
  */
 export function sopkaTerms(terms: readonly string[]): boolean[] {
   const named = terms.some((t) => !isKindTerm(t));
-  return terms.map((t) => named && /^сопка?$/.test(t));
+  return terms.map((t) => named && SOPKA_TERMS.has(t));
 }
 
 /** Слова, которые в поиске маршрута называют сам род записи, а не место. */

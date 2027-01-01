@@ -82,7 +82,7 @@ function onlyMentioned(t: MarketplaceTourRow, text: string): boolean {
   const named = normRu(`${t.title} ${t.main_place_name ?? ''}`);
   const terms = searchTerms(text);
   const sopka = sopkaTerms(terms);
-  const inName = (w: string, i: number) => named.includes(normRu(w)) || (sopka[i] && named.includes('вулкан'));
+  const inName = (w: string, i: number) => named.includes(normRu(w)) || (sopka[i] && (named.includes('вулкан') || t.location_type === 'volcano'));
   if (named.includes(normRu(text)) || terms.every(inName)) return false;
   return (t.description ?? '').toLowerCase().includes(text.toLowerCase());
 }

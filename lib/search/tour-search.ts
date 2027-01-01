@@ -237,7 +237,7 @@ export async function queryMarketplaceTours(filters: MarketplaceToursFilters): P
     // опечатки. Нечёткая ветка требует все слова запроса.
     const terms = searchTerms(search);
     const norms = terms.map(normRu);
-    const fuzzy = everyWordSql('ot.title', terms, idx + 1);
+    const fuzzy = everyWordSql('ot.title', terms, idx + 1, "ot.location_type = 'volcano'");
     conditions.push(`(ot.title ILIKE $${idx} OR ot.description ILIKE $${idx}${norms.length ? ` OR (${fuzzy})` : ''})`);
     params.push(`%${search}%`, ...norms);
     idx += 1 + norms.length;
