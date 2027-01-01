@@ -43,6 +43,7 @@ import { fixWrongZhPlaceNames, type ZhNameFix } from '@/lib/zh/place-names';
 import { guardOfferClaims, OFFER_HONEST_LINE } from '@/lib/kuzmich/offer-claim-guard';
 import { budgetHeadingLines } from '@/lib/kuzmich/tour-list-complete';
 import { fixBrandName, isNonTravelQuestion } from '@/lib/kuzmich/agent-off-topic';
+import { hideSeatCountsForHuman } from '@/lib/kuzmich/chat-seat-words';
 
 /** Где прозвучал ответ. Имя идёт в лог и в журнал проверок безопасности. */
 export type GuardSurface = 'telegram' | 'max' | 'web' | 'web-stream' | 'widget' | 'a2a';
@@ -192,11 +193,20 @@ export function finishKuzmichAnswer(raw: FinishInput): FinishedAnswer {
   // Вопрос «как оставить заявку» про названный тур — адрес карточки из вывода инструмента.
   const flagged = (input.lang ?? 'ru') === 'ru' ? appendTourApplyLink(routed, input.question, input.toolRuns) : routed;
 
+  const forHuman = input.surface !== 'a2a';
   if (input.sos === false) {
-    return { text: flagged, emergency: false, distanceRemoved: distance.removed, safety, delivery };
+    return {
+      text: forHuman ? hideSeatCountsForHuman(flagged) : flagged,
+      emergency: false,
+      distanceRemoved: distance.removed,
+      safety,
+      delivery,
+    };
   }
   const sos = withSosBlock(flagged, input.question, input.lang ?? 'ru');
-  return { text: sos.text, emergency: sos.emergency, distanceRemoved: distance.removed, safety, delivery };
+  // Агенту A2A число мест остаётся. В браузер и чат — только «есть места / мест нет / уточняйте».
+  const text = forHuman ? hideSeatCountsForHuman(sos.text) : sos.text;
+  return { text, emergency: sos.emergency, distanceRemoved: distance.removed, safety, delivery };
 }
 
 /**

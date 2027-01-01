@@ -316,7 +316,8 @@ describe('настоящая заявка: ключ, страница и под�
     // У отправленной заявки ссылки на подтверждение нет: отправлять больше нечего.
     expect(s).not.toHaveProperty('confirmation');
     const q = s.requests[0]!;
-    expect(q).toMatchObject({ tool: 'create_booking_request', outcome: 'accepted', notify: null });
+    expect(q).toMatchObject({ tool: 'create_booking_request', outcome: 'draft_pending_human_confirm', notify: null });
+    expect(s).toMatchObject({ is_confirmed_booking: false, human_action_required: true });
     expect(q.status_key).toMatch(/^[A-Za-z0-9_-]{32}$/);
     expect(q.status_page).toBe(`https://vedarai.ru/request-status#${q.status_key}`);
     // Тот же ключ — в тексте: структура не расходится с ответом.
@@ -339,7 +340,7 @@ describe('настоящая заявка: ключ, страница и под�
     const r = await call('create_booking_request', { ...ARGS.create_booking_request, tour: 'Несуществующий тур' });
     // Причина — кодом, а не только текстом (#4466): агент не разбирает фразу.
     expect(r.structuredContent).toEqual({
-      test: false, accepted: 0, requests: [],
+      test: false, accepted: 0, is_confirmed_booking: false, human_action_required: true, requests: [],
       error: { code: 'tour_not_found', message: expect.stringContaining('заявка не создана') },
     });
   });

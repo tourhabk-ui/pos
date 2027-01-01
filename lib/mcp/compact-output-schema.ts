@@ -37,6 +37,11 @@ export const OUTPUT_FIELD_NOTES_KEPT: ReadonlySet<string> = new Set([
   // чего не знаем — так и говорим). В тексте ответа этой оговорки нет —
   // ревью безопасности #4252.
   'consent',
+  // Черновик, не бронь: внешняя модель читала outcome "accepted" как подтверждение (issue #5002).
+  'outcome',
+  'is_confirmed_booking',
+  'human_action_required',
+  'accepted',
 ]);
 
 function compact(node: unknown, field: string | null): unknown {

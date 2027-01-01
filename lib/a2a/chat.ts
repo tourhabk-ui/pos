@@ -37,7 +37,8 @@ import { logText } from '@/lib/log/log-text';
 import type { ToolRun } from '@/lib/agents/eval/grounding';
 import { CONTEXT_TURNS_MAX, type ChatTurn } from './task-store';
 import { requestNeedsNote } from './request-needs-note';
-import { conversationCloseReason, type CloseReason } from './courtesy-close';
+import { courtesyLoopDecision } from '@/lib/kuzmich/courtesy-loop-guard';
+import type { CloseReason } from './courtesy-close';
 
 export const A2A_AGENT_NOTE =
   '\n\nТы отвечаешь другому ИИ-агенту по протоколу A2A, а не человеку напрямую: без приветствий и обращений, '
@@ -117,8 +118,8 @@ export async function answerAgentMessage(
   // Благодарность, подтверждение или прощание без вопроса — и повтор того же
   // сообщения подряд — ответа не получают, и модель не зовётся (скриншот
   // владельца 18.12: два бота благодарили друг друга с пятницы). Беда — мимо.
-  const closed = conversationCloseReason(text, history);
-  if (closed) return { ok: true, text: '', closed };
+  const loop = courtesyLoopDecision(text, history);
+  if (loop.stop) return { ok: true, text: '', closed: loop.reason };
   // Знакомство агента («кто ты, что умеешь», «выйти на контакт») — визитка
   // кодом (разбор 07.11): модель на нём обещала «статус в реальном времени»
   // без времени и источника. Визитка называет входы MCP/A2A/OpenAPI,
@@ -146,7 +147,7 @@ export async function answerAgentMessage(
   // (kuzmichTurnFacts, слово владельца 15.11 «на сайте и в тг разные
   // ответы»). Отказ одного источника не отменяет ответ: цикл инструментов
   // добудет данные сам, а отказ назван в логе.
-  const { system, guardContext } = kuzmichSystemContent(await kuzmichTurnFacts(text), { base: KUZMICH_SYSTEM + A2A_AGENT_NOTE });
+  const { system, guardContext } = kuzmichSystemContent(await kuzmichTurnFacts(text), { base: KUZMICH_SYSTEM + A2A_AGENT_NOTE, audience: 'agent' });
 
   const toolRuns: ToolRun[] = [];
   const provenance: { provider?: string } = {};

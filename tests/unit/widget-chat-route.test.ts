@@ -495,6 +495,15 @@ describe('язык окна: серверные тексты на языке п�
     expect(waterfall).not.toHaveBeenCalled();
   });
 
+  it('T05: «спасибо» не зовёт модель', async () => {
+    const res = await call({ partnerId: 'mestechko', sessionId: 'thanks', message: 'Спасибо!' });
+    expect(res.status).toBe(200);
+    const json = await res.json() as { data?: { answer?: string; closed?: string } };
+    expect(json.data?.closed).toBe('courtesy');
+    expect(json.data?.answer).toBe('');
+    expect(waterfall).not.toHaveBeenCalled();
+  });
+
   it('русское окно: прежние русские сообщения 400 слово в слово', async () => {
     const res = await call({ partnerId: 'mestechko', sessionId: 'l3', message: '', lang: 'ru' });
     expect((await res.json() as { error: string }).error).toBe('Сообщение пустое');

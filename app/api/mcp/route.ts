@@ -72,7 +72,7 @@ import {
   CONSENT_ALSO_NOTE, REQUEST_NOT_CREATED, argsRefusalEn, consentProblem, inputRefusalText, phoneProblem, problemsFromIssues,
   unknownFields, type InputProblem, type PhoneCase, type SchemaIssue,
 } from '@/lib/mcp/input-refusal';
-import { issueTestKey, testRunText, writeStructured, type IssuedWrite, type WriteError } from '@/lib/mcp/test-run';
+import { DRAFT_PENDING_OUTCOME, issueTestKey, testRunText, writeStructured, type IssuedWrite, type WriteError } from '@/lib/mcp/test-run';
 import type { TourPlaceEntry } from '@/lib/mcp/place-status-schema';
 import { loadTourGroupFacts, groupOverSeats, groupOverSeatsLine, type GroupOverSeats } from '@/lib/mcp/booking-capacity';
 import { SLOTS_ORIGIN_PLATFORM, VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_LEAD_NOTE, VEDAR_SEATS_REQUEST_TEXT, VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
@@ -366,7 +366,7 @@ function collectIssued(ctx: McpCallContext, tool: string): (r: { key: string | n
   return ({ key, notify }) => {
     ctx.issued?.push({
       tool,
-      outcome: 'accepted',
+      outcome: DRAFT_PENDING_OUTCOME,
       status_key: key,
       status_page: key ? requestStatusPageUrl(key) : null,
       notify: notify === null ? null
