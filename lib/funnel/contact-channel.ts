@@ -22,3 +22,11 @@ export const CONTACT_CHANNEL_RU: Record<ContactChannel, string> = {
   video: 'видео',
   email: 'почта',
 };
+
+/** Нажатия на контакты за окно — ответ отчёта. Лежит здесь, а не у запроса: экран не тянет серверный модуль. */
+export interface ContactClicks {
+  total: number;
+  by_channel: Array<{ channel: ContactChannel; n: number }>;
+  /** Нажатия, у которых вид канала не записан. */
+  unnamed: number;
+}

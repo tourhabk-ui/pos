@@ -7,15 +7,8 @@
  * До выката #4951 канал не записывался — такие строки идут числом `unnamed`.
  */
 import { pool } from '@/lib/db-pool';
-import { CONTACT_CHANNELS, type ContactChannel } from '@/lib/funnel/contact-channel';
+import { CONTACT_CHANNELS, type ContactChannel, type ContactClicks } from '@/lib/funnel/contact-channel';
 import { WINDOW_SQL, measure, windowParams, type FunnelExecutor, type FunnelWindow } from '@/lib/analytics/funnel-window';
-
-export interface ContactClicks {
-  total: number;
-  by_channel: Array<{ channel: ContactChannel; n: number }>;
-  /** Нажатия, у которых вид канала не записан. */
-  unnamed: number;
-}
 
 /** null — замер не удался; ноль нажатий — это `total: 0`. */
 export async function loadContactClicks(w: FunnelWindow, exec: FunnelExecutor = pool): Promise<ContactClicks | null> {

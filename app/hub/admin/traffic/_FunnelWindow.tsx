@@ -23,7 +23,7 @@ import { fmtKamchatka, kamchatkaDate, ruShort } from '@/lib/analytics/kamchatka-
 // Подписи статусов заявок — те же, что в CRM: второй словарь разошёлся бы с первым.
 import { STATUS_META } from '@/app/hub/admin/leads/_LeadsClient';
 import { CONTACT_CHANNEL_RU } from '@/lib/funnel/contact-channel';
-import type { ContactClicks } from '@/lib/analytics/contact-clicks';
+import type { ContactClicks } from '@/lib/funnel/contact-channel';
 import VisitsBreakdown from './_VisitsBreakdown';
 
 type Range = 'today' | 'yesterday' | '7d' | '30d';
