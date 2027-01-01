@@ -81,16 +81,25 @@ describe('страница сравнения', () => {
     expect(row('group')).toBeNull();
   });
 
-  it('названо число людей — итог на всех; не названо — цена тура', async () => {
+  it('числа людей на странице нет: ни «Сколько вас?», ни «Цена за N чел.», ни «мест хватит», даже с ?people=', async () => {
     await open({ ids: '61,70', people: '2' });
-    expect(row('price').textContent).toMatch(/Цена за 2 чел\./);
-    expect(cells('price')[0]).toMatch(/30\s000 ₽/);
-    expect(cells('nearest_date')[0]).toContain('мест хватит на 2 чел.');
-    cleanup();
-    total.mockClear();
-    await open({ ids: '61,70', people: '99' });
-    expect(total).not.toHaveBeenCalled();
+    const text = document.body.textContent ?? '';
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(text).not.toMatch(/Сколько вас|Посчитать цену|Цена за \d+ чел|мест хватит|\d+ чел\.|на всех/);
     expect(cells('price')[0]).toMatch(/15\s000 ₽/);
+    expect(total).not.toHaveBeenCalled();
+    expect(slot).not.toHaveBeenCalled();
+  });
+
+  it('оператор — только имя: без «проверен платформой», ООО и ИНН', async () => {
+    await open({ ids: '61,70' });
+    expect(cells('operator')[0]).toBe('Альфа');
+    expect(document.body.textContent).not.toMatch(/проверен платформой|ООО|ИНН|исполнитель/);
+    // Снимок для сравнения без сети тоже без реквизитов и отметки проверки.
+    await new Promise((r) => setTimeout(r, 0));
+    const saved = window.localStorage.getItem('vedar_compare_snapshots') ?? '';
+    expect(saved).toContain('Мутновский на джипе');
+    expect(saved).not.toMatch(/проверен платформой|ООО|ИНН|чел\./);
   });
 
   it('«Только отличия» прячет совпавшее, но не то, чего у кого-то нет', async () => {
@@ -103,14 +112,12 @@ describe('страница сравнения', () => {
     expect(row('cancellation')).not.toBeNull();
   });
 
-  it('равный итог с разной датой — отличие: строка не прячется, оговорка к дате видна', async () => {
-    facts = [FULL, { ...FULL, id: 70 }];
-    slot.mockImplementation(async (id: number | string) => ({ state: 'found', date: Number(id) === 61 ? '2027-07-20' : '2027-08-02', remaining: 4, vedar: Number(id) !== 61 }));
+  it('разная цена — отличие: строка не прячется под «Только отличия»', async () => {
+    facts = [FULL, { ...FULL, id: 70, base_price: 9000 }];
     await open({ ids: '61,70', people: '2' });
     const text = cells('price');
     expect(text[0]).not.toBe(text[1]);
-    expect(text[0]).toContain('мест хватит на 2 чел.');
-    expect(row('price').textContent).not.toContain('одинаково');
+    expect(row('price').textContent).toContain('отличается');
     fireEvent.click(screen.getByLabelText('Только отличия'));
     expect(row('price')).not.toBeNull();
   });
@@ -118,14 +125,11 @@ describe('страница сравнения', () => {
   it('строка даты мест не обещает: у тура без календаря их никто не считал', async () => {
     facts = [{ ...FULL, keeps_schedule: false }, BARE];
     await open({ ids: '61,70', people: '3' });
-    expect(row('nearest_date').textContent).toContain('Ближайшая дата на 3 чел.');
-    expect(row('nearest_date').textContent).not.toContain('мест хватит');
+    expect(row('nearest_date').textContent).not.toMatch(/мест хватит|\d+ чел/);
   });
 
-  it('группу до 30 человек можно выбрать; компания без имени названа незаписанной', async () => {
+  it('компания без имени названа незаписанной', async () => {
     await open({ ids: '61,70' });
-    const options = within(screen.getByRole('combobox')).getAllByRole('option').map((o) => (o as HTMLOptionElement).value);
-    expect(options).toContain('30');
     expect(cells('operator')[1]).toContain('компания не записана');
     expect(cells('operator')[0]).not.toContain('не записана;');
   });
@@ -209,7 +213,8 @@ describe('ссылка в ответе Кузьмича', () => {
     return text;
   };
   it('в чате — адрес той же таблицы, агенту по MCP строки нет', async () => {
-    expect(await resolve(true)).toContain('/catalog/compare?ids=70,61&people=2');
+    expect(await resolve(true)).toContain('/catalog/compare?ids=70,61');
+    expect(await resolve(true)).not.toContain('people=');
     expect(await resolve(false)).not.toContain('/catalog/compare');
   });
 });

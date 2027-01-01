@@ -28,7 +28,7 @@ import { renderComparison, type CompareTourFacts } from '@/lib/tours/compare-ren
 import { compareRowsOf, loadCompareFacts } from '@/lib/tours/compare-load';
 import { comparePath } from '@/lib/tours/compare-page';
 import {
-  candidateLines, choiceListLines, choiceListReason, parsePeople,
+  candidateLines, choiceListLines, choiceListReason,
   resolveTourChoice, type TourCandidate, type TourChoice,
 } from '@/lib/kuzmich/tour-availability-tool';
 
@@ -69,12 +69,17 @@ export async function compareToursForKuzmich(args: CompareToursArgs): Promise<st
   if (refusal) return `Сравнение не собрано: ${refusal}.`;
   const refs = splitTourList(args.tours ?? '');
 
-  const criteria = parseCriteria(args.criteria);
-  const people = parsePeople(args.people);
+  const parsed = parseCriteria(args.criteria);
+  // Размер группы и итог на компанию сравнение не называет: итог на компанию
+  // считается только в форме заявки. people не читается, строка «Группа» не выводится.
+  const people = null;
+  const askedGroup = parsed.keys.includes('group');
+  const criteria = { ...parsed, keys: parsed.keys.filter((k) => k !== 'group') };
   const notes: string[] = [];
-  if (args.people != null && args.people.trim() !== '' && people === null) {
-    notes.push(`Число людей «${args.people}» не распознано (нужно 1–30) — итог за группу не посчитан, цена — как в карточке.`);
+  if (args.people != null && args.people.trim() !== '') {
+    notes.push('Число людей сравнение не учитывает: цена — как в карточке тура, итог на компанию считает форма заявки.');
   }
+  if (askedGroup) notes.push('Размер группы сравнение не называет.');
   const askedDate = args.date?.trim();
   if (askedDate) {
     notes.push(`Дату «${askedDate}» сравнение не принимает: итог и даты ниже — на даты, названные у каждого тура. `
@@ -138,6 +143,6 @@ export async function compareToursForKuzmich(args: CompareToursArgs): Promise<st
   return renderComparison({
     rows, criteria: criteria.keys, people, today, base,
     notes, unknown: criteria.unknown, defaulted: criteria.defaulted,
-    ...(args.pageLink ? { pageUrl: `${base}${comparePath(kept.map((o) => o.id), people)}` } : {}),
+    ...(args.pageLink ? { pageUrl: `${base}${comparePath(kept.map((o) => o.id))}` } : {}),
   });
 }

@@ -141,6 +141,8 @@ const OPTIONAL_URLS = [
   // слово владельца «pwa должно работать без сети»): из пяти вкладок две без
   // сети показывали «Связи нет».
   '/catalog',
+  // Запасная страница сравнения без сети (02.01.2027): без неё сравнение без копии не открыть.
+  '/compare-offline.html',
   '/kuzmich',
   // Сюда система приносит пост из «Поделиться» (#5023): дальше — чат выше.
   '/share',
@@ -1493,6 +1495,14 @@ self.addEventListener('fetch', (event) => {
 
   if (url.origin !== self.location.origin && url.hostname !== TILE_HOST) return;
 
+  // Сравнение туров /catalog/compare (02.01.2027): без сети не уводить на SOS.
+  // Сеть первая. Без сети — запасная /compare-offline.html: таблицу она
+  // собирает из снимков, сохранённых на устройстве при связи.
+  if ((request.mode === 'navigate' || request.destination === 'document') && url.pathname === '/catalog/compare') {
+    event.respondWith(compareNavigate(request));
+    return;
+  }
+
   // RSC-запрос Next (клиентский переход по <Link>): просят ПЕЙЛОАД, не документ.
   // У него mode !== 'navigate', поэтому ветка навигации ниже его не ловит, и
   // офлайн он доходил до общей ветки, где в ответ отдавалась РАЗМЕТКА страницы
@@ -1668,6 +1678,41 @@ self.addEventListener('fetch', (event) => {
     navigateWithTimeout(event, url.pathname === '/' || url.pathname === '/tours')
   );
 });
+
+
+const COMPARE_FALLBACK_URL = '/compare-offline.html';
+
+async function compareNavigate(request) {
+  // Слабая связь чаще висит, чем рвётся: если сеть не ответила за срок и
+  // запасная страница уже в памяти, отдаём её, а не ждём обрыва.
+  const network = fetch(request);
+  const hung = Symbol('hung');
+  let timer;
+  const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(hung), NAV_TIMEOUT_MS); });
+  try {
+    const first = await Promise.race([network, timeout]);
+    clearTimeout(timer);
+    if (first !== hung) return first;
+    const fallback = await caches.match(COMPARE_FALLBACK_URL).catch(() => undefined);
+    if (fallback) {
+      network.catch(() => undefined);
+      return fallback;
+    }
+    return await network;
+  } catch {
+    // Запасная страница самодостаточна (свой CSS и скрипт): копия Next без сети
+    // зависела бы от чанков своей сборки, а после деплоя их уже нет.
+    const fallback = await caches.match(COMPARE_FALLBACK_URL).catch(() => undefined);
+    if (fallback) return fallback;
+    try {
+      const fresh = await fetch(COMPARE_FALLBACK_URL);
+      if (fresh && fresh.ok) return fresh;
+    } catch { /* запасной страницы нет — ниже честный ответ без SOS */ }
+    return new Response('<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Сравнение туров</title><body><p>Нет сети · сравнение откроется, когда появится связь.</p><p><a href="/sos">SOS · 112</a></p></body></html>', {
+      status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' },
+    });
+  }
+}
 
 /** Пустой кэш — всё равно Response: иначе respondWith падает TypeError. */
 function emptyOffline() {

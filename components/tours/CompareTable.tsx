@@ -19,7 +19,7 @@ import { photoSrc } from '@/lib/images/variant';
 
 const ROW = 'grid grid-cols-[repeat(var(--n),minmax(0,1fr))] lg:grid-cols-[11rem_repeat(var(--n),minmax(0,1fr))]';
 
-export function CompareTable({ data, people }: { data: CompareTableData; people: number | null }) {
+export function CompareTable({ data }: { data: CompareTableData }) {
   const { columns, rows } = data;
   const [onlyDiff, setOnlyDiff] = useState(false);
   const [stripShown, setStripShown] = useState(false);
@@ -89,7 +89,7 @@ export function CompareTable({ data, people }: { data: CompareTableData; people:
                         <Image src={photoSrc(c.photo, 640)} alt="" fill className="object-cover" sizes="(max-width: 1024px) 50vw, 25vw" />
                       )}
                       <Link
-                        href={comparePath(rest, people)}
+                        href={comparePath(rest)}
                         replace
                         scroll={false}
                         onClick={() => removeCompareTours([c.id])}
@@ -127,7 +127,8 @@ export function CompareTable({ data, people }: { data: CompareTableData; people:
                         ? <Link href={columns[i].operatorHref ?? ''} className="block font-medium text-[var(--ocean)] underline underline-offset-2">{columns[i].operatorName}</Link>
                         : <span className="block font-medium">{columns[i].operatorName}</span>
                     )}
-                    {cell.items
+                    {/* Оператор — только имя: без «проверен платформой» и реквизитов. */}
+                    {r.key === 'operator' && columns[i].operatorName ? null : cell.items
                       ? <ul className="list-disc space-y-1 pl-4">{cell.items.map((x, k) => <li key={k}>{x}</li>)}</ul>
                       : <span className="whitespace-pre-line">{cell.text}</span>}
                   </div>

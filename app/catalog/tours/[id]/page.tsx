@@ -37,6 +37,10 @@ import { loadCompactDates } from '@/lib/tours/compact-dates-load';
 import { loadRelatedTours } from '@/lib/tours/related-tours';
 import { LandingCrossLink } from '@/components/landings/LandingCrossLink';
 import { RelatedTours } from '@/components/tours/RelatedTours';
+import { CompareSnapshotSave } from '@/components/tours/CompareSnapshotSave';
+import { compareRowsOf, loadCompareFacts, loadComparePhotos } from '@/lib/tours/compare-load';
+import { compareTable } from '@/lib/tours/compare-page';
+import { snapshotsOfTable, type CompareSnapshot } from '@/lib/tours/compare-snapshots';
 
 // Страница рендерится на каждый запрос: заголовки запроса (`headers()` ниже и
 // в корневом layout) уже делают её динамической, а ответ уходит с no-store.
@@ -249,6 +253,26 @@ export default async function CatalogTourDetailPage({ params }: Props) {
   // блок «Кто проводит» прежний.
   const guideReg = await readGuideRegistry([String(tour.operator_id)]);
   const guidePerformer = guidePerformerOf(guideReg, String(tour.operator_id));
+  // Снимок тура для сравнения без сети: те же клетки, что на /catalog/compare,
+  // без чисел людей и размера группы. Отказ базы снимок не делает и страницу не ломает.
+  const compareSnapshot: CompareSnapshot | null = await (async () => {
+    const id = Number(tour.id);
+    if (!Number.isInteger(id) || id <= 0) return null;
+    try {
+      const [facts, photos] = await Promise.all([
+        loadCompareFacts([id]),
+        loadComparePhotos([id]).catch(() => new Map<number, string>()),
+      ]);
+      const f = facts.get(id);
+      if (!f) return null;
+      const today = kamchatkaToday();
+      const rows = await compareRowsOf([f], { people: null, today, price: false, slot: false });
+      return snapshotsOfTable(compareTable(rows, { today, photos }), new Date().toISOString())[0] ?? null;
+    } catch {
+      return null;
+    }
+  })();
+
   const clientTour = {
     ...withoutGroupSize(tour),
     season_start: seasonDay(tour.season_start),
@@ -263,6 +287,7 @@ export default async function CatalogTourDetailPage({ params }: Props) {
           dangerouslySetInnerHTML={{ __html: jsonLdHtml(structuredData) }}
         />
       )}
+      <CompareSnapshotSave snapshot={compareSnapshot} />
       <TourDetailClient guidePerformer={guidePerformer} compactDates={compactDates} footer={<Footer newsChannel={newsChannel} />} prefill={prefill} tour={clientTour} safetyToday={<><TourParkVisitNote parks={safetyToday.federalParks} />{showSafetyToday && <TourSafetyToday data={safetyToday} />}</>} curatedFaq={curatedTourFaq({ id: tour.id, slug: (tour as { slug?: string | null }).slug ?? null })} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} datesOnRequest={datesOnRequest} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={await closureWithNow(tourClosure((tour as { slug?: string | null }).slug))} relatedTours={<RelatedTours items={related} />} crossLink={(tour as { slug?: string | null }).slug ? <LandingCrossLink path={`/catalog/tours/${(tour as { slug?: string | null }).slug}`} /> : null} />
     </>
   );

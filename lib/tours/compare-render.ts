@@ -291,8 +291,9 @@ function operatorCell(f: CompareTourFacts, base: string): Cell {
     text: `${f.operator_name ?? 'компания не записана'} — ${about}`
       + (page ? `; страница: ${base}${page}` : ''),
     key: f.operator_id ?? `tour:${f.id}`,
-    // Имя страница печатает ссылкой сама; имени нет — сказать об этом больше некому.
-    page: f.operator_name ? about : `компания не записана; ${about}`,
+    // Страница сравнения печатает только имя оператора (ссылкой): без отметки
+    // «проверен платформой» и без реквизитов (Эскиз, 01.01.2027).
+    page: f.operator_name ? '' : 'компания не записана',
   };
 }
 
@@ -385,7 +386,7 @@ export function comparisonLine(
       return line('price', cs, 'value', mixed
         ? {
             mark: `не сравнить напрямую: цена назначена за разное — ${rows.map((r) => `ID${r.facts.id} ${priceUnitWords(r.facts.price_unit)}`).join('; ')}; итог за группу — с people`,
-            pageMark: 'цена назначена за разное — назовите, сколько вас, и итоги можно будет сравнить',
+            pageMark: 'цена назначена за разное — напрямую не сравнить',
           }
         : {});
     }
