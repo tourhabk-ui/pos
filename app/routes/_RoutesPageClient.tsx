@@ -18,6 +18,7 @@ import ParksStrip from '@/components/routes/ParksStrip';
 import CompactPagination from '@/components/routes/CompactPagination';
 import ScrollFade from '@/components/routes/ScrollFade';
 import type { ParkLite } from '@/lib/parks/list';
+import { knownActivityLabel } from '@/lib/tours/labels';
 import CategoriesStrip from '@/components/routes/CategoriesStrip';
 import type { CategoryLink } from '@/lib/routes/live-categories';
 import { clampPage, rememberCatalogReturn, takeCatalogScroll } from '@/lib/routes/catalog-return';
@@ -48,10 +49,8 @@ const ACTIVITIES = [
   { value: 'snowmobile',    label: 'Снегоходы' },
   { value: 'jeep',          label: 'Джип' },
   { value: 'eco',           label: 'Экотуризм' },
-  { value: 'diving',        label: 'Дайвинг' },
-  { value: 'surf',          label: 'Сёрфинг' },
-  { value: 'cultural',      label: 'Культура' },
-  { value: 'photo',         label: 'Фототур' },
+  // Дайвинга, сёрфинга, культуры и фототура здесь нет: таких маршрутов в
+  // каталоге ни одного (01.01), и кнопка открывала пустой список.
 ];
 
 // Фильтр по типу локации (для мест)
@@ -666,7 +665,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
   const filterNames = [
     kind === 'place'
       ? (locationType ? PLACE_TYPES.find(t => t.value === locationType)?.label ?? 'тип места' : null)
-      : (activityType ? ACTIVITIES.find(a => a.value === activityType)?.label ?? 'занятие' : null),
+      : (activityType ? ACTIVITIES.find(a => a.value === activityType)?.label ?? knownActivityLabel(activityType) ?? 'занятие' : null),
     hasTours ? 'С турами' : null,
     difficulty ? DIFFICULTY_OPTIONS.find(d => d.value === difficulty)?.label ?? 'сложность' : null,
     kind === 'route' && priceRange ? PRICE_RANGES.find(r => r.value === priceRange)?.label ?? 'цена' : null,

@@ -98,6 +98,34 @@ withPg('каталог маршрутов: порядок, сортировки,
     }
   });
 
+  it('фильтр занятия находит маршрут без записанного занятия по категории — как подписана плитка', async () => {
+    // [slug, категория, занятие]
+    const rows: Array<[string, string, string | null]> = [
+      ['t-zan-trek-kat', 'trekking', null],
+      ['t-zan-trek', 'volcano', 'trekking'],
+      ['t-zan-zima', 'trekking', 'winter_hiking'],
+      ['t-zan-istochnik', 'hot_spring', null],
+      ['t-zan-more', 'sea_cruise', null],
+      ['t-zan-dzhip', 'excursion', 'jeep_safari'],
+    ];
+    for (const [slug, category, activity] of rows) {
+      await pool.query(
+        `INSERT INTO kamchatka_routes (category, title, slug, is_visible, lat, lng, activity_type)
+         VALUES ($2::text, $1::text, $1::text, TRUE, 53.25, 158.83, $3::text)`, [slug, category, activity]);
+    }
+    try {
+      const found = async (activity: string) =>
+        (await list({ activity_type: activity })).titles.filter((t) => t.startsWith('t-zan-')).sort();
+      expect(await found('trekking')).toEqual(['t-zan-trek', 't-zan-trek-kat']);
+      expect(await found('thermal')).toEqual(['t-zan-istochnik']);
+      expect(await found('boat_trip')).toEqual(['t-zan-more']);
+      expect(await found('jeep')).toEqual(['t-zan-dzhip']);
+      expect(await found('fishing')).toEqual([]);
+    } finally {
+      await pool.query(`DELETE FROM kamchatka_routes WHERE slug LIKE 't-zan-%'`);
+    }
+  });
+
   it('строка маршрута по любому из двух номеров находится без чтения всей таблицы (1640)', async () => {
     const c = await pool.connect();
     try {

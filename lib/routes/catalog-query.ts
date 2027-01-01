@@ -18,6 +18,7 @@ import { unstable_cache } from 'next/cache';
 import { z } from 'zod';
 import { query } from '@/lib/database';
 import { routeDurationDays } from '@/lib/routes/route-days';
+import { activityRouteCategories, activitySpellings } from '@/lib/tours/labels';
 import { lineGradeForList, type PassportGrade } from '@/lib/routes/passport';
 import { lineRankSql } from '@/lib/map/line-standard';
 import { shownPhotoSql } from '@/lib/images/origin';
@@ -473,9 +474,12 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
     idx++;
   }
   if (activity_type) {
-    conditions.push(`ark.activity_type = $${idx}`);
-    params.push(activity_type);
-    idx++;
+    // Занятие не записано — маршрут ищется по категории, как подписана его плитка.
+    conditions.push(`(ark.activity_type = ANY($${idx}::text[])
+      OR (ark.kind = 'route' AND NULLIF(btrim(ark.activity_type), '') IS NULL
+          AND ark.category = ANY($${idx + 1}::text[])))`);
+    params.push(activitySpellings(activity_type), activityRouteCategories(activity_type));
+    idx += 2;
   }
   if (hasCoords === 'true') {
     conditions.push(`ark.lat IS NOT NULL AND ark.lng IS NOT NULL`);
