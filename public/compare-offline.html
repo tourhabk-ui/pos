@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="vedar-offline-shell" content="1">
+<title>Сравнение туров</title>
+<style>
+  :root { --bg: #E9F4FB; --card: #fff; --text: #131416; --muted: #5A5C60; --border: #D0E4F1; --accent: #3A617E; --head: #0F1F2C; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { background: var(--head); color: #fff; display: flex; align-items: center; justify-content: space-between; padding: 0 16px; min-height: 52px; }
+  header a { color: #fff; text-decoration: none; font-weight: 600; }
+  header .sos { border: 1px solid #fff; border-radius: 8px; padding: 8px 12px; min-height: 44px; display: inline-flex; align-items: center; }
+  main { padding: 16px 16px 96px; max-width: 1100px; margin: 0 auto; }
+  .crumb { display: inline-flex; align-items: center; min-height: 44px; color: var(--muted); }
+  h1 { font-size: 26px; margin: 4px 0 12px; }
+  .banner { border: 1px solid var(--border); background: #E0EFF8; border-radius: 8px; padding: 8px 12px; font-size: 14px; margin: 0 0 16px; }
+  .muted { color: var(--muted); font-size: 14px; }
+  .small { color: var(--muted); font-size: 12px; }
+  .scroll { overflow-x: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--card); }
+  table { border-collapse: collapse; width: 100%; min-width: calc(var(--n) * 150px); }
+  th, td { text-align: left; vertical-align: top; padding: 12px; font-size: 14px; border-top: 1px solid var(--border); }
+  td + td, th + th { border-left: 1px solid var(--border); }
+  thead th { border-top: 0; }
+  .rowhead { background: #E0EFF8; font-weight: 600; }
+  .rowhead span { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 8px; }
+  .missing { color: var(--muted); }
+  .title { font-weight: 600; color: var(--text); text-decoration: none; display: block; margin-top: 8px; }
+  img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; background: #E0EFF8; display: block; }
+  ul { margin: 0; padding-left: 18px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 16px; border-radius: 8px; background: var(--accent); color: #fff; text-decoration: none; margin-top: 12px; }
+  .opened { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+</style>
+</head>
+<body>
+<header>
+  <a href="/">Ведар</a>
+  <a class="sos" href="/sos">SOS · 112</a>
+</header>
+<main>
+  <a class="crumb" href="/catalog">Туры</a>
+  <h1>Сравнение туров</h1>
+  <p class="banner" role="status">Нет сети · показаны данные, сохранённые на телефоне</p>
+  <div id="app"></div>
+</main>
+<script>
+(function () {
+  var MAX = 4;
+  var MONTHS = ['января','февраля','марта','апреля','мая','июня','июля','августа','сентября','октября','ноября','декабря'];
+  function read(key) { try { return window.localStorage.getItem(key); } catch (e) { return null; } }
+  function ids() {
+    var raw = new URLSearchParams(location.search).get('ids') || '';
+    var list = raw.split(',').map(function (x) { return x.trim(); }).filter(function (x) { return /^\d{1,9}$/.test(x); }).map(Number);
+    if (!list.length) list = (read('vedar_compare_tours') || '').split(',').map(Number).filter(function (n) { return n > 0; });
+    return list.filter(function (n, i) { return list.indexOf(n) === i; }).slice(0, MAX);
+  }
+  function snaps() { try { var p = JSON.parse(read('vedar_compare_snapshots') || '{}'); return p && typeof p === 'object' ? p : {}; } catch (e) { return {}; } }
+  function day(iso) { var d = new Date(iso); if (isNaN(d)) return null; var k = new Date(d.getTime() + 12 * 3600 * 1000); return k.getUTCDate() + ' ' + MONTHS[k.getUTCMonth()]; }
+  function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  var app = document.getElementById('app');
+  var all = snaps();
+  var want = ids();
+  var have = want.filter(function (id) { return all[id] && all[id].column && Array.isArray(all[id].rows); });
+  var lost = want.filter(function (id) { return have.indexOf(id) === -1; });
+  if (lost.length) app.appendChild(el('p', 'muted', (lost.length === 1 ? 'Тур № ' + lost[0] + ' на этом телефоне не сохранялся' : 'Туры № ' + lost.join(', ') + ' на этом телефоне не сохранялись') + ' — без сети его не показать.'));
+  if (!have.length) {
+    var box = el('div');
+    box.appendChild(el('p', null, 'Выбранные туры на этом телефоне не сохранялись. Откройте сравнение при связи — и оно останется доступно без сети.'));
+    var a = el('a', 'btn', 'Открыть каталог'); a.href = '/catalog'; box.appendChild(a);
+    app.appendChild(box);
+    return;
+  }
+  var opened = el('ul', 'opened small');
+  have.forEach(function (id) { var d = day(all[id].savedAt); if (d) opened.appendChild(el('li', null, '«' + all[id].column.title + '» — открывался ' + d)); });
+  app.appendChild(opened);
+
+  var order = [];
+  have.forEach(function (id) { all[id].rows.forEach(function (r) { if (order.indexOf(r.key) === -1) order.push(r.key); }); });
+  order = order.filter(function (k) { return k !== 'nearest_date'; });
+
+  var wrap = el('div', 'scroll');
+  var table = el('table'); table.style.setProperty('--n', have.length);
+  var thead = el('thead'); var hr = el('tr');
+  have.forEach(function (id) {
+    var c = all[id].column; var th = el('th');
+    if (c.photo) { var img = el('img'); img.src = c.photo; img.alt = ''; th.appendChild(img); }
+    var t = el('a', 'title', c.title); t.href = c.href || '#'; th.appendChild(t);
+    hr.appendChild(th);
+  });
+  thead.appendChild(hr); table.appendChild(thead);
+  var tb = el('tbody');
+  order.forEach(function (key) {
+    var cells = have.map(function (id) { var r = all[id].rows.filter(function (x) { return x.key === key; })[0]; return r || null; });
+    var first = cells.filter(Boolean)[0];
+    var h = el('tr'); var hc = el('th', 'rowhead'); hc.colSpan = have.length; hc.scope = 'colgroup';
+    hc.appendChild(document.createTextNode(first.heading));
+    var vals = cells.map(function (r) { return r ? r.cell : { text: '—', items: null, missing: true }; });
+    if (have.length > 1 && vals.every(function (c) { return !c.missing; })) {
+      var words = vals.map(function (c) { return c.items ? c.items.join('|') : c.text; });
+      var same = words.every(function (w) { return w === words[0]; });
+      hc.appendChild(el('span', null, same ? (key === 'operator' ? 'один оператор' : 'одинаково') : (key === 'operator' ? 'разные операторы' : (/included|program|cancellation|pickup/.test(key) ? 'записано по-разному' : 'отличается'))));
+    }
+    h.appendChild(hc); tb.appendChild(h);
+    var tr = el('tr');
+    vals.forEach(function (c, i) {
+      var td = el('td', c.missing ? 'missing' : null);
+      if (key === 'operator') {
+        var name = all[have[i]].column.operatorName;
+        td.appendChild(el('span', null, name || 'компания не записана'));
+      } else if (c.items) {
+        var ul = el('ul'); c.items.forEach(function (x) { ul.appendChild(el('li', null, x)); }); td.appendChild(ul);
+      } else td.appendChild(document.createTextNode(c.text));
+      tr.appendChild(td);
+    });
+    tb.appendChild(tr);
+  });
+  table.appendChild(tb); wrap.appendChild(table); app.appendChild(wrap);
+  app.appendChild(el('p', 'small', 'Ближайшие даты без сети не обновляются, поэтому эта строка скрыта. Свежие данные подтянутся, когда появится связь.'));
+})();
+</script>
+</body>
+</html>
