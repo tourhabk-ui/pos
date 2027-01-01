@@ -57,6 +57,17 @@ describe('/mcp: способ подключения под каждый клие
     expect(container.querySelectorAll('[data-connect-note]').length).toBe(withNote.length);
   });
 
+  it('поля плагина видны по отдельности, у каждого своя кнопка копирования', () => {
+    const { container } = page();
+    for (const o of MCP_CONNECT_OPTIONS.filter((x) => x.fields)) {
+      const dl = container.querySelector(`[data-connect-fields="${o.id}"]`);
+      expect(dl, o.id).not.toBeNull();
+      const values = [...dl!.querySelectorAll('dd')].map((d) => d.textContent);
+      expect(values).toEqual(o.fields!.map((f) => f.value));
+      expect(dl!.querySelectorAll('button').length).toBe(o.fields!.length);
+    }
+  });
+
   it('чаты называны по-человечески: Claude, ChatGPT, Mistral', () => {
     page();
     expect(screen.getByText('Claude.ai, Claude Desktop и мобильный Claude')).toBeTruthy();

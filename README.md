@@ -34,6 +34,8 @@ hermes mcp add vedar --url https://vedarai.ru/api/mcp                           
 
 Команды OpenClaw и Hermes взяты из их документации и исходников, живьём не проверены. При работающем Gateway OpenClaw требует `--no-probe` в конце команды.
 
+В Алисе AI Ведар добавляется своим плагином: название, описание, адрес и инструкция для копирования — на [vedarai.ru/mcp#connect-alice](https://vedarai.ru/mcp#connect-alice). Путь по меню Алисы живьём ещё не проверен.
+
 Для клиентов, которые читают формат [Agent Plugins 1.0.0](https://github.com/agentplugins/agent-plugins-spec), в корне лежат `plugin.json` и `mcp.json`.
 
 Заявка через MCP — не бронь: агент получает ссылку, турист сам проверяет и отправляет заявку на странице Ведара, подтверждает её человек. Мгновенной брони и оплаты через MCP нет.
