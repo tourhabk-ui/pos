@@ -23,6 +23,7 @@ describe('разворот идёт ровно один раз', () => {
   it('обычные сущности разворачиваются', () => {
     expect(decodeHtmlEntities('Иванов &amp; Ко')).toBe('Иванов & Ко');
     expect(decodeHtmlEntities('&lt;p&gt;')).toBe('<p>');
+    expect(decodeHtmlEntities('О&#x27;Кей')).toBe("О'Кей");
     expect(decodeHtmlEntities('&quot;поселок Палана&quot;')).toBe('"поселок Палана"');
     expect(decodeHtmlEntities('&#34;поселок Палана&#34;')).toBe('"поселок Палана"');
     expect(decodeHtmlEntities('&laquo;Ведар&raquo;')).toBe('«Ведар»');
