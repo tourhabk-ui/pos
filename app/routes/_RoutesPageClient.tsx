@@ -34,6 +34,7 @@ import { createEmptyFacetState, evaluateFacets, type FacetEvaluation, type Facet
 import { PLACE_ACCESS_OPTIONS, type PlaceAccessMode } from '@/lib/search/places-facets';
 import type { RoutePartyCounts, RoutePartyFilter } from '@/lib/search/routes-party';
 import { VolcanoNow } from '@/components/routes/VolcanoNow';
+import { VolcanoRouteCompare } from '@/components/routes/VolcanoRouteCompare';
 import { ROUTES_VOLCANO_LEAD, ROUTES_VOLCANO_LINKS, ROUTES_VOLCANO_MORE, ROUTES_VOLCANO_SOURCES } from '@/lib/seo/routes-volcano-lead';
 
 const LeafletMap = dynamic(() => import('@/components/shared/LeafletMap'), { ssr: false });
@@ -1202,6 +1203,8 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
             </Link>
           </nav>
         )}
+
+        {kind === 'route' && !searching && <VolcanoRouteCompare />}
 
         {/* ── Природные парки и подборки — под результатами (22.11) ──
             «По стандартам индустрии» (слово владельца 22.11, пересматривает

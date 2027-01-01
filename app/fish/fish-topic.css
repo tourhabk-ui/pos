@@ -40,6 +40,48 @@
   color: var(--accent);
 }
 
+/* Строка видов под «На сегодня» (макет 01.01): одна линия, на узком экране крутится сама. */
+.fish-topic .fish-species-nav {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: 12px 0 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.fish-topic .fish-species-nav::-webkit-scrollbar {
+  display: none;
+}
+.fish-topic .fish-species-nav a {
+  flex: none;
+  box-sizing: border-box;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.fish-topic .fish-species-nav a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.fish-topic .fish-species-nav a.is-all {
+  color: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
 .fish-topic .fish-now {
   background: var(--bg-card);
   border: 1px solid var(--border);

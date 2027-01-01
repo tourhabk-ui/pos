@@ -15,7 +15,7 @@ import { ArrowLeft, ExternalLink } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
 import { getArticle, listArticleLinks, type ArticleLink } from '@/lib/articles/queries';
 import { circularNext } from '@/lib/seo/circular-links';
-import { defaultOgImages } from '@/lib/seo/og-image';
+import { articleTopicOgImages, defaultOgImages } from '@/lib/seo/og-image';
 import { metaDescription } from '@/lib/seo/meta-description';
 import { isArticleIndexable, NOINDEX_FOLLOW } from '@/lib/articles/noindex';
 import { BreadcrumbJsonLd, JsonLd } from '@/components/seo/JsonLd';
@@ -64,6 +64,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   // слова (lib/seo/meta-description).
   const description = article.metaDescription ?? metaDescription(article.body);
   const title = article.metaTitle ?? article.title;
+  const ownOg = articleTopicOgImages(article.slug);
   const canonicalPath = LANDING_CANONICAL[`/articles/${article.slug}`] ?? `/articles/${article.slug}`;
   // /articles/zima ↔ /zh/kamchatka-zimoj, только если канон остаётся на самой статье.
   const languages =
@@ -79,7 +80,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     // аудит 20.11): slug в списке или источник — kamchatkaland.ru.
     ...(isArticleIndexable(article.slug, article.sourceUrl) ? {} : { robots: NOINDEX_FOLLOW }),
     openGraph: {
-      images: defaultOgImages(),
+      images: ownOg ?? defaultOgImages(),
       title,
       description: description || undefined,
       url: `https://vedarai.ru/articles/${article.slug}`,
@@ -87,6 +88,14 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       locale: 'ru_RU',
       type: 'article',
     },
+    ...(ownOg ? {
+      twitter: {
+        card: 'summary_large_image' as const,
+        title,
+        description: description || undefined,
+        images: ownOg.map((i) => i.url),
+      },
+    } : {}),
   };
 }
 
@@ -118,6 +127,7 @@ export default async function ArticlePage({ params }: Props) {
 
   // Разметка: переписанная — Article (+ FAQPage из «Частых вопросов»), даты
   // только из записи; прежняя — узел WebPage с датой правки (lib/seo/record-modified).
+  const ownOg = articleTopicOgImages(article.slug);
   const pageLd = blocks
     ? articleJsonLd({
         url,
@@ -127,12 +137,22 @@ export default async function ArticlePage({ params }: Props) {
         datePublished: article.rewrittenAt,
         dateModified: article.updatedAt,
         faq: faqFromBlocks(blocks),
+        image: ownOg?.[0]?.url,
       })
     : webPageModifiedJsonLd({ url, name: article.title, dateModified: article.updatedAt });
 
   return (
     <>
       {pageLd && <JsonLd data={pageLd} />}
+      {!blocks && ownOg?.[0] && (
+        <JsonLd data={{
+          '@context': 'https://schema.org',
+          '@type': 'WebPage',
+          url,
+          name: article.title,
+          image: ownOg[0].url,
+        }} />
+      )}
       {/* Хлебные крошки (Сыщик 21.11, §4.7). */}
       <BreadcrumbJsonLd items={[
         { name: 'Главная', url: 'https://vedarai.ru' },
