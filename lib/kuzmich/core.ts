@@ -349,6 +349,20 @@ export interface CatalogTourEntry extends TourMatchEntry {
   days?: number;
   /** Ключи порядка тура: правило 1в и компания для круга (get_tours). */
   order: OfferKeyInput & { partnerId: string | null };
+  /**
+   * Поля тура для structuredContent get_tours (#5017): те же, что в строке, —
+   * название и компания как их записал оператор, длительность словами
+   * карточки, места на ближайшую дату. Строка их печатает, поля — отдают.
+   */
+  card?: {
+    title: string;
+    operator: string | null;
+    duration: string | null;
+    /** Свободно на ближайшую дату; null — календаря нет или число назвал Ведар. */
+    seats: number | null;
+    /** Число мест на дате открыл Ведар (метка 1543): числа нет, места подтвердит оператор. */
+    vedarSeats: boolean;
+  };
 }
 
 /**
@@ -844,6 +858,13 @@ export async function loadTourCatalogEntries(): Promise<TourCatalog | null> {
       // в ней имя компании и служебный текст (lib/search/tour-match).
       entries.set(String(r.id), { line, publicLine, price: tourPrice(r), ...tourMatchEntry(r), order: orderKey(r), seasonStart: r.season_start ?? null, seasonEnd: r.season_end ?? null,
         activityType: r.activity_type ?? null, hasSchedule: r.has_schedule,
+        card: {
+          // Название и компанию пишет оператор: в поля — обезвреженными, как в
+          // строке каталога (клиент, читающий одни поля, получает те же слова).
+          title: untrustedField(r.title, TITLE_MAX), operator: r.operator_name?.trim() ? untrustedField(r.operator_name) : null, duration: dur || null,
+          seats: r.has_schedule === false || r.vedar_seats === true || r.available_slots == null ? null : r.available_slots,
+          vedarSeats: r.vedar_seats === true,
+        },
         days: tourDays({ ...r, duration_type: r.duration_type ?? null, duration_hours: r.duration_hours ?? null }) });
       return line;
     });
@@ -2872,7 +2893,11 @@ async function runTool(name: string, args: Record<string, string>, opts: ToolSur
       const catalog = await loadTourCatalogEntries();
       if (catalog === null) return TOOL_EXECUTION_FAILED;
       const ctx = catalog.text;
-      if (!ctx) return 'Туры не найдены.';
+      if (!ctx) {
+        // Схема ответа объявлена (#5017): поля есть и у пустого каталога.
+        opts.onStructured?.({ tours: [] });
+        return 'Туры не найдены.';
+      }
       // Фильтр по типу активности объявлен в схеме с самого начала, но
       // executeTool его игнорировал (аудит 08.08). Матчим и слаг (fishing),
       // и русскую метку (Рыбалка) — модель передаёт слово туриста. Слово в
@@ -2918,7 +2943,14 @@ async function runTool(name: string, args: Record<string, string>, opts: ToolSur
         text = text.split('\n').map((l) => publicLines.get(l) ?? l).join('\n');
       }
       if (wholeInChat) return text;
-      return paginateTourText(text, askedPage ? page : 1);
+      const paged = paginateTourText(text, askedPage ? page : 1);
+      // Туры этой страницы полями (#5017): из записей каталога, а не разбором строки.
+      if (opts.onStructured) {
+        const { toursStructured } = await import('@/lib/mcp/tours-structured');
+        const { getPublicBaseUrl } = await import('@/lib/config');
+        opts.onStructured({ ...toursStructured(paged, catalog.entries, getPublicBaseUrl()) });
+      }
+      return paged;
     }
     if (name === 'get_tour_details') {
       const q = args.name ?? args.query ?? '';
