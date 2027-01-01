@@ -20,6 +20,7 @@
  * tests/unit/booking-form-guest.test.tsx (форма — рендером),
  * tests/integration/lead-contact-verify.pg.test.ts (настоящая база).
  */
+import { createHash } from 'node:crypto';
 import { pool } from '@/lib/db-pool';
 import type { PdConsentRecord } from '@/lib/legal/pd-consent';
 import { LEAD_VERIFY_NOT_ISSUED } from '@/lib/leads/contact-verify';
@@ -61,6 +62,10 @@ export interface TourRequestInput {
   /** Вошёл через MAX/Telegram — контакт подтверждён при записи; иначе — код в боте. */
   verifiedVia?: 'max' | 'telegram' | null;
   visitor?: Parameters<typeof createLeadDetailed>[0]['visitor'];
+  /** Ключ повтора той же отправки формы. Не ПД. */
+  formKey?: string | null;
+  /** Отпечаток полей этой отправки. Совпал с ключом — та же заявка. */
+  formFp?: string | null;
 }
 
 export type TourRequestOutcome =
@@ -73,11 +78,38 @@ export type TourRequestOutcome =
   | { state: 'no_seats'; remaining: number }
   /** Тур, календарь или расписание не прочитались — «не знаю», а не «мест нет». */
   | { state: 'unknown' }
-  | { state: 'failed' };
+  | { state: 'failed' }
+  /** Тот же ключ, другие поля: вторую заявку не пишем. */
+  | { state: 'key_conflict' };
 
 /** Начало комментария заявки без даты: по нему узнаётся повтор. */
 export function undatedRequestPrefix(tourTitle: string, tourId: number | string): string {
   return `[Заявка на тур] Тур "${tourTitle}" (ID${tourId}), дата не выбрана,`;
+}
+
+/** Отпечаток полей заявки. Телефон в отпечаток входит, в лог — нет. */
+export function tourRequestFingerprint(input: { tourId: number; date: string | null; participants: number; phone: string; name: string }): string {
+  return createHash('sha256')
+    .update([String(input.tourId), input.date ?? '', String(input.participants), input.phone, input.name.trim()].join('\n'))
+    .digest('hex');
+}
+
+async function findLeadByFormKey(key: string): Promise<{ id: string; fp: string | null } | null | 'unknown'> {
+  try {
+    const { rows } = await pool.query<{ id: string; fp: string | null }>(
+      `SELECT id::text AS id, source_data->>'form_fp' AS fp
+         FROM leads
+        WHERE source_data->>'form_key' = $1
+          AND created_at > NOW() - INTERVAL '24 hours'
+        LIMIT 1`,
+      [key],
+    );
+    const row = rows[0];
+    return row?.id ? row : null;
+  } catch (err) {
+    logFail('повтор по ключу не прочитан', err);
+    return 'unknown';
+  }
 }
 
 function logFail(what: string, err: unknown): void {
@@ -126,6 +158,16 @@ async function dateNotes(tour: TourRow, date: string, participants: number, toda
   }
   // Календаря у тура нет: места знает только оператор.
   if (!hasSchedule) return { ok: true, note: '', source: {} };
+  // Дата есть в открытом календаре, людей больше записанных мест: заявка
+  // оператору на согласование, места не занимаются (#5012). Число мест в ответ
+  // браузера не кладём. Закрытую дату (её нет в открытом календаре) не сохраняем.
+  if (slot && remaining < participants) {
+    return {
+      ok: true,
+      note: ` Людей больше, чем записано свободных мест на эту дату. Возьмёте ли всю группу (ещё машины, несколько выездов)?${seatsNote}`,
+      source: { ...seats, group_over_seats: true },
+    };
+  }
   if (remaining === 0) {
     const byVedar = await isClosedByPlatform(tour.id, date);
     if (byVedar === null) return refuse({ state: 'unknown' });
@@ -165,6 +207,14 @@ export async function sendTourRequest(input: TourRequestInput): Promise<TourRequ
   // него каждая отправка — своя заявка со своей ссылкой подтверждения.
   const existing = input.verifiedVia ? await findRecentLeadByCommentPrefix(input.phone, prefix, { releasedOnly: true }) : null;
   if (existing) return sent(existing, false);
+  if (input.formKey) {
+    const prior = await findLeadByFormKey(input.formKey);
+    if (prior === 'unknown') return { state: 'unknown' };
+    if (prior?.id) {
+      if (input.formFp && prior.fp && prior.fp !== input.formFp) return { state: 'key_conflict' };
+      return sent(prior.id, false);
+    }
+  }
   const saved = await createLeadDetailed({
     name: input.name,
     phone: input.phone,
@@ -174,6 +224,7 @@ export async function sendTourRequest(input: TourRequestInput): Promise<TourRequ
     source_url: input.sourceUrl,
     source_data: {
       source: 'tour_page', form: 'tour-request',
+      ...(input.formKey ? { form_key: input.formKey, form_fp: input.formFp ?? null } : {}),
       tour_id: tour.id, participants: input.participants,
       ...(input.date === null ? {} : { date: input.date }),
       ...(dated?.source ?? {}),
@@ -184,7 +235,12 @@ export async function sendTourRequest(input: TourRequestInput): Promise<TourRequ
     contact_verify: input.verifiedVia ?? 'required',
     distinct: !input.verifiedVia,
   });
-  return saved ? sent(saved.id, saved.created) : { state: 'failed' };
+  if (saved) return sent(saved.id, saved.created);
+  if (input.formKey) {
+    const again = await findLeadByFormKey(input.formKey);
+    if (again && again !== 'unknown' && again.id) return sent(again.id, false);
+  }
+  return { state: 'failed' };
 }
 
 /** Слова человеку, когда заявки нет. `null` — заявка записана. */
@@ -200,8 +256,10 @@ export function tourRequestRefusal(o: TourRequestOutcome): { status: number; err
     case 'no_seats':
       return {
         status: 422, field: 'booking_date',
-        error: o.remaining > 0 ? `На эту дату свободно мест: ${o.remaining}. ${undated}` : `На эту дату мест нет. ${undated}`,
+        error: `На эту дату оператор заявку не принимает. ${undated}`,
       };
+    case 'key_conflict':
+      return { status: 409, error: 'Эта отправка уже записана с другими данными. Обновите страницу, если нужна другая заявка.' };
     case 'unknown': return { status: 503, error: 'Не удалось проверить дату — заявка не отправлена. Попробуйте через минуту или отправьте без даты.' };
     case 'failed': return { status: 503, error: 'Не удалось записать заявку — попробуйте через минуту.' };
   }

@@ -25,8 +25,7 @@ import { shareLink, shareOutcomeMessage } from '@/lib/share';
 import { pickupForCard, pickupStartLine } from '@/lib/tours/pickup';
 import TourReviewForm from '@/components/marketplace/TourReviewForm';
 import { isTallPhoto, photoSrc, photoSrcSet } from '@/lib/images/variant';
-import BookingFormClient from '@/components/marketplace/BookingFormClient';
-import TourDatesCompact, { scrollToDates } from '@/components/tours/TourDatesCompact';
+import TourRequestFormV3 from '@/components/marketplace/TourRequestFormV3';
 import { TourDateProvider, useTourDate } from '@/components/tours/TourDateContext';
 import { chipLabel, type CompactDates } from '@/lib/tours/compact-dates';
 import { requestCtaLabel } from '@/lib/tours/multi-dates';
@@ -78,7 +77,6 @@ import { aboutEmptyText, cardDuration } from '@/lib/tours/card-facts';
 import { tourSeasonWords, SEASON_NOT_RECORDED, type CalendarRange } from '@/lib/tours/season-words';
 import { programSteps } from '@/lib/tours/describe';
 import { tourCancellation } from '@/lib/tours/cancellation-words';
-import { useOptionalAuth } from '@/contexts/AuthContext';
 import { tourFaq, tourPaymentLine, tourRequestNote, type CuratedTourFaq } from '@/lib/tours/tour-faq';
 import FaqSection from '@/components/faq/FaqSection';
 import PartnerContactLink from '@/components/operators/PartnerContactLink';
@@ -367,6 +365,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
   const [wishlisted, setWishlisted] = useState(false);
   const [wishlistLoading, setWishlistLoading] = useState(false);
   const [wishlistError, setWishlistError] = useState<string | null>(null);
+  const [requestSent, setRequestSent] = useState(false);
   const [shareStatus, setShareStatus] = useState<string | null>(null);
   // Страница оператора (решение владельца 13.10: «отсюда открывать лендинг»):
   // имя и логотип в «Кто проводит» ведут на неё. Закрыта или без адреса —
@@ -466,8 +465,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
   const barLift = useLiftAboveConsent(barRef, barShown);
   const pickedDate = sharedDate?.date ?? '';
   // Гостю дата не нужна (заявка без входа, 30.12): панель ведёт его сразу к форме.
-  const auth = useOptionalAuth();
-  const askDate = Boolean(compactDates) && !datesOnRequest && !pickedDate && !(auth !== undefined && !auth.user);
+  void askSeatsFirst;
   const basePath = tourPath({ id: tour.id, slug: (tour as { slug?: string | null }).slug ?? null });
   const requestLabel = pickedDate ? `Оставить заявку на ${chipLabel(pickedDate).long.replace(/ \d{4}$/, '')}` : 'Оставить заявку';
 
@@ -739,9 +737,6 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
             <p className="mt-2 text-xs leading-snug text-[var(--text-secondary)]">
               {tourRequestNote(platformAcceptsPayments())}
             </p>
-            {compactDates && (
-              <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="m" priceUnit={tour.price_unit} basePrice={price} onRequest={datesOnRequest} />
-            )}
           </div>
 
           {/* Спокойные ссылки вместо серой плашки без данных: погода и сводка
@@ -1279,9 +1274,6 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
 
                 {/* Ближайшие даты — сразу под ценой в правой колонке (десктоп);
                     на телефоне тот же блок стоит в карточке решения. */}
-                {compactDates && (
-                  <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="d" priceUnit={tour.price_unit} basePrice={price} onRequest={datesOnRequest} />
-                )}
 
                 {/* Действие — сразу под ценой, в первом экране десктопа. Без него
                     на 1440×900 цена стояла на y≈605, а первая кнопка (submit) —
@@ -1296,32 +1288,37 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
 
                 {/* Щит — НАД формой: главная гарантия стоит до действия, а не
                     после кнопки (аудит П6, #144). */}
-                <div className="mb-5 rounded-lg border border-[var(--border)] bg-[var(--bg-hover)] p-3 flex items-start gap-2">
+                {!requestSent && <div className="mb-5 rounded-lg border border-[var(--border)] bg-[var(--bg-hover)] p-3 flex items-start gap-2">
                   <Shield className="w-4 h-4 text-[var(--success)] shrink-0 mt-0.5" />
                   <p className="text-xs leading-relaxed text-[var(--text-secondary)]">{platformAcceptsPayments()
                     ? 'Оплата — только после того, как оператор подтвердит детали, погоду и даты. Без скрытых комиссий.'
                     : 'Оплата — напрямую оператору, после того как он подтвердит детали, погоду и даты. Ведар платежи не принимает.'}</p>
-                </div>
+                </div>}
 
                 {/* scroll-mt: на якорь ведут карточка решения и нижняя панель —
                     без отступа форма уходит под фиксированную шапку. */}
                 <div id="booking" ref={bookingRef} className="scroll-mt-24" data-tour-id={tour.id} data-tour-slug={(tour as { slug?: string | null }).slug ?? undefined}>
                   {/* Про оплату говорит щит над формой — здесь вторая плашка с тем же
                       («оплата только после подтверждения») была дублем (Эскиз 13.12). */}
-                  <p className="mb-2 text-sm text-gray-600" data-testid="request-not-booking">Заявка — не бронь: оператор подтвердит даты и места.</p>
-                  <BookingFormClient datesAbove={compactDates !== null} dateOnRequest={datesOnRequest !== null} initialGuests={prefill.guests} initialDate={prefill.date} tourId={tour.id} basePrice={price} tourTitle={tour.title}
+                  <TourRequestFormV3
+                    basePath={basePath}
+                    dateOnRequest={datesOnRequest !== null}
+                    initialGuests={prefill.guests}
+                    initialDate={prefill.date}
+                    tourId={tour.id}
+                    basePrice={price}
+                    tourTitle={tour.title}
                     priceUnit={tour.price_unit}
-                    askSeatsFirst={askSeatsFirst}
+                    compactDates={compactDates}
                     seasonWindow={seasonWindow}
                     seasonNote={seasonNote}
                     anyDate={anyDate}
-                    vedarSeats={compactDates?.vedar ? { dateNote: compactDates.vedar.dateNote, dates: compactDates.vedar.dates } : null}
-                    cancellationTerms={{
-                      freeDays: tour.cancellation_free_days ?? null,
-                      lateRefundPercent: tour.cancellation_late_refund_percent ?? null,
-                    }}
+                    vedarSeats={compactDates?.vedar ? { dates: compactDates.vedar.dates } : null}
                     cancellationFacts={{ cancellation_policy: tour.cancellation_policy, safety_notes: tour.safety_notes ?? null }}
-                    duration={{ multi_day_count: tour.multi_day_count, duration_hours: tour.duration_hours == null ? null : Number(tour.duration_hours) }} />
+                    notIncluded={notIncluded}
+                    duration={{ multi_day_count: tour.multi_day_count, duration_hours: tour.duration_hours == null ? null : Number(tour.duration_hours) }}
+                    onSentChange={setRequestSent}
+                  />
                 </div>
               </div>
 
@@ -1391,13 +1388,12 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
           </div>
           {/* Вошедшему без даты — к датам (#dates); с датой и гостю — к форме. */}
           <a
-            href={askDate ? '#dates' : '#booking'}
-            onClick={askDate ? (e) => { e.preventDefault(); scrollToDates(); } : undefined}
+            href="#booking"
             tabIndex={barShown ? undefined : -1}
             className="ds-btn ds-btn-primary text-sm flex-1 min-w-0 !whitespace-normal text-center leading-tight"
             style={{ minHeight: 44 }}
           >
-            {askDate ? 'Выбрать дату' : requestLabel}
+            {requestLabel}
           </a>
         </div>
       </div>
