@@ -194,6 +194,7 @@
 
 .trf-total-k {
   margin: 0;
+  text-transform: uppercase;
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -371,4 +372,42 @@
 .trf input[type='checkbox'] {
   width: 24px;
   height: 24px;
+}
+
+.trf-row > :last-child {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 4px;
+}
+
+.trf-row p {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.trf-linkish {
+  white-space: nowrap;
+}
+
+.trf-chip-more {
+  text-align: center;
+  line-height: 1.15;
+}
+
+.trf-row {
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+
+.trf-row p {
+  flex: 1 0 auto;
+}
+
+.trf-row > :last-child {
+  margin-left: auto;
+}
+
+.trf-chips > button.trf-chip {
+  align-items: center;
 }

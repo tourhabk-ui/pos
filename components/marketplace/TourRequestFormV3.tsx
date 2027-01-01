@@ -558,7 +558,7 @@ export default function TourRequestFormV3({
                 </a>
               );
             })}
-            <button type="button" className="trf-chip" onClick={openCalendar}>ещё даты</button>
+            <button type="button" className="trf-chip" aria-label="ещё даты" onClick={openCalendar}><span className="trf-chip-day trf-chip-more">ещё<br />даты</span></button>
           </div>
         )}
         <div className="trf-row" data-booking-date={date}>
