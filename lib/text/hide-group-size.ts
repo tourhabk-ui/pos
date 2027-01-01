@@ -155,13 +155,39 @@ function filterLine(line: string): string {
 
  // Встроенные упоминания: сохраняем слово «группа» в исходном падеже.
  s = s.replace(rx(("(" + G + ")" + SEP + "(?:" + DIST + ")")), '$1');
- s = s.replace(rx(S + '(?:' + DIST + ')'), (m: string) => {
-   const leading = new RegExp('^' + VEHICLE + SEP, 'i').exec(m);
-   if (leading) return leading[0].trimEnd();
-   const trailing = new RegExp(S + VEHICLE + E + '$', 'i').exec(m);
-   if (trailing) return trailing[0].trim();
-   return M;
-  });
+ s = s.replace(rx(S + '(?:((?:за|для|на|при|из|с)\\s+))?(?:' + DIST + ')'), (m: string, prep: string | undefined, offset: number, source: string) => {
+   const phrase = prep ? m.slice(prep.length) : m;
+   let out = M;
+   const leading = new RegExp('^' + VEHICLE + SEP, 'i').exec(phrase);
+   const trailing = new RegExp(S + VEHICLE + E + '$', 'i').exec(phrase);
+   if (leading) out = leading[0].trimEnd();
+   else if (trailing) out = trailing[0].trim();
+   if (prep && out !== M) {
+     const noun = out.toLowerCase().split(/\s+/).pop() || '';
+     const p = prep.trim().toLowerCase();
+     const acc: Record<string, string> = {
+       лодке: 'лодку', лодках: 'лодки', катере: 'катер', яхте: 'яхту', рафте: 'рафт', рафтах: 'рафты',
+       машине: 'машину', автомобиле: 'автомобиль', микроавтобусе: 'микроавтобус', автобусе: 'автобус',
+       вездеходе: 'вездеход', вертолёте: 'вертолёт', вертолете: 'вертолет', группе: 'группу'
+     };
+     const dat: Record<string, string> = {
+       лодке: 'лодки', лодках: 'лодок', катере: 'катера', яхте: 'яхты', рафте: 'рафта', рафтах: 'рафтов',
+       машине: 'машины', автомобиле: 'автомобиля', микроавтобусе: 'микроавтобуса', автобусе: 'автобуса',
+       вездеходе: 'вездехода', вертолёте: 'вертолёта', вертолете: 'вертолета', группе: 'группы'
+     };
+     if (p === 'за' && acc[noun]) out = 'за ' + acc[noun];
+     else if (p === 'на' && acc[noun]) out = noun === 'группе' ? 'на группу' : out.toLowerCase();
+     else if (p === 'для' && dat[noun]) out = noun === 'группе' ? 'для группы' : 'для поездки ' + out.toLowerCase();
+     else if (p === 'из' && dat[noun]) out = 'из ' + dat[noun];
+     else if (p === 'с' || p === 'при') out = out.toLowerCase();
+     const before = source.slice(Math.max(0, offset - 64), offset);
+     if ((offset <= 64 && /^\s*$/.test(before)) || /(?:[.!?][ \t]+|>[ \t]*)$/.test(before)) out = cap(out);
+   } else if (out !== M) {
+     const before = source.slice(Math.max(0, offset - 64), offset);
+     if ((offset <= 64 && /^\s*$/.test(before)) || /(?:[.!?][ \t]+|>[ \t]*)$/.test(before)) out = cap(out);
+   }
+   return out;
+ });
 
  s = s.replace(rx('\\s*\\(\\s*(?:при\\s+наборе\\s+(?:группы\\s+)?)?' + NUMWHO + '\\s*\\)'), (m: string) =>
    new RegExp(LIM, 'i').test(m) || /наборе/i.test(m) ? '' : m);
