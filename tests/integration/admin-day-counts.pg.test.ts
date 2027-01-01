@@ -1168,8 +1168,10 @@ withPg('числа суток в админке', () => {
     await call('2026-12-09T02:00:00Z', 'h7', 'get_tours');
     await client('2026-12-09T02:00:00Z', 'h7', null, 'curl');
     await call('2026-12-09T13:00:00Z', 'h8', 'get_tours');                                // уже 10.12 по Камчатке
-    await call('2026-12-09T03:00:00Z', 'hA', 'get_tours');                                // тот же вызов пишет и A2A
+    await call('2026-12-09T03:00:00Z', 'hA', 'get_tours', { code: 'nothing_found' });     // тот же вызов пишет и A2A
     await a2a('2026-12-09T03:00:01Z', 'TravelBot', 'hA', { tool: 'get_tours' });
+    await call('2026-12-09T03:00:30Z', 'hA', 'get_tours');                                // а этот ответил делом
+    await a2a('2026-12-09T03:00:31Z', 'TravelBot', 'hA', { tool: 'get_tours' });
     await a2a('2026-12-09T03:10:00Z', 'TravelBot', 'hA', { state: 'failed' });
     await a2a('2026-12-09T03:10:00Z', 'TravelBot', 'hA', { op: 'card' });
     await a2a('2026-12-09T03:10:00Z', 'TravelBot', 'hA', { code: 'ClientBlocked' });
@@ -1182,6 +1184,13 @@ withPg('числа суток в админке', () => {
     await pool.query(`INSERT INTO mcp_handoff_events (handoff_id, event_type) SELECT id, 'attributed_action' FROM mcp_handoffs WHERE token_hash = 't1'`);
     await pool.query(`INSERT INTO mcp_pending_daily (day, tool, via, is_self, created, opened, sent) VALUES
       ('2026-12-08', 'create_lead', 'mcp', FALSE, 3, 2, 1), ('2026-12-08', 'create_lead', 'mcp', TRUE, 9, 9, 9)`);
+
+    // Убранный черновик ложится в камчатские сутки: первый — первые часы окна, второй — уже сегодня.
+    await pool.query(`INSERT INTO mcp_pending_requests (token_hash, tool, args, draft_text, via, created_at, expires_at, opened_at) VALUES
+      ('p-first', 'create_lead', '{}', 'd', 'mcp', '2026-11-09T13:00:00Z', '2026-11-09T14:00:00Z', '2026-11-09T13:05:00Z'),
+      ('p-today', 'create_lead', '{}', 'd', 'mcp', '2026-12-09T13:00:00Z', '2026-12-09T14:00:00Z', NULL)`);
+    const { sweepPendingRequests } = await import('@/lib/mcp/pending-request');
+    expect(await sweepPendingRequests((sql, params) => pool.query(sql, params))).toBe(2);
 
     // Одни сутки упали — остальные посчитаны, эти остаются непосчитанными.
     await pool.query(`ALTER TABLE agent_clients_days ADD CONSTRAINT scene_bad_day CHECK (day <> '2026-12-01')`);
@@ -1196,7 +1205,7 @@ withPg('числа суток в админке', () => {
       ['12-07', 'mcp', 'claude-ai', 'get_tours', 1, 1, null],
       ['12-08', 'mcp', 'claude-ai', 'get_place_info', 1, 1, null],
       ['12-09', 'a2a', '', 'вопрос словами', 1, 1, null],
-      ['12-09', 'a2a', 'TravelBot', 'get_tours', 1, 1, null],
+      ['12-09', 'a2a', 'TravelBot', 'get_tours', 2, 2, 1],
       ['12-09', 'a2a', 'TravelBot', 'вопрос словами', 1, 0, null],
       ['12-09', 'mcp', '', 'get_tours', 1, 1, 0],
       ['12-09', 'mcp', 'claude-ai', 'get_tours', 2, 2, 1],
@@ -1204,7 +1213,7 @@ withPg('числа суток в админке', () => {
     ]);
     const report = await loadAgentClients(now, pool);
     expect([report.days_counted, report.named, report.returned]).toEqual([29, 2, 1]);
-    expect(report.bridge).toEqual({ links: 2, links_opened: 1, links_acted: 1, drafts: 3, drafts_opened: 2, drafts_sent: 1 });
+    expect(report.bridge).toEqual({ links: 2, links_opened: 1, links_acted: 1, drafts: 4, drafts_opened: 3, drafts_sent: 1 });
 
     // Повтор досчитывает только пропущенное; сменилось правило отсева — сутки считаются заново.
     expect(await rollupAgentClients(now, pool)).toEqual({ counted: 1, failed: [] });

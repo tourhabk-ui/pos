@@ -53,13 +53,21 @@ SELECT $3::date, 'mcp', COALESCE(c.client_name, ''), t.tool, COUNT(*), COUNT(*) 
         AND a.created_at BETWEEN t.created_at - INTERVAL '1 minute' AND t.created_at + INTERVAL '1 minute')
  GROUP BY 3, 4`;
 
-/** $1, $2 — границы суток, $3 — дата, $4–$6 — отсев реестров и проб, $7 — отказы по закрытому списку и пределу, $8 — метки без имени, $9 — вопрос словами. */
+/** $1, $2 — границы суток, $3 — дата, $4–$6 — отсев реестров и проб, $7 — отказы по закрытому списку и пределу, $8 — метки без имени, $9 — вопрос словами, $10 — где пустоту видно, $11 — код пустого ответа. Пустота записана в строке MCP того же вызова: берём ближайшую по времени. */
 export const A2A_DAY_SQL = `
 INSERT INTO agent_clients_daily (day, via, client, tool, calls, ok_calls, empty_calls)
 SELECT $3::date, 'a2a', CASE WHEN r.agent = ANY($8::text[]) THEN '' ELSE r.agent END,
        COALESCE(r.tool, CASE WHEN r.input = 'text' THEN $9::text ELSE r.op END),
-       COUNT(*), COUNT(*) FILTER (WHERE r.ok AND COALESCE(r.state, '') NOT IN ('rejected', 'failed')), NULL
+       COUNT(*), COUNT(*) FILTER (WHERE r.ok AND COALESCE(r.state, '') NOT IN ('rejected', 'failed')),
+       CASE WHEN BOOL_OR(r.tool = ANY($10::text[]))
+             AND $1::timestamptz >= (SELECT MIN(f.created_at) FROM mcp_tool_calls f WHERE f.error_code = $11::text)
+            THEN COUNT(*) FILTER (WHERE m.error_code = $11::text) END
   FROM a2a_requests r
+  LEFT JOIN LATERAL (
+    SELECT t.error_code FROM mcp_tool_calls t
+     WHERE t.caller_hash = r.caller_hash AND t.tool = r.tool AND t.ok
+       AND t.created_at BETWEEN r.created_at - INTERVAL '1 minute' AND r.created_at + INTERVAL '1 minute'
+     ORDER BY ABS(EXTRACT(EPOCH FROM t.created_at - r.created_at)) LIMIT 1) m ON TRUE
  WHERE r.created_at >= $1::timestamptz AND r.created_at < $2::timestamptz
    AND r.op <> 'card' AND ${a2aExternalSql('r', '$4', '$5', '$6')}
    AND COALESCE(r.error_code, '') <> ALL($7::text[])
@@ -71,7 +79,7 @@ export async function countAgentClientsDay(tx: Db, day: string): Promise<void> {
   const to = new Date(from.getTime() + DAY_MS);
   await tx.query('DELETE FROM agent_clients_daily WHERE day = $1::date', [day]);
   await tx.query(MCP_DAY_SQL, [from, to, day, ...PROBE_PARAMS, NOTHING_FOUND, [...EMPTY_AWARE_TOOLS]]);
-  await tx.query(A2A_DAY_SQL, [from, to, day, ...A2A_EXTERNAL_PARAMS, [...A2A_CLIENT_REFUSAL_CODES], [...UNNAMED_AGENT_LABELS], A2A_QUESTION_TOOL]);
+  await tx.query(A2A_DAY_SQL, [from, to, day, ...A2A_EXTERNAL_PARAMS, [...A2A_CLIENT_REFUSAL_CODES], [...UNNAMED_AGENT_LABELS], A2A_QUESTION_TOOL, [...EMPTY_AWARE_TOOLS], NOTHING_FOUND]);
   await tx.query(
     `INSERT INTO agent_clients_days (day, rule_id) VALUES ($1::date, $2)
      ON CONFLICT (day) DO UPDATE SET rule_id = EXCLUDED.rule_id, counted_at = NOW()`,
