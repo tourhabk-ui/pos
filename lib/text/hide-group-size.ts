@@ -204,8 +204,12 @@ export function hideGroupSizeData<T>(value: T, seen: WeakMap<object, unknown> = 
    if (!SKIP_KEYS.test(key)) {
      if (SAFETY_KEYS.test(key)) {
        next = Array.isArray(v)
-         ? (() => { const a = v.map((x) => typeof x === 'string' ? preserveSafety(x) : hideGroupSizeData(x)); return a.some((x, i) => x !== v[i]) ? a : v; })()
-         : typeof v === 'string' ? preserveSafety(v) : hideGroupSizeData(v);
+         ? (() => {
+             const a = v.map((x) => typeof x === 'string' ? preserveSafety(x) : hideGroupSizeData(x));
+             if (!a.some((x, i) => x !== v[i])) return v;
+             return a.filter((x, i) => !(x === '' && typeof v[i] === 'string' && v[i] !== ''));
+           })()
+       : typeof v === 'string' ? preserveSafety(v) : hideGroupSizeData(v);
      } else {
        next = hideGroupSizeData(v);
      }
