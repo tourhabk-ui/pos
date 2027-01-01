@@ -129,18 +129,15 @@ describe('конспект тура: перевод помечен, оригин
     expect(fact(ZH_DETAIL.facts.price)).toBe(priceZh(TOUR));
     expect(fact(ZH_DETAIL.facts.price)).toBe('105,000 卢布 每人');
     expect(fact(ZH_DETAIL.facts.duration)).toBe('约 8 小时');
-    expect(fact(ZH_DETAIL.facts.group)).toBe('最多 20 人');
+    expect(Array.from(container.querySelectorAll('[data-zh-fact]')).some((el) => el.getAttribute('data-zh-fact') === ZH_DETAIL.facts.group)).toBe(false);
     expect(fact(ZH_DETAIL.facts.season)).toBe('6月 – 9月');
     expect(fact(ZH_DETAIL.facts.operator)).toBe('Вертолётный Тест');
 
     rerender(<ZhTourSummary tour={{ ...TOUR, base_price: '99000', max_participants: null }} translations={FRESH()} />);
     expect(fact(ZH_DETAIL.facts.price)).toBe('99,000 卢布 每人');
-    // Не записано — «未填写», а не ноль.
-    expect(fact(ZH_DETAIL.facts.group)).toBe(ZH_DETAIL.notRecorded);
-    // Группа тура не ограничена (1342): «人数不限» и потолок одной заявки
-    // (меньшее из числа тура и потолка формы 12), а не «最多 20 人».
+    expect(Array.from(container.querySelectorAll('[data-zh-fact]')).some((el) => el.getAttribute('data-zh-fact') === ZH_DETAIL.facts.group)).toBe(false);
     rerender(<ZhTourSummary tour={{ ...TOUR, group_size_unlimited: true }} translations={FRESH()} />);
-    expect(fact(ZH_DETAIL.facts.group)).toBe('人数不限（网站单次申请最多 12 人）');
+    expect(Array.from(container.querySelectorAll('[data-zh-fact]')).some((el) => el.getAttribute('data-zh-fact') === ZH_DETAIL.facts.group)).toBe(false);
     rerender(<ZhTourSummary tour={{ ...TOUR, base_price: '0' }} translations={FRESH()} />);
     expect(fact(ZH_DETAIL.facts.price)).toBe(ZH_DETAIL.notRecorded);
     expect(container.textContent).not.toContain('0 卢布');

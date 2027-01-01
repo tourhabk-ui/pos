@@ -2,27 +2,28 @@
  * Чтение для приговора по правке (этап 5, `pulse-edits.ts`).
  *
  * Два источника, по порядку:
- *  1. GitHub — влитые PR за EDIT_LOOKBACK_DAYS, в описании которых есть слово
- *     «Пульс» (поиск GitHub, один запрос на сто записей). Из ответа читаются
- *     `number`, `pull_request.merged_at`, `body` и `user.login`; описание идёт
- *     только в разбор заявки, логин — только в сравнение с логином руки, и
- *     дальше они не уходят — ни в ответ, ни в лог, ни в кэш.
+ *  1. GitHub — закрытые PR репозитория, постранично, от недавно обновлённых.
+ *     Берутся влитые за EDIT_LOOKBACK_DAYS; из каждого читаются `number`,
+ *     `merged_at`, `body` и `user.login`; описание идёт только в разбор заявки,
+ *     логин — только в сравнение с логином руки, и дальше они не уходят — ни в
+ *     ответ, ни в лог, ни в кэш.
  *     Токен и релей — те же, что у строк «Пульса» из GitHub (`githubFetch`).
+ *
+ *     До 01.01 здесь был поиск GitHub по слову «Пульс» в описании. Из-за него
+ *     подсказки о заявке не могло быть в шаблоне PR: каждый PR стал бы находкой
+ *     поиска, и за несколько дней список упёрся бы в потолок (находка Bugbot,
+ *     #4101). Подсказки не было — и за 60 дней ни один из 1679 влитых PR строку
+ *     «Пульс: ключ» не назвал. Список закрытых PR от слова в шаблоне не зависит,
+ *     поэтому подсказка теперь стоит в шаблоне.
  *  2. База — снимки памяти «Пульса» за нужные дни, одним запросом READ ONLY
  *     под тем же потолком времени, что остальной «Пульс». Заявок нет — база
  *     не читается вовсе.
  * Сеть идёт первой и соединение пула не держит.
  *
  * Отказ — код, а не пустой список (§4.0): «правок с заявкой нет» и «не смог
- * прочитать» — разные ответы. Поиск читается постранично, не дальше
- * EDIT_SEARCH_PAGES_MAX страниц; не уместилось — `page_full`: счёт по
- * неполному списку был бы занижен молча.
- *
- * Слово «Пульс» ищется во всём описании, поэтому в шаблоне PR его быть не
- * должно: подсказка о заявке в шаблоне сделала бы находкой поиска каждый PR
- * и за несколько дней упёрла бы список в потолок (находка Bugbot, #4101).
- * Правило заявки живёт в скилле `pr-drive` и в docs/SELF_IMPROVEMENT_PLAN.md;
- * сторож шаблона — tests/unit/pulse-edits.test.ts.
+ * прочитать» — разные ответы. Список читается постранично, не дальше
+ * EDIT_LIST_PAGES_MAX страниц; окно 60 дней не кончилось, а страницы вышли —
+ * `page_full`: счёт по неполному списку был бы занижен молча.
  *
  * Кэш модуля 30 минут — и на удачу, и на отказ: поиск GitHub ограничен по
  * частоте строже остального API. Выключатель общий — `VEDAR_PULSE_GITHUB=off`.
@@ -42,7 +43,7 @@ import {
   type PulseEditsResult,
 } from '@/lib/agents/pulse/pulse-edits';
 
-const SEARCH_API = 'https://api.github.com/search/issues';
+const PULLS_API = 'https://api.github.com/repos/tourhabk-ui/pos/pulls';
 const REPO = 'tourhabk-ui/pos';
 const PAGE = 100;
 /**
@@ -50,8 +51,11 @@ const PAGE = 100;
  * люди открывают PR под своими именами — их правки самоулучшением не считаются.
  */
 export const HAND_LOGIN = 'claude[bot]';
-/** Сколько страниц поиска читается; дальше — `page_full`. */
-export const EDIT_SEARCH_PAGES_MAX = 3;
+/**
+ * Сколько страниц списка закрытых PR читается; дальше — `page_full`.
+ * Замер 01.01: 60 дней — около 15 страниц по 100 (страница 10 кончалась 23.11).
+ */
+export const EDIT_LIST_PAGES_MAX = 30;
 const DAY_MS = 86_400_000;
 
 /**
@@ -75,48 +79,44 @@ const sqlstateOf = (err: unknown): string =>
     ? (err as { code: string }).code
     : 'нет SQLSTATE';
 
-/** Запрос поиска: влитые PR репозитория со словом «Пульс» в описании, влитые не раньше `since`. */
-export function editsSearchUrl(since: string, page = 1): string {
-  const q = `repo:${REPO} is:pr is:merged in:body Пульс merged:>=${since}`;
-  // Порядок — по времени создания PR: оно не меняется, и запись не переезжает
-  // со страницы на страницу, пока список читается. При порядке «по обновлению»
-  // PR, тронутый между двумя запросами, пришёл бы дважды, а другой выпал бы
-  // с последней прочитанной страницы без следа (находка Bugbot, #4101).
-  return `${SEARCH_API}?q=${encodeURIComponent(q)}&per_page=${PAGE}&sort=created&order=desc&page=${page}`;
+/** Запрос списка: закрытые PR, недавно обновлённые первыми, страница `page`. */
+export function editsListUrl(page = 1): string {
+  // Порядок по обновлению: PR, влитый в окне, обновлён не раньше влития, поэтому
+  // все PR окна лежат до первой записи, обновлённой раньше начала окна.
+  return `${PULLS_API}?state=closed&sort=updated&direction=desc&per_page=${PAGE}&page=${page}`;
 }
 
 const coded = (code: string): Error => Object.assign(new Error(code), { code });
 
 /**
- * Страница поиска → PR с заявкой, номера всех записей страницы и сколько
- * всего нашёл поиск. PR без строки-заявки (слово «Пульс» в прозе)
- * отбрасывается, какой бы ни была его запись. У PR с заявкой день влития
- * обязателен: без него правку не к чему приложить — отказ с кодом, а не
- * молчаливый пропуск.
+ * Страница списка → PR с заявкой, влитые не раньше `sinceMs`, и признак, что
+ * страница дошла до записей старше окна. PR без строки-заявки (слово «Пульс»
+ * в прозе, подсказка шаблона «Пульс: <ключ>») отбрасывается. Невлитый
+ * закрытый PR не в счёт. У PR с заявкой день влития обязателен: без него
+ * правку не к чему приложить — отказ с кодом, а не молчаливый пропуск.
  */
-export function claimedFromSearch(body: unknown): { claimed: ClaimedPr[]; numbers: number[]; total: number } {
-  if (typeof body !== 'object' || body === null) throw coded('github_bad_json');
-  const b = body as Record<string, unknown>;
-  if (b.incomplete_results === true) throw coded('search_incomplete');
-  if (!Array.isArray(b.items) || typeof b.total_count !== 'number') throw coded('github_bad_json');
+export function claimedFromList(body: unknown, sinceMs: number): { claimed: ClaimedPr[]; beforeWindow: boolean; size: number } {
+  if (!Array.isArray(body)) throw coded('github_bad_json');
   const claimed: ClaimedPr[] = [];
-  const numbers: number[] = [];
-  for (const raw of b.items as unknown[]) {
+  let beforeWindow = false;
+  for (const raw of body as unknown[]) {
     if (typeof raw !== 'object' || raw === null) throw coded('github_bad_json');
     const it = raw as Record<string, unknown>;
-    // Номер нужен у каждой записи: по разным номерам считается, всё ли прочитано.
     if (typeof it.number !== 'number' || !Number.isInteger(it.number)) throw coded('github_bad_json');
-    numbers.push(it.number);
+    const updated = typeof it.updated_at === 'string' ? Date.parse(it.updated_at) : NaN;
+    if (!Number.isFinite(updated)) throw coded('github_bad_json');
+    if (updated < sinceMs) beforeWindow = true;
+    if (typeof it.merged_at !== 'string') continue;
+    const mergedAt = Date.parse(it.merged_at);
+    if (!Number.isFinite(mergedAt)) throw coded('github_bad_json');
+    if (mergedAt < sinceMs) continue;
     const claim = parsePulseClaim(typeof it.body === 'string' ? it.body : '');
     if (claim.keys.length === 0 && claim.unknown.length === 0) continue;
-    const pr = it.pull_request as Record<string, unknown> | null | undefined;
-    const mergedAt = pr && typeof pr.merged_at === 'string' ? Date.parse(pr.merged_at) : NaN;
-    if (!Number.isFinite(mergedAt)) throw coded('github_bad_json');
     const user = it.user as Record<string, unknown> | null | undefined;
     const by_hand = typeof user === 'object' && user !== null && user.login === HAND_LOGIN;
     claimed.push({ number: it.number, merged_date: kamchatkaToday(mergedAt), ...claim, by_hand });
   }
-  return { claimed, numbers, total: b.total_count };
+  return { claimed, beforeWindow, size: body.length };
 }
 
 async function fetchPage(url: string): Promise<unknown | { code: string }> {
@@ -139,25 +139,20 @@ async function fetchPage(url: string): Promise<unknown | { code: string }> {
 }
 
 async function fetchClaimed(nowMs: number): Promise<ClaimedPr[] | { code: string }> {
-  const since = new Date(nowMs - EDIT_LOOKBACK_DAYS * DAY_MS).toISOString().slice(0, 10);
+  const sinceMs = nowMs - EDIT_LOOKBACK_DAYS * DAY_MS;
   const all = new Map<number, ClaimedPr>();
-  // Прочитано — когда РАЗНЫХ номеров столько, сколько обещал поиск. Счёт по
-  // числу записей принял бы повтор одной записи за новую и пропустил бы другую.
-  const seen = new Set<number>();
-  for (let page = 1; page <= EDIT_SEARCH_PAGES_MAX; page++) {
-    const r = await fetchPage(editsSearchUrl(since, page));
+  for (let page = 1; page <= EDIT_LIST_PAGES_MAX; page++) {
+    const r = await fetchPage(editsListUrl(page));
     if (typeof r === 'object' && r !== null && 'code' in r) return { code: (r as { code: string }).code };
-    let parsed: ReturnType<typeof claimedFromSearch>;
+    let parsed: ReturnType<typeof claimedFromList>;
     try {
-      parsed = claimedFromSearch((r as { json: unknown }).json);
+      parsed = claimedFromList((r as { json: unknown }).json, sinceMs);
     } catch (err) {
       return { code: sqlstateOf(err) === 'нет SQLSTATE' ? 'compute_error' : sqlstateOf(err) };
     }
     for (const c of parsed.claimed) if (!all.has(c.number)) all.set(c.number, c);
-    for (const n of parsed.numbers) seen.add(n);
-    if (seen.size >= parsed.total) return [...all.values()];
-    // Страница пришла пустой, хотя поиск обещал больше.
-    if (parsed.numbers.length === 0) return { code: 'search_incomplete' };
+    // Дошли до записей старше окна или до конца списка — окно прочитано целиком.
+    if (parsed.beforeWindow || parsed.size < PAGE) return [...all.values()];
   }
   return { code: 'page_full' };
 }

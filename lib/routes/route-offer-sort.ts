@@ -24,7 +24,9 @@ export const ROUTE_OFFER_SORTS: readonly RouteOfferSort[] = ['order', 'price', '
 export interface RouteOfferSortable {
   priceBase: number | null;
   nextDeparture: string | null;
-  nextSlots: number | null;
+  /** Серверные числа; в браузер уходит только порядковый ранг availabilityRank. */
+  nextSlots?: number | null;
+  availabilityRank?: number | null;
 }
 
 /** Цена тура — та, что на его карточке (lib/routes/route-tour-price). */
@@ -51,7 +53,7 @@ export function sortRouteOffers<T extends RouteOfferSortable>(offers: readonly T
   switch (sortBy) {
     case 'price': return keyed(offers, priceOf);
     case 'date': return keyed(offers, dateOf);
-    case 'slots': return keyed(offers, (o) => (o.nextSlots != null && o.nextSlots > 0 ? -o.nextSlots : null));
+    case 'slots': return keyed(offers, (o) => (o.availabilityRank != null ? o.availabilityRank : o.nextSlots != null && o.nextSlots > 0 ? -o.nextSlots : null));
     case 'order':
     default: return [...offers];
   }

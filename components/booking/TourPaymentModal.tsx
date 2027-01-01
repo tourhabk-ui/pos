@@ -22,6 +22,7 @@
 
 import { useRef } from 'react';
 import dynamic from 'next/dynamic';
+import { BOOKING_API_MAX_PARTICIPANTS } from '@/lib/tours/group-size';
 import Link from 'next/link';
 import { X, AlertTriangle } from 'lucide-react';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
@@ -58,12 +59,7 @@ interface TourPaymentModalProps {
   priceUnit?: string | null;
   /** Для «за человека в день»: без неё сумма считалась бы как за один день. */
   duration?: { multi_day_count: number | null; duration_hours: number | null };
-  maxGroupSize: number | null;
-  /**
-   * Группа тура не ограничена (1342): форма под счётчиком говорит, как
-   * заявить группу больше. Потолок заявки прежний.
-   */
-  groupSizeUnlimited?: boolean;
+  /** Число участников: форма показывает общий предел двери заявки, предел тура проверяет сервер. */
   /** Дата, выбранная снаружи (день календаря, ближайший выезд) — стартовое значение формы. */
   nextDeparture: string | null;
   /**
@@ -83,8 +79,6 @@ export default function TourPaymentModal({
   priceBase,
   priceUnit,
   duration,
-  maxGroupSize,
-  groupSizeUnlimited = false,
   nextDeparture,
   vedarSeats = null,
 }: TourPaymentModalProps) {
@@ -135,8 +129,7 @@ export default function TourPaymentModal({
               basePrice={priceBase}
               priceUnit={priceUnit}
               duration={duration}
-              maxParticipants={maxGroupSize ?? 10}
-              groupSizeUnlimited={groupSizeUnlimited}
+              maxParticipants={BOOKING_API_MAX_PARTICIPANTS}
               initialDate={nextDeparture ? nextDeparture.slice(0, 10) : null}
               vedarSeats={vedarSeats}
             />

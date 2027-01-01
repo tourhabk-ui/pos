@@ -17,9 +17,9 @@ export const ASK_PARAM = 'ask';
 export const ASK_MAX_LEN = 500;
 
 /** Чистит вопрос из URL: обрезает пробелы, управляющие символы и длину. */
-export function sanitizeAsk(raw: string | null | undefined): string {
+export function sanitizeAsk(raw: string | null | undefined, maxLen: number = ASK_MAX_LEN): string {
   if (!raw) return '';
-  return raw.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, ASK_MAX_LEN);
+  return raw.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, maxLen);
 }
 
 /** Ссылка на чат Кузьмича на сайте с готовым вопросом. */

@@ -21,8 +21,6 @@ import { pageContainer } from '@/lib/layout/page-width';
 interface DayAvail {
   date: string;
   tourCount: number;
-  /** null — в дне есть тур с датой, которую открыл Ведар: сумма мест не называется. */
-  freeSlots: number | null;
   priceFrom: number | null;
   activities: string[];
   operators: number;
@@ -40,18 +38,11 @@ interface Tour {
   durationHours: number | null;
   durationType: string | null;
   /**
-   * Числа мест на дату. null — дату открыл Ведар, а не оператор (метка 1543):
-   * вместо чисел слова сервера в `vedarSeats`.
-   */
-  freeSlots: number | null;
-  availableSlots: number | null;
-  /** Предел группы тура — потолок формы, когда числа мест на дате нет. */
-  maxParticipants?: number | null;
+  /** Слова о наличии мест вместо чисел. null — дату открыл Ведар (метка 1543). */
+  availabilityLevel?: 'none' | 'low' | 'available' | 'many' | null;
   vedarSeats?: { tag: string; dateNote: string } | null;
   /** Даты Ведара тура, которые можно выбрать, и строка о такой дате — для формы заявки. */
   bookingVedarSeats?: { dateNote: string; dates: string[] } | null;
-  /** Группа тура не ограничена (1342); нет поля — FALSE. */
-  groupSizeUnlimited?: boolean;
   weatherStatus: string;
   operator: {
     id: string;
@@ -122,10 +113,10 @@ function dayBg(tourCount: number, selected: boolean): string {
   return 'color-mix(in srgb, var(--accent) 30%, transparent)';
 }
 
-function slotsBadge(free: number, total: number) {
-  const pct = free / total;
-  if (pct <= 0.25) return { color: 'var(--danger)',  label: 'Мало мест' };
-  if (pct <= 0.6)  return { color: 'var(--warning)', label: 'Есть места' };
+function slotsBadge(level: NonNullable<Tour['availabilityLevel']>) {
+  if (level === 'none') return { color: 'var(--danger)', label: 'Нет мест' };
+  if (level === 'low') return { color: 'var(--danger)',  label: 'Мало мест' };
+  if (level === 'available')  return { color: 'var(--warning)', label: 'Есть места' };
   return               { color: 'var(--success)',    label: 'Много мест' };
 }
 
@@ -140,8 +131,8 @@ function TourCard({
 }) {
   // Дату открыл Ведар: ни числа мест, ни «Мало/Много мест» — оператор этих
   // мест не подтверждал.
-  const badge   = tour.freeSlots != null && tour.availableSlots != null && !tour.vedarSeats
-    ? slotsBadge(tour.freeSlots, tour.availableSlots)
+  const badge   = tour.availabilityLevel && !tour.vedarSeats
+    ? slotsBadge(tour.availabilityLevel)
     : null;
   const weather = tour.weatherStatus === 'alert';
 
@@ -186,7 +177,7 @@ function TourCard({
         <span className="flex items-center gap-1">
           <Users className="w-3 h-3" />
           {badge
-            ? <span style={{ color: badge.color }}>{tour.freeSlots} мест</span>
+            ? <span style={{ color: badge.color }}>{tour.availabilityLevel === 'none' ? 'Нет мест' : 'Есть места'}</span>
             : <span data-vedar-seats style={{ color: 'var(--text-muted)' }}>{tour.vedarSeats?.tag ?? ''}</span>}
         </span>
         {weather && (
@@ -564,7 +555,7 @@ export default function CalendarClient() {
                       </div>
                       {selDayData && (
                         <div className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                          {toursWord(selDayData.tourCount)}{selDayData.freeSlots != null && <> · {selDayData.freeSlots} мест</>}
+                          {toursWord(selDayData.tourCount)}
                           {selDayData.priceFrom !== null && (
                             <> · от {RUB(selDayData.priceFrom)}</>
                           )}
@@ -671,8 +662,6 @@ export default function CalendarClient() {
           priceBase={bookingTour.price}
           priceUnit={bookingTour.priceUnit}
           duration={{ multi_day_count: null, duration_hours: bookingTour.durationHours }}
-          maxGroupSize={bookingTour.availableSlots ?? bookingTour.maxParticipants ?? null}
-          groupSizeUnlimited={bookingTour.groupSizeUnlimited === true}
           nextDeparture={selectedDate}
           vedarSeats={bookingTour.bookingVedarSeats ?? null}
         />
