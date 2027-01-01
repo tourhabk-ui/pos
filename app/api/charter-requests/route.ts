@@ -27,7 +27,7 @@ import { z } from 'zod';
 import { ONE_LINE, oneLine } from '@/lib/security/one-line';
 import { createRateLimiter, getTrustedClientIp } from '@/lib/rate-limit';
 import { buildConsentRecord } from '@/lib/legal/pd-consent';
-import { normalizePhone } from '@/lib/mcp/normalize-phone';
+import { leadPhone } from '@/lib/leads/lead-phone';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { loadCarrierBySlug } from '@/lib/transfers/charter';
 import { planCharterRequest } from '@/lib/transfers/charter-request';
@@ -92,7 +92,7 @@ export async function POST(req: NextRequest) {
   }
   const d = parsed.data;
 
-  const phone = normalizePhone(d.phone);
+  const phone = leadPhone(d.phone);
   if (!phone) return fail(400, 'Телефон не похож на номер: нужно 10–15 цифр, например +7 900 123-45-67', 'phone');
 
   const dateTo = d.date_to ?? null;

@@ -46,6 +46,31 @@ function fill() {
 }
 
 describe('гость на карточке тура', () => {
+  it('недописанный номер назван под полем сразу, а верный снимает замечание', () => {
+    render(<BookingFormClient tourId={27} basePrice={13000} tourTitle="Мутновский" datesAbove />);
+    const phone = document.querySelector<HTMLInputElement>('#booking-phone')!;
+    const hint = document.querySelector('#booking-phone-hint')!;
+    const type = (value: string) => fireEvent.change(phone, { target: { value } });
+    type('+7 900 123 45 6');
+    // Пока человек печатает, его не поправляют.
+    expect(phone).not.toHaveAttribute('aria-invalid');
+    fireEvent.blur(phone);
+    expect(phone).toHaveAttribute('aria-invalid', 'true');
+    expect(hint.textContent).toMatch(/неполный/);
+    type('+7 900 123 45 67');
+    expect(phone).not.toHaveAttribute('aria-invalid');
+    expect(hint.textContent).toMatch(/другой страны/);
+  });
+
+  it('с недописанным номером заявка не уходит', async () => {
+    render(<BookingFormClient tourId={27} basePrice={13000} tourTitle="Мутновский" datesAbove />);
+    fill();
+    fireEvent.change(document.querySelector('#booking-phone')!, { target: { value: '+7 900 123 45 6' } });
+    fireEvent.submit(document.querySelector('form')!);
+    expect(await screen.findByText(/Проверьте телефон/)).toBeInTheDocument();
+    expect(calls).toHaveLength(0);
+  });
+
   it('без даты, почты и входа: заявка уходит, на месте формы — подтверждение контакта', async () => {
     render(<BookingFormClient tourId={27} basePrice={13000} tourTitle="Мутновский" datesAbove />);
     expect(document.querySelector('#booking-email')).toBeNull();
