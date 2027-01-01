@@ -69,6 +69,27 @@ export function routeCardFacts(route: Pick<RouteItem, 'distanceKm' | 'distanceNo
   return out;
 }
 
+/** Строка «сложность · длина · набор · время»; не записано ничего — строки нет. */
+export function RouteCardFacts({ route }: { route: RouteItem }) {
+  const diffKey = difficultyCode(route.difficulty);
+  const diffLabel = diffKey ? DIFFICULTY_LABEL[diffKey] : null;
+  const facts = routeCardFacts(route);
+  if (!diffLabel && facts.length === 0) return null;
+  return (
+    <div className="flex items-center gap-x-3 gap-y-1.5 flex-wrap text-[13px] text-[var(--text-secondary)]" data-testid="route-card-facts">
+      {diffLabel ? (
+        <span className="inline-flex items-center font-semibold" data-testid="route-card-difficulty">{diffLabel}</span>
+      ) : null}
+      {facts.map(({ key, Icon, text }) => (
+        <span key={key} className="inline-flex items-center gap-1 tabular-nums">
+          <Icon className="w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
+          {text}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 export default function RoutePathCard({ route, eager = false, compactNoPhoto = false }: {
   route: RouteItem;
   eager?: boolean;
@@ -79,8 +100,6 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
    */
   compactNoPhoto?: boolean;
 }) {
-  const diffKey      = difficultyCode(route.difficulty);
-  const diffLabel    = diffKey ? DIFFICULTY_LABEL[diffKey] : null;
   // Подпись — только из словаря: сырой английский ключ (`wildlife`, `esoteric`)
   // на карточку не попадает; нет в словаре — нейтральное «Маршрут» (13.12).
   const actLabel     = knownActivityLabel(route.activityType) ?? knownActivityLabel(route.category) ?? 'Маршрут';
@@ -96,7 +115,6 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
   // (lib/routes/catalog-query.ts). Раньше карточка его просто не рисовала —
   // отсюда пустые тёмные прямоугольники в каталоге.
   const photoSrc = route.imageUrl ? variantPhotoSrc(route.imageUrl, 640) : null;
-  const facts = routeCardFacts(route);
   // Подпись автора снимка тура (21.11) на карточке не печатается (владелец
   // 11.12: «Фото:» с карточки убрать), но остаётся доступной: всплывающей
   // подсказкой снимка и текстом для чтения с экрана. Имя со ссылкой на
@@ -124,19 +142,7 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
     </button>
   );
 
-  const factsBlock = diffLabel || facts.length > 0 ? (
-    <div className="flex items-center gap-x-3 gap-y-1.5 flex-wrap text-[13px] text-[var(--text-secondary)]" data-testid="route-card-facts">
-      {diffLabel ? (
-        <span className="inline-flex items-center font-semibold" data-testid="route-card-difficulty">{diffLabel}</span>
-      ) : null}
-      {facts.map(({ key, Icon, text }) => (
-        <span key={key} className="inline-flex items-center gap-1 tabular-nums">
-          <Icon className="w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
-          {text}
-        </span>
-      ))}
-    </div>
-  ) : null;
+  const factsBlock = <RouteCardFacts route={route} />;
 
   const closed = route.isOpen === false || placeClosure(route.urlSlug)?.closed === true;
   const tourCount = route.tourCount ?? route.tourPrice?.tours ?? 0;
