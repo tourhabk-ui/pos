@@ -11,6 +11,7 @@ import {
   dayMetric, enginePeriod, engineWindow, knownSpans, metricValue, moversFor, periodWindow, referralPeriod, sortMovers,
   PERIODS, type EnginePeriod, type Metric, type MoverMetric, type PeriodDays, type PeriodWindow,
 } from '@/lib/seo-geo/daily';
+import { combinedPeriods } from '@/lib/seo-geo/combined';
 import type { DailyStats, ItemChange, ItemDimension, SearchEngineKey } from '@/lib/seo-geo/daily-types';
 import { buildAiCharts, chartDayRu, hasBrandQuestions, type AiSliceKind } from '@/lib/seo-geo/charts';
 import type { Block, ChartMeasurementRow } from '@/lib/seo-geo/types';
@@ -249,6 +250,8 @@ function SearchSummary({ stats, days, engine, setEngine, metric, setMetric }: { 
   const shown: SearchEngineKey[] = engine === 'both' ? ['google', 'yandex'] : [engine];
   const tileEngine: SearchEngineKey = engine === 'yandex' ? 'yandex' : 'google';
   const tp: EnginePeriod | null = periods ? periods[tileEngine] : null;
+  const combined = engine === 'both' && periods ? combinedPeriods(periods.google, periods.yandex) : null;
+  const compared = combined ?? tp;
   const later = engine === 'both' && windows.both
     ? (['google', 'yandex'] as const).filter((e) => windows[e] && windows[e]!.to > windows.both!.to)
     : [];
@@ -273,7 +276,7 @@ function SearchSummary({ stats, days, engine, setEngine, metric, setMetric }: { 
       {w && (
         <p className="mt-2 text-xs text-[var(--text-muted)]" data-summary="search-dates">
           {engine === 'both' ? 'Общие даты: ' : ENGINE_LABEL[engine] + ': '}<Nowrap>{range(w)}</Nowrap>
-          {periods && tp && tp.current.complete && tp.previous.complete
+          {periods && compared && compared.current.complete && compared.previous.complete
             ? <>, сравнение с <Nowrap>{sd(w.prevFrom)}–{sd(w.prevTo)}</Nowrap></>
             : null}
         </p>
@@ -284,28 +287,59 @@ function SearchSummary({ stats, days, engine, setEngine, metric, setMetric }: { 
         <>
           {engine === 'both' && (
             <p className="mt-2 text-xs text-[var(--text-muted)]">
-              Плитки — {ENGINE_LABEL[tileEngine]}, график — оба за общие даты.
+              Сумма Google и Яндекса за общие даты. Позиции — отдельно по каждому поисковику.
               {later.map((e) => ' ' + ENGINE_LABEL[e] + ' до ' + sd(windows[e]!.to) + ' — в режиме ' + ENGINE_LABEL[e] + '.').join('')}
             </p>
           )}
-          {!tp.current.complete && tp.current.knownDays > 0 && (
+          {engine === 'both' && (['google', 'yandex'] as const).filter((e) => !periods[e].current.complete).map((e) => {
+            const p = periods[e];
+            return (
+              <p key={e} className="mt-2 text-xs text-[var(--text-muted)]" data-summary="tiles-partial">
+                {p.current.knownDays === 0 ? (
+                  <>{ENGINE_LABEL[e]}: нет данных за эти даты. Сумма не посчитана.</>
+                ) : (
+                  <>
+                    {ENGINE_LABEL[e]}: плитки учитывают {knownSpans(p.currentDays).map((sp, i) => (
+                      <span key={sp.from}>{i > 0 ? ', ' : ''}<Nowrap>{sp.from === sp.to ? sd(sp.from) : range(sp)}</Nowrap></span>
+                    ))}: доступно {nf(p.current.knownDays)} из {nf(w.days)} дней. Сумма без сравнения с прошлым периодом.
+                  </>
+                )}
+              </p>
+            );
+          })}
+          {engine !== 'both' && !tp.current.complete && tp.current.knownDays > 0 && (
             <p className="mt-2 text-xs text-[var(--text-muted)]" data-summary="tiles-partial">
-              Плитки{engine === 'both' ? ' ' + ENGINE_LABEL[tileEngine] : ''} посчитаны за {knownSpans(tp.currentDays).map((sp, i) => (
+              Плитки посчитаны за {knownSpans(tp.currentDays).map((sp, i) => (
                 <span key={sp.from}>{i > 0 ? ', ' : ''}<Nowrap>{sp.from === sp.to ? sd(sp.from) : range(sp)}</Nowrap></span>
               ))}: доступно {nf(tp.current.knownDays)} из {nf(w.days)} дней. Без сравнения с прошлым периодом.
             </p>
           )}
           <div className="mt-3 grid grid-cols-2 gap-2 lg:grid-cols-4" role="group" aria-label="Показатель графика">
             {METRIC_ORDER.map((m) => {
-              const cur = metricValue(tp.current, m);
-              const prev = metricValue(tp.previous, m);
+              const cur = combined && m !== 'position' ? combined.current[m] : metricValue(tp.current, m);
+              const prev = combined && m !== 'position' ? combined.previous[m] : metricValue(tp.previous, m);
+              const tileData = combined ?? tp;
               const selected = metric === m;
               return (
                 <button key={m} type="button" aria-pressed={selected} onClick={() => setMetric(m)}
                   className={`sg-tile min-w-0 rounded-lg border-2 px-2 py-2 text-left sm:px-3 ${selected ? 'sg-tile-on bg-[var(--bg-hover)]' : 'border-[var(--border)]'}`}>
-                  <span className="block text-xs text-[var(--text-secondary)]">{engine === 'both' && m === 'position' ? 'Позиция' : METRIC_LABEL[m]}{engine === 'both' ? ' · ' + ENGINE_LABEL[tileEngine] : ''}</span>
-                  <span className={`block tabular-nums text-2xl font-semibold leading-tight ${cur === null ? 'text-base font-normal text-[var(--text-muted)]' : ''}`}>{fmtMetric(m, cur)}</span>
-                  <Change metric={m} cur={cur} prev={prev} prevComplete={tp.previous.complete} curComplete={tp.current.complete} />
+                  <span className="block text-xs text-[var(--text-secondary)]">{combined ? (m === 'position' ? 'Позиция' : METRIC_LABEL[m] + ' · всего') : METRIC_LABEL[m]}</span>
+                  {combined && m === 'position' ? (
+                    (['google', 'yandex'] as const).map((e) => {
+                      const p = periods[e];
+                      return (
+                        <span key={e} className="mt-1 block" data-summary={`position-${e}`}>
+                          <span className="block tabular-nums text-base font-semibold leading-tight">{ENGINE_LABEL[e]} {fmtMetric('position', p.current.position)}</span>
+                          <Change metric="position" cur={p.current.position} prev={p.previous.position} prevComplete={p.previous.complete} curComplete={p.current.complete} />
+                        </span>
+                      );
+                    })
+                  ) : (
+                    <>
+                      <span className={`block tabular-nums text-2xl font-semibold leading-tight ${cur === null ? 'text-base font-normal text-[var(--text-muted)]' : ''}`}>{fmtMetric(m, cur)}</span>
+                      <Change metric={m} cur={cur} prev={prev} prevComplete={tileData.previous.complete} curComplete={tileData.current.complete} />
+                    </>
+                  )}
                 </button>
               );
             })}
@@ -320,7 +354,7 @@ function SearchSummary({ stats, days, engine, setEngine, metric, setMetric }: { 
             ))}
           </ul>
           <Details>
-            <p>Плитки и график: {ENGINE_LABEL[tileEngine]}. Период {dm(w.from)}–{dm(w.to)}, прошлый период {dm(w.prevFrom)}–{dm(w.prevTo)}. Сплошная линия — текущий период, пунктир — прошлый, выровненный по дню периода. Google и Яндекс в своём режиме показаны до своего последнего дня; общие даты — только в режиме «Оба».</p>
+            <p>{engine === 'both' ? 'Плитки кликов и показов — сумма Google и Яндекса за общие даты, CTR — по этим суммам. Позиции и график — отдельно по каждому поисковику.' : <>Плитки и график: {ENGINE_LABEL[tileEngine]}.</>} Период {dm(w.from)}–{dm(w.to)}, прошлый период {dm(w.prevFrom)}–{dm(w.prevTo)}. Сплошная линия — текущий период, пунктир — прошлый, выровненный по дню периода. Google и Яндекс в своём режиме показаны до своего последнего дня; общие даты — только в режиме «Оба».</p>
             {(['google', 'yandex'] as const).map((e) => {
               const p = periods[e];
               return (
@@ -491,7 +525,7 @@ function Movers({ stats, days, engine, metric, searchWindow }: { stats: DailySta
             <button type="button" className="sg-btn text-sm text-[var(--ocean)] underline" onClick={() => { setEngineOverride(null); setMetricOverride(null); setAll(false); }}>Как в «Поиске»</button>
           )}
         </div>
-        <p className="mt-1 text-xs text-[var(--text-muted)]">Без своей настройки список берёт поисковик и показатель из блока «Поиск». В режиме «Оба» — Google, как в плитках. Для CTR и позиции список идёт по кликам.</p>
+        <p className="mt-1 text-xs text-[var(--text-muted)]">Без своей настройки список берёт поисковик и показатель из блока «Поиск». В режиме «Оба» по умолчанию — Google. Для CTR и позиции список идёт по кликам.</p>
       </details>
       {mw && differs && (
         <p className="mt-2 text-xs text-[var(--text-muted)]" data-summary="movers-dates">
@@ -546,7 +580,7 @@ export default function AnalyticsSummary({ daily, aiRows, tasksTotal }: { daily?
   const hasCov = (k: string) => (stats?.coverage ?? []).some((c) => c.source_key === k);
   const engine: EngineChoice = engineChoice ?? (!hasCov('google') && hasCov('yandex') ? 'yandex' : 'google');
     const [metric, setMetric] = useState<Metric>('clicks');
-  // В режиме «Оба» плитки показывают Google — список тоже.
+  // Список «Растущие и падающие» — по одному поисковику; в режиме «Оба» по умолчанию Google.
   const moversEngine: SearchEngineKey = engine === 'yandex' ? 'yandex' : 'google';
   return (
     <div className="sg-sum space-y-4" aria-labelledby={id}>
