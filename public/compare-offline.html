@@ -36,6 +36,7 @@
   .missing { color: var(--muted); }
   .title { font-weight: 600; color: var(--text); text-decoration: none; display: block; margin-top: 8px; }
   img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 8px; background: #E0EFF8; display: block; }
+  .no-photo { width: 100%; aspect-ratio: 4 / 3; border-radius: 8px; background: #E0EFF8; }
   ul { margin: 0; padding-left: 18px; }
   .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 16px; border-radius: 8px; background: var(--accent); color: #fff; text-decoration: none; margin-top: 12px; }
   .opened { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-wrap: wrap; gap: 4px 16px; }
@@ -105,7 +106,7 @@
   var thead = el('thead'); var hr = el('tr');
   have.forEach(function (id) {
     var c = all[id].column; var th = el('th');
-    if (c.photo) { var img = el('img'); img.src = c.photo; img.alt = ''; th.appendChild(img); }
+    if (c.photo) { var img = el('img'); img.onerror = function () { var ph = el('div', 'no-photo'); ph.setAttribute('aria-hidden', 'true'); this.replaceWith(ph); }; img.src = c.photo; img.alt = ''; th.appendChild(img); }
     var t = el('a', 'title', c.title); t.href = c.href || '#'; th.appendChild(t);
     hr.appendChild(th);
   });
