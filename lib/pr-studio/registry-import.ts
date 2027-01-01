@@ -55,16 +55,23 @@ export async function matchExisting(db: Db, records: readonly ImportedPublicatio
   ]);
   const rows = [...loaded];
   const taken = new Set<string>();
-  const claim = (fits: (r: ImportedPublication, row: ExistingRow) => boolean) => {
+  const fromRow = (row: ExistingRow): ExistingPublication => ({
+    id: Number(row.id), sourceKey: row.source_key, snapshot: row.import_snapshot,
+    current: { title: row.title, platform: row.platform, platformLabel: row.platform_label, status: row.status, date: row.day, url: row.url, canonicalUrl: row.canonical_url, utmSets: row.utm_sets },
+  });
+  const fits = (r: ImportedPublication, x: ExistingRow) =>
+    x.source_key === r.sourceKey
+    || (!!x.mark && x.mark === markOf(r))
+    || (!!r.url && x.url === r.url)
+    || (x.url === null && !!r.title && x.title === r.title && x.platform === r.platform)
+    || (!!r.url && !!x.url && publicationSourceKey(x.url) === r.sourceKey);
+  const claim = (ok: (r: ImportedPublication, row: ExistingRow) => boolean) => {
     for (const r of records) {
       if (out.has(r.sourceKey)) continue;
-      const row = rows.find((x) => !taken.has(x.id) && fits(r, x));
+      const row = rows.find((x) => !taken.has(x.id) && ok(r, x));
       if (!row) continue;
       taken.add(row.id);
-      out.set(r.sourceKey, {
-        id: Number(row.id), sourceKey: row.source_key, snapshot: row.import_snapshot,
-        current: { title: row.title, platform: row.platform, platformLabel: row.platform_label, status: row.status, date: row.day, url: row.url, canonicalUrl: row.canonical_url, utmSets: row.utm_sets },
-      });
+      out.set(r.sourceKey, fromRow(row));
     }
   };
   // Точный ключ — раньше приблизительных примет: иначе примета увела бы чужую запись.
@@ -75,7 +82,9 @@ export async function matchExisting(db: Db, records: readonly ImportedPublicatio
   claim((r, x) => x.url === null && !!r.title && x.title === r.title && x.platform === r.platform);
   // Старый ключ и другое написание того же адреса: точный url в выборку не попал.
   // Читаем без замка: иначе новая публикация запирала бы весь реестр.
-  if (records.some((r) => r.url && !out.has(r.sourceKey))) {
+  // После замка строка сверяется заново: пока её не держали, адрес могли сменить или строку удалить.
+  const lockedIds = new Set(lock ? loaded.map((x) => x.id) : []);
+  for (let pass = 0; pass < 3 && records.some((r) => r.url && !out.has(r.sourceKey)); pass += 1) {
     const extra = await db.query<ExistingRow>(
       `SELECT id::text AS id, source_key, split_part(notes, $1, 1) AS mark, title, platform, platform_label, status,
               to_char(COALESCE(published_at, planned_at) AT TIME ZONE 'Asia/Kamchatka', 'YYYY-MM-DD') AS day,
@@ -88,32 +97,48 @@ export async function matchExisting(db: Db, records: readonly ImportedPublicatio
     const seen = new Set(rows.map((x) => x.id));
     for (const row of extra.rows) {
       if (!seen.has(row.id)) rows.push(row);
-    }
-    const before = new Set([...out.values()].map((x) => x.id));
-    claim((r, x) => !!r.url && !!x.url && publicationSourceKey(x.url) === r.sourceKey);
-    if (lock) {
-      const extraIds = [...out.values()].map((x) => x.id).filter((id) => !before.has(id));
-      if (extraIds.length > 0) {
-        const locked = await db.query<ExistingRow>(
-          `SELECT id::text AS id, source_key, split_part(notes, $2, 1) AS mark, title, platform, platform_label, status,
-                  to_char(COALESCE(published_at, planned_at) AT TIME ZONE 'Asia/Kamchatka', 'YYYY-MM-DD') AS day,
-                  url, canonical_url, utm_sets, import_snapshot
-             FROM pr_publications
-            WHERE id = ANY($1::bigint[])
-            ORDER BY id
-            FOR UPDATE`,
-          [extraIds, EXTRA_URLS_MARK],
-        );
-        const byId = new Map(locked.rows.map((row) => [Number(row.id), row]));
-        for (const [key, have] of out) {
-          const row = byId.get(have.id);
-          if (!row) continue;
-          out.set(key, {
-            id: have.id, sourceKey: row.source_key, snapshot: row.import_snapshot,
-            current: { title: row.title, platform: row.platform, platformLabel: row.platform_label, status: row.status, date: row.day, url: row.url, canonicalUrl: row.canonical_url, utmSets: row.utm_sets },
-          });
-        }
+      else {
+        const i = rows.findIndex((x) => x.id === row.id);
+        if (i >= 0) rows[i] = row;
       }
+    }
+    const beforeIds = new Set([...out.values()].map((x) => x.id));
+    claim((r, x) => !!r.url && !!x.url && publicationSourceKey(x.url) === r.sourceKey);
+    const extraClaimed = [...out.entries()].filter(([, have]) => !beforeIds.has(have.id));
+    if (extraClaimed.length === 0) break;
+    if (!lock) break;
+    const extraIds = extraClaimed.map(([, have]) => have.id).filter((id) => !lockedIds.has(String(id)));
+    const byId = new Map<number, ExistingRow>();
+    if (extraIds.length > 0) {
+      const locked = await db.query<ExistingRow>(
+        `SELECT id::text AS id, source_key, split_part(notes, $2, 1) AS mark, title, platform, platform_label, status,
+                to_char(COALESCE(published_at, planned_at) AT TIME ZONE 'Asia/Kamchatka', 'YYYY-MM-DD') AS day,
+                url, canonical_url, utm_sets, import_snapshot
+           FROM pr_publications
+          WHERE id = ANY($1::bigint[])
+          ORDER BY id
+          FOR UPDATE`,
+        [extraIds, EXTRA_URLS_MARK],
+      );
+      for (const id of extraIds) lockedIds.add(String(id));
+      for (const row of locked.rows) byId.set(Number(row.id), row);
+      for (let i = rows.length - 1; i >= 0; i -= 1) {
+        const id = Number(rows[i].id);
+        if (!extraIds.includes(id)) continue;
+        const lockedRow = byId.get(id);
+        if (!lockedRow) rows.splice(i, 1);
+        else rows[i] = lockedRow;
+      }
+    }
+    for (const [key, have] of extraClaimed) {
+      const row = byId.get(have.id) ?? rows.find((x) => Number(x.id) === have.id);
+      const record = records.find((r) => r.sourceKey === key);
+      if (!row || !record || !fits(record, row) || (extraIds.includes(have.id) && !byId.has(have.id))) {
+        out.delete(key);
+        taken.delete(String(have.id));
+        continue;
+      }
+      out.set(key, fromRow(row));
     }
   }
   return out;
@@ -321,12 +346,14 @@ export async function applyImportedRecords(records: readonly AgentImportedPublic
           'status' in patch || 'date' in patch,
         ]);
       }
-      // Ключ двигаем, если URL записан, либо дополняем пустой или nourl-ключ,
-      // когда сохранённый адрес — та же публикация. Старый ключ и ручная смена
-      // адреса ключ не трогают: повтор исходной ссылки не должен дать дубль.
+      // Ключ двигаем, если URL записан, либо дополняем пустой, nourl- или
+      // старый ключ, когда сохранённый адрес — та же публикация. Канонический
+      // ключ после ручной смены адреса не трогаем: повтор исходной ссылки
+      // не должен дать дубль.
       const missingKey = have.sourceKey === null || have.sourceKey.startsWith('publications-list:nourl:');
+      const staleKey = have.sourceKey !== null && have.sourceKey.startsWith('publications-list:old:');
       if (next.url && have.sourceKey !== publicationSourceKey(next.url) &&
-          ('url' in patch || (missingKey && publicationSourceKey(next.url) === r.sourceKey))) {
+          ('url' in patch || ((missingKey || staleKey) && publicationSourceKey(next.url) === r.sourceKey))) {
         const keyed = await client.query(
           `UPDATE pr_publications SET source_key = $2::text WHERE id = $1::bigint AND NOT EXISTS (
              SELECT 1 FROM pr_publications x WHERE x.source_key = $2::text AND x.id <> $1::bigint)`,

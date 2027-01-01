@@ -666,12 +666,20 @@ withPg('PR-студия', () => {
       const afterFirst = (await pool.query<{ source_key: string }>(
         `SELECT source_key FROM pr_publications WHERE title = 'Старый ключ'`,
       )).rows[0];
-      expect(afterFirst.source_key).toBe('publications-list:old:agent-stale');
+      const { publicationSourceKey } = await import('@/lib/pr-studio/publications-import');
+      expect(afterFirst.source_key).toBe(publicationSourceKey(stored));
       const variant = recordsFromAgent([{
         platform: 'Хабр', title: 'Старый ключ', url: 'https://www.habr.com/ru/articles/agent-stale-key',
       }]);
       if ('error' in variant) throw new Error(variant.error);
       await applyImportedRecords(variant.records);
+      expect((await pool.query(`SELECT 1 FROM pr_publications WHERE title = 'Старый ключ'`)).rowCount).toBe(1);
+      await pool.query(
+        `UPDATE pr_publications SET url = 'https://habr.com/ru/articles/agent-stale-human/' WHERE title = 'Старый ключ'`,
+      );
+      const retry = recordsFromAgent([{ platform: 'Хабр', title: 'Старый ключ', url: stored }]);
+      if ('error' in retry) throw new Error(retry.error);
+      await applyImportedRecords(retry.records);
       expect((await pool.query(`SELECT 1 FROM pr_publications WHERE title = 'Старый ключ'`)).rowCount).toBe(1);
     });
 
@@ -691,8 +699,9 @@ withPg('PR-студия', () => {
       const row = (await pool.query<{ url: string; source_key: string }>(
         `SELECT url, source_key FROM pr_publications WHERE title = 'Другое написание'`,
       )).rows[0];
+      const { publicationSourceKey } = await import('@/lib/pr-studio/publications-import');
       expect(row.url).toBe('https://habr.com/ru/articles/agent-spelling/');
-      expect(row.source_key).toBe('publications-list:old:agent-spelling');
+      expect(row.source_key).toBe(publicationSourceKey('https://habr.com/ru/articles/agent-spelling/'));
       expect((await pool.query(`SELECT 1 FROM pr_publications WHERE title = 'Другое написание'`)).rowCount).toBe(1);
     });
 
