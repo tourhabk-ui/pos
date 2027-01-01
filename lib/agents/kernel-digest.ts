@@ -28,6 +28,10 @@
  * кэшем «Пульса»), и её отказ сводку не задерживает: шаг назван непрочитанным.
  * «Спокойный день» строка петли не отменяет — она идёт второй строкой.
  *
+ * ИИ-агенты (01.01.2027, #4947): какие программы вернулись за 30 дней, что они
+ * зовут и сколько их ссылок открыл человек. Раз в неделю, по понедельникам: окно
+ * в 30 дней за сутки почти не меняется. Счёт — `lib/mcp/agent-clients.ts`.
+ *
  * Чего в тексте нет по построению: текста ошибок прогонов, текста исключений
  * из причин отказа, id ресурсов (тур и UUID — как «#…»), персональных данных,
  * токенов. Причина отказа проходит `cleanDenyReason`.
@@ -51,7 +55,7 @@ import { FAILING_RUNS_THRESHOLD, findFailingCrons, type CronStatusRow } from '@/
 import { findStuckEffects } from '@/lib/agents/kernel/effects';
 import { LLM_BUDGET_CAPABILITY } from '@/lib/agents/kernel/llm-budget';
 import { redactPII } from '@/lib/security/pii-redact';
-import { escapeHtml } from '@/lib/text/escape-html';
+import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
 import { WATCHDOG_MESSAGE_LIMIT } from '@/lib/agents/watchdog-message';
 import { loopDigestLines, type PulseLoop } from '@/lib/agents/pulse/pulse-loop';
 import {
@@ -59,6 +63,7 @@ import {
 } from '@/lib/agents/pulse/pulse';
 import { UNATTENDED_LEAD_STATUSES } from '@/lib/types/statuses';
 import { WIDGET_CHAT_PSEUDO_LEAD_SQL } from '@/lib/leads/widget-chat-pseudo';
+import { agentClientsWords, loadAgentClients, type AgentClientsReport } from '@/lib/mcp/agent-clients';
 import { readPulseLoop } from '@/lib/agents/pulse/pulse-loop-read';
 
 /** Под этим id сводка пишет свои прогоны и отметку «отправлено». */
@@ -118,6 +123,11 @@ export function kernelDigestDate(now: Date): string {
 }
 
 // ── Данные ───────────────────────────────────────────────────────────
+
+/** Понедельник по Камчатке: в этот день в сводке есть блок об ИИ-агентах. */
+export function isAgentClientsDay(now: Date): boolean {
+  return new Date(`${kamchatkaDate(now)}T00:00:00Z`).getUTCDay() === 1;
+}
 
 export interface DigestAgents {
   runs: number;
@@ -206,6 +216,8 @@ export interface KernelDigestData {
   llm: DigestLlm | null;
   /** Пять шагов петли самоулучшения; null — чтение петли упало целиком. */
   loop: PulseLoop | null;
+  /** ИИ-программы за 30 дней; null — не прочитано, поля нет — сегодня не понедельник. */
+  agent_clients?: AgentClientsReport | null;
   /** Имена выборок, которые не прочитались. */
   read_failures: string[];
 }
@@ -483,7 +495,8 @@ export async function readKernelDigestData(now: Date): Promise<KernelDigestData>
   }
   // Читатель петли сам не бросает: отказ источника — «не прочитан» у своего шага.
   const loop = await part('петля самоулучшения', failures, () => readPulseLoop(now.getTime()));
-  return { tourists, agents, kernel, denied, failing, failed_terminal, stuck_effects, llm, loop, read_failures: failures };
+  const weekly = isAgentClientsDay(now) ? { agent_clients: await part('ИИ-агенты', failures, () => loadAgentClients(now)) } : {};
+  return { tourists, agents, kernel, denied, failing, failed_terminal, stuck_effects, llm, loop, ...weekly, read_failures: failures };
 }
 
 /** Отправлена ли уже сводка за эти камчатские сутки. Бросает при отказе чтения. */
@@ -639,6 +652,11 @@ function loopLines(loop: PulseLoop | null): string[] {
   return loop ? loopDigestLines(loop).map((line) => escapeHtml(line)) : [];
 }
 
+/** ИИ-программы, которые возвращаются: имена инструментов — из наших же списков. */
+function agentClientLines(report: AgentClientsReport | null | undefined): string[] {
+  return report === undefined ? [] : agentClientsWords(report).map((line) => escapeLine(line));
+}
+
 /**
  * Текст сводки. Чистая функция: тестируется без базы и без сети.
  *
@@ -660,7 +678,7 @@ export function buildKernelDigest(data: KernelDigestData, now: Date): { text: st
     && !stopped(llm.today, llm.limit);
   if (quiet && data.agents !== null && llm !== null) {
     return {
-      text: [touristsLine(data.tourists), quietLine({ ...data, agents: data.agents, llm }), ...loopLines(data.loop)].join('\n'),
+      text: [touristsLine(data.tourists), quietLine({ ...data, agents: data.agents, llm }), ...loopLines(data.loop), ...agentClientLines(data.agent_clients)].join('\n'),
       quiet: true,
     };
   }
@@ -675,6 +693,7 @@ export function buildKernelDigest(data: KernelDigestData, now: Date): { text: st
     ...deniedLines(data.denied, maxDenied),
     ...brokenLines(data, maxBroken),
     ...loopLines(data.loop),
+    ...agentClientLines(data.agent_clients),
     llmLine(llm),
     ...(data.read_failures.length > 0 ? [`Не прочитано: ${data.read_failures.map((f) => name(f)).join(', ')}`] : []),
     `<a href="${VOLCANO_URL}">${DETAILS_WORDS}</a>`,

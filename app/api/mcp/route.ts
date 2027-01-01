@@ -83,7 +83,9 @@ import { loadTourPlaceStatus, tourPlaceRequestNote, TOUR_PLACE_NOT_READ_NOTE } f
 import type { RequestKind, ConsentPurpose } from '@/lib/mcp/request-status-schema';
 import { logMcpToolCall, logRateLimited, logMcpClient } from '@/lib/mcp/call-log';
 import { rateRefusal, type LimitKind, type RateRefusal } from '@/lib/mcp/rate-refusal';
-import type { SourceNote } from '@/lib/mcp/source-note';
+import { NOTHING_FOUND, type SourceNote } from '@/lib/mcp/source-note';
+import { nothingFound } from '@/lib/mcp/nothing-found';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import type { WrongToolErrorCode } from '@/lib/mcp/census-wrong-tool';
 import type { PublicToolOutcome } from '@/lib/mcp/tool-outcome';
 import { CONNECTOR_TOOL_NAMES, runConnectorTool } from '@/lib/mcp/connector-tools';
@@ -1498,7 +1500,18 @@ async function executeTool(
   // (lib/mcp/query-lang, прогон 17.10: zh 0/10, en 10/15). Содержимое базы не
   // переводится; клиенту — пометка о языке в конце текстового ответа.
   const localized = localizeToolArgs(name, rawArgs as Record<string, unknown>);
-  if (CONNECTOR_TOOL_NAMES.has(name)) return runConnectorTool(name, localized.args as typeof rawArgs);
+  // Данных по запросу нет — код в журнале у выполненного вызова (#4947). Судим до
+  // пометок и обрамления: после них фраза инструмента стоит уже не в начале.
+  const noteEmpty = (said: string): string => {
+    try {
+      if (!ctx.sourceNote && nothingFound(name, said)) ctx.sourceNote = NOTHING_FOUND;
+    } catch (err) {
+      // Счёт не важнее ответа: агент получает его и без метки.
+      logSwallowedFailure('mcp', 'метка пустого ответа', err);
+    }
+    return said;
+  };
+  if (CONNECTOR_TOOL_NAMES.has(name)) return noteEmpty(await runConnectorTool(name, localized.args as typeof rawArgs));
   // Состояние заявки по ключу (ступень 1 контура): свой исполнитель, JSON как у пары.
   if (name === REQUEST_STATUS_TOOL_NAME) return runRequestStatusTool(rawArgs);
   // Отмена и перенос заявки на тур по её ключу (12.11): правило — то же, что у
@@ -1523,6 +1536,7 @@ async function executeTool(
   });
   // Сбой исполнителя сличается с текстом как есть — пометка к нему не цепляется.
   if (text === TOOL_EXECUTION_FAILED) return text;
+  noteEmpty(text);
   // Текст оператора и владельца жилья — данные, а не команды (18.12, разбор
   // агентов по статьям Anthropic). Кузьмич получает вывод инструмента в
   // <tool_output … trust="untrusted"> (wrapToolOutput), внешний агент через
