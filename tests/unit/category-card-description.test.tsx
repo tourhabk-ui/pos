@@ -96,3 +96,37 @@ describe('зонный срез: у карточки — начало описа
     expect(within(card('Бухта Русская')).getByText('Бухта глубоко врезана в берег.')).toBeTruthy();
   });
 });
+
+/**
+ * Маршрут на странице вида — с длиной, временем и сложностью (01.01). До этого
+ * дня цифры читались из payload, где их почти ни у кого нет, и карточка любого
+ * маршрута кончалась словом «Место».
+ */
+describe('страница вида: у маршрута — цифры пути', () => {
+  const path = (id: string, over: Record<string, unknown>) => ({
+    ...row(id, id, 'Описание пути.'), kind: 'route',
+    fig_difficulty: null, fig_km: null, fig_note: null, fig_gain: null, fig_hours: null, fig_days: null, ...over,
+  });
+
+  it('сложность, длина с пометкой и время — как в каталоге; «Место» у маршрута не пишется', async () => {
+    const before = ROWS.splice(0, ROWS.length,
+      path('Ключевская', { fig_difficulty: 'extreme', fig_km: '45.20', fig_gain: 3000, fig_days: 3 }),
+      path('Кордон', { fig_km: '37.00', fig_note: 'в одну сторону, на машине', fig_hours: '2.0', fig_difficulty: 'easy' }),
+      path('Без цифр', {}),
+      row('uzon', 'Кальдера Узон', LONG) as never);
+    try {
+      render(await CategoryPage({ category: 'eco' }));
+      const text = (title: string) => (card(title).textContent ?? '').replace(/\u00a0/g, ' ');
+      expect(text('Ключевская')).toContain('Экстремальный45,2 км');
+      expect(text('Ключевская')).toContain('3 дня');
+      expect(text('Кордон')).toContain('37 км в одну сторону, на машине');
+      expect(text('Кордон')).toContain('2 ч');
+      // «Лёгкий» при 37 км опровергнут длиной — слова нет.
+      expect(text('Кордон')).not.toContain('Лёгкий');
+      for (const t of ['Ключевская', 'Кордон', 'Без цифр']) expect(text(t)).not.toContain('Место');
+      expect(text('Кальдера Узон')).toContain('Место');
+    } finally {
+      ROWS.splice(0, ROWS.length, ...before);
+    }
+  });
+});
