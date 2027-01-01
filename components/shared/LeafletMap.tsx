@@ -82,8 +82,8 @@ interface LeafletMapProps {
    * снизу, и встаёт выше.
    */
   bottomInset?: number;
-  /** Подложка не пришла ни с одного источника: экран, чьи панели закрывают карту, говорит об этом у себя. */
-  onTilesMissing?: () => void;
+  /** Подложка не пришла ни с одного источника (true) или снова есть (false): экран, чьи панели закрывают карту, говорит об этом у себя. */
+  onTilesMissing?: (missing: boolean) => void;
   /**
    * Панель вызывающего, лежащая поверх ВЕРХА карты (легенда планировщика на
    * телефоне). Подгонка вида под маркеры оставляет её нижний край над
@@ -522,6 +522,14 @@ export default function LeafletMap({
     let userLocationWatchId: number | null = null;
     // Tile error overlay — вынесен наверх чтобы cleanup мог его удалить
     let errorOverlay: HTMLDivElement | null = null;
+    // Связь вернулась или карта пересоздаётся: слова и тёмный фон сняты вместе.
+    const clearTilesMissing = () => {
+      if (!errorOverlay) return;
+      if (errorOverlay.parentElement) errorOverlay.parentElement.style.background = '';
+      errorOverlay.remove();
+      errorOverlay = null;
+      onTilesMissingRef.current?.(false);
+    };
     // ResizeObserver — вынесен наверх, чтобы cleanup его отключил
     let resizeObserver: ResizeObserver | null = null;
 
@@ -694,6 +702,11 @@ export default function LeafletMap({
         attribution: initialAttrib,
       }).addTo(map);
       tileLayerRef.current = tileLayer;
+      tileLayer.on('tileload', () => {
+        if (!errorOverlay) return;
+        tileErrors = 0;
+        clearTilesMissing();
+      });
       tileLayer.on('tileerror', () => {
         tileErrors++;
         if (tileErrors < 4) return;
@@ -734,7 +747,7 @@ export default function LeafletMap({
             'padding:4px 10px;border-radius:8px;font-size:12px;line-height:1.4;' +
             'background:rgba(13,17,23,0.92);color:#f0f6fc;z-index:1000;pointer-events:none;';
           errorOverlay.textContent = TILES_MISSING_RU;
-          onTilesMissingRef.current?.();
+          onTilesMissingRef.current?.(true);
           containerRef.current.style.position = 'relative';
           // Фон без тайлов — тёмный: на сером #ddd Leaflet стеклянные панели
           // экранов не читались. Он ПОД точками и линиями, не поверх.
@@ -1003,10 +1016,7 @@ export default function LeafletMap({
         resizeObserver.disconnect();
         resizeObserver = null;
       }
-      if (errorOverlay) {
-        errorOverlay.remove();
-        errorOverlay = null;
-      }
+      clearTilesMissing();
       if (mapRef.current) {
         // Запоминаем вид ДО разрушения — следующий прогон эффекта решит,
         // восстанавливать его (ремонт из-за маркеров) или взять из пропов

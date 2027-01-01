@@ -45,11 +45,12 @@ const h = vi.hoisted(() => {
     roCallbacks: [] as Array<() => void>,
     /** Отказ тайла — как его сообщил бы Leaflet. */
     tileError: null as (() => void) | null,
+    tileLoad: null as (() => void) | null,
     /** Где точка ляжет на экране карты после подгонки (подменяется в тесте). */
     toPixel: ((p: [number, number]) => ({ x: 600 + (p[1] - 158) * 10, y: 400 })) as (p: [number, number]) => { x: number; y: number },
   };
   const layer = () => ({ addTo() { return this; }, remove() {}, on() { return this; }, setUrl() {} });
-  const tiles = () => ({ ...layer(), on(type: string, cb: () => void) { if (type === 'tileerror') state.tileError = cb; return this; } });
+  const tiles = () => ({ ...layer(), on(type: string, cb: () => void) { if (type === 'tileerror') state.tileError = cb; if (type === 'tileload') state.tileLoad = cb; return this; } });
   const leaflet = {
     Control: { Attribution: { prototype: { options: {} as Record<string, unknown> } } },
     latLng: (lat: number, lng: number) => ({ lat, lng }),
@@ -290,9 +291,24 @@ describe('подложка не пришла', () => {
     // маршруте) и не на точке «вы здесь» в центре.
     expect(note?.style.bottom).toBe('');
     expect(note?.style.top).toBe('calc(50% + 28px)');
-    expect(told).toHaveBeenCalledTimes(1);
+    expect(told.mock.calls).toEqual([[true]]);
     // Тёмный фон — у самой карты, под точками: иначе стеклянные панели не читаются.
     expect((note?.parentElement as HTMLElement).style.background).toBe('rgb(42, 54, 66)');
+
+    // Связь вернулась — слова и фон сняты, экран об этом узнал.
+    const host = note?.parentElement as HTMLElement;
+    h.state.tileLoad?.();
+    expect(container.querySelector('[data-tiles-missing]')).toBeNull();
+    expect(host.style.background).toBe('');
+    expect(told.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it('карту убрали — экран не остаётся со словами о прежней', async () => {
+    const told = vi.fn();
+    const { unmount } = await mounted(<LeafletMap markers={MARKERS} height="600px" onTilesMissing={told} />);
+    for (let i = 0; i < 40; i++) h.state.tileError?.();
+    unmount();
+    expect(told.mock.calls).toEqual([[true], [false]]);
   });
 });
 

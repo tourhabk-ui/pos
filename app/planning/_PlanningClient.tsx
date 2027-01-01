@@ -4555,7 +4555,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             // не вписывается числом: она зависит от шрифта и отступов, и
             // застывшая копия разошлась бы с ней при первой же правке.
             topInset={topInset}
-            onTilesMissing={() => setTilesMissing(true)}
+            onTilesMissing={setTilesMissing}
           />
         )}
         </MapErrorBoundary>
@@ -4634,12 +4634,6 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             </p>
           )}
 
-          {fieldBaseMap.kind === 'leaflet' && tilesMissing && (
-            <p role="status" className="px-3 pb-1 text-xs leading-snug" style={{ color: 'var(--glass-fg)' }}>
-              {TILES_MISSING_RU}.
-            </p>
-          )}
-
           {/* Тот же приём для своей карты: сообщение приходит из VedarMap
               через onDiagnostic и рисуется ЗДЕСЬ, в приборной колонке
               (z-10) — на самой карте (z-0) его накрывала бы эта же
@@ -4709,7 +4703,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         // Построен путь к другой точке — запрет маршрута к ней не относится.
         const today = !sheetOpen && !calculatedPreview && todayNeedsWords(activeToday) ? activeToday : undefined;
         // Сход виден и при развёрнутом листе: его карточка там ниже приборов.
-        if (!unsaved && !mapGap && !warn && !today && departedM === null) return null;
+        const noTiles = fieldBaseMap.kind === 'leaflet' && tilesMissing;
+        if (!unsaved && !mapGap && !warn && !today && departedM === null && !noTiles) return null;
         const downloading = tileDl !== null && tileDl.total > 0;
         return (
           // Стекло (решение владельца 26.09: «сделай всё-таки стекло
@@ -4725,6 +4720,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
               <OffRouteStrip offM={departedM} onShow={showReturn} onMute={() => setMutedRecovery('off_track')} />
             )}
             {today && <RouteTodayStrip today={today} onOpen={() => setSheetOpen(true)} />}
+            {noTiles && <p role="status">{TILES_MISSING_RU}.</p>}
             {unsaved && (
               <div className={`flex items-center gap-2 ${mapPlan ? 'min-h-[44px]' : 'min-h-[24px]'}`}>
                 <Download className="w-4 h-4 shrink-0" />
