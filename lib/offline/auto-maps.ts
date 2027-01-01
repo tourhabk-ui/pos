@@ -154,8 +154,8 @@ async function save(routeId: string, regionPacks: readonly RegionPack[]): Promis
     return true;
   };
 
-  const res = await topUpPacks(plan.files, () => {
-    write(record(plan.files.length, before?.persisted ?? false, before?.at ?? Date.now()));
+  const res = await topUpPacks(plan.files, (missing) => {
+    write(record(missing, before?.persisted ?? false, before?.at ?? Date.now()));
   });
   if (res.ok && !readRecord(routeId)) {
     // Запись стёрли, пока качали: человек удалил карту — не возвращаем её.
