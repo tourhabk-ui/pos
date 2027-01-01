@@ -6393,7 +6393,7 @@ function PlanningTab({ onStartTrail, intro }: { onStartTrail?: (routeId: string)
                 border: '1px solid color-mix(in srgb, var(--success) 22%, transparent)',
                 color: 'var(--success)',
               }}>
-              План подготовки к походу: 7 доменов
+              План подготовки к походу: 7 разделов
               <ChevronRight className="w-4 h-4 shrink-0" />
             </Link>
           ) : null;
