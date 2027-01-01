@@ -75,8 +75,13 @@ import {
   MCHS_CLOSURES_LAYER_ID,
   MCHS_TOP16_SOURCE_ID,
   MCHS_TOP16_LAYER_ID,
+  PROTECTED_AREAS_SOURCE_ID,
+  PROTECTED_AREAS_FILL_ID,
+  PROTECTED_AREAS_LINE_ID,
+  PROTECTED_AREAS_COLOR,
   isNetworkOnline,
 } from '@/lib/map/map-layers';
+import type { ProtectedAreasData } from '@/lib/map/protected-areas';
 import { placeIconColors, placeIconResolver, rasterizePlaceIcon } from '@/lib/map/place-icon-raster';
 import type { MapUnavailableReason } from '@/components/map/MapFallbackNotice';
 import { Minus, Plus } from 'lucide-react';
@@ -270,6 +275,8 @@ interface VedarMapProps {
   closurePoints?: MapOverlayPoint[];
   /** Слой Топ-16 МЧС поверх карты. */
   top16Points?: MapOverlayPoint[];
+  /** Границы заповедников и парков (#5038); тап мимо мест отдаёт `onMapClick`. */
+  protectedAreas?: ProtectedAreasData | null;
   /**
    * Только /map: за краем обзорного пакета фон цвета воды, под океаном —
    * суша без прямых краёв в кадре зума 4. На рельефе закрыта заливка тайлов
@@ -715,6 +722,7 @@ export default function VedarMap({
   onSatelliteError,
   closurePoints,
   top16Points,
+  protectedAreas,
   overviewEdges = false,
 }: VedarMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -1591,6 +1599,7 @@ export default function VedarMap({
             l.id.startsWith('vedar-places') ||
             l.id.startsWith('vedar-cluster') ||
             l.id === QUAKES_LAYER ||
+            l.id === PROTECTED_AREAS_FILL_ID ||
             l.id === MCHS_CLOSURES_LAYER_ID ||
             l.id === MCHS_TOP16_LAYER_ID ||
             l.id === PLACE_HOVER_LAYER,
@@ -1631,6 +1640,37 @@ export default function VedarMap({
       map.off('sourcedata', keepSatClean);
     };
   }, [ready, baseLayer]);
+
+  // ── Границы заповедников и парков (#5038) ───────────────────────────────
+  // Под местами и подписями: граница — фон решения «куда идти», а не метка.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    try {
+      const src = map.getSource(PROTECTED_AREAS_SOURCE_ID) as GeoJSONSource | undefined;
+      const fc = protectedAreas ?? { type: 'FeatureCollection', features: [] };
+      if (src) { src.setData(fc as never); return; }
+      if (!protectedAreas) return;
+      map.addSource(PROTECTED_AREAS_SOURCE_ID, { type: 'geojson', data: fc as never });
+      const before = (map.getStyle()?.layers ?? []).find((l) =>
+        l.type === 'symbol' || l.id.startsWith('vedar-places') || l.id.startsWith('vedar-cluster')
+        || l.id === MCHS_CLOSURES_LAYER_ID || l.id === MCHS_TOP16_LAYER_ID || l.id === QUAKES_LAYER)?.id;
+      map.addLayer({
+        id: PROTECTED_AREAS_FILL_ID, type: 'fill', source: PROTECTED_AREAS_SOURCE_ID,
+        paint: { 'fill-color': PROTECTED_AREAS_COLOR, 'fill-opacity': 0.08 },
+      }, before);
+      map.addLayer({
+        id: PROTECTED_AREAS_LINE_ID, type: 'line', source: PROTECTED_AREAS_SOURCE_ID,
+        layout: { 'line-join': 'round' },
+        paint: {
+          'line-color': PROTECTED_AREAS_COLOR,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 4, 1, 9, 2],
+          'line-dasharray': [3, 2],
+          'line-opacity': 0.9,
+        },
+      }, before);
+    } catch { /* стиль ещё не готов */ }
+  }, [ready, protectedAreas]);
 
   // ── Оверлеи поверх карты: МЧС-закрытия и Топ-16 МЧС (/map v2, PR 3) ─────
   useEffect(() => {

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   type MapBaseLayer,
   type MapOverlayPoint,
+  PROTECTED_AREAS_COLOR,
   SCHEME_TILE_URL,
   RELIEF_TILE_URL,
   SATELLITE_TILE_URL,
@@ -11,6 +12,7 @@ import {
   baseLayerLeafletAttributionHtml,
   isNetworkOnline,
 } from '@/lib/map/map-layers';
+import type { ProtectedAreasData } from '@/lib/map/protected-areas';
 import type { Layer as LLayer, Map as LMap } from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 // markercluster 2 сложил базовые стили кластера в Default.css.
@@ -163,6 +165,8 @@ interface LeafletMapProps {
   closurePoints?: MapOverlayPoint[];
   /** Топ-16 МЧС поверх карты (/map v2, PR 3). */
   top16Points?: MapOverlayPoint[];
+  /** Границы заповедников и парков (#5038); тап мимо меток отдаёт `onMapClick`. */
+  protectedAreas?: ProtectedAreasData | null;
 }
 
 /** Ручка карты — та же форма, что у VedarMapHandle: масштаб для VedarZoomButtons и показ места. */
@@ -274,6 +278,7 @@ export default function LeafletMap({
   onQuakeClick,
   closurePoints,
   top16Points,
+  protectedAreas,
 }: LeafletMapProps) {
   const baseLayerRef = useRef<MapBaseLayer | undefined>(baseLayer);
   baseLayerRef.current = baseLayer;
@@ -1407,6 +1412,15 @@ export default function LeafletMap({
 
     const drawn: Array<{ remove: () => void }> = [];
 
+    if (protectedAreas) {
+      // Линия и заливка не ловят палец: тап по земле решает страница, тап по метке — метка.
+      const areas = L.geoJSON(protectedAreas as never, {
+        interactive: false,
+        style: { color: PROTECTED_AREAS_COLOR, weight: 1.5, dashArray: '6 4', fillColor: PROTECTED_AREAS_COLOR, fillOpacity: 0.08 },
+      }).addTo(map);
+      drawn.push(areas);
+    }
+
     for (const pt of closurePoints ?? []) {
       // Закрытый парк — янтарное кольцо, закрытое место — красный круг (#4807).
       const park = pt.closure === 'park';
@@ -1440,6 +1454,7 @@ export default function LeafletMap({
       const radius = Math.max(4, Math.min(16, ((q.magnitude ?? q.mag) || 3) * 2.2));
       const c = L.circleMarker([q.lat, q.lng], {
         pane: 'vedar-quakes-pane',
+        bubblingMouseEvents: false,
         radius,
         color: '#FFFFFF',
         weight: 1.5,
@@ -1451,7 +1466,7 @@ export default function LeafletMap({
     }
 
     overlaysDrawnRef.current = drawn;
-  }, [quakes, closurePoints, top16Points, mapEpoch]);
+  }, [quakes, closurePoints, top16Points, protectedAreas, mapEpoch]);
 
   return (
     // isolation: слои Leaflet (тайлы и маркеры — z-index 400 и 1000, углы
