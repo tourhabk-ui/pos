@@ -8,18 +8,29 @@ import {
   type AskedNotFoundRow,
 } from '@/lib/analytics/asked-not-found';
 
-const row = (tool: string, arg_value: string, askers = 1, calls = askers): AskedNotFoundRow =>
-  ({ tool, arg_key: 'name', arg_value, askers, calls });
+let seq = 0;
+/** Строка журнала: `askers` разных спрашивающих, вызовы поровну между ними (остаток — первому). */
+const rowsOf = (tool: string, arg_value: string, askers = 1, calls = askers): AskedNotFoundRow[] =>
+  Array.from({ length: askers }, (_, i) => ({
+    tool, arg_key: 'name', arg_value, caller_hash: `h${seq++}`, day: '2027-01-01',
+    calls: Math.floor(calls / askers) + (i === 0 ? calls % askers : 0),
+  }));
 
 describe('склейка и фильтры', () => {
   it('регистр, ё/е, пробелы и кавычки по краям — один запрос', () => {
     expect(gapKey('  «Сёрфинг»  ')).toBe(gapKey('серфинг'));
-    const s = summarizeAskedNotFound([row('get_tours', 'Сёрфинг', 2, 3), row('get_tours', 'серфинг ', 1, 1)]);
+    const s = summarizeAskedNotFound([...rowsOf('get_tours', 'Сёрфинг', 2, 3), ...rowsOf('get_tours', 'серфинг ', 1, 1)]);
     expect(s.items).toEqual([{ value: 'Сёрфинг', action: 'tour_kind', askers: 3, calls: 4 }]);
   });
 
+  it('один спрашивающий в разных написаниях — один, а не два', () => {
+    const one = { tool: 'get_tours', arg_key: 'activity_type', caller_hash: 'a1', day: '2027-01-01', calls: 1 };
+    const s = summarizeAskedNotFound([{ ...one, arg_value: 'дайвинг' }, { ...one, arg_value: 'Дайвинг' }]);
+    expect(s.items[0]).toMatchObject({ askers: 1, calls: 2 });
+  });
+
   it('одно слово у разных инструментов — разные пробелы', () => {
-    const s = summarizeAskedNotFound([row('get_tours', 'Ключи'), row('get_place_info', 'Ключи')]);
+    const s = summarizeAskedNotFound([...rowsOf('get_tours', 'Ключи'), ...rowsOf('get_place_info', 'Ключи')]);
     expect(s.items.map((i) => i.action).sort()).toEqual(['place', 'tour_kind']);
   });
 
@@ -28,17 +39,17 @@ describe('склейка и фильтры', () => {
       expect(gapValueShown(v), v).toBe(false);
     }
     expect(gapValueShown('Озеро Дальнее')).toBe(true);
-    expect(summarizeAskedNotFound([row('search', 'me@example.com', 9)]).total).toBe(0);
+    expect(summarizeAskedNotFound(rowsOf('search', 'me@example.com', 9)).total).toBe(0);
   });
 
   it('инструмент вне списка не даёт строки: пустоту у него не различаем', () => {
-    expect(summarizeAskedNotFound([row('get_weather', 'Паратунка', 5)]).total).toBe(0);
+    expect(summarizeAskedNotFound(rowsOf('get_weather', 'Паратунка', 5)).total).toBe(0);
   });
 
   it('порядок: спрашивающие, затем вызовы, затем алфавит; хвост — числом', () => {
     const s = summarizeAskedNotFound([
-      row('get_tours', 'бета', 1, 1), row('get_tours', 'альфа', 1, 1), row('get_tours', 'много', 2, 2),
-      row('get_tours', 'вызовы', 1, 9),
+      ...rowsOf('get_tours', 'бета', 1, 1), ...rowsOf('get_tours', 'альфа', 1, 1), ...rowsOf('get_tours', 'много', 2, 2),
+      ...rowsOf('get_tours', 'вызовы', 1, 9),
     ], 3);
     expect(s.items.map((i) => i.value)).toEqual(['много', 'вызовы', 'альфа']);
     expect(s.total).toBe(4);
@@ -54,7 +65,7 @@ describe('строки дайджеста', () => {
   });
 
   it('строка называет запрос, спрашивающих, вызовы и что делать', () => {
-    const lines = askedNotFoundLines(summarizeAskedNotFound([row('get_place_info', 'Озеро Дальнее', 2, 5)]), 'не прочитано');
+    const lines = askedNotFoundLines(summarizeAskedNotFound(rowsOf('get_place_info', 'Озеро Дальнее', 2, 5)), 'не прочитано');
     expect(lines[1]).toBe(`1. «Озеро Дальнее» — 2 спраш., 5 выз.; ${GAP_ACTION_WORDS.place}`);
     expect(lines[0]).toMatch(/спрашивающих считаем по суткам/);
   });

@@ -42,12 +42,15 @@ const MIN_VALUE_LENGTH = 3;
 
 /**
  * Пустые ответы за окно: $1–$3 — параметры правила проб, $4 — суток назад,
- * $5 — код пустого ответа. Спрашивающий — пара (суточный ключ, сутки).
+ * $5 — код пустого ответа. Строка — (инструмент, запрос, спрашивающий, сутки):
+ * склеивать написания и считать разных спрашивающих надо после склейки, в
+ * коде, иначе «дайвинг» и «Дайвинг» от одного агента посчитались бы дважды.
  */
 export const ASKED_NOT_FOUND_SQL = `
   SELECT t.tool, t.arg_key, t.arg_value,
-         COUNT(*)::int AS calls,
-         COUNT(DISTINCT (t.caller_hash, t.created_at::date))::int AS askers
+         COALESCE(t.caller_hash, '') AS caller_hash,
+         t.created_at::date::text AS day,
+         COUNT(*)::int AS calls
     FROM mcp_tool_calls t
    WHERE t.ok = TRUE
      AND t.error_code = $5::text
@@ -55,14 +58,17 @@ export const ASKED_NOT_FOUND_SQL = `
      AND t.arg_value IS NOT NULL
      AND t.created_at >= NOW() - ($4::int * INTERVAL '1 day')
      AND NOT ${probeCallSql('t', '$1', '$2', '$3')}
-   GROUP BY t.tool, t.arg_key, t.arg_value`;
+   GROUP BY t.tool, t.arg_key, t.arg_value, t.caller_hash, t.created_at::date`;
 
 export interface AskedNotFoundRow {
   tool: string;
   arg_key: string | null;
   arg_value: string;
+  /** Суточный ключ вызывающего; '' — не записан. */
+  caller_hash: string;
+  /** Сутки вызова, YYYY-MM-DD. */
+  day: string;
   calls: number;
-  askers: number;
 }
 
 /** Что делать с пробелом — по инструменту, без модели. */
@@ -123,21 +129,23 @@ export function summarizeAskedNotFound(
   rows: readonly AskedNotFoundRow[],
   limit: number = ASKED_NOT_FOUND_SHOWN,
 ): AskedNotFoundSummary {
-  const groups = new Map<string, AskedNotFoundItem>();
+  const groups = new Map<string, { value: string; action: GapAction; askers: Set<string>; calls: number }>();
   for (const r of rows) {
     const action = TOOL_ACTION[r.tool];
     if (!action || !gapValueShown(r.arg_value)) continue;
     const key = `${action}\u0000${gapKey(r.arg_value)}`;
+    const asker = `${r.caller_hash}|${r.day}`;
     const g = groups.get(key);
     if (g) {
-      g.askers += r.askers;
+      g.askers.add(asker);
       g.calls += r.calls;
     } else {
-      groups.set(key, { value: r.arg_value.trim(), action, askers: r.askers, calls: r.calls });
+      groups.set(key, { value: r.arg_value.trim(), action, askers: new Set([asker]), calls: r.calls });
     }
   }
-  const all = [...groups.values()].sort((a, b) =>
-    b.askers - a.askers || b.calls - a.calls || a.value.localeCompare(b.value, 'ru'));
+  const all = [...groups.values()]
+    .map((g): AskedNotFoundItem => ({ value: g.value, action: g.action, askers: g.askers.size, calls: g.calls }))
+    .sort((a, b) => b.askers - a.askers || b.calls - a.calls || a.value.localeCompare(b.value, 'ru'));
   return { total: all.length, items: all.slice(0, limit) };
 }
 
