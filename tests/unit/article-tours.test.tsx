@@ -17,17 +17,17 @@ vi.mock('@/lib/articles/queries', () => ({ getArticle: async () => db.article, l
 vi.mock('@/lib/fish/fishing-tours', () => ({
   getFishingTours: async () => ['Летняя рыбалка 1', 'Зимняя рыбалка', 'Летняя рыбалка 2', 'Летняя рыбалка 3', 'Летняя рыбалка 4'].map((title, id) => ({
     id, title, slug: `f-${id}`, base_price: 28000, price_unit: 'per_person', duration_hours: 24, operator_name: 'К', operator_slug: null, operator_public: false,
-    named_species: title === 'Зимняя рыбалка' ? ['mikizha', 'forel'] : [],
+    named_species: title === 'Зимняя рыбалка' ? ['mikizha', 'forel'] : title === 'Летняя рыбалка 1' ? ['kizuch'] : [],
   })),
 }));
 vi.mock('@/lib/landings/tours', async (orig) => ({ ...(await orig<object>()), loadPublicTours: async () => db.rows }));
 
-import { ARTICLE_TOURS, ARTICLE_TOURS_MAX, loadArticleTours } from '@/lib/articles/article-tours';
+import { ARTICLE_TOURS, loadArticleTours } from '@/lib/articles/article-tours';
 import { STATIC_SECTION_ARTICLES } from '@/lib/articles/static-articles';
 import { ArticleMarkdown, insetIndex } from '@/components/articles/ArticleMarkdown';
 import { parseArticleMarkdown } from '@/lib/articles/markdown';
-import { TopicTours, type TopicTour } from '@/components/tours/TopicTours';
-import { landingTopicTour } from '@/lib/tours/topic-tour';
+import { TopicTours } from '@/components/tours/TopicTours';
+import { landingTopicTour, type TopicTour } from '@/lib/tours/topic-tour';
 import { ToursBelowLine, LandingContent } from '@/components/landings/LandingContent';
 import { landingBySlug } from '@/lib/landings/landings';
 
@@ -83,14 +83,14 @@ describe('отбор туров статьи', () => {
     expect(await titles('vodopady')).toEqual(['Водопад «Снежный барс»']);
   });
 
-  it('не больше трёх и кругом компаний: одна компания не занимает блок', async () => {
+  it('кругом компаний: вторая компания — среди видимых, остальные туры тоже отданы', async () => {
     db.rows = [
       ...['1', '2', '3', '4'].map((i) => tour(i, `Водопад ${i}`, { operator_id: 'one', next_open_date: '2027-07-01' })),
       tour('5', 'Водопад 5', { operator_id: 'two', next_open_date: '2027-08-01' }),
     ];
     const r = await loadArticleTours('vodopady');
-    expect(r!.tours).toHaveLength(ARTICLE_TOURS_MAX);
-    expect(new Set(r!.tours.map((t) => t.operator_id))).toEqual(new Set(['one', 'two']));
+    expect(r!.tours).toHaveLength(5);
+    expect(new Set(r!.tours.slice(0, 2).map((t) => t.operator_id))).toEqual(new Set(['one', 'two']));
   });
 
   it('туров нет, база молчит или статья не о поездках — блока нет', async () => {
@@ -141,8 +141,10 @@ describe('строка тура', () => {
     <TopicTours id="tury" heading="Туры" tours={[t]} orderNote="Порядок." allHref="/catalog" allLabel="Все туры" />);
 
   it('снимок свой и подписан; нет снимка — строка без картинки и без слов о фото', () => {
-    expect(html(row())).toContain('Тур и фото: ');
-    expect(html(row())).toContain('15 000 ₽ за человека · ≈ 10 ч<');
+    expect(html(row())).toContain('Фото: Компания<');
+    // Записанный автор важнее компании, которая дала снимок.
+    expect(html(row({ photoBy: 'Иван Автор' }))).toContain('Фото: Иван Автор<');
+    expect(html(row())).toContain('15 000 ₽ за человека<');
     const bare = html(row({ cover: null }));
     expect(bare).not.toContain('<img');
     expect(bare).not.toMatch(/фото/i);
@@ -164,13 +166,12 @@ describe('страница рыбы', () => {
     return renderToStaticMarkup(await Page({ params: Promise.resolve({ id }) }));
   };
 
-  it('форель: строка «Туры» считает показанные туры и ведёт к блоку, зимний тур, назвавший форель, на месте (#4713)', async () => {
-    const html = await fishHtml('forel');
+  it('кижуч: строка «Туры» считает туры и ведёт к блоку; туры, не назвавшие кижуча, не стоят', async () => {
+    const html = await fishHtml('kizuch');
     const line = html.slice(html.indexOf('data-fish-tours-line'));
     expect(line).toContain('href="#tury"');
-    expect(line).toContain('5 рыболовных туров — ниже на странице');
-    expect(html).toContain('Зимняя рыбалка');
-    expect(html.split('data-tour-id').length - 1).toBe(5);
+    expect(line).toContain('1 рыболовный тур — ниже на странице');
+    expect(html.split('data-tour-id').length - 1).toBe(1);
     expect(html).toContain('id="tury"');
   });
 
@@ -193,7 +194,7 @@ describe('посадочная: строка «туры ниже»', () => {
   const html = (slug: string, tours: LandingBlockTour[] | null) => renderToStaticMarkup(<LandingContent landing={landingBySlug(slug)} tours={tours} />);
 
   it('блок ниже текста — одна строка сразу после «Коротко» ведёт к нему', () => {
-    for (const slug of ['kamchatka-v-aprele', 'pogoda-na-kamchatke-po-mesyacam', 'kamchatka-s-detmi', 'severnoe-siyanie-na-kamchatke', 'kamchatka-za-3-dnya-zimoy']) {
+    for (const slug of ['kamchatka-v-aprele', 'pogoda-na-kamchatke-po-mesyacam', 'kamchatka-s-detmi', 'kamchatka-za-3-dnya-zimoy']) {
       const h = html(slug, rows);
       expect(h.split('data-tours-below').length - 1, slug).toBe(1);
       expect(h, slug).toContain('2 тура по теме');

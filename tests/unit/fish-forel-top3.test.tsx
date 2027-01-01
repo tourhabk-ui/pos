@@ -4,33 +4,20 @@ import { FISH_BY_ID } from '@/lib/fish-species';
 import { filterFishingToursBySeason } from '@/lib/fish/season-filter';
 import { landingBySlug } from '@/lib/landings/landings';
 
+const fishTour = vi.hoisted(() => (id: number, title: string, slug: string, season_start: string, season_end: string, named_species: string[]) => ({
+  id, title, slug, season_start, season_end, named_species, base_price: 28000, duration_hours: 24, cover: null,
+  operator_name: 'Камчатская рыбалка', operator_slug: 'fishingkam', operator_public: true,
+}));
 vi.mock('@/components/layout/Header', () => ({ Header: () => null }));
 vi.mock('@/lib/fish/fishing-tours', () => ({
   getFishingTours: async () => [
-    {
-      id: 36, title: 'Зимняя рыбалка: ноябрь — январь', slug: 'zimnyaya-rybalka-noyabr-yanvar',
-      base_price: 22000, duration_hours: 24, operator_name: 'Камчатская рыбалка',
-      operator_slug: 'fishingkam', operator_public: true,
-      season_start: '2026-11-01', season_end: '2027-01-31',
-    },
-    {
-      id: 5, title: 'Летняя рыбалка на чавычу и нерку', slug: 'letnyaya-rybalka-na-chavychu-i-nerku',
-      base_price: 28000, duration_hours: 24, operator_name: 'Камчатская рыбалка',
-      operator_slug: 'fishingkam', operator_public: true,
-      season_start: '2027-06-01', season_end: '2027-07-31',
-    },
-    {
-      id: 6, title: 'Летняя рыбалка на кижуча', slug: 'letnyaya-rybalka-na-kizhucha',
-      base_price: 28000, duration_hours: 24, operator_name: 'Камчатская рыбалка',
-      operator_slug: 'fishingkam', operator_public: true,
-      season_start: '2027-08-01', season_end: '2027-09-30',
-    },
-    {
-      id: 9, title: 'Многодневный летний тур (5 дней)', slug: 'mnogodnevnyj-letnij-tur-5-dnej',
-      base_price: 140000, duration_hours: 120, operator_name: 'Камчатская рыбалка',
-      operator_slug: 'fishingkam', operator_public: true,
-      season_start: '2027-06-01', season_end: '2027-09-30',
-    },
+    // Порядок входа — правило 1в: здесь летний стоит раньше зимних намеренно.
+    fishTour(5, 'Летняя рыбалка на чавычу и нерку', 'letnyaya-rybalka-na-chavychu-i-nerku', '2027-06-18', '2027-07-25', ['chavycha', 'nerka', 'mikizha']),
+    fishTour(36, 'Зимняя рыбалка: ноябрь — январь', 'zimnyaya-rybalka-noyabr-yanvar', '2026-11-15', '2027-01-31', ['mikizha', 'forel']),
+    fishTour(37, 'Зимняя рыбалка: январь — март', 'zimnyaya-rybalka-yanvar-mart', '2027-01-15', '2027-03-31', ['mikizha', 'forel']),
+    fishTour(6, 'Летняя рыбалка на кижуча', 'letnyaya-rybalka-na-kizhucha', '2027-08-10', '2027-09-30', ['kizuch', 'mikizha']),
+    fishTour(38, 'Зимняя рыбалка: февраль — апрель', 'zimnyaya-rybalka-fevral-aprel', '2027-02-20', '2027-04-18', ['mikizha', 'forel']),
+    fishTour(9, 'Многодневный летний тур (5 дней)', 'mnogodnevnyj-letnij-tur-5-dnej', '2027-08-01', '2027-09-30', ['kizuch', 'nerka', 'mikizha']),
   ],
 }));
 
@@ -73,17 +60,60 @@ describe('/fish/forel: усиление под топ-3 (19.12.2026)', () => {
     expect(html).toContain('https://www.kamchatsky-krai.ru/geography/red-book-1/forel.htm');
   });
 
-  it('летние туры строго ниже «Путёвка и правила», честная подпись и /hub/fishing', async () => {
-    const html = await renderFish('forel');
-    // Этот зимний тур рыбу не называет — на странице форели его нет.
-    expect(html).not.toContain('Зимняя рыбалка: ноябрь — январь');
-    expect(html).toContain('Летняя рыбалка на чавычу и нерку');
-    expect(html).toContain('Летняя рыбалка на кижуча');
-    expect(html).toContain('Многодневный летний тур (5 дней)');
-    expect(html).toContain('Это рыболовные туры на лососёвых, а не отдельный тур на форель');
-    expect(html).toContain('href="/hub/fishing"');
-    expect(html).not.toMatch(/Группа:s*до/i);
+  const blockOf = (html: string) => {
+    const el = document.createElement('div');
+    el.innerHTML = html;
+    const block = el.querySelector('#tury')!;
+    const ids = (sel: string) => [...block.querySelectorAll(`${sel} [data-tour-id]`)].map((x) => Number(x.getAttribute('data-tour-id')));
+    return { el, block, shown: ids('[data-tours-shown]'), hidden: ids('[data-tours-more]') };
+  };
+  const at = async (iso: string) => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(iso));
+    try { return blockOf(await renderFish('forel')); } finally { vi.useRealTimers(); }
+  };
+  const WINTER_NOTE = 'Отдельного тура на форель нет. Это зимние туры подлёдной рыбалки «Камчатской рыбалки»; условия ловли микижи уточняйте у оператора.';
 
+  it('зимой видны три зимних тура, летние — под «Ещё 3 тура: летняя рыбалка»', async () => {
+    const { block, shown, hidden } = await at('2027-01-01T05:00:00Z');
+    expect(shown).toEqual([36, 37, 38]);
+    expect(hidden).toEqual([5, 6, 9]);
+    const more = block.querySelector('[data-tours-more]')!;
+    expect(more.querySelector('summary')?.textContent).toBe('Ещё 3 тура: летняя рыбалка');
+    expect(more.hasAttribute('open')).toBe(false);
+    expect(block.querySelector('[data-tours-note]')?.textContent).toBe(WINTER_NOTE);
+    expect(block.querySelector('a[href="/hub/fishing"]')?.textContent).toBe('Все рыболовные туры');
+  });
+
+  it('летом порядок обратный; граница сезона — 1 мая и 1 ноября по Камчатке', async () => {
+    const may = await at('2027-04-30T12:30:00Z'); // на Камчатке уже 1 мая
+    expect(may.shown).toEqual([5, 6, 9]);
+    expect(may.hidden).toEqual([36, 37, 38]);
+    expect(may.block.querySelector('summary')?.textContent).toBe('Ещё 3 тура: зимняя рыбалка');
+    expect(may.block.querySelector('[data-tours-note]')?.textContent).toMatch(/^Отдельного тура на форель нет\. Это летние туры на лососёвых/);
+    expect((await at('2027-04-30T11:30:00Z')).shown).toEqual([36, 37, 38]);
+    expect((await at('2027-10-31T11:30:00Z')).shown).toEqual([5, 6, 9]);
+    expect((await at('2027-10-31T12:30:00Z')).shown).toEqual([36, 37, 38]);
+  });
+
+  it('подпись и ссылка под календарём — в оба сезона; сроки — из сезонов туров', async () => {
+    for (const day of ['2027-01-01T05:00:00Z', '2027-07-10T05:00:00Z']) {
+      const { el } = await at(day);
+      const cal = el.querySelector('[data-season-calendar]')!;
+      expect(cal.querySelector('[data-calendar-tours-note]')?.textContent).toBe(
+        'Этот календарь показывает основной сезон ловли форели по открытой воде. Зимние туры подлёдной рыбалки проходят в другие сроки, установленные оператором: с 15 ноября по 18 апреля.',
+      );
+      const link = cal.querySelector('[data-calendar-tours-link]')!;
+      expect(link.textContent).toBe('Рыболовные туры «Камчатской рыбалки»');
+      expect(link.getAttribute('href')).toBe('#tury');
+      // Календарь остаётся календарём открытой воды: туры его не меняют.
+      expect(cal.querySelectorAll('.fish-cal-cell-active')).toHaveLength(FISH_BY_ID.forel.seasonMonths.length);
+    }
+  });
+
+  it('туры ниже «Путёвка и правила», размера группы нет', async () => {
+    const html = await renderFish('forel');
+    expect(html).not.toMatch(/Группа:\s*до/i);
     expect(html.indexOf('data-species-rules')).toBeLessThan(html.indexOf('data-topic-tours'));
   });
 

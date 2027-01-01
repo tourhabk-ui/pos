@@ -1,96 +1,129 @@
 /**
- * Туры по теме внутри текста: статьи `/articles` и страницы рыб `/fish/[id]`
- * (слово владельца 27.12: «ненавязчиво, изящно, элегантно»).
+ * Туры по теме: статьи `/articles`, страницы рыб `/fish/[id]` и посадочные
+ * (слова владельца 27.12 «ненавязчиво, изящно, элегантно» и макет 01.01.2027).
  *
- * Это строки, а не карточки: тонкие линии вместо рамок, снимок 72 px, без
- * кнопок и ярлыков. Читатель узнаёт, что по теме есть туры, и читает дальше.
- * Порядок туров назван словами (CLAUDE.md §0), снимок — только свой у тура:
- * нет снимка — строка без него, чужой кадр не подставляется.
+ * Один белый список на всех: сначала не больше трёх туров, остальные — такими
+ * же строками под «Ещё N туров». Ниже — ссылка на все туры темы и «Как
+ * составлен порядок туров» (CLAUDE.md §0). Всё раскрытие — нативный
+ * `<details>`: ссылки стоят в HTML сервера и доступны с клавиатуры.
+ *
+ * Снимок — только свой у тура: нет снимка — строка без него, чужой кадр не
+ * подставляется. Автор — записанный; записи нет — компания, которая дала снимок.
  */
 import Link from 'next/link';
-import { ChevronRight } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { ArrowRight, ChevronDown, ChevronRight } from 'lucide-react';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import { photoSrc } from '@/lib/images/variant';
 import { tourPhotoPosition } from '@/lib/tours/photo-focus';
+import { TOPIC_TOURS_VISIBLE, moreToursLabel, type TopicTour } from '@/lib/tours/topic-tour';
 
-export interface TopicTour {
-  id: string | number;
-  title: string;
-  /** Адрес карточки тура. */
-  href: string;
-  /** Свой снимок тура; нет — null. */
-  cover: string | null;
-  operatorName: string;
-  operatorSlug: string | null;
-  operatorPublic: boolean | null;
-  /** Цена с единицей словами. */
-  price: string;
-  /** Длительность, сезон или дата — уже словами. */
-  facts: ReadonlyArray<string | null>;
-  /** Куда идёт тур, когда он не к самой странице, а к месту рядом. */
-  where?: string;
+const SUMMARY = 'flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-sm text-[var(--accent)] transition-colors duration-200 hover:underline underline-offset-2 [&::-webkit-details-marker]:hidden';
+
+function TourRow({ t, eager }: { t: TopicTour; eager: boolean }) {
+  const facts = t.facts.filter((f): f is string => Boolean(f));
+  return (
+    <li className="group relative flex items-start gap-3 p-3 transition-colors duration-200 hover:bg-[var(--bg-hover)] sm:gap-4 sm:p-4" data-tour-id={t.id}>
+      {t.cover && (
+        // Копия 320: строке 104–132 px её хватает и на плотном экране телефона.
+        <img
+          src={photoSrc(t.cover, 320)}
+          alt=""
+          width={132}
+          height={96}
+          {...(eager ? { fetchPriority: 'high' as const } : { loading: 'lazy' as const })}
+          decoding="async"
+          className="h-[84px] w-[104px] shrink-0 rounded-lg bg-[var(--bg-hover)] object-cover sm:h-24 sm:w-[132px]"
+          style={{ objectPosition: tourPhotoPosition(t.cover) }}
+        />
+      )}
+      <div className="min-w-0 flex-1 text-sm leading-snug text-[var(--text-secondary)]">
+        {/* Нажатие по всей строке ведёт на тур; имя компании — своя ссылка поверх. */}
+        <Link href={t.href} className="font-semibold text-[var(--text-primary)] transition-colors duration-200 after:absolute after:inset-0 group-hover:text-[var(--accent)]">
+          {t.title}
+        </Link>
+        {t.badge && <p className="mt-1 text-xs font-medium text-[var(--accent)]" data-tour-badge="">{t.badge}</p>}
+        <p className="mt-1">
+          <OperatorNameLink name={t.operatorName} slug={t.operatorSlug} isPublic={t.operatorPublic} className="relative z-[1] -my-1 inline-block py-1" />
+        </p>
+        {facts.length > 0 && <p className="mt-1">{facts.join(' · ')}</p>}
+        <p className="mt-1 font-semibold tabular-nums text-[var(--text-primary)]">{t.price}</p>
+        {t.cover && <p className="mt-1 text-xs text-[var(--text-muted)]" data-tour-photo-by="">Фото: {t.photoBy ?? t.operatorName}</p>}
+      </div>
+      <ChevronRight className="h-4 w-4 shrink-0 self-center text-[var(--text-muted)] transition-colors duration-200 group-hover:text-[var(--accent)]" aria-hidden="true" />
+    </li>
+  );
 }
 
-export function TopicTours({ id, heading, tours, orderNote, note, allHref, allLabel, className = 'border-y border-[var(--border)] py-6' }: {
+/** Список, «Ещё N туров», ссылка на все туры и порядок — без заголовка: у посадочной он свой. */
+export function TopicToursList({ tours, visible = TOPIC_TOURS_VISIBLE, moreLabel, visibleHeading, orderNote, allHref, allLabel, eagerFirstCover = false }: {
+  tours: readonly TopicTour[];
+  /** Сколько строк видно сразу; больше трёх не бывает. */
+  visible?: number;
+  /** Слова раскрытия по числу скрытых туров. */
+  moreLabel?: (hidden: number) => string;
+  /** Подзаголовок видимых строк — когда они и скрытые о разном. */
+  visibleHeading?: string;
+  /** Чем решён порядок строк. */
+  orderNote: string;
+  allHref: string;
+  allLabel: string;
+  /** Страница без главного кадра: первый снимок списка грузится сразу. */
+  eagerFirstCover?: boolean;
+}) {
+  const n = Math.min(Math.max(visible, 1), TOPIC_TOURS_VISIBLE);
+  const shown = tours.slice(0, n);
+  const hidden = tours.slice(n);
+  const eagerId = eagerFirstCover ? shown.find((t) => t.cover)?.id : undefined;
+  return (
+    <div>
+      {visibleHeading && <h3 className="mb-2 text-base font-semibold text-[var(--text-primary)]">{visibleHeading}</h3>}
+      <div className="overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg-card)]">
+        <ul className="divide-y divide-[var(--border)]" data-tours-shown="">
+          {shown.map((t) => <TourRow key={t.id} t={t} eager={t.id === eagerId} />)}
+        </ul>
+        {hidden.length > 0 && (
+          <details className="group/more border-t border-[var(--border)]" data-tours-more="">
+            <summary className={`${SUMMARY} px-3 font-medium sm:px-4`}>
+              {(moreLabel ?? moreToursLabel)(hidden.length)}
+              <ChevronDown className="h-4 w-4 shrink-0 transition-transform duration-200 group-open/more:rotate-180" aria-hidden="true" />
+            </summary>
+            <ul className="divide-y divide-[var(--border)] border-t border-[var(--border)]">
+              {hidden.map((t) => <TourRow key={t.id} t={t} eager={false} />)}
+            </ul>
+          </details>
+        )}
+      </div>
+      <div className="mt-2 flex flex-col sm:flex-row sm:flex-wrap sm:justify-between sm:gap-x-6">
+        <Link href={allHref} className="inline-flex min-h-11 shrink-0 items-center gap-1.5 text-sm font-medium text-[var(--accent)] underline-offset-2 hover:underline">
+          {allLabel}<ArrowRight className="h-4 w-4" aria-hidden="true" />
+        </Link>
+        <details className="group/order sm:open:basis-full" data-order-note="">
+          <summary className={SUMMARY}>
+            Как составлен порядок туров
+            <ChevronDown className="h-4 w-4 shrink-0 transition-transform duration-200 group-open/order:rotate-180" aria-hidden="true" />
+          </summary>
+          <p className="max-w-prose pb-2 text-sm leading-relaxed text-[var(--text-secondary)]">{orderNote}</p>
+        </details>
+      </div>
+    </div>
+  );
+}
+
+/** Блок с заголовком — статьи и страницы рыб. */
+export function TopicTours({ id, heading, note, ...list }: {
   /** Якорь блока и заголовка. */
   id: string;
   heading: string;
-  tours: readonly TopicTour[];
-  /** Чем решён порядок строк. */
-  orderNote: string;
-  note?: string;
-  allHref: string;
-  allLabel: string;
-  /** Линии и поля блока: в тексте — две линии, на карточке места — её рамка. */
-  className?: string;
-}) {
-  if (tours.length === 0) return null;
+  note?: ReactNode;
+} & Parameters<typeof TopicToursList>[0]) {
+  if (list.tours.length === 0) return null;
   const headingId = `h-${id}`;
   return (
-    <section id={id} aria-labelledby={headingId} className={`scroll-mt-24 ${className}`} data-topic-tours="">
-      <h2 id={headingId} className="text-base font-semibold text-balance text-[var(--text-primary)]">{heading}</h2>
-      {note && <p className="mt-1 text-sm leading-relaxed text-[var(--text-secondary)]" data-tours-note="">{note}</p>}
-      <ul className="mt-3 divide-y divide-[var(--border)]">
-        {tours.map((t) => {
-          const facts = t.facts.filter((f): f is string => Boolean(f));
-          return (
-            <li key={t.id} className="group relative flex items-center gap-4 py-3" data-tour-id={t.id}>
-              {t.cover && (
-                <img
-                  src={photoSrc(t.cover, 320)}
-                  alt=""
-                  width={72}
-                  height={72}
-                  loading="lazy"
-                  decoding="async"
-                  className="h-[72px] w-[72px] shrink-0 rounded-lg bg-[var(--bg-hover)] object-cover"
-                  style={{ objectPosition: tourPhotoPosition(t.cover) }}
-                />
-              )}
-              <div className="min-w-0 flex-1 text-sm">
-                {/* Нажатие по всей строке ведёт на тур; имя компании — своя ссылка поверх. */}
-                <Link
-                  href={t.href}
-                  className="font-medium leading-snug text-[var(--text-primary)] transition-colors duration-200 after:absolute after:inset-0 group-hover:text-[var(--accent)]"
-                >
-                  {t.title}
-                </Link>
-                {t.where && <p className="mt-0.5 text-[var(--text-secondary)]" data-tour-where="">{t.where}</p>}
-                <p className="mt-0.5 text-[var(--text-secondary)]">{[t.price, ...facts].join(' · ')}</p>
-                <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-                  {t.cover ? 'Тур и фото: ' : 'Тур: '}
-                  <OperatorNameLink name={t.operatorName} slug={t.operatorSlug} isPublic={t.operatorPublic} className="relative z-[1]" />
-                </p>
-              </div>
-              <ChevronRight className="h-4 w-4 shrink-0 text-[var(--text-muted)] transition-colors duration-200 group-hover:text-[var(--accent)]" aria-hidden="true" />
-            </li>
-          );
-        })}
-      </ul>
-      <Link href={allHref} className="mt-2 inline-flex min-h-11 items-center text-sm text-[var(--accent)] underline-offset-2 hover:underline">
-        {allLabel}
-      </Link>
-      <p className="text-xs leading-relaxed text-[var(--text-muted)]" data-order-note="">{orderNote}</p>
+    <section id={id} aria-labelledby={headingId} className="scroll-mt-24 space-y-3" data-topic-tours="">
+      <h2 id={headingId} className="ds-h2" style={{ fontFamily: 'var(--font-playfair)' }}>{heading}</h2>
+      {note && <p className="text-sm leading-relaxed text-[var(--text-secondary)]" data-tours-note="">{note}</p>}
+      <TopicToursList {...list} />
     </section>
   );
 }

@@ -14,7 +14,7 @@ import { publicTourSql } from '@/lib/tours/public-visibility';
 import { operatorShownInTourBlocksSql } from '@/lib/operators/site-pause';
 import { nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
-import { orderOffersByCompanyTurns } from '@/lib/tours/offer-order';
+import { OFFER_ORDER_NOTE_TURNS, orderOffersByCompanyTurns } from '@/lib/tours/offer-order';
 import { logText } from '@/lib/log/log-text';
 import { tourHeroImageSql } from '@/lib/tours/hero-image';
 import { isOwnImageUrl } from '@/lib/images/own-image-url';
@@ -30,15 +30,12 @@ export interface LandingBlockTour extends LandingTourRow {
    * градиент, а не битую картинку.
    */
   cover?: string | null;
+  /** Записанный автор этой обложки (`partners.gallery_credits`); записи нет — null. */
+  cover_credit?: string | null;
 }
 
-/** Сколько туров показывает блок. */
+/** Сколько туров отдаёт блок: три видны сразу, остальные — под «Ещё N туров» (components/tours/TopicTours). */
 export const LANDING_TOURS_MAX = 8;
-
-/** Новые страницы 14.12 (UX-ревью #4357): не больше трёх туров, дальше — «Все туры в каталоге». */
-export function landingToursMax(slug: string): number {
-  return slug === 'severnoe-siyanie-na-kamchatke' || slug === 'kamchatka-za-3-dnya-zimoy' ? 3 : LANDING_TOURS_MAX;
-}
 
 function monthOf(v: string | null | undefined): number | null {
   const m = v ? /^\d{4}-(\d{2})-\d{2}/.exec(v) : null;
@@ -65,7 +62,7 @@ export function tourRunsInMonth(t: Pick<LandingTourRow, 'season_start' | 'season
  * внутри ноября–апреля (через Новый год). Круглогодичные и летние не идут.
  */
 export function isWinterTour(t: LandingBlockTour): boolean {
-  // Новогодние программы — не зимние туры для страницы сияния (UX-ревью #4357).
+  // Новогодние программы — праздник, а не зимний выезд (UX-ревью #4357).
   if (/новогодн|нов(ый|ого|ом)\s+год/i.test(t.title)) return false;
   if (matchesTopic({ activity_type: t.activity_type ?? null, title: t.title, location_name: t.location_name ?? null }, 'snowmobile')) return true;
   const a = monthOf(t.season_start); const b = monthOf(t.season_end);
@@ -74,48 +71,6 @@ export function isWinterTour(t: LandingBlockTour): boolean {
   if (!inWinter(a) || !inWinter(b)) return false;
   const span = Date.parse(`${t.season_end!.slice(0, 10)}T00:00:00Z`) - Date.parse(`${t.season_start!.slice(0, 10)}T00:00:00Z`);
   return Number.isFinite(span) && span < 365 * 86_400_000 && (a >= 11 ? b <= 4 || b >= a : b <= 4 && b >= a);
-}
-
-
-/**
- * Зимние выезды страницы сияния, которые раньше показывала локальная проверка:
- * два однодневных выезда за город и зимний маршрут с ночёвками.
- * Порядок закреплён, чтобы ближайшая дата и жребий дня не меняли тройку.
- */
-export const AURORA_PREFERRED_SLUGS = [
-  'lagexp-dva-vulkana-avachinskij-pereval',
-  'lagexp-k-domashnim-vulkanam-na-vezdekhode-sever-truck',
-  'lagexp-kamchatka-na-maksimum-zimnij-marshrut',
-] as const;
-
-export function isFishingTour(t: Pick<LandingBlockTour, 'title' | 'activity_type'>): boolean {
-  if ((t.activity_type ?? '').toLowerCase() === 'fishing') return true;
-  return /рыбал/i.test(t.title);
-}
-
-function hasOwnTourCover(t: LandingBlockTour): boolean {
-  return Boolean(t.cover && isOwnImageUrl(t.cover));
-}
-
-/**
- * До трёх зимних выездов для /severnoe-siyanie-na-kamchatke.
- * Только туры из выборки страницы, без рыбалки и без карточки без своего фото.
- * Сначала закреплённые выезды, если они есть в базе; остальные — по slug.
- */
-export function selectAuroraTours(rows: readonly LandingBlockTour[]): LandingBlockTour[] {
-  const eligible = rows.filter((t) => isWinterTour(t) && !isFishingTour(t) && hasOwnTourCover(t));
-  const rank = (t: LandingBlockTour) => {
-    const i = (AURORA_PREFERRED_SLUGS as readonly string[]).indexOf(t.slug ?? '');
-    return i === -1 ? AURORA_PREFERRED_SLUGS.length : i;
-  };
-  return [...eligible].sort((a, b) => {
-    const d = rank(a) - rank(b);
-    if (d !== 0) return d;
-    const sa = a.slug ?? '';
-    const sb = b.slug ?? '';
-    if (sa !== sb) return sa < sb ? -1 : 1;
-    return String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0;
-  }).slice(0, 3);
 }
 
 
@@ -187,7 +142,7 @@ export function selectPropuskVilyuchinskijTours(rows: readonly LandingBlockTour[
     const sb = b.slug ?? '';
     if (sa !== sb) return sa < sb ? -1 : 1;
     return String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0;
-  }).slice(0, landingToursMax('propusk-ustoj-m-vilyuchinskij-pereval'));
+  }).slice(0, LANDING_TOURS_MAX);
 }
 
 export function tourMatchesSpec(t: LandingBlockTour, spec: LandingTourSpec): boolean {
@@ -209,7 +164,7 @@ export const LANDING_PUBLIC_TOURS_SQL = `SELECT ot.id::text AS id, ot.slug, ot.t
             ot.duration_hours::text AS duration_hours, ot.difficulty,
             ot.season_start::text AS season_start, ot.season_end::text AS season_end,
             ot.activity_type, ot.location_name, ${tourHeroImageSql('ot')} AS cover,
-            p.id::text AS operator_id, p.name AS operator_name, p.slug AS operator_slug, p.is_public AS operator_public,
+            p.gallery_credits ->> ${tourHeroImageSql('ot')} AS cover_credit, p.id::text AS operator_id, p.name AS operator_name, p.slug AS operator_slug, p.is_public AS operator_public,
             ${nearestFreeDateSql('ot')} AS next_open_date, ${anyDayOpenSql('ot')} AS any_day_open
        FROM operator_tours ot
        JOIN partners p ON ot.operator_id = p.id
@@ -239,14 +194,11 @@ export const loadLandingTours = cache(async (slug: string, spec: LandingTourSpec
     const rows = await loadPublicTours();
     if (rows === null) throw new Error('туры не прочитаны');
     const picked = rows.filter((r) => tourMatchesSpec(r, spec));
-    // Страница сияния: состав не должен зависеть от ближайшей даты и жребия дня.
-    // На проде 15.12 кругом компаний в тройку попали две зимние рыбалки.
-    if (slug === 'severnoe-siyanie-na-kamchatke') return selectAuroraTours(picked);
     if (slug === 'voshozhdenie-na-avachinskij-vulkan') return selectAvachaTours(picked);
     if (slug === 'propusk-ustoj-m-vilyuchinskij-pereval') return selectPropuskVilyuchinskijTours(picked);
     // Кругом компаний (#3988): в блоке восемь мест, и без круга их все могла
     // занять одна компания с местами на сегодня. Подпись — OFFER_ORDER_NOTE_TURNS.
-    return orderOffersByCompanyTurns(picked, (r) => ({ id: r.id, nearestFreeDate: r.next_open_date ?? null, anyDayOpen: r.any_day_open ?? null, partnerId: r.operator_id })).slice(0, landingToursMax(slug));
+    return orderOffersByCompanyTurns(picked, (r) => ({ id: r.id, nearestFreeDate: r.next_open_date ?? null, anyDayOpen: r.any_day_open ?? null, partnerId: r.operator_id })).slice(0, LANDING_TOURS_MAX);
   } catch (err) {
     const code = (err as { code?: unknown })?.code;
     console.error('[landing] туры не прочитаны:', slug, typeof code === 'string' ? `SQLSTATE=${logText(code, 10)}` : '', logText(err instanceof Error ? err.message : err, 200));
@@ -260,13 +212,21 @@ export function loadToursFor(l: Landing): Promise<LandingBlockTour[] | null> {
 
 /** Подпись блока: что в нём, словами из полей базы. */
 export function tourBlockHeading(spec: LandingTourSpec, slug?: string): string {
-  // Нейтральная подпись: сияние не входит ни в один тур каталога (план Сыщика 14.12).
-  if (slug === 'severnoe-siyanie-na-kamchatke') return 'Зимние туры на Камчатке';
   if (slug === 'kamchatka-za-3-dnya-zimoy') return 'Однодневные зимние туры на Ведаре';
+  if (slug === 'mozhno-li-kupatsya-na-kamchatke') return 'Туры к горячим источникам';
   switch (spec.kind) {
     case 'month': return `Туры на Ведаре с выездом в ${['январе', 'феврале', 'марте', 'апреле', 'мае', 'июне', 'июле', 'августе', 'сентябре', 'октябре', 'ноябре', 'декабре'][spec.month - 1]}`;
     case 'easy': return 'Лёгкие туры до суток';
     default: return 'Туры на Ведаре';
+  }
+}
+
+/** Чем решён порядок блока. У двух страниц он постоянный, и общая подпись про свободные места о нём соврала бы (§0). */
+export function landingOrderNote(slug: string): string {
+  switch (slug) {
+    case 'propusk-ustoj-m-vilyuchinskij-pereval': return 'Сначала наземные выезды к Вилючинскому перевалу, затем вертолётные облёты. Порядок постоянный. Место в списке не продаётся.';
+    case 'voshozhdenie-na-avachinskij-vulkan': return 'Сначала восхождения на вершину, затем перевал, вездеходы и облёты. Порядок постоянный. Место в списке не продаётся.';
+    default: return OFFER_ORDER_NOTE_TURNS.ru;
   }
 }
 

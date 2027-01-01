@@ -5,14 +5,14 @@ import { FISH_TEXT_REVISION, SALMON_FISH_IDS } from '@/lib/fish/fish-sources';
 import { BreadcrumbJsonLd } from '@/components/seo/JsonLd';
 import { notFound } from 'next/navigation';
 import Link from 'next/link';
-import { Sparkles, ArrowLeft } from 'lucide-react';
+import { Sparkles, ArrowDown, ArrowLeft } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
 import { plural } from '@/lib/home/data-freshness';
 import { TopicTours } from '@/components/tours/TopicTours';
-import { fishingTopicTour } from '@/lib/tours/topic-tour';
+import { fishingTopicTour, moreToursLabel } from '@/lib/tours/topic-tour';
 import { OFFER_ORDER_NOTE_SHORT_RU } from '@/lib/tours/offer-order';
 import { getFishingTours } from '@/lib/fish/fishing-tours';
-import { fishingToursForSpecies } from '@/lib/fish/season-filter';
+import { fishingToursForSpecies, troutTours } from '@/lib/fish/species-tours';
 import { FISH_SPECIES, FISH_BY_ID, formatSeasonMonths, getActiveSpecies } from '@/lib/fish-species';
 import DescriptionWithFishLinks from '@/components/shared/DescriptionWithFishLinks';
 import { FishGuide } from '@/components/fish/FishGuide';
@@ -75,9 +75,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   };
 }
 
-/** Сколько туров видно на странице вида; остальные — на витрине рыбалки. */
-const FISH_PAGE_TOURS = 3;
-/** Все рыболовные туры витрины: их немного, отбор по сезону идёт после чтения. */
+/** Все рыболовные туры витрины: их немного, отбор по виду идёт после чтения. */
 const ALL_FISHING_TOURS = 100;
 
 export default async function FishDetailPage({ params }: Props) {
@@ -86,8 +84,11 @@ export default async function FishDetailPage({ params }: Props) {
   if (!species) notFound();
 
   const isCompactHero = Boolean(species.factChips?.length);
-  // Сезон тура совпал с сезоном вида или тур сам называет эту рыбу.
-  const tours = fishingToursForSpecies(await getFishingTours(ALL_FISHING_TOURS), species).slice(0, species.toursShown ?? FISH_PAGE_TOURS);
+  const month = kamchatkaMonth();
+  const named = fishingToursForSpecies(await getFishingTours(ALL_FISHING_TOURS), species.id);
+  // Форель: туры текущего сезона видны сразу, второй сезон — под раскрытием (макет 01.01.2027).
+  const trout = species.id === 'forel' && named.length > 0 ? troutTours(named, month, OFFER_ORDER_NOTE_SHORT_RU) : null;
+  const tours = trout?.tours ?? named;
 
   const search = fishSearchMeta(id);
   const h1Text = species.h1 ?? species.name;
@@ -133,7 +134,6 @@ export default async function FishDetailPage({ params }: Props) {
     .filter((s): s is NonNullable<typeof s> => Boolean(s) && s.id !== id && !baseIds.has(s.id));
   const others = [...baseOthers, ...extraOthers];
 
-  const month = kamchatkaMonth();
   const inSeasonNow = species.seasonMonths.includes(month);
   const catchingNow = getActiveSpecies(month).filter(f => f.id !== id);
 
@@ -259,6 +259,14 @@ export default async function FishDetailPage({ params }: Props) {
                   {' · '}
                   {inSeasonNow ? 'сейчас в сезоне' : 'сейчас вне сезона'}
                 </p>
+                {trout?.calendarNote && (
+                  <p className="mt-2 text-sm leading-relaxed text-[var(--text-secondary)]" data-calendar-tours-note="">{trout.calendarNote}</p>
+                )}
+                {trout && (
+                  <a href="#tury" className="mt-1 inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-[var(--accent)] underline-offset-2 hover:underline" data-calendar-tours-link="">
+                    {trout.linkLabel}<ArrowDown className="h-4 w-4" aria-hidden="true" />
+                  </a>
+                )}
               </div>
             ) : (
               <div className="mt-8">
@@ -416,8 +424,8 @@ export default async function FishDetailPage({ params }: Props) {
                   ))}
                 </dd>
               </div>
-              {/* Туры стоят ниже правил ловли; здесь — одна строка, чтобы о них знали. */}
-              {tours.length > 0 && (
+              {/* Туры стоят ниже правил ловли; здесь — одна строка, чтобы о них знали. У форели ссылка — под календарём. */}
+              {tours.length > 0 && !trout && (
                 <div className="grid grid-cols-[88px_1fr] gap-2 px-4 py-1 text-sm items-center" data-fish-tours-line="">
                   <dt className="text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">Туры</dt>
                   <dd>
@@ -462,8 +470,10 @@ export default async function FishDetailPage({ params }: Props) {
             id="tury"
             heading="Туры на рыбалку"
             tours={tours.map(fishingTopicTour)}
-            note={species.toursNote}
-            orderNote={OFFER_ORDER_NOTE_SHORT_RU}
+            note={trout?.note}
+            visible={trout?.visible}
+            moreLabel={(n) => moreToursLabel(n, { about: trout?.hiddenAbout })}
+            orderNote={trout?.orderNote ?? OFFER_ORDER_NOTE_SHORT_RU}
             allHref="/hub/fishing"
             allLabel="Все рыболовные туры"
           />
