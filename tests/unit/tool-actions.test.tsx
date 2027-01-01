@@ -187,6 +187,15 @@ describe('SOS без сети', () => {
     expect(calls()).toEqual([['tool_offline_open'], ['tool_sos_open']]);
   });
 
+  it('мини-приложение без сети показывает «Нет связи», а не SOS, — SOS не считается', () => {
+    online = false;
+    nav.path = '/m/sos';
+    render(<><ToolActionTracker /><a href="/m/sos" onClick={(e) => e.preventDefault()}>координаты</a></>);
+    fireEvent.click(screen.getByText('координаты'));
+    back();
+    expect(calls()).toEqual([['tool_offline_open']]);
+  });
+
   it('вернулся со связью на тот же экран SOS — открытие одно, а не два', () => {
     online = false;
     nav.path = '/sos';

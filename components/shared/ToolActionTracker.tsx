@@ -19,6 +19,8 @@ import { pageBehindSos } from '@/lib/offline/page-behind-sos';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 
 const SOS_SCREENS = ['/sos', '/m/sos'];
+/** Без сети SOS показывает только он: в мини-приложении на месте любого экрана стоит «Нет связи». */
+const OFFLINE_SOS = '/sos';
 
 /** Сеть есть: отправить ждавшее. true — среди открытого без сети был SOS. */
 function sendOfflineOpen(): boolean {
@@ -41,7 +43,7 @@ export default function ToolActionTracker() {
         if (hit) funnelBeacon(hit.step, hit.entityId);
         // Без сети кнопка SOS уводит на статичную /emergency или свою панель:
         // счётчика там нет, поэтому отметка — по самому нажатию.
-        if (link && !navigator.onLine && SOS_SCREENS.includes(link.getAttribute('href') ?? '')) markOfflineOpen('sos');
+        if (link && !navigator.onLine && link.getAttribute('href') === OFFLINE_SOS) markOfflineOpen('sos');
       } catch (err) {
         logSwallowedFailure('funnel', 'нажатие полезного действия', err);
       }
@@ -56,7 +58,7 @@ export default function ToolActionTracker() {
     // офлайна и не человек, открывший SOS.
     const instead = pageBehindSos(window.location.hash) !== null;
     if (!navigator.onLine) {
-      if (!instead) markOfflineOpen(SOS_SCREENS.includes(pathname) ? 'sos' : 'page');
+      if (!instead) markOfflineOpen(pathname === OFFLINE_SOS ? 'sos' : 'page');
       return;
     }
     const sosSent = sendOfflineOpen();
