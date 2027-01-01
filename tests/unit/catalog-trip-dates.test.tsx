@@ -38,6 +38,9 @@ describe('tourForTrip — помещается ли тур в поездку', (
   it('день приезда — только если другого выезда в поездку нет', () => {
     expect(tourForTrip(tour({ free: ['2027-07-10', '2027-07-11'] }), TRIP, FIRST)).toEqual({ date: '2027-07-11' });
     expect(tourForTrip(tour({ free: ['2027-07-10'] }), TRIP, FIRST)).toEqual({ date: '2027-07-10' });
+    // Вторая дата уже вне сезона: форма заявки её из ссылки не возьмёт.
+    expect(tourForTrip(tour({ free: ['2027-07-10', '2027-07-11'], season_end: '2027-07-10' }), TRIP, FIRST)).toEqual({ date: '2027-07-10' });
+    expect(tourForTrip(tour({ free: ['2027-07-11'], season_end: '2027-07-10' }), TRIP, FIRST)).toEqual({ date: '2027-07-11' });
   });
   it('календарь без свободных дат в эти дни — не подходит; не знаем, есть ли календарь, — тоже', () => {
     expect(tourForTrip(tour(), TRIP, FIRST)).toBeNull();
