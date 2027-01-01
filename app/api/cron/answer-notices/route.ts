@@ -23,7 +23,7 @@ import { recordCronRun } from '@/lib/agents/cron-heartbeat';
 import { getCronSecret, diagnoseCronAuth } from '@/lib/auth/cron';
 import { claimCronWindow, shouldRun, leaseSkipBody } from '@/lib/agents/cron-lease';
 import { runAnswerNotices } from '@/lib/requests/answer-notice';
-import { retryUndelivered } from '@/lib/requests/reschedule/requests';
+import { RESCHEDULE_START_BUDGET_MS, retryUndelivered } from '@/lib/requests/reschedule/requests';
 import { logFail } from '@/lib/requests/reschedule/offers';
 
 export const dynamic = 'force-dynamic';
@@ -40,7 +40,7 @@ export async function GET(req: Request) {
 
   const started = Date.now();
   const r = await runAnswerNotices();
-  const reschedule = await retryUndelivered().catch((err: unknown) => { logFail('добивка не выполнена', err); return null; });
+  const reschedule = await retryUndelivered({ until: started + RESCHEDULE_START_BUDGET_MS }).catch((err: unknown) => { logFail('добивка не выполнена', err); return null; });
   if (r.status !== 'ok' || !reschedule) {
     // Причина и SQLSTATE — в логе модуля; прогон с отказом базы не «успех».
     recordCronRun('answer-notices', started, 'failed', { error: 'db_error' });

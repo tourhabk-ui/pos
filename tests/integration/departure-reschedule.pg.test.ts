@@ -14,9 +14,9 @@ const withPg = PG_URL ? describe : describe.skip;
 if (!PG_URL) console.warn('[departure-reschedule.pg] KERNEL_PG_TEST_URL не задан — тесты пропущены (не прогнаны, а не зелёные)');
 const TEST_DB = 'departure_reschedule_test';
 
-const pd = vi.hoisted(() => ({ calls: [] as Array<{ text: string; stub: string; buttons: unknown[] }> }));
+const pd = vi.hoisted(() => ({ calls: [] as Array<{ text: string; stub: string; buttons: unknown[] }>, wait: null as Promise<void> | null }));
 vi.mock('@/lib/notifications/pd-alert', () => ({
-  sendPdAlert: async (a: { text: string; stub: string; buttons: unknown[] }) => { pd.calls.push(a); return { channel: 'max', delivered: true }; },
+  sendPdAlert: async (a: { text: string; stub: string; buttons: unknown[] }) => { pd.calls.push(a); await pd.wait; return { channel: 'max', delivered: true }; },
 }));
 vi.mock('@/lib/partners/reach', () => ({
   reachForPartner: async () => ({ reachable: true, maxChatId: '500', telegramChatId: null, telegramSource: 'partner' }),
@@ -128,7 +128,7 @@ withPg('перенос выезда: от предложения до новой
     const offer = await sendDraft();
     expect(offer.status).toBe('sent');
     expect(sent.map((m) => `${m.channel}:${m.chatId}`).sort()).toEqual(['max:701', 'max:702', 'telegram:703']);
-    expect(sent[0]!.buttons.map((x) => x.text)).toHaveLength(5);
+    expect(sent.find((x) => x.chatId === '702')!.buttons.map((x) => x.text)).toHaveLength(5);
     expect(await one('SELECT is_cancelled, closed_by FROM tour_availability WHERE operator_tour_id = $1 AND date = $2::date', [tour, D])).toMatchObject({ is_cancelled: true });
     expect((await one<{ s: string }>('SELECT booking_status AS s FROM operator_bookings WHERE id = $1', [b])).s).toBe('confirmed');
     expect((await one<{ s: string }>('SELECT status AS s FROM leads WHERE id = $1', [l])).s).toBe('new');
@@ -255,6 +255,68 @@ withPg('перенос выезда: от предложения до новой
     expect(await one(`SELECT tour_date::text AS d, status, deadline_at > NOW() AS live FROM tour_seat_requests WHERE id = $1`, [s])).toEqual({ d: day(5), status: 'pending', live: true });
   });
 
+  it('запрос мест, на который оператор уже отвечает, не переносится нигде: ни в списке, ни ответом туриста', async () => {
+    const s = await seat();
+    const { loadPartnerDepartures } = await import('@/lib/requests/reschedule/sources');
+    const db = { query: (sql: string, p?: unknown[]) => pool.query(sql, p) } as never;
+    const listed = async () => (await loadPartnerDepartures(db, [partner], [D])).some((d) => d.tourId === Number(tour));
+    expect(await listed()).toBe(true);
+    await sendDraft();
+    const pick = buttonOf('703', new RegExp(`^${await words(day(5))}`));
+    await pool.query('UPDATE tour_seat_requests SET answered_at = NOW() WHERE id = $1', [s]);
+    expect(await listed()).toBe(false);
+    expect((await press(pick, 703, 'telegram')).text).toContain('уже закрыта или перенесена');
+    expect((await one<{ n: number }>('SELECT count(*)::int AS n FROM departure_reschedule_requests WHERE tour_id = $1', [tour])).n).toBe(0);
+  });
+
+  it('«Написать организатору» — только там, где переписка есть', async () => {
+    await lead();
+    await seat();
+    await booking('confirmed', 701);
+    await sendDraft();
+    const has = (chatId: string): boolean => sent.find((x) => x.chatId === chatId)!.buttons.some((b) => b.text === 'Написать организатору');
+    expect([has('702'), has('703'), has('701')]).toEqual([true, false, false]);
+  });
+
+  it('партнёру об одном ответе — одно сообщение, даже если крон идёт разом с нажатием', async () => {
+    await lead();
+    await sendDraft();
+    let release = (): void => undefined;
+    pd.wait = new Promise<void>((resolve) => { release = resolve; });
+    const q = await import('@/lib/requests/reschedule/requests');
+    const pressing = press(buttonOf('702', new RegExp(`^${await words(day(5))}`)), 702);
+    await vi.waitFor(() => expect(pd.calls).toHaveLength(1));
+    const { id } = await one<{ id: string }>('SELECT id::text FROM departure_reschedule_requests WHERE tour_id = $1', [tour]);
+    expect(await q.notifyPartner(id)).toBe(false);
+    release();
+    await pressing;
+    pd.wait = null;
+    expect(pd.calls).toHaveLength(1);
+    expect(await one('SELECT partner_notified_at IS NOT NULL AS told, claimed_until FROM departure_reschedule_requests WHERE id = $1', [id])).toEqual({ told: true, claimed_until: null });
+  });
+
+  it('срок крона вышел посреди рассылки: начатое доходит, остальное не считается попыткой', async () => {
+    const o = await offers();
+    await booking('confirmed', 701);
+    await booking('confirmed', 704);
+    refuse = new Set(['701', '704']);
+    await sendDraft();
+    await pool.query('UPDATE departure_reschedule_recipients SET claimed_until = NULL');
+    refuse = new Set();
+    const before = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(before);
+    const late = async (...a: Parameters<typeof send>) => { const r = await send(...a); clock.mockReturnValue(before + 10_000); return r; };
+    try {
+      expect((await o.deliverOffers({ now: new Date(before) }, { send: late, until: before + 5_000 })).picked).toBe(1);
+      expect(await o.deliverOffers({ now: new Date(before) }, { send: late, until: before + 5_000 })).toEqual({ picked: 0, sent: 0 });
+    } finally { clock.mockRestore(); }
+    expect(sent).toHaveLength(1);
+    expect((await pool.query(
+      `SELECT r.delivery, r.attempts, r.claimed_until IS NULL AS free FROM departure_reschedule_recipients r
+         JOIN departure_reschedule_offers o ON o.id = r.offer_id WHERE o.tour_id = $1 ORDER BY r.delivery`, [tour])).rows)
+      .toEqual([{ delivery: 'failed', attempts: 1, free: true }, { delivery: 'sent', attempts: 2, free: true }]);
+  });
+
   it('«Другая дата» — новое предложение одному туристу, прежнее заменено и заявку не создаёт', async () => {
     await booking();
     await lead();
@@ -339,6 +401,23 @@ withPg('перенос выезда: от предложения до новой
       const done = await f.reschedulePress(await parse(button(review, /Отправить туристам/)), ctx());
       // Чата у туриста нет: успехом это не названо.
       expect(done.text).toContain('Предложение не дошло');
+      // Старая «Отмена» из того же чата: предложение уже ушло, отменённым его не называют.
+      const stale = await f.reschedulePress(await parse(button(review, /^Отмена$/)), ctx());
+      expect(stale.text).not.toContain('отменён');
+      expect(stale.text).toContain('Предложение не дошло');
+    });
+
+    it('карточка ответа: имя — владельцу в MAX, менеджеру команды — без имени и кнопок', async () => {
+      await booking('confirmed', 701);
+      await sendDraft();
+      await press(buttonOf('701', new RegExp(`^${await words(day(5))}`)), 701);
+      const { id } = await one<{ id: string }>('SELECT id::text FROM departure_reschedule_requests WHERE tour_id = $1', [tour]);
+      const f = await flow();
+      expect(await f.requestScreen(ctx(), id)).toMatchObject({ text: expect.stringContaining(NAME), pd: true });
+      const member = await f.requestScreen(ctx({ owner: false }), id);
+      expect(member).toMatchObject({ text: expect.stringContaining(f.RESCHEDULE_OWNER_ONLY), pd: false });
+      expect(member.text).not.toContain(NAME);
+      expect(member.rows.flat().some((b) => /Подтвердить/.test(b.text))).toBe(false);
     });
 
     const headersFor = async (platform: 'max' | 'telegram', messengerId: number): Promise<Headers> => {
@@ -369,6 +448,16 @@ withPg('перенос выезда: от предложения до новой
       const member = await headersFor('telegram', 4003);
       expect((await m.writeMove(member, startInput, { query })).outcome).toBe('owner_only');
       expect(await m.readToday(member, { query })).toMatchObject({ outcome: 'ok', owner: false });
+      // Плитка «Выезды завтра» считает и выезд, на который есть только заявка.
+      const withLead = tour;
+      tour = await newTour();
+      await lead();
+      const { readPartnerView } = await import('@/lib/miniapp/partner');
+      const listed = await m.readToday(max, { query });
+      const room = await readPartnerView(max, { role: 'operator' }, { query });
+      if (listed.outcome !== 'ok' || room.outcome !== 'ok') throw new Error(`${listed.outcome} ${room.outcome}`);
+      expect(room.counts.tomorrow).toBe(listed.days[0]!.departures.length);
+      tour = withLead;
       const started = await m.writeMove(max, startInput, { query });
       if (started.outcome !== 'ok' || started.step !== 'dates') throw new Error(started.outcome);
       expect(started.days.find((d) => d.date === D)?.block ?? 'original').toBe('original');
@@ -383,6 +472,18 @@ withPg('перенос выезда: от предложения до новой
       const tg = await m.readMove(await headersFor('telegram', 4002), { offer: started.offer.id }, { query });
       expect(JSON.stringify(tg)).not.toContain(NAME);
       expect(JSON.stringify(tg)).toContain('Заявка');
+      expect(await m.writeMove(max, { action: 'cancel', offer: started.offer.id }, { query })).toMatchObject({ outcome: 'ok', step: 'sent' });
+      // Ответ туриста: владелец видит имя и кнопку, менеджер — саму заявку без того и другого.
+      const { token } = await one<{ token: string }>('SELECT token::text FROM departure_reschedule_recipients WHERE offer_id = $1', [started.offer.id]);
+      const { reschedulePayload } = await import('@/lib/requests/reschedule/rules');
+      await press(reschedulePayload(token, { kind: 'date', date: day(5) }), 701);
+      const mine = async (h: Headers) => {
+        const v = await m.readToday(h, { query });
+        if (v.outcome !== 'ok') throw new Error(v.outcome);
+        return v.requests.find((r) => r.answer.includes('выбирает') && r.confirm !== undefined && r.tour === 'Два вулкана');
+      };
+      expect(await mine(max)).toMatchObject({ own: true, name: NAME, confirm: expect.stringContaining('Подтвердить') });
+      expect(await mine(member)).toMatchObject({ own: false, name: null, confirm: null });
     });
 
     it('удаление аккаунта стирает чат получателя, ответ партнёру остаётся', async () => {

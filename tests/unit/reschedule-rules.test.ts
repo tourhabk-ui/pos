@@ -50,7 +50,7 @@ describe('выбор и слова', () => {
 
 describe('кнопки туриста', () => {
   it('туда и обратно, до 64 байт, без данных заявки', () => {
-    const buttons = touristButtons(TOKEN, { altDates: ['2027-01-06', '2027-01-07', '2027-01-09'], altWarned: [] });
+    const buttons = touristButtons(TOKEN, { altDates: ['2027-01-06', '2027-01-07', '2027-01-09'], altWarned: [] }, true);
     expect(buttons.map((b) => b.text)).toEqual(['6 января (ср)', '7 января (чт)', '9 января (сб)', 'Не смогу в эти даты', 'Написать организатору']);
     for (const b of buttons) expect(Buffer.byteLength(b.payload)).toBeLessThanOrEqual(64);
     expect(parseReschedulePress(buttons[0]!.payload)).toEqual({ token: TOKEN, answer: { kind: 'date', date: '2027-01-06' } });

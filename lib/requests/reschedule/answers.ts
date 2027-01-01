@@ -15,7 +15,7 @@ import { requestKeyHash } from '@/lib/mcp/request-status';
 import type { ChatReply } from '@/lib/requests/request-chat-service';
 import { dayWords, offerParagraphs, parseReschedulePress, type TouristAnswer } from '@/lib/requests/reschedule/rules';
 import { db, logFail } from '@/lib/requests/reschedule/offers';
-import type { Db, SourceKind } from '@/lib/requests/reschedule/sources';
+import { SEAT_OPEN_SQL, type Db, type SourceKind } from '@/lib/requests/reschedule/sources';
 
 const TEXT = {
   unknown: 'Кнопка не распознана — ничего не изменено. Откройте последнее сообщение о переносе.',
@@ -26,6 +26,7 @@ const TEXT = {
   closed: 'Ваша заявка на этот выезд уже закрыта или перенесена — ответ не нужен.',
   notInOffer: 'Этой даты нет в предложении. Выберите одну из дат в последнем сообщении.',
   noChat: 'По этой заявке переписка в чате не подключена. Напишите организатору на странице заявки — ссылка в сообщении о ней — или позвоните по телефону оттуда.',
+  noThread: 'По этой заявке переписки нет. Ответьте кнопкой с датой или «Не смогу в эти даты» — организатор получит ваш ответ.',
 } as const;
 
 const chosenText = (date: string): string =>
@@ -44,7 +45,7 @@ const SOURCE_LIVE_SQL = `CASE r.source_kind
     WHEN 'booking' THEN EXISTS (SELECT 1 FROM operator_bookings b WHERE b.id::text = r.source_id AND b.deleted_at IS NULL
            AND b.booking_status IN ('new', 'confirmed', 'pending_payment') AND b.booking_date = o.original_date)
     WHEN 'seat_request' THEN EXISTS (SELECT 1 FROM tour_seat_requests s WHERE s.id::text = r.source_id
-           AND s.status IN ('pending', 'expired') AND s.tour_date = o.original_date)
+           AND ${SEAT_OPEN_SQL} AND s.tour_date = o.original_date)
     ELSE EXISTS (SELECT 1 FROM leads l WHERE l.id::text = r.source_id
            AND l.status NOT IN ('lost', 'converted', 'cancelled') AND l.source_data->>'date' = to_char(o.original_date, 'YYYY-MM-DD')
            AND NOT EXISTS (SELECT 1 FROM operator_bookings bb WHERE bb.lead_id = l.id AND bb.deleted_at IS NULL))
@@ -173,7 +174,8 @@ export async function pressReschedule(input: {
 
 /** «Написать организатору» — прежняя переписка по заявке, своей здесь нет. */
 async function writeToOrganizer(r: RecipientRow, channel: 'max' | 'telegram', chatId: number): Promise<ChatReply> {
-  if (!r.lead_id || channel !== 'max') return { text: TEXT.noChat, buttons: [] };
+  if (!r.lead_id) return { text: TEXT.noThread, buttons: [] };
+  if (channel !== 'max') return { text: TEXT.noChat, buttons: [] };
   const { myTripWritePayload, pressMyTripWrite } = await import('@/lib/requests/my-trip-write');
   const { armChatWait } = await import('@/lib/requests/request-chat-service');
   const target = { kind: 'lead' as const, id: r.lead_id };

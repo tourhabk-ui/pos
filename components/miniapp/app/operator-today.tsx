@@ -48,8 +48,12 @@ function MoveRequest({ r, onDone }: { r: RequestView; onDone: (text: string) => 
       {r.warnings.map((w) => <p key={w} className="sm">{w}</p>)}
       <p className="sm">{r.note}</p>
       {r.confirm && <ConfirmMove id={r.id} label={r.confirm} onDone={onDone} />}
-      <Link className="btn" href={`${MOVE}other-${r.id}`}><span>{r.confirm ? 'Другая дата' : 'Предложить другие даты'}</span></Link>
-      <BotLink className="btn"><span>Написать<small>в чате бота, в карточке заявки</small></span></BotLink>
+      {r.own ? (
+        <>
+          <Link className="btn" href={`${MOVE}other-${r.id}`}><span>{r.confirm ? 'Другая дата' : 'Предложить другие даты'}</span></Link>
+          <BotLink className="btn"><span>Написать<small>в чате бота, в карточке заявки</small></span></BotLink>
+        </>
+      ) : <p className="sm">Отвечает на заявку владелец кабинета.</p>}
     </div>
   );
 }

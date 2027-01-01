@@ -169,10 +169,11 @@ export function parseReschedulePress(payload: string): { token: string; answer: 
   return isRealDate(date) ? { token, answer: { kind: 'date', date } } : null;
 }
 
-export function touristButtons(token: string, o: Pick<OfferWords, 'altDates' | 'altWarned'>): Array<{ text: string; payload: string }> {
+/** `canWrite` — переписка есть только у заявки: у запроса мест и брони без заявки её нет. */
+export function touristButtons(token: string, o: Pick<OfferWords, 'altDates' | 'altWarned'>, canWrite: boolean): Array<{ text: string; payload: string }> {
   return [
     ...o.altDates.map((d) => ({ text: `${dayButton(d)}${warnedMark(o, d)}`, payload: reschedulePayload(token, { kind: 'date', date: d }) })),
     { text: CANNOT_WORDS, payload: reschedulePayload(token, { kind: 'cannot' }) },
-    { text: WRITE_ORGANIZER, payload: reschedulePayload(token, { kind: 'write' }) },
+    ...(canWrite ? [{ text: WRITE_ORGANIZER, payload: reschedulePayload(token, { kind: 'write' }) }] : []),
   ];
 }

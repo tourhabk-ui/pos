@@ -112,13 +112,13 @@ async function answersScreen(offer: Offer, channel: CabinetChannel): Promise<Cab
 export async function requestScreen(c: RescheduleCtx, id: string, notice?: string): Promise<CabinetScreen> {
   const r = await loadRequest([c.partnerId], id);
   if (!r || r.status !== 'pending') return noticeScreen(r?.status === 'confirmed' ? confirmedWords(r) : GONE);
-  const max = c.channel === 'max';
-  return requestView(r, requestHtml(r, await requestCheck(r), max), c, notice);
+  // Имя туриста — только владельцу и только в MAX: менеджер команды видит карточку без него.
+  return requestView(r, requestHtml(r, await requestCheck(r), c.owner && c.channel === 'max'), c, notice);
 }
 
 function requestView(r: RescheduleRequest, html: string, c: RescheduleCtx, notice?: string): CabinetScreen {
   const rows = c.owner ? requestButtons(r).filter((b) => c.channel === 'max' || b.text !== 'Написать').map((b) => [b]) : [];
-  return withNav([notice ? escapeLine(notice) : null, html, c.owner ? null : RESCHEDULE_OWNER_ONLY], rows, c.channel === 'max');
+  return withNav([notice ? escapeLine(notice) : null, html, c.owner ? null : RESCHEDULE_OWNER_ONLY], rows, c.owner && c.channel === 'max');
 }
 
 // ── Ожидание дат текстом (только MAX — там же, где ожидание поиска) ──────────
@@ -190,9 +190,13 @@ export async function reschedulePress(press: ReschedulePress, c: RescheduleCtx):
         if (press.kind === 'reschedule_dates' || offer.altDates.length < ALT_DATES_MIN) return await datesView(c, offer);
         return await reviewScreen(offer, c.channel);
       }
-      case 'reschedule_cancel':
-        await cancelDraft(actor, press.offerId);
+      case 'reschedule_cancel': {
+        const r = await cancelDraft(actor, press.offerId);
+        if (r.outcome === 'not_found') return noticeScreen(GONE);
+        // Старая «Отмена» после отправки: предложение уже у туристов — показать, как есть.
+        if (r.outcome === 'not_draft') return await sentScreen(r.offer, c.channel);
         return noticeScreen('Перенос отменён: ничего не закрыто и не отправлено.');
+      }
       case 'reschedule_send': {
         const r = await sendOffer(actor, press.offerId, now);
         if (r.outcome === 'not_found') return noticeScreen(GONE);

@@ -20,6 +20,12 @@ export interface Db { query<T extends Row = Row>(sql: string, params?: unknown[]
 const LEAD_TOUR_SQL = `CASE WHEN l.source_data->>'tour_id' ~ '^[0-9]{1,18}$' THEN (l.source_data->>'tour_id')::bigint END`;
 /** Заявка, закрытая для партнёра: отказ, отмена, уже бронь. */
 const LEAD_OPEN_SQL = `l.status NOT IN ('lost', 'converted', 'cancelled')`;
+/**
+ * Запрос мест, который ещё можно переносить: одно правило для списка выездов,
+ * ответа туриста и подтверждения. `answered_at` у ждущего — оператор уже ответил,
+ * и ответ исполняется (1108): через секунды это бронь или отказ.
+ */
+export const SEAT_OPEN_SQL = `(s.status = 'expired' OR (s.status = 'pending' AND s.answered_at IS NULL))`;
 
 /**
  * Живые источники. `$1` — карточки партнёра (uuid[]), `$2` — даты (text[]),
@@ -38,11 +44,12 @@ const SOURCES_SQL = `
            NULL::uuid, s.id, NULL::uuid, NULL::jsonb, s.created_at
       FROM tour_seat_requests s
       JOIN operator_tours ot ON ot.id = s.tour_id AND ot.operator_id = ANY($1::uuid[])
-     WHERE ((s.status = 'pending' AND (s.answered_at IS NOT NULL OR s.deadline_at > NOW()))
+     WHERE ${SEAT_OPEN_SQL}
+       AND ((s.status = 'pending' AND s.deadline_at > NOW())
             -- Срок ответа вышел, пока турист выбирал дату: запрос с действующим предложением жив.
-            OR (s.status IN ('pending', 'expired') AND EXISTS (
+            OR EXISTS (
                   SELECT 1 FROM departure_reschedule_recipients dr
-                   WHERE dr.source_kind = 'seat_request' AND dr.source_id = s.id::text AND dr.superseded_at IS NULL)))
+                   WHERE dr.source_kind = 'seat_request' AND dr.source_id = s.id::text AND dr.superseded_at IS NULL))
        AND s.tour_date = ANY($2::text[]::date[]) AND ($3::bigint IS NULL OR s.tour_id = $3::bigint)
     UNION ALL
     SELECT 'lead', l.id::text, ot.id, (l.source_data->>'date')::date, l.name::text, FALSE,
@@ -158,7 +165,7 @@ export const LOCK_SOURCE_SQL: Readonly<Record<SourceKind, string>> = {
       FROM operator_bookings b WHERE b.id = $1::bigint FOR UPDATE`,
   seat_request: `
     SELECT to_char(s.tour_date, 'YYYY-MM-DD') AS date, s.participants::int AS participants, s.status::text AS status,
-           (s.status = 'expired' OR (s.status = 'pending' AND s.answered_at IS NULL)) AS live, s.tour_id::text AS tour_id
+           ${SEAT_OPEN_SQL} AS live, s.tour_id::text AS tour_id
       FROM tour_seat_requests s WHERE s.id = $1::uuid FOR UPDATE`,
   lead: `
     SELECT l.source_data->>'date' AS date,

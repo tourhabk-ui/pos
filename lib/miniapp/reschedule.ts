@@ -60,12 +60,16 @@ export async function readToday(headers: Headers, deps: Deps): Promise<Denied | 
     // Список заявок «перенос» не должен ронять выезды: его отказ назван отдельно.
     const [data, pending] = await Promise.all([
       loadTodayTrips(ids, now),
-      mine.length === 0 ? [] : loadPendingRequests(mine, now).catch((err: unknown) => { logFail('заявки на перенос не прочитаны', err); return null; }),
+      loadPendingRequests(ids, now).catch((err: unknown) => { logFail('заявки на перенос не прочитаны', err); return null; }),
     ]);
-    const requests = await Promise.all((pending ?? []).slice(0, 10).map(async (r): Promise<RequestView> => ({
-      ...requestCard(r, await requestCheck(r)), id: r.id, name: who.platform === 'max' ? r.name : null,
-      confirm: r.toDate ? `Подтвердить ${dayWords(r.toDate)}` : null,
-    })));
+    // Менеджер команды видит заявку, но без имени и без кнопок: отвечает владелец.
+    const requests = await Promise.all((pending ?? []).slice(0, 10).map(async (r): Promise<RequestView> => {
+      const own = owned.has(r.partnerId);
+      return {
+        ...requestCard(r, await requestCheck(r)), id: r.id, own, name: own && who.platform === 'max' ? r.name : null,
+        confirm: own && r.toDate ? `Подтвердить ${dayWords(r.toDate)}` : null,
+      };
+    }));
     const day = (date: string, label: string): TodayView['days'][number] => ({
       title: `${label}, ${dayWords(date)}`, today: date === data.today,
       departures: data.trips.filter((t) => t.date === date).map((t) => {
@@ -158,9 +162,10 @@ export async function writeMove(
         if (r.offer.altDates.length < ALT_DATES_MIN) return { outcome: 'refused', why: 'Выберите 2–3 другие даты.' };
         return { outcome: 'ok', step: 'review', offer: headOf(r.offer), review: reviewView(r.offer, await offerSources(r.offer), names), names };
       }
-      case 'cancel':
-        await cancelDraft(actor, input.offer);
-        return { outcome: 'cancelled' };
+      case 'cancel': {
+        const r = await cancelDraft(actor, input.offer);
+        return r.outcome === 'not_draft' ? await sentStep(r.offer, names) : { outcome: r.outcome };
+      }
       case 'send': {
         const r = await sendOffer(actor, input.offer, now);
         if (r.outcome === 'sent') return await sentStep(r.offer, names);

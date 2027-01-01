@@ -18,6 +18,7 @@ import { readMiniappSession, sessionCookieFrom } from '@/lib/miniapp/session';
 import { MINIAPP_USER_SQL } from '@/lib/miniapp/my-trip';
 import type { MiniappPlatform } from '@/lib/miniapp/init-data';
 import { kamchatkaDate, isRealDate } from '@/lib/analytics/kamchatka-day';
+import { loadPartnerDepartures, type Db } from '@/lib/requests/reschedule/sources';
 import { closeTourDates } from '@/lib/tours/availability-close';
 import { setObjectBusy } from '@/lib/stay/busy-flow';
 import { setOperatorMark, loadCalendarCars } from '@/lib/rental/car-calendar-store';
@@ -339,16 +340,13 @@ async function operatorCounts(q: Query, cardIds: string[], today: string): Promi
     "SELECT COUNT(*)::int AS n FROM operator_bookings b JOIN operator_tours t ON t.id = b.operator_tour_id" +
     " WHERE t.operator_id = ANY($1::uuid[]) AND b.deleted_at IS NULL AND b.booking_status = 'new' AND b.booking_date >= $2::date",
     [cardIds, today]);
-  // Выезд — «тур + дата», а не бронь: плитка считает то же, что список под ней (#5013).
-  const departures = async (day: string) => count(q,
-    'SELECT COUNT(DISTINCT b.operator_tour_id)::int AS n FROM operator_bookings b JOIN operator_tours t ON t.id = b.operator_tour_id' +
-    " WHERE t.operator_id = ANY($1::uuid[]) AND b.deleted_at IS NULL" +
-    " AND b.booking_status NOT IN ('cancelled', 'rejected', 'no_show') AND b.booking_date = $2::date",
-    [cardIds, day]);
+  // Плитка и список под ней читают выезды одним запросом: счёт не разойдётся (#5013).
+  const tomorrow = addDays(today, 1);
+  const departures = await loadPartnerDepartures({ query: q as Db['query'] }, cardIds, [today, tomorrow]);
   return {
     waiting: waitingSeats + waitingBookings,
-    today: await departures(today),
-    tomorrow: await departures(addDays(today, 1)),
+    today: departures.filter((d) => d.date === today).length,
+    tomorrow: departures.filter((d) => d.date === tomorrow).length,
   };
 }
 

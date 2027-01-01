@@ -255,11 +255,18 @@ function refusedWhy(blocks: ReadonlyMap<string, DayBlock | null>): string | null
   return null;
 }
 
-export async function cancelDraft(actor: OfferActor, offerId: string): Promise<void> {
-  await db.query(
+/** «Отмена» касается только черновика: отправленное предложение ею не отменяется — вернётся оно само. */
+export async function cancelDraft(
+  actor: OfferActor, offerId: string,
+): Promise<{ outcome: 'cancelled' | 'not_found' } | { outcome: 'not_draft'; offer: Offer }> {
+  const { rowCount } = await db.query(
     `UPDATE departure_reschedule_offers SET status = 'cancelled', updated_at = NOW()
       WHERE id = $1::uuid AND partner_id = ANY($2::uuid[]) AND status = 'draft'`, [offerId, [...actor.partnerIds]],
   );
+  if (rowCount === 1) return { outcome: 'cancelled' };
+  const offer = await loadOffer(actor, offerId);
+  if (!offer) return { outcome: 'not_found' };
+  return offer.status === 'cancelled' ? { outcome: 'cancelled' } : { outcome: 'not_draft', offer };
 }
 
 /** Кому уйдёт предложение — для шага «Проверка». */
@@ -381,7 +388,13 @@ export const CLAIM_RECIPIENTS_SQL = `
    WHERE r.id = due.id AND o.id = r.offer_id AND ot.id = o.tour_id
   RETURNING r.id::text AS id, r.token::text AS token, r.channel, r.chat_id, r.offer_id::text AS offer_id,
             ot.title, to_char(o.original_date, 'YYYY-MM-DD') AS original_date, o.reason,
-            o.alt_dates::text[] AS alt_dates, o.alt_warned::text[] AS alt_warned`;
+            o.alt_dates::text[] AS alt_dates, o.alt_warned::text[] AS alt_warned,
+            (r.source_kind = 'lead' OR (r.source_kind = 'booking' AND EXISTS (
+               SELECT 1 FROM operator_bookings b WHERE b.id::text = r.source_id AND b.lead_id IS NOT NULL))) AS can_write`;
+
+/** Захваченное, но не начатое — вернуть как было: попытки не случилось. */
+const RELEASE_SQL = `
+  UPDATE departure_reschedule_recipients SET claimed_until = NULL, attempts = GREATEST(attempts - 1, 0) WHERE id = ANY($1::uuid[])`;
 
 const DELIVERED_SQL = `
   UPDATE departure_reschedule_recipients
@@ -403,7 +416,21 @@ export type SendMessage = (
   to: { channel: 'max' | 'telegram'; chatId: string }, html: string, buttons: Array<{ text: string; payload: string }>,
 ) => Promise<{ ok: true } | { ok: false; code: string }>;
 
-export interface DeliverDeps { send?: SendMessage }
+export interface DeliverDeps {
+  send?: SendMessage;
+  /** После этого момента (мс) новое сообщение не начинается: у крона есть срок. */
+  until?: number;
+}
+
+/** Срок одного сообщения: зависший мессенджер не держит остальных. */
+export const SEND_TIMEOUT_MS = 20_000;
+export const outOfTime = (deps: DeliverDeps): boolean => deps.until !== undefined && Date.now() >= deps.until;
+
+export async function within<T>(p: Promise<T>, ms: number, late: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<T>((resolve) => { timer = setTimeout(() => resolve(late), ms); });
+  return Promise.race([p, limit]).finally(() => clearTimeout(timer));
+}
 
 /** Сообщение туристу в его чат. Код отказа — без текста ошибки: в нём бывает номер чата. */
 export const sendToTourist: SendMessage = async (to, html, buttons) => {
@@ -422,17 +449,21 @@ export const sendToTourist: SendMessage = async (to, html, buttons) => {
 
 /** Разослать недоставленное: одно предложение или всё, что ждёт (крон). */
 export async function deliverOffers(input: { offerId?: string; now?: Date }, deps: DeliverDeps = {}): Promise<{ picked: number; sent: number }> {
+  if (outOfTime(deps)) return { picked: 0, sent: 0 };
   const send = deps.send ?? sendToTourist;
   const { rows } = await db.query<{
     id: string; token: string; channel: 'max' | 'telegram'; chat_id: string; offer_id: string; title: string; original_date: string;
-    reason: string; alt_dates: string[]; alt_warned: string[];
+    reason: string; alt_dates: string[]; alt_warned: string[]; can_write: boolean;
   }>(CLAIM_RECIPIENTS_SQL, [input.offerId ?? null, kamchatkaDate(input.now ?? new Date())]);
   let sent = 0;
+  const done: typeof rows = [];
   for (const r of rows) {
+    if (outOfTime(deps)) break;
+    done.push(r);
     const words = { tourTitle: r.title, originalDate: r.original_date, reason: r.reason, altDates: r.alt_dates, altWarned: r.alt_warned };
     let res: Awaited<ReturnType<SendMessage>>;
     try {
-      res = await send({ channel: r.channel, chatId: r.chat_id }, offerHtml(words), touristButtons(r.token, words));
+      res = await within(send({ channel: r.channel, chatId: r.chat_id }, offerHtml(words), touristButtons(r.token, words, r.can_write)), SEND_TIMEOUT_MS, { ok: false, code: 'timeout' });
     } catch (err) {
       logFail('сообщение туристу не отправлено', err);
       res = { ok: false, code: 'exception' };
@@ -440,9 +471,11 @@ export async function deliverOffers(input: { offerId?: string; now?: Date }, dep
     if (res.ok) sent += 1;
     await db.query(DELIVERED_SQL, [r.id, res.ok, res.ok ? null : res.code.slice(0, 40)]);
   }
-  const offers = [...new Set([...rows.map((r) => r.offer_id), ...(input.offerId ? [input.offerId] : [])])];
+  const left = rows.slice(done.length);
+  if (left.length > 0) await db.query(RELEASE_SQL, [left.map((r) => r.id)]);
+  const offers = [...new Set([...done.map((r) => r.offer_id), ...(input.offerId ? [input.offerId] : [])])];
   if (offers.length > 0) await db.query(OFFER_STATUS_SQL, [offers]);
-  return { picked: rows.length, sent };
+  return { picked: done.length, sent };
 }
 
 // ── Кто ответил ──────────────────────────────────────────────────────────────

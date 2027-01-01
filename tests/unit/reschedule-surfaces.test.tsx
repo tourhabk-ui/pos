@@ -22,7 +22,9 @@ import { pressActionOf } from '@/lib/max/verified-press';
 import { miniAppScreenForStartParam } from '@/lib/miniapp/start-param';
 import { reschedulePayload } from '@/lib/requests/reschedule/rules';
 import { reviewView, sentView } from '@/lib/requests/reschedule/views';
-import type { Offer } from '@/lib/requests/reschedule/offers';
+import { SEND_TIMEOUT_MS, type Offer } from '@/lib/requests/reschedule/offers';
+import { PARTNER_TIMEOUT_MS, RESCHEDULE_START_BUDGET_MS } from '@/lib/requests/reschedule/requests';
+import { maxDuration } from '@/app/api/cron/answer-notices/route';
 
 const ID = '4132a418-d6ec-4ccc-b762-241005023cf8';
 const day = (n: number, over: Record<string, unknown> = {}) => ({ date: `2027-01-${String(n).padStart(2, '0')}`, block: null, warning: false, unchecked: false, requests: false, ...over });
@@ -126,8 +128,20 @@ describe('/m: «Сегодня у оператора»', () => {
     expect((await show({ outcome: 'ok' })).container.textContent).toContain('не прочитались');
   });
 
+  it('менеджер видит заявку «перенос», но без кнопок ответа', async () => {
+    const request = { id: ID, own: false, name: null, title: 'Новая заявка на перенос', answer: 'выбирает 6 января', tour: 'Два вулкана', was: 'было 2 января', answeredAt: 'Ответ: 1 января', note: 'Это заявка, не бронь.', warnings: [], confirm: null };
+    const v = await show(today([], { owner: false, requests: [request] }));
+    const card = v.container.querySelector('[data-move-request]')!;
+    expect(card.textContent).toContain('Отвечает на заявку владелец кабинета');
+    expect(card.querySelectorAll('a, button')).toHaveLength(0);
+  });
+
+  it('сообщение партнёру крон успевает закончить до срока шага', () => {
+    expect(RESCHEDULE_START_BUDGET_MS + Math.max(SEND_TIMEOUT_MS, PARTNER_TIMEOUT_MS)).toBeLessThan(maxDuration * 1000);
+  });
+
   it('предупреждение на новую дату подтверждают вторым нажатием', async () => {
-    const request = { id: ID, name: 'Анна', title: 'Новая заявка на перенос', answer: 'выбирает 6 января', tour: 'Два вулкана', was: 'было 2 января', answeredAt: 'Ответ: 1 января', note: 'Это заявка, не бронь.', warnings: [], confirm: 'Подтвердить 6 января' };
+    const request = { id: ID, own: true, name: 'Анна', title: 'Новая заявка на перенос', answer: 'выбирает 6 января', tour: 'Два вулкана', was: 'было 2 января', answeredAt: 'Ответ: 1 января', note: 'Это заявка, не бронь.', warnings: [], confirm: 'Подтвердить 6 января' };
     const fetch = vi.fn(async (_u: string, init?: RequestInit) => {
       if (!init?.body) return json(today([], { requests: [request] }));
       return json(JSON.parse(String(init.body)).despite
@@ -207,6 +221,8 @@ describe('слова шагов', () => {
     expect(v.withoutMax).toHaveLength(2);
     expect(v.withoutMax[1]).toContain('не дойдёт');
     expect(v.previewButtons[1]).toContain('предупреждение');
+    expect(v.previewButtons).toContain('Написать организатору');
+    expect(reviewView(offer, [{ ...source('max'), leadId: null }], true).previewButtons).not.toContain('Написать организатору');
     expect(JSON.stringify(reviewView(offer, [source(null)], false))).not.toContain('Анна');
   });
 

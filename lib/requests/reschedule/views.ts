@@ -36,7 +36,8 @@ export function reviewView(offer: Offer, sources: readonly DepartureSource[], wi
     ],
     previewTitle: OFFER_TITLE,
     preview: offerParagraphs(offer),
-    previewButtons: [...offer.altDates.map((d) => `${dayButton(d)}${warnedMark(offer, d)}`), CANNOT_WORDS, WRITE_ORGANIZER],
+    previewButtons: [...offer.altDates.map((d) => `${dayButton(d)}${warnedMark(offer, d)}`), CANNOT_WORDS,
+      ...(sources.some((s) => s.leadId) ? [WRITE_ORGANIZER] : [])],
     withoutMax: [...new Set(withoutMax)],
     kept: `Уже полученные заявки на ${date} не отменяются. Решение по каждой — за вами.`,
   };

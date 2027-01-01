@@ -59,7 +59,8 @@ export interface TodayDepartureView {
   offerId: string | null;
 }
 
-export interface RequestView extends RequestCard { id: string; name: string | null; confirm: string | null }
+/** `own` — отвечать на заявку может смотрящий; менеджеру команды она только показана. */
+export interface RequestView extends RequestCard { id: string; own: boolean; name: string | null; confirm: string | null }
 
 export interface TodayView {
   outcome: 'ok';

@@ -20,7 +20,7 @@ import { escapeLine } from '@/lib/text/escape-html';
 import { checkDeparture, situationWords, stampWords, warningTitle, type DepartureCheck } from '@/lib/trips/departure-warnings';
 import { dayWords } from '@/lib/requests/reschedule/rules';
 import type { RequestCard } from '@/lib/requests/reschedule/screen-types';
-import { db, logFail, sendToTourist, type DeliverDeps, type OfferActor } from '@/lib/requests/reschedule/offers';
+import { db, logFail, outOfTime, SEND_TIMEOUT_MS, sendToTourist, within, type DeliverDeps, type OfferActor } from '@/lib/requests/reschedule/offers';
 import { lockSource, MOVE_BOOKING_SQL, MOVE_LEAD_SQL, MOVE_SEAT_SQL, type Db, type SourceKind } from '@/lib/requests/reschedule/sources';
 
 export interface RescheduleRequest {
@@ -179,7 +179,7 @@ export async function confirmRequest(
         await tx.query(MOVE_LEAD_SQL, [request.source.id, to, request.fromDate, actor.via]);
       }
       await tx.query(
-        `UPDATE departure_reschedule_requests SET status = 'confirmed', decided_at = NOW(), decided_by = $2::uuid, decided_via = $3::text WHERE id = $1::uuid`,
+        `UPDATE departure_reschedule_requests SET status = 'confirmed', decided_at = NOW(), decided_by = $2::uuid, decided_via = $3::text, claimed_until = NULL WHERE id = $1::uuid`,
         [id, actor.userId, actor.via],
       );
       moved = true;
@@ -229,18 +229,22 @@ const CLAIM_CONFIRMED_SQL = `
 
 /** «Перенос подтверждён» туристу — один раз; недошедшее повторяет крон. */
 export async function notifyTourists(input: { requestId?: string } = {}, deps: DeliverDeps = {}): Promise<{ picked: number; sent: number }> {
+  if (outOfTime(deps)) return { picked: 0, sent: 0 };
   const send = deps.send ?? sendToTourist;
   const { rows } = await db.query<{
     id: string; channel: 'max' | 'telegram'; chat_id: string; title: string; from_date: string; to_date: string; booked: boolean;
   }>(CLAIM_CONFIRMED_SQL, [input.requestId ?? null]);
   let sent = 0;
+  let picked = 0;
   for (const r of rows) {
+    if (outOfTime(deps)) break;
+    picked += 1;
     const html = [
       '<b>Перенос подтверждён</b>',
       `«${escapeLine(r.title)}»: новая дата выезда — <b>${dayWords(r.to_date)}</b>, было ${dayWords(r.from_date)}.`,
       ...(r.booked ? [] : ['Это дата вашей заявки. Саму заявку организатор подтверждает отдельно.']),
     ].join('\n\n');
-    const res = await send({ channel: r.channel, chatId: r.chat_id }, html, [])
+    const res = await within(send({ channel: r.channel, chatId: r.chat_id }, html, []), SEND_TIMEOUT_MS, { ok: false, code: 'timeout' })
       .catch((err: unknown) => { logFail('сообщение о подтверждении не отправлено', err); return { ok: false as const, code: 'exception' }; });
     if (res.ok) sent += 1;
     await db.query(
@@ -249,12 +253,42 @@ export async function notifyTourists(input: { requestId?: string } = {}, deps: D
         WHERE id = $1::uuid`, [r.id, res.ok],
     );
   }
-  return { picked: rows.length, sent };
+  const left = rows.slice(picked);
+  if (left.length > 0) {
+    await db.query(
+      'UPDATE departure_reschedule_requests SET claimed_until = NULL, tourist_attempts = GREATEST(tourist_attempts - 1, 0) WHERE id = ANY($1::uuid[])', [left.map((r) => r.id)],
+    );
+  }
+  return { picked, sent };
 }
+
+/** Захват: нажатие туриста и крон не пишут партнёру об одном и том же дважды. */
+const CLAIM_PARTNER_SQL = `
+  UPDATE departure_reschedule_requests SET claimed_until = NOW() + INTERVAL '3 minutes'
+   WHERE id = $1::uuid AND status = 'pending' AND partner_notified_at IS NULL AND (claimed_until IS NULL OR claimed_until < NOW())
+  RETURNING id`;
+/** Захват снимается только свой: после подтверждения он уже у сообщения туристу. */
+const PARTNER_TOLD_SQL = `
+  UPDATE departure_reschedule_requests
+     SET partner_notified_at = CASE WHEN $2::boolean THEN NOW() ELSE partner_notified_at END,
+         claimed_until = CASE WHEN status = 'pending' THEN NULL ELSE claimed_until END
+   WHERE id = $1::uuid`;
 
 /** Партнёру: «Новая заявка на перенос». Имя — только в MAX; в Telegram — без имени. */
 export async function notifyPartner(requestId: string): Promise<boolean> {
-  const { rows: [row] } = await db.query<Row>(`${REQUEST_COLUMNS_SQL} WHERE q.id = $1::uuid AND q.status = 'pending' AND q.partner_notified_at IS NULL`, [requestId]);
+  const { rows: [claimed] } = await db.query<{ id: string }>(CLAIM_PARTNER_SQL, [requestId]);
+  if (!claimed) return false;
+  let told = false;
+  try {
+    told = await tellPartner(requestId);
+  } finally {
+    await db.query(PARTNER_TOLD_SQL, [requestId, told]);
+  }
+  return told;
+}
+
+async function tellPartner(requestId: string): Promise<boolean> {
+  const { rows: [row] } = await db.query<Row>(`${REQUEST_COLUMNS_SQL} WHERE q.id = $1::uuid`, [requestId]);
   if (!row) return false;
   const r = toRequest(row);
   const { reachForPartner } = await import('@/lib/partners/reach');
@@ -272,9 +306,7 @@ export async function notifyPartner(requestId: string): Promise<boolean> {
     stubActions: reach.telegramSource === 'partner' ? buttons : [],
     to: { maxChatId: reach.maxChatId, telegramChatId: reach.telegramChatId },
   });
-  const told = (res.channel === 'max' && res.delivered) || res.channel === 'telegram-stub';
-  if (told) await db.query('UPDATE departure_reschedule_requests SET partner_notified_at = NOW() WHERE id = $1::uuid', [requestId]);
-  return told;
+  return (res.channel === 'max' && res.delivered) || res.channel === 'telegram-stub';
 }
 
 const UNTOLD_PARTNERS_SQL = `
@@ -283,6 +315,14 @@ const UNTOLD_PARTNERS_SQL = `
      AND q.created_at BETWEEN NOW() - INTERVAL '12 hours' AND NOW() - INTERVAL '5 minutes'
    ORDER BY q.created_at LIMIT 20`;
 
+/** Письмо партнёру — вместе с проверкой обстановки на новую дату. */
+export const PARTNER_TIMEOUT_MS = 30_000;
+/**
+ * После стольких мс от начала шага крона новое сообщение переноса не начинается:
+ * самое долгое (PARTNER_TIMEOUT_MS) должно кончиться до срока шага, 180 с.
+ */
+export const RESCHEDULE_START_BUDGET_MS = 140_000;
+
 /** Добивка: предложения туристам, подтверждения туристам, заявки партнёрам. Отказ базы — исключение. */
 export async function retryUndelivered(deps: DeliverDeps = {}): Promise<{ offers: number; confirmations: number; partners: number }> {
   const { deliverOffers } = await import('@/lib/requests/reschedule/offers');
@@ -290,6 +330,10 @@ export async function retryUndelivered(deps: DeliverDeps = {}): Promise<{ offers
   const confirmations = await notifyTourists({}, deps);
   const { rows } = await db.query<{ id: string }>(UNTOLD_PARTNERS_SQL);
   let partners = 0;
-  for (const r of rows) if (await notifyPartner(r.id).catch((err: unknown) => { logFail('партнёру не сообщено', err); return false; })) partners += 1;
+  for (const r of rows) {
+    if (outOfTime(deps)) break;
+    const told = notifyPartner(r.id).catch((err: unknown) => { logFail('партнёру не сообщено', err); return false; });
+    if (await within(told, PARTNER_TIMEOUT_MS, false)) partners += 1;
+  }
   return { offers: offers.sent, confirmations: confirmations.sent, partners };
 }
