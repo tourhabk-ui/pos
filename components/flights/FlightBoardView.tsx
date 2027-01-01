@@ -16,6 +16,7 @@
  * Серверный компонент без состояния: проверяется рендером
  * (tests/unit/flight-board.test.tsx).
  */
+import type { ReactNode } from 'react';
 import {
   heldWords, kamchatkaClock, kamchatkaStamp, lateWords, isDisrupted, isBoardStale,
   flightNumbersLabel, flightSearchText, statusBadge, expectedDelayNote,
@@ -241,7 +242,11 @@ function PhoneIcon() {
   );
 }
 
-export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoard; metar?: MetarRead; now?: Date }) {
+export function FlightBoardView({ board, metar, weather, now: nowProp }: {
+  board: PkcBoard; metar?: MetarRead; now?: Date;
+  /** Блок погоды, который страница досылает сама; без него — из `metar`. */
+  weather?: ReactNode;
+}) {
   const now = nowProp ?? new Date();
   const stamp = kamchatkaStamp(board.fetchedAt);
   const loaded = [board.departures, board.arrivals].filter((r): r is Extract<BoardRead, { kind: 'ok' }> => r.kind === 'ok');
@@ -393,7 +398,7 @@ export function FlightBoardView({ board, metar, now: nowProp }: { board: PkcBoar
             )}
           </section>
 
-          {metar && <AirportWeather read={metar} />}
+          {weather ?? (metar && <AirportWeather read={metar} />)}
 
           <FlightTickets />
 
