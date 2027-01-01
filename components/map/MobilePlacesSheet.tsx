@@ -143,7 +143,10 @@ export function MobilePlacesSheet({
   useEffect(() => { if (canTakeArea && chipsRef.current) chipsRef.current.scrollLeft = 0; }, [canTakeArea]);
   // Курсор в пустом поле: вместо списка — недавние, виды и ближайшие.
   const [starting, setStarting] = useState(false);
-  const [nearest, setNearest] = useState(false);
+  // Порядок выбран для своей точки отсчёта: её сменили — он больше не действует.
+  const origin = reach.fromMe ? 'me' : 'city';
+  const [sortedFrom, setSortedFrom] = useState<'me' | 'city' | null>(null);
+  const nearest = sortedFrom === origin;
 
   const query = searchQuery.trim();
   const category = query ? null : categoryOptions.find((c) => c.id === activeFilter && !top16Active) ?? null;
@@ -322,7 +325,7 @@ export function MobilePlacesSheet({
           <button
             type="button"
             aria-pressed={nearest}
-            onClick={() => { setStarting(false); setNearest((v) => !v); }}
+            onClick={() => { setStarting(false); setSortedFrom(nearest ? null : origin); }}
             className={`shrink-0 inline-flex items-center gap-1 min-h-[44px] px-2 rounded-lg text-xs font-semibold ${nearest ? 'text-[var(--accent)] bg-[var(--bg-secondary)]' : 'text-[var(--text-secondary)]'}`}
           >
             <Navigation className="w-3.5 h-3.5" aria-hidden="true" />

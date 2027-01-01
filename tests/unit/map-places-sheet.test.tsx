@@ -167,6 +167,15 @@ describe('шторка списка мест', () => {
     }
   });
 
+  it('выключили свою точку — порядок «Ближе ко мне» не превращается в «Ближе к городу»', async () => {
+    standAt(51.4, 158.6);
+    const s = await openSheetWithMe();
+    fireEvent.click(s.getByRole('button', { name: 'Ближе ко мне' }));
+    fireEvent.click(screen.getByRole('button', { name: /местоположение/i }));
+    expect(s.getByRole('button', { name: 'Ближе к городу' }).getAttribute('aria-pressed')).toBe('false');
+    expect(s.queryByText('Сначала ближе к Петропавловску')).toBeNull();
+  });
+
   it('своя точка включена в Москве — всё равно от города, а не «6 800 км»', async () => {
     standAt(55.75, 37.62);
     const s = await openSheetWithMe();
