@@ -27,7 +27,7 @@
  * снимок только называется: что из названного ещё не проверено, решает
  * lib/safety/road-basis.ts, а приносит фото раннер второй ходкой.
  */
-import { detectRoadRestriction, mchs_zones, saveEvent, type ParseResult, type SeismicEvent } from '@/lib/services/safety/seismic-parser';
+import { detectRoadRestriction, isPastOnlyRoadClosure, mchs_zones, saveEvent, type ParseResult, type SeismicEvent } from '@/lib/services/safety/seismic-parser';
 import { keepingScheduleTerms, withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
 import { detectParkRouteOpening, parkRouteOpeningTitle, unrecognisedOpeningOf, type UnrecognisedRouteOpening } from '@/lib/safety/park-closure';
 import { decodeHtmlEntities } from '@/lib/html/entities';
@@ -224,8 +224,13 @@ const SCHEDULE_PAIR_RE = /открыти[а-яё]*\s+(?:и|или)\s+закры�
 /** «При ограниченной видимости» — погода, а не ограничение проезда. */
 const LOW_VISIBILITY_RE = /ограниченн[а-яё]*\s+видимост[а-яё]*/gi;
 
-/** Строка поста называет закрытие сама, без соседних строк. */
+/**
+ * Строка поста называет закрытие сама, без соседних строк. «Движение было
+ * ограничено» — пояснение в новости об открытии (пост 19198, 14.12), а не
+ * закрытие: вперёд «возобновили движение» такая строка не встаёт.
+ */
 function lineNamesClosure(line: string): boolean {
+  if (isPastOnlyRoadClosure(line)) return false;
   return roadRestrictionOf(line.replace(SCHEDULE_PAIR_RE, ' ').replace(LOW_VISIBILITY_RE, ' ')) !== null;
 }
 
