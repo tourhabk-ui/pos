@@ -295,7 +295,7 @@ export async function POST(req: NextRequest) {
   }
 
   // Показ SOS вместо страницы без сети — пометка строки, а не новый просмотр.
-  // Нет колонки (миграция 1658 не накатана) — просмотр уже записан, метки нет.
+  // Нет колонки (миграция 1661 не накатана) — просмотр уже записан, метки нет.
   const newId = res?.rows[0]?.id ?? null;
   if (newId && parsed.data.offlineSos === true && isSosPath(path)) {
     await pool.query(`UPDATE page_views SET via_offline_sos = TRUE WHERE id = $1`, [newId])
