@@ -1170,6 +1170,7 @@ withPg('числа суток в админке', () => {
     await call('2026-12-09T13:00:00Z', 'h8', 'get_tours');                                // уже 10.12 по Камчатке
     await call('2026-12-09T03:00:00Z', 'hA', 'get_tours', { code: 'nothing_found' });     // тот же вызов пишет и A2A
     await a2a('2026-12-09T03:00:01Z', 'TravelBot', 'hA', { tool: 'get_tours' });
+    await a2a('2026-12-09T02:59:59Z', 'TravelBot', 'hA', { tool: 'get_tours', state: 'failed' }); // сбой — не «пусто»
     await call('2026-12-09T03:00:30Z', 'hA', 'get_tours');                                // а этот ответил делом
     await a2a('2026-12-09T03:00:31Z', 'TravelBot', 'hA', { tool: 'get_tours' });
     await a2a('2026-12-09T03:10:00Z', 'TravelBot', 'hA', { state: 'failed' });
@@ -1205,7 +1206,7 @@ withPg('числа суток в админке', () => {
       ['12-07', 'mcp', 'claude-ai', 'get_tours', 1, 1, null],
       ['12-08', 'mcp', 'claude-ai', 'get_place_info', 1, 1, null],
       ['12-09', 'a2a', '', 'вопрос словами', 1, 1, null],
-      ['12-09', 'a2a', 'TravelBot', 'get_tours', 2, 2, 1],
+      ['12-09', 'a2a', 'TravelBot', 'get_tours', 3, 2, 1],
       ['12-09', 'a2a', 'TravelBot', 'вопрос словами', 1, 0, null],
       ['12-09', 'mcp', '', 'get_tours', 1, 1, 0],
       ['12-09', 'mcp', 'claude-ai', 'get_tours', 2, 2, 1],

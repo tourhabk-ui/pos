@@ -61,7 +61,7 @@ SELECT $3::date, 'a2a', CASE WHEN r.agent = ANY($8::text[]) THEN '' ELSE r.agent
        COUNT(*), COUNT(*) FILTER (WHERE r.ok AND COALESCE(r.state, '') NOT IN ('rejected', 'failed')),
        CASE WHEN BOOL_OR(r.tool = ANY($10::text[]))
              AND $1::timestamptz >= (SELECT MIN(f.created_at) FROM mcp_tool_calls f WHERE f.error_code = $11::text)
-            THEN COUNT(*) FILTER (WHERE m.error_code = $11::text) END
+            THEN COUNT(*) FILTER (WHERE r.ok AND COALESCE(r.state, '') NOT IN ('rejected', 'failed') AND m.error_code = $11::text) END
   FROM a2a_requests r
   LEFT JOIN LATERAL (
     SELECT t.error_code FROM mcp_tool_calls t
