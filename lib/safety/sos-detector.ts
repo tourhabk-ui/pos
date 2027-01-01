@@ -345,25 +345,24 @@ const ADVICE_BY_LANG: Record<SosLang, Record<EmergencyCategory, string>> = {
   zh: CATEGORY_ADVICE_ZH,
 };
 
-/**
- * Вводная «О месте «Узон»: », которую чат ставит перед первым вопросом после
- * прихода с карточки места (#5035, lib/kuzmich/place-question). Правило голого
- * крика о помощи привязано ко всему сообщению (`^…$`), и «О месте «Узон»:
- * Помогите!» его обходило (ревью безопасности PR 5047). Текст проверяется и
- * без этой вводной — защита не зависит от того, что прислал клиент.
- */
-const PLACE_QUESTION_LEAD = /^\s*О месте «[^»\n]{1,120}»:\s*/u;
-
 /** Ищет признаки чрезвычайной ситуации в тексте пользователя. */
 export function detectEmergency(text: string): EmergencyDetection {
   // Порог 2 — голое «SOS» (3 знака) и «救命» (2 знака) обязаны проходить.
   // До 23.11 порог был 3, и китайское «спасите» отбрасывалось до проверки.
   if (!text || text.trim().length < 2) return { detected: false, categories: [] };
-  const bare = text.replace(PLACE_QUESTION_LEAD, '');
-  const texts = bare !== text && bare.trim().length >= 2 ? [text, bare] : [text];
+  // Чат с карточки места добавляет «О месте «…»: » перед первым вопросом.
+  // Проверяем и сам вопрос: иначе голая просьба о помощи («Помогите!») теряется.
+  const candidates = [text];
+  const trimmed = text.trimStart();
+  if (trimmed.startsWith('О месте «')) {
+    for (const m of trimmed.matchAll(/»:\s*/g)) {
+      const rest = trimmed.slice(m.index! + m[0].length).trim();
+      if (rest.length >= 2) candidates.push(rest);
+    }
+  }
   const categories: EmergencyCategory[] = [];
   for (const [category, patterns] of Object.entries(CATEGORY_PATTERNS) as [EmergencyCategory, RegExp[]][]) {
-    if (patterns.some((re) => texts.some((t) => re.test(t)))) categories.push(category);
+    if (patterns.some((re) => candidates.some((candidate) => re.test(candidate)))) categories.push(category);
   }
   return { detected: categories.length > 0, categories };
 }
