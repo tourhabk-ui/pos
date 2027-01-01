@@ -263,13 +263,17 @@ export async function applyImportedRecords(records: readonly AgentImportedPublic
       let wrote = changes.length > 0;
       if (wrote) {
         const { published, planned } = dateColumns(next.status, next.date);
+        // Снимка не было: пишем все поля после заполнения. Иначе пустой utm_sets=[]
+        // не совпадёт с отсутствующим ключом снимка и на следующем заходе замрёт.
+        const snapshot = have.snapshot === null ? next : { ...have.snapshot, ...patch };
         await client.query(UPDATE_SQL, [
           have.id, next.title, next.platform, next.platformLabel, next.status, published, planned,
-          next.url, next.canonicalUrl, JSON.stringify(next.utmSets), JSON.stringify({ ...(have.snapshot ?? {}), ...patch }),
+          next.url, next.canonicalUrl, JSON.stringify(next.utmSets), JSON.stringify(snapshot),
           'status' in patch || 'date' in patch,
         ]);
       }
-      if (next.url && have.sourceKey !== publicationSourceKey(next.url)) {
+      // Ключ двигаем только если URL в этой записи действительно записали.
+      if ('url' in patch && next.url && have.sourceKey !== publicationSourceKey(next.url)) {
         const keyed = await client.query(
           `UPDATE pr_publications SET source_key = $2::text WHERE id = $1::bigint AND NOT EXISTS (
              SELECT 1 FROM pr_publications x WHERE x.source_key = $2::text AND x.id <> $1::bigint)`,

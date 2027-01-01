@@ -586,6 +586,57 @@ withPg('PR-студия', () => {
       )).rowCount).toBe(1);
     });
 
+    it('после первого заполнения пустые UTM ещё можно дописать', async () => {
+      const { recordsFromAgent } = await import('@/lib/pr-studio/agent-publications');
+      const { applyImportedRecords } = await import('@/lib/pr-studio/registry-import');
+      await pool.query(
+        `INSERT INTO pr_publications (title, platform, platform_label, status, url, source_key, utm_sets, notes)
+         VALUES ('Без меток', 'habr', 'Хабр', 'published', 'https://habr.com/ru/articles/agent-utm/',
+                 'publications-list:habr.com/ru/articles/agent-utm', '[]'::jsonb, 'ручная строка')`,
+      );
+      const first = recordsFromAgent([{
+        platform: 'Хабр', title: 'Без меток', url: 'https://habr.com/ru/articles/agent-utm/',
+        target_url: 'https://vedarai.ru/tours',
+      }]);
+      if ('error' in first) throw new Error(first.error);
+      await applyImportedRecords(first.records);
+      const second = recordsFromAgent([{
+        platform: 'Хабр', url: 'https://habr.com/ru/articles/agent-utm/',
+        utm_source: 'habr', utm_campaign: 'agent-utm',
+      }]);
+      if ('error' in second) throw new Error(second.error);
+      await applyImportedRecords(second.records);
+      const utm = (await pool.query<{ utm_sets: { source: string | null; campaign: string | null }[] }>(
+        `SELECT utm_sets FROM pr_publications WHERE url = 'https://habr.com/ru/articles/agent-utm/'`,
+      )).rows[0].utm_sets;
+      expect(utm).toEqual([{ source: 'habr', medium: null, campaign: 'agent-utm' }]);
+    });
+
+    it('отклонённая правка URL не двигает ключ и не плодит дубль', async () => {
+      const { recordsFromAgent } = await import('@/lib/pr-studio/agent-publications');
+      const { applyImportedRecords } = await import('@/lib/pr-studio/registry-import');
+      const { publicationSourceKey } = await import('@/lib/pr-studio/publications-import');
+      const original = 'https://habr.com/ru/articles/agent-key/';
+      const first = recordsFromAgent([{
+        platform: 'Хабр', title: 'Ключ цел', url: original, status: 'published',
+      }]);
+      if ('error' in first) throw new Error(first.error);
+      expect(await applyImportedRecords(first.records)).toMatchObject({ inserted: 1 });
+      await pool.query(
+        `UPDATE pr_publications SET url = 'https://habr.com/ru/articles/agent-key-human/' WHERE source_key = $1`,
+        [publicationSourceKey(original)],
+      );
+      const again = recordsFromAgent([{ platform: 'Хабр', title: 'Ключ цел', url: original }]);
+      if ('error' in again) throw new Error(again.error);
+      await applyImportedRecords(again.records);
+      const row = (await pool.query<{ url: string; source_key: string }>(
+        `SELECT url, source_key FROM pr_publications WHERE title = 'Ключ цел'`,
+      )).rows[0];
+      expect(row.url).toBe('https://habr.com/ru/articles/agent-key-human/');
+      expect(row.source_key).toBe(publicationSourceKey(original));
+      expect((await pool.query(`SELECT 1 FROM pr_publications WHERE title = 'Ключ цел'`)).rowCount).toBe(1);
+    });
+
     it('аналитика за date1/date2 — те же блоки, без строк посетителя', async () => {
       const { loadAnalyticsRange } = await import('@/lib/pr-studio/analytics');
       const a = await loadAnalyticsRange('2026-12-20', '2026-12-26', null);
