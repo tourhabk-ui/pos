@@ -11,7 +11,8 @@
  *   - порядок туров — тот, что отдал инструмент (правило 1в), без поднятий;
  *   - цена — теми же словами, что у сайта (словарь PRICE_UNIT_LABELS
  *     подставляется в HTML при сборке, а не переписан руками);
- *   - места — с той же оговоркой, что в тексте («не подтверждены оператором»);
+ *   - наличие — только словами, без числа мест и размера группы (как в тексте
+ *     ответа после #5116: «Есть места», «Мест: нет свободных»);
  *   - ссылка «Открыть на Ведаре» — только на адрес Ведара; заявка из карточки
  *     не отправляется: её отправляет человек на сайте (§0, правило сервера 6).
  *
@@ -37,9 +38,13 @@ export const MCP_APPS_PROTOCOL = '2026-01-26';
 
 export const TOURS_APP_URI = 'ui://vedar/tours.html';
 
-/** Слова о местах — по причине из seats_note; {n} — число мест. */
+/**
+ * Слова о наличии — по причине из seats_note, без числа мест: число мест,
+ * размер группы и цена на человека при полной группе публично не отдаются
+ * (#5105, #5116). Только «есть места» или «нет свободных».
+ */
 export const SEATS_NOTE_WORDS: Readonly<Record<SeatsNote, string>> = {
-  calendar: 'Свободных мест на ближайшую дату: {n}',
+  calendar: 'Есть места',
   vedar_opened: `Мест: ${VEDAR_SEATS_CATALOG_WORDS}`,
   no_schedule: 'Расписания в системе нет — дату и места подтверждает оператор',
   none_free: 'Мест: нет свободных',
@@ -110,7 +115,7 @@ function priceWords(p){
   return u?rub(p.amount)+' '+u:rub(p.amount)+' \\u2014 '+C.unitMissing;
 }
 function day(d){if(typeof d!=='string'||!/^\\d{4}-\\d{2}-\\d{2}$/.test(d))return null;return new Date(d+'T00:00:00Z').toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'}).replace(/\\s*г\\.$/,'');}
-function seatsWords(t){var w=C.seats[t.seats_note]||C.seats.unknown;return w.replace('{n}',String(t.seats));}
+function seatsWords(t){return C.seats[t.seats_note]||C.seats.unknown;}
 function own(url){return typeof url==='string'&&url.indexOf(C.base+'/')===0;}
 function el(tag,cls,text){var e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
 function open(url){if(!own(url))return;request('ui/open-link',{url:url}).catch(function(){window.open(url,'_blank','noopener');});}
@@ -180,7 +185,7 @@ export const MCP_APP_RESOURCES: readonly McpAppResource[] = [
   {
     uri: TOURS_APP_URI,
     name: 'vedar-tours',
-    description: 'Tour cards for get_tours results: price with unit, nearest date, seats caveat, link to the tour page on Vedar',
+    description: 'Tour cards for get_tours results: price with unit, nearest date, availability in words without seat counts, link to the tour page on Vedar',
     mimeType: MCP_APP_MIME,
     html: toursAppHtml,
     meta: TOURS_APP_RESOURCE_META,

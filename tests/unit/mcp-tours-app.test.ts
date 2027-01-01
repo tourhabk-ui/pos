@@ -70,8 +70,8 @@ describe('цвета — токены Ведара', () => {
 function tour(over: Partial<StructuredTour>): StructuredTour {
   return {
     id: 1, title: 'Авачинский вулкан', url: `${BASE}/catalog/tours/1`, operator: 'Местечко Камчатка',
-    price: { amount: 15000, unit: 'per_person', per_person_estimate: null }, duration: '1 день',
-    nearest_free_date: '2027-07-05', any_day_open: null, seats: 4, seats_note: 'calendar',
+    price: { amount: 15000, unit: 'per_person' }, duration: '1 день',
+    nearest_free_date: '2027-07-05', any_day_open: null, seats_note: 'calendar',
     season: { start: null, end: null }, ...over,
   };
 }
@@ -105,9 +105,9 @@ describe('карточка в чате', () => {
     expect(dom.window.document.documentElement.getAttribute('data-theme')).toBe('dark');
 
     const tours = [
-      tour({ id: 2, title: '<img src=x onerror=alert(1)>Халактырский', seats: null, seats_note: 'vedar_opened' }),
-      tour({ id: 1, price: { amount: 48000, unit: 'per_tour', per_person_estimate: 12000 } }),
-      tour({ id: 3, title: 'Чужая ссылка', url: 'https://evil.example/x', price: null, seats: null, seats_note: 'no_schedule', nearest_free_date: null, any_day_open: true }),
+      tour({ id: 2, title: '<img src=x onerror=alert(1)>Халактырский', seats_note: 'vedar_opened' }),
+      tour({ id: 1, price: { amount: 48000, unit: 'per_tour' } }),
+      tour({ id: 3, title: 'Чужая ссылка', url: 'https://evil.example/x', price: null, seats_note: 'no_schedule', nearest_free_date: null, any_day_open: true }),
     ];
     deliver({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { content: [], structuredContent: { text: 't', tours } } });
     const doc = dom.window.document;
@@ -117,7 +117,10 @@ describe('карточка в чате', () => {
     expect(cards[0]!.textContent).toContain(priceWithUnitWords(15000, 'per_person')!);
     expect(cards[1]!.textContent).toContain(priceWithUnitWords(48000, 'per_tour')!);
     expect(cards[0]!.textContent).toContain(SEATS_NOTE_WORDS.vedar_opened);
-    expect(cards[1]!.textContent).toContain(SEATS_NOTE_WORDS.calendar.replace('{n}', '4'));
+    expect(cards[1]!.textContent).toContain(SEATS_NOTE_WORDS.calendar);
+    // Даже если в поля когда-нибудь снова попадёт число мест или группы,
+    // карточка его не рисует: наличие — только словами.
+    for (const c of cards) expect(c.querySelector('.note')?.textContent ?? '').not.toMatch(/\d|undefined|\{n\}/);
     expect(cards[2]!.textContent).toContain(SEATS_NOTE_WORDS.no_schedule);
     expect(cards[2]!.textContent).toContain('Цена у оператора');
     expect(cards[2]!.querySelector('a')).toBeNull();
@@ -127,6 +130,22 @@ describe('карточка в чате', () => {
     link.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true }));
     const openReq = sent.find((m) => m.method === 'ui/open-link');
     expect(openReq?.params).toEqual({ url: `${BASE}/catalog/tours/1` });
+  });
+
+  it('число мест и размер группы не рисуются, даже если пришли в полях', async () => {
+    const { dom, deliver } = mount();
+    const stray = [
+      { ...tour({}), seats: 4, group_size: 12, max_group: 12 },
+      { ...tour({ id: 5 }), seats: 0, seats_note: 'none_free' },
+    ];
+    deliver({ jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { structuredContent: { tours: stray } } });
+    const cards = [...dom.window.document.querySelectorAll('article')];
+    expect(cards).toHaveLength(2);
+    expect(cards[0]!.textContent).toContain('Есть места');
+    expect(cards[1]!.textContent).toContain(SEATS_NOTE_WORDS.none_free);
+    const all = dom.window.document.getElementById('app')?.textContent ?? '';
+    expect(all).not.toMatch(/\b(4|12)\b/);
+    expect(all).not.toMatch(/undefined|\{n\}/);
   });
 
   it('пустая страница — слова, а не пустота; чужой отправитель не слушается', async () => {
