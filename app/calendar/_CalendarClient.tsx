@@ -157,7 +157,7 @@ function TourCard({
 
       {/* Мета */}
       <div className="flex items-center gap-3 text-xs flex-wrap" style={{ color: 'var(--text-secondary)' }}>
-        <div data-calendar-meta className="flex items-center gap-3 flex-nowrap whitespace-nowrap shrink-0">
+        <div data-calendar-meta className="flex items-center gap-3 flex-nowrap whitespace-nowrap shrink-0 empty:hidden">
           {tour.durationHours && (
             <span className="flex items-center gap-1 shrink-0">
               <Clock className="w-3 h-3 shrink-0" />
