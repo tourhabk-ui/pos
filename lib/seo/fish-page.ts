@@ -379,6 +379,7 @@ const SITE = 'https://vedarai.ru';
 export function fishArticleJsonLd(
   site: string = SITE,
   dateModified: string = kamchatkaDate(new Date()),
+  image?: string,
 ): Record<string, unknown> {
   const url = `${site}/fish`;
   const published = recordDateIso(FISH_TEXT_REVISION);
@@ -393,7 +394,7 @@ export function fishArticleJsonLd(
     inLanguage: 'ru',
     mainEntityOfPage: { '@type': 'WebPage', '@id': url },
     url,
-    image: `${site}${DEFAULT_OG_IMAGE}`,
+    image: image ?? `${site}${DEFAULT_OG_IMAGE}`,
     author: { '@type': 'Organization', name: FISH_AUTHOR, url: site },
     publisher: org,
     datePublished: published,

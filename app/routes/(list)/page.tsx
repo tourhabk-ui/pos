@@ -13,7 +13,8 @@ import { queryCatalogWithRouteParty, type RoutePartyCatalogResult } from '@/lib/
 import { parseRoutePartyFilter } from '@/lib/search/routes-party';
 import { findToursForQueryCounted } from '@/lib/search/tour-query-match';
 import { ToursForQuery, type ToursForQueryState } from '@/components/search/ToursForQuery';
-import { defaultOgImages } from '@/lib/seo/og-image';
+import { JsonLd } from '@/components/seo/JsonLd';
+import { topicOgImages, topicPageJsonLd } from '@/lib/seo/og-image';
 import { parsePage, routesListIndexing } from '@/lib/seo/catalog-paging';
 import { clampPage } from '@/lib/routes/catalog-return';
 import { withCardExcerpts } from '@/lib/routes/card-excerpt';
@@ -52,7 +53,7 @@ const BASE_METADATA: Metadata = {
   ],
   alternates: { canonical: `${SITE}/routes` },
   openGraph: {
-    images: defaultOgImages(),
+    images: topicOgImages('routes'),
     title: 'Маршруты к вулканам Камчатки — длина и сложность',
     description:
       'Маршруты к вулканам Камчатки: сравните длину и сложность в каталоге. Для первого вулкана обычно выбирают Авачинский или Горелый, сезон — июль–сентябрь.',
@@ -66,6 +67,7 @@ const BASE_METADATA: Metadata = {
     title: 'Маршруты к вулканам Камчатки — длина и сложность',
     description:
       'Маршруты к вулканам Камчатки: сравните длину и сложность в каталоге. Для первого вулкана обычно выбирают Авачинский или Горелый, сезон — июль–сентябрь.',
+    images: topicOgImages('routes').map((i) => i.url),
   },
 };
 
@@ -99,7 +101,7 @@ export async function generateMetadata({ searchParams }: PageProps): Promise<Met
     ...BASE_METADATA,
     alternates: { canonical },
     robots,
-    openGraph: { ...BASE_METADATA.openGraph, images: defaultOgImages(), url: canonical },
+    openGraph: { ...BASE_METADATA.openGraph, images: topicOgImages('routes'), url: canonical },
   };
 }
 
@@ -267,6 +269,12 @@ export default async function RoutesPage({ searchParams }: PageProps) {
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: jsonLdHtml(itemListJsonLd) }}
         />
+      )}
+      {kind === 'route' && page === 1 && !q && !activityType && !difficulty && !hasTours && (
+        <JsonLd data={topicPageJsonLd('routes', {
+          url: `${SITE}/routes`,
+          name: 'Маршруты к вулканам Камчатки — длина и сложность',
+        })} />
       )}
       {/* Без <Suspense>: пустая граница уводит весь список в конец ответа, и первым
           на экране появляется подвал (30.12, tests/unit/list-pages-not-streamed). */}
