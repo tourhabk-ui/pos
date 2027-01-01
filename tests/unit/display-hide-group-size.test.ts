@@ -1,9 +1,10 @@
+import { installPublicDisplayContext as installServerDisplayContext } from '@/lib/text/public-display-server';
 import { describe, it, expect, vi, afterAll } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { hideGroupSizeText, hideGroupSizeData, preserveSafety } from '@/lib/text/hide-group-size';
 import {
-  installPublicDisplayContext, isPublicDisplayRequest, withPublicDisplay,
+  isPublicDisplayRequest, withPublicDisplay,
   publicDisplayResult, publicDisplayArgs, isPublicDisplay, displayCached, withoutPublicDisplay,
 } from '@/lib/text/public-display-context';
 
@@ -102,7 +103,7 @@ describe('показ текстов операторов без размера �
   });
 
   it('определяет публичный запрос HTTP-сервера', async () => {
-    installPublicDisplayContext();
+    installServerDisplayContext();
     const server = http.createServer((_req, res) => {
       setTimeout(() => res.end(String(isPublicDisplay())), 1);
     });

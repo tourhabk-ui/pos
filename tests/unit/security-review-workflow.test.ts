@@ -816,7 +816,7 @@ describe('платное ревью — только где ошибка сто�
       'partner-sites', 'seo', 'facts', 'text', 'ui', 'utils', 'zh', 'mchs-top16.ts', 'share.ts', 'text-links.ts', 'theme.ts',
     ],
     'снимки и видео': ['images', 'media'],
-    'кэш статичных дополнений карточек (в кэш попадает сокращённое публичное имя автора отзыва «Имя Ф.», не полное users.name; без входа и оплаты)': ['cache/static-extras.ts'],
+    'кэш статичных дополнений карточек (в кэш попадает сокращённое публичное имя автора отзыва «Имя Ф.», не полное users.name; без входа и оплаты)': ['cache/static-extras.ts', 'cache/display-cache.ts'],
     'журналы, переписи, качество кода': [
       'errors', 'events', 'funnel', 'log', 'moderation', 'observability', 'quality', 'seo-geo', 'server-errors', 'stats',
     ],

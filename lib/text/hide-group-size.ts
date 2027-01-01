@@ -244,9 +244,14 @@ export function hideGroupSizeText(text: string | null): string | null {
      const next = hideGroupSizeData(parsed);
      return next === parsed ? text : JSON.stringify(next);
    } catch {
-     // Обычный текст.
+     // Обычный текст, который начинается со скобки.
+     return filterLines(text);
    }
  }
+ return filterLines(text);
+}
+
+function filterLines(text: string): string {
  const lines = text.split('\n');
  let changed = false;
  const out: string[] = [];

@@ -106,7 +106,7 @@ function notifyBrokenConfig(fatal: string[]): void {
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME === 'nodejs') {
     // Публичные ответы не показывают размер группы и остаток мест из текстов операторов.
-    const { installPublicDisplayContext } = await import('@/lib/text/public-display-context');
+    const { installPublicDisplayContext } = await import('@/lib/text/public-display-server');
     installPublicDisplayContext();
 
     // Стоп публикаций в Telegram-каналы с 01.01.2027 (владелец 14.12): страховка
