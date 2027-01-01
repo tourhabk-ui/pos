@@ -101,12 +101,17 @@ export const SEA_PLACE_TITLE = /акватори|подрайон|в\s+райо�
  * (ураганный ветер на акваториях)» из-за слова «ураган» считалось сухопутным и
  * висело на Горелом, Мутновском и Вачкажце.
  *
- * Форма — разрешённая, а не список запрещённых слов: ураган опаснее прочего
- * ветра, и «…на акваториях и побережье», «…и в горах», «ветер ураганной силы
- * в районе 11220» остаются у места. Сомнение — в сторону охвата.
+ * Форма — разрешённая и на весь заголовок, от начала до конца, а не список
+ * запрещённых слов: ураган опаснее прочего ветра. «…на акваториях и
+ * побережье», «…и в горах», «(очень сильный ветер, ураганный ветер на
+ * акваториях)» остаются у места: сомнение — в сторону охвата (ревью #5109).
  */
-const HURRICANE_ONLY_AT_SEA =
-  'н[а-яё]*\\s+вет(?:ер|ра)\\s+на\\s+акватори[а-яё]*(?:\\s+и\\s+(?:[а-яё]+\\s+)?волнени[а-яё]*\\s+моря)?\\s*\\)?\\s*\\.?\\s*$';
+export const HURRICANE_AT_SEA_TITLE = new RegExp(
+  '^\\s*(?:экстренное\\s+предупреждение\\s*' +
+  '(?:на\\s+\\d+\\s*(?:[–-]\\s*\\d+\\s*)?[а-яё]+\\s*(?:[–-]\\s*\\d+\\s+[а-яё]+\\s*)?(?:\\d{4}\\s*г\\.?\\s*)?)?\\(\\s*)?' +
+  'ураганн[а-яё]*\\s+вет(?:ер|ра)\\s+на\\s+акватори[а-яё]*' +
+  '(?:\\s+и\\s+(?:опасн[а-яё]*\\s+|сильн[а-яё]*\\s+)?волнени[а-яё]*\\s+моря)?\\s*\\)?\\s*\\.?\\s*$',
+);
 
 /** Суша, названная рядом с акваторией: «на акваториях и побережье», «…и на перевалах». */
 const LAND_PLACE_TITLE =
@@ -114,9 +119,7 @@ const LAND_PLACE_TITLE =
 
 /** LAND_TITLE без ветра — для заголовков, где ветер назван на море. */
 export const LAND_TITLE_NO_WIND = new RegExp(
-  `${LAND_TITLE.source
-    .replace(/^ветер\|ветр\|шквал\|/, '')
-    .replace('ураган|', `ураган(?!${HURRICANE_ONLY_AT_SEA})|`)}|${LAND_PLACE_TITLE}`,
+  `${LAND_TITLE.source.replace(/^ветер\|ветр\|шквал\|/, '')}|${LAND_PLACE_TITLE}`,
 );
 
 /** Морская ли тревога — то же правило, что MARINE_ALERT_SQL. */
@@ -124,6 +127,7 @@ export function isMarineAlert(alertType: string | null | undefined, title: strin
   const t = (title ?? '').toLowerCase();
   if (alertType !== 'weather') return false;
   if (MARINE_TITLE.test(t) && !LAND_TITLE.test(t)) return true;
+  if (HURRICANE_AT_SEA_TITLE.test(t)) return true;
   // Ветер на акватории / в морском подрайоне — морской (#3932).
   return SEA_PLACE_TITLE.test(t) && !LAND_TITLE_NO_WIND.test(t);
 }
@@ -192,6 +196,7 @@ export const MARINE_ALERT_SQL = `(
   AND (
     (lower(COALESCE(ea.title, '')) ~ $marine$${MARINE_TITLE.source}$marine$
      AND lower(COALESCE(ea.title, '')) !~ $land$${LAND_TITLE.source}$land$)
+    OR lower(COALESCE(ea.title, '')) ~ $hurr$${HURRICANE_AT_SEA_TITLE.source}$hurr$
     OR (lower(COALESCE(ea.title, '')) ~ $sea$${SEA_PLACE_TITLE.source}$sea$
      AND lower(COALESCE(ea.title, '')) !~ $landnw$${LAND_TITLE_NO_WIND.source}$landnw$)
   )
