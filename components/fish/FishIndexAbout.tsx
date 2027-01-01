@@ -57,7 +57,7 @@ function SectionBlock({
 
   if (fold) {
     return (
-      <section id={id} className={id === 'gde-lovit' ? 'mt-4 scroll-mt-[76px]' : 'mt-4'}>
+      <section id={id} className={id === 'kakuyu-rybu' ? 'mt-4 scroll-mt-[calc(var(--header-bottom,64px)+8px)]' : id === 'gde-lovit' ? 'mt-4 scroll-mt-[76px]' : 'mt-4'}>
         <details className="fish-fold">
           <summary>
             <h2 style={{ fontFamily: 'var(--font-playfair)' }}>{heading}</h2>
