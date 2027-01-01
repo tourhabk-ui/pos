@@ -366,6 +366,11 @@ ${writeToolRequirementsEn()}
 
 ${planLines}
 
+## Markdown-версии статей
+
+- [Горячие источники Камчатки в Markdown](${BASE}/articles/goryachie-istochniki.md)
+- [Зима на Камчатке в Markdown](${BASE}/articles/zima.md)
+
 ## Летопись Камчатки (статьи с источниками)
 
 Оглавление: ${BASE}/letopis. У каждой статьи — список источников внизу страницы; цитируй статью, а не пересказывай по памяти.

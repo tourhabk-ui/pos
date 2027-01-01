@@ -25,6 +25,7 @@ import {
 import { FISH_BY_ID, FISH_SPECIES } from '@/lib/fish-species';
 import { landingBySlug } from '@/lib/landings/landings';
 import { isMarkdownPilotPath, markdownCanonicalUrl } from '@/lib/seo/markdown-negotiation';
+import { addAvachinskyMarkdownBlocks, fishFormatsMarkdown } from '@/lib/seo/eskiz-markdown';
 
 const SITE = 'https://vedarai.ru';
 
@@ -87,6 +88,7 @@ function buildFishMarkdown(): string {
       `# ${FISH_PAGE_H1}`,
       FISH_LEAD,
       FISH_KING_SALMON_ANSWER,
+      fishFormatsMarkdown(),
       ...sections,
       `## Виды рыб в справочнике\n\n${species}`,
       `## ${FISH_FAQ_HEADING}\n\n${faq}`,
@@ -169,11 +171,15 @@ function buildForelMarkdown(): string {
 
 function buildLandingMarkdown(slug: string, path: string): string {
   const l = landingBySlug(slug);
+  const content = (text: string) => replaceLiveMarks(
+    slug === 'voshozhdenie-na-avachinskij-vulkan' ? addAvachinskyMarkdownBlocks(text) : text,
+    path,
+  );
   return finish(
     [
       `# ${l.h1}`,
-      replaceLiveMarks(l.before, path),
-      replaceLiveMarks(l.after, path),
+      content(l.before),
+      content(l.after),
     ],
     path,
   );
