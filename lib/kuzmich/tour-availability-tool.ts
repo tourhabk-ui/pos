@@ -43,9 +43,15 @@ import { loadClosedDays, tripEnd, tripHitsClosed } from '@/lib/tours/closed-days
 import { readCalendarDate, type CalendarDateRead } from '@/lib/analytics/kamchatka-day';
 import { McpUserError } from '@/lib/mcp/jsonrpc';
 import { loadTourGroupFacts, shortDateOutcome } from '@/lib/mcp/booking-capacity';
-import { VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_NO_PEOPLE_NOTE, VEDAR_SEATS_SHORT_NOTE, VEDAR_SEATS_TAG, groupDateForAgent, seatsForAgent } from '@/lib/tours/seats-origin';
+import { VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_NO_PEOPLE_NOTE, VEDAR_SEATS_SHORT_NOTE, VEDAR_SEATS_TAG, groupDateForAgent, seatsForAgent as seatsForAgentOriginal } from '@/lib/tours/seats-origin';
+import { isPublicTourOutput } from '@/lib/mcp/public-tour-output';
 
 export { groupTotalLabel, type GroupTotal } from '@/lib/tours/group-total';
+
+function seatsForAgent(remaining: number, vedar: boolean | null | undefined): string {
+  if (isPublicTourOutput() && vedar !== true) return remaining > 0 ? 'есть места' : 'нет мест';
+  return seatsForAgentOriginal(remaining, vedar);
+}
 
 export interface ResolvedTour {
   id: number;

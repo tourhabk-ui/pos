@@ -120,11 +120,12 @@ const FETCH_ROW = {
 };
 
 describe('MCP fetch tour:', () => {
-  it('TRUE — «Группа не ограничена (одна заявка на сайте — до 10 человек).»', async () => {
+  it('TRUE — публичный fetch не называет размер группы', async () => {
     query.mockResolvedValueOnce({ rows: [{ ...FETCH_ROW, group_size_unlimited: true }] });
     const doc = await fetchDocument('tour:78', 'https://vedarai.ru');
     expect(query.mock.calls[0][0]).toContain('ot.group_size_unlimited');
-    expect(doc.text).toContain('Группа не ограничена (одна заявка на сайте — до 10 человек).');
+    expect(doc.text).not.toContain('Группа не ограничена');
+    expect(doc.text).not.toContain('одна заявка на сайте — до 10 человек');
   });
   it('FALSE — о группе молчит, как до 1342 (число не выдаётся агенту фактом)', async () => {
     query.mockResolvedValueOnce({ rows: [{ ...FETCH_ROW, max_participants: 15, group_size_unlimited: false }] });

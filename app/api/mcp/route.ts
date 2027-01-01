@@ -30,6 +30,7 @@
  * нажатием «Есть места» в мессенджере.
  */
 
+import { isPublicTourOutput, withPublicTourOutput } from '@/lib/mcp/public-tour-output';
 import { localizeToolArgs, toolLangNote } from '@/lib/mcp/query-lang';
 import { zhPlaceNamesNote } from '@/lib/zh/place-names';
 import { wantsYuan, withYuan } from '@/lib/mcp/yuan-hint';
@@ -74,7 +75,7 @@ import {
 } from '@/lib/mcp/input-refusal';
 import { issueTestKey, testRunText, writeStructured, type IssuedWrite, type WriteError } from '@/lib/mcp/test-run';
 import type { TourPlaceEntry } from '@/lib/mcp/place-status-schema';
-import { loadTourGroupFacts, groupOverSeats, groupOverSeatsLine, type GroupOverSeats } from '@/lib/mcp/booking-capacity';
+import { loadTourGroupFacts, groupOverSeats, groupOverSeatsLine, publicGroupOverSeats, publicGroupOverSeatsLine, type GroupOverSeats } from '@/lib/mcp/booking-capacity';
 import { SLOTS_ORIGIN_PLATFORM, VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_LEAD_NOTE, VEDAR_SEATS_REQUEST_TEXT, VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
 import { PLATFORM_CLOSED_LEAD_NOTE, otherCompaniesInTime, otherCompaniesNote, platformClosedAccepted, platformClosedTrial } from '@/lib/mcp/booking-closed-date';
 import { isClosedByPlatform } from '@/lib/tours/date-closure';
@@ -813,7 +814,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
       const nearest = (await fetchAvailabilityForTour(String(tour.id), today, horizon, cache))
         .filter((s) => s.remaining >= participants)
         .slice(0, 5);
-      const nearestWords = nearest.map((s) => `${s.date} (${s.vedarSeats === true ? VEDAR_SEATS_TAG : `${s.remaining} мест`})`);
+      const nearestWords = nearest.map((s) => `${s.date} (${s.vedarSeats === true ? VEDAR_SEATS_TAG : isPublicTourOutput() ? 'есть места' : `${s.remaining} мест`})`);
       // Пометку дат Ведара объясняем один раз на ответ: здесь, у ближайших дат,
       // а список других компаний ниже её тогда не повторяет.
       const vedarNearest = nearest.some((s) => s.vedarSeats === true);
@@ -823,7 +824,8 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
       const short = remaining === 0 ? 'нет свободных мест'
         // Число мест назвал Ведар (1543): его не называем, а «занято бронями» — только если брони есть.
         : vedarSeats ? `мест на ${participants} чел. не хватает${(slots[0]?.bookedSlots ?? 0) > 0 ? ', часть уже занята бронями' : ''}: число мест на дате назвал Ведар, а не оператор, и оператор его не подтверждал`
-        : `только ${remaining} мест, а нужно ${participants}`;
+        : isPublicTourOutput() ? `мест на ${participants} чел. не хватает`
+          : `только ${remaining} мест, а нужно ${participants}`;
       return notCreated(ctx, 'no_seats', `На ${date} у тура "${tour.title}" ${short} — заявка не создана. ` +
         (nearestWords.length > 0 ? `Ближайшие даты с местами: ${nearestWords.join(', ')}.`
           : others ? 'В ближайшие 30 дней подходящих дат у этого тура нет.' : 'В ближайшие 30 дней подходящих дат нет — предложите другой тур.')
@@ -853,10 +855,10 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
 
   const trial = stopForTest(ctx, BOOKING_REQUEST_TOOL.name, 'lead', 'operator', parsed.data.consent,
     group
-      ? `запрос оператору на всю группу: тур "${tour.title}" (ID${tour.id}), ${date}, участников ${participants} — ${groupOverSeatsLine(group)}`
+      ? `запрос оператору на всю группу: тур "${tour.title}" (ID${tour.id}), ${date}, участников ${participants} — ${isPublicTourOutput() ? publicGroupOverSeatsLine(group) : groupOverSeatsLine(group)}`
       : platformClosed ? platformClosedTrial({ title: tour.title, id: tour.id, date, participants })
       : `заявка оператору на тур "${tour.title}" (ID${tour.id}), ${date}, участников ${participants}; `
-        + (vedarSeats ? `${VEDAR_SEATS_TAG} — дату открыл Ведар.` : `сейчас на эту дату свободно ${remaining} мест.`),
+        + (vedarSeats ? `${VEDAR_SEATS_TAG} — дату открыл Ведар.` : isPublicTourOutput() ? 'сейчас на эту дату есть места.' : `сейчас на эту дату свободно ${remaining} мест.`),
     'оператору тура');
   // Проба говорит о парке и месте тура то же, что настоящая заявка.
   if (trial) return trial + parkNote + placeNote + planAttachNote(planAttach);
@@ -885,12 +887,12 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
   // только от тура, не от телефона — ответ повтора и новой заявки одинаков.
   const operatorReach = await operatorReachOf(tour.operator_id ?? null);
   const accepted = (group
-    ? `Заявка оператору отправлена запросом на всю группу: "${tour.title}", ${date} — ${groupOverSeatsLine(group)} `
+    ? `Заявка оператору отправлена запросом на всю группу: "${tour.title}", ${date} — ${isPublicTourOutput() ? publicGroupOverSeatsLine(group) : groupOverSeatsLine(group)} `
       + 'Места не закреплены: оператор скажет, возьмёт ли всю группу (ещё машины, несколько выездов). '
       + `Он перезвонит по телефону ${phone}. Если он откажет, заявку на группу увидят другие операторы того же вида туров. `
       + 'Это заявка, не оплата.'
     : platformClosed ? platformClosedAccepted({ title: tour.title, date, phone })
-    : `Заявка оператору принята: "${tour.title}", ${date}. ${vedarSeats ? VEDAR_SEATS_REQUEST_TEXT : `Сейчас на эту дату свободно ${remaining} мест.`} `
+    : `Заявка оператору принята: "${tour.title}", ${date}. ${vedarSeats ? VEDAR_SEATS_REQUEST_TEXT : isPublicTourOutput() ? 'Сейчас на эту дату есть места.' : `Сейчас на эту дату свободно ${remaining} мест.`} `
       + `Оператор перезвонит по телефону ${phone}, подтвердит заявку и состав группы — если число людей или пожелания изменились, `
       + 'человеку стоит сказать об этом при звонке. Это заявка, не оплата.')
     + parkNote
@@ -1784,7 +1786,9 @@ export async function runPublicTool(call0: PublicToolCall): Promise<PublicToolOu
   // отказ со списком имён.
   const alias = resolveToolAliasDetailed(call0.toolName);
   const call = alias && alias.kind ? { ...call0, toolName: alias.name, aliasKind: alias.kind } : call0;
-  return withLeadEntry({ entry: leadEntryOf(call), tool: call.toolName }, () => runPublicToolCore(call));
+  const entry = leadEntryOf(call);
+  const run = () => withLeadEntry({ entry, tool: call.toolName }, () => runPublicToolCore(call));
+  return entry === 'mcp' || entry === 'a2a' ? withPublicTourOutput(run) : run();
 }
 
 async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcome> {
@@ -1969,7 +1973,7 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
     const structured = isWrite
       ? {
         ...writeStructured(testRun, asDraft ? [] : ctx.issued ?? [], {
-          places: ctx.places ?? [], group: ctx.group,
+          places: ctx.places ?? [], group: ctx.group && isPublicTourOutput() ? publicGroupOverSeats(ctx.group) : ctx.group,
           // Отказ — полем, только когда заявки нет вовсе: у поездки часть могла пройти.
           error: ctx.draftReached || (ctx.issued ?? []).length > 0 ? undefined : ctx.notCreated,
         }),

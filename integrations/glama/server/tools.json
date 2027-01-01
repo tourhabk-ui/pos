@@ -2084,8 +2084,6 @@
             "required": [
               "code",
               "tour_id",
-              "seats_on_date",
-              "tour_max",
               "participants"
             ]
           },
@@ -3112,8 +3110,6 @@
             "required": [
               "code",
               "tour_id",
-              "seats_on_date",
-              "tour_max",
               "participants"
             ]
           },
