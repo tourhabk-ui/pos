@@ -9,7 +9,7 @@ import { useState, useEffect, useCallback } from 'react';
 import type { RegionId } from '@/lib/geo/regions';
 import { REGIONS } from '@/lib/geo/regions';
 import { probeCoverage, type CoverageReport } from '@/lib/offline/coverage';
-import { deletePackUrls, releasablePackUrls, savedRouteMapUrls } from '@/lib/offline/pack-ownership';
+import { deletePackUrls, otherPackHolders, releasablePackUrls } from '@/lib/offline/pack-ownership';
 import {
   saveRegion,
   getRegion,
@@ -57,16 +57,6 @@ const EMPTY_PROGRESS: DownloadProgress = { done: 0, failed: 0, total: 0, percent
 
 /** Регионы, которые качаются сейчас: экраны показывают их в трёх местах, а закачка — одна. */
 const running = new Set<RegionId>();
-
-/** Кто ещё держит файлы карты: другие регионы, полевые пакеты, карты маршрутов. */
-async function otherPackHolders(regionId: RegionId): Promise<string[][]> {
-  const [regions, packs] = await Promise.all([listRegions(), listFieldPackRecords()]);
-  return [
-    ...regions.filter((m) => m.id !== regionId).map((m) => m.fileUrls ?? []),
-    ...packs.map((p) => (p.manifest as { tiles?: { sampleUrls?: string[] } | null } | null)?.tiles?.sampleUrls ?? []),
-    ...savedRouteMapUrls(),
-  ];
-}
 
 export function useOfflineRegion(regionId: RegionId): UseOfflineRegionReturn {
   const [status, setStatus] = useState<DownloadStatus>('idle');
@@ -248,7 +238,7 @@ export function useOfflineRegion(regionId: RegionId): UseOfflineRegionReturn {
       //    Не смогли прочитать соседей — не стираем: место дешевле дыры в карте.
       try {
         const meta = await getRegion(regionId);
-        if (meta?.fileUrls) await deletePackUrls(releasablePackUrls(meta.fileUrls, await otherPackHolders(regionId)));
+        if (meta?.fileUrls) await deletePackUrls(releasablePackUrls(meta.fileUrls, await otherPackHolders({ regionId })));
       } catch (err) {
         console.error('[offline] файлы карты региона не удалены:', err instanceof Error ? err.message : err);
       }

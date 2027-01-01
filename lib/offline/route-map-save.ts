@@ -36,7 +36,7 @@ export interface RouteMapPlan {
   bufferKm: number | null;
   urls: string[];
   /** Файлы своих пакетов (24.09) — то, что кнопка кладёт в телефон. */
-  files: PackFile[];
+  files: Array<PackFile & { bytes: number | null }>;
   /** Сколько файлов хранилище не назвало по весу: МБ на кнопке — нижняя граница. */
   unknownSize: number;
   /**
@@ -161,7 +161,7 @@ export async function planRouteMap(routeId: string, regionPacks: readonly Region
         coverage: 'packs',
         bufferKm: null,
         urls: sized.map(f => f.url),
-        files: sized.map(({ url, kind, pack }) => ({ url, kind, pack })),
+        files: sized.map(({ url, kind, pack, bytes }) => ({ url, kind, pack, bytes })),
         unknownSize: unknown,
         facts: routeFactsFromBundle(data),
       },

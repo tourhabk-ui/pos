@@ -3,6 +3,7 @@
 import { pageContainer } from '@/lib/layout/page-width';
 import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
+import { AutoMapsSection } from '@/components/Offline/AutoMapsSection';
 import { REGIONS_LIST } from '@/lib/geo/regions';
 import { getStorageEstimate, listRegions, type RegionMeta } from '@/lib/offline/db';
 
@@ -125,6 +126,8 @@ export default function OfflineManagePage() {
             </p>
           )}
         </section>
+
+        <AutoMapsSection />
 
         {/* How it works */}
         <section className="rounded-xl border border-[var(--accent)]/20 bg-[var(--accent)]/5 px-4 py-3 text-sm space-y-1">
