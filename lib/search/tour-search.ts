@@ -17,7 +17,7 @@ import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
 import { keepsScheduleSql } from '@/lib/tours/schedule';
 import { compareTourOffers, offerOrderDay, orderOffersByCompanyTurns, pinnedOfferDay } from '@/lib/tours/offer-order';
 import { z } from 'zod';
-import { unstable_cache } from 'next/cache';
+import { unstable_cache } from '@/lib/cache/display-cache';
 import { pool } from '@/lib/db-pool';
 import { tourHeroImageSql } from '@/lib/tours/hero-image';
 import { publicTourSql } from '@/lib/tours/public-visibility';

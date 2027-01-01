@@ -20,7 +20,19 @@ import { photoSrc } from '@/lib/images/variant';
 
 const ROW = 'grid grid-cols-[repeat(var(--n),minmax(0,1fr))] lg:grid-cols-[11rem_repeat(var(--n),minmax(0,1fr))]';
 
-export function CompareTable({ data }: { data: CompareTableData }) {
+function CompareOfflinePhoto({ photo }: { photo: string | null | undefined }) {
+  const [failed, setFailed] = useState(false);
+  if (photo && !failed) {
+    return <Image src={photoSrc(photo, 640)} alt="" fill className="object-cover" sizes="(max-width: 1024px) 50vw, 25vw" onError={() => setFailed(true)} />;
+  }
+  return (
+    <span className="absolute inset-0 flex items-center justify-center px-2 text-center text-[13px] leading-snug text-[var(--text-secondary)]">
+      Фото без сети недоступно
+    </span>
+  );
+}
+
+export function CompareTable({ data, offline = false }: { data: CompareTableData; offline?: boolean }) {
   const { columns, rows } = data;
   const [onlyDiff, setOnlyDiff] = useState(false);
   const [stripShown, setStripShown] = useState(false);
@@ -98,7 +110,7 @@ export function CompareTable({ data }: { data: CompareTableData }) {
                 return (
                   <div role="columnheader" key={c.id} className="flex flex-col gap-2 p-3 lg:p-4 min-w-0">
                     <div className="relative aspect-[4/3] lg:aspect-[16/9] overflow-hidden rounded-lg bg-[var(--bg-hover)]">
-                      {c.photo && (
+                      {offline ? <CompareOfflinePhoto key={c.photo ?? ''} photo={c.photo} /> : c.photo && (
                         <Image src={photoSrc(c.photo, 640)} alt="" fill className="object-cover" sizes="(max-width: 1024px) 50vw, 25vw" />
                       )}
                       <Link
