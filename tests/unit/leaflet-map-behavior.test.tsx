@@ -279,17 +279,16 @@ describe('плашка об отказе геолокации — над пол�
 // 01.01: тёмная пелена на всю карту закрывала места и линии, о которых сама
 // говорила «на месте», — без связи карта была чёрным экраном.
 describe('подложка не пришла', () => {
-  it('об этом говорит плашка под полосой вызывающего, а не пелена поверх точек', async () => {
-    const { container, rerender } = await mounted(<LeafletMap markers={MARKERS} height="600px" topInset={120} />);
+  it('об этом говорит плашка ниже середины карты, а не пелена поверх точек', async () => {
+    const { container } = await mounted(<LeafletMap markers={MARKERS} height="600px" />);
     for (let i = 0; i < 40; i++) h.state.tileError?.();
     const note = container.querySelector('[data-tiles-missing]') as HTMLElement | null;
-    expect(note?.textContent).toMatch(/Подложка не загрузилась\. Точки и линии на месте/);
+    expect(note?.textContent).toMatch(/Подложка не загрузилась, точки и линии на месте/);
     expect(container.querySelectorAll('[data-tiles-missing]')).toHaveLength(1);
+    // Не на всю карту, не под панелями верха (легенда планера, приборы на
+    // маршруте) и не на точке «вы здесь» в центре.
     expect(note?.style.bottom).toBe('');
-    const inset = () => (note?.parentElement as HTMLElement).style.getPropertyValue('--map-top-inset');
-    expect(inset()).toBe('120px');
-    rerender(<LeafletMap markers={MARKERS} height="600px" topInset={0} />);
-    expect(inset()).toBe('0px');
+    expect(note?.style.top).toBe('calc(50% + 28px)');
   });
 });
 

@@ -719,13 +719,15 @@ export default function LeafletMap({
           errorOverlay = document.createElement('div');
           // Плашка, а не пелена на всю карту (01.01): пелена закрывала на 82%
           // те самые точки, линии и границы, про которые говорит «на месте».
+          // Чуть ниже середины: верх и низ карты заняты панелями экранов
+          // (легенда планера, приборы на маршруте), а в центре — «вы здесь».
           errorOverlay.setAttribute('role', 'status');
           errorOverlay.dataset.tilesMissing = '';
           errorOverlay.style.cssText =
-            'position:absolute;left:12px;right:64px;top:calc(28px + var(--map-top-inset, 0px));' +
-            'padding:8px 12px;border-radius:8px;font-size:12px;line-height:1.4;' +
+            'position:absolute;left:12px;right:12px;top:calc(50% + 28px);margin:0 auto;width:fit-content;text-align:center;' +
+            'padding:4px 10px;border-radius:8px;font-size:12px;line-height:1.4;' +
             'background:rgba(13,17,23,0.92);color:#f0f6fc;z-index:1000;pointer-events:none;';
-          errorOverlay.textContent = 'Подложка не загрузилась. Точки и линии на месте — они не из неё.';
+          errorOverlay.textContent = 'Подложка не загрузилась, точки и линии на месте';
           containerRef.current.style.position = 'relative';
           containerRef.current.appendChild(errorOverlay);
         }
@@ -1044,8 +1046,6 @@ export default function LeafletMap({
     const map = mapRef.current;
     if (!map) return;
     const root = map.getContainer();
-    // Плашка «Подложка не загрузилась» встаёт под ту же полосу.
-    root.style.setProperty('--map-top-inset', `${Math.max(0, topInset)}px`);
     for (const sel of ['.leaflet-top.leaflet-left', '.leaflet-top.leaflet-right']) {
       const corner = root.querySelector(sel);
       if (corner instanceof HTMLElement) corner.style.paddingTop = topInset > 0 ? `${topInset}px` : '';
