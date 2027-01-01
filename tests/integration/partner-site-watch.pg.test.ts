@@ -667,7 +667,7 @@ withPg('сайты партнёров: изменения против прош�
       const fixed = await run({ website: 'https://a.ru', telegram_channel: '@Mestechko_Kamchatka' });
       expect(fixed.contacts).toEqual({ website: 'https://a.ru', telegram_channel: url });
       // Страница оператора показывает его ссылкой.
-      expect(extractContacts(fixed.contacts)).toContainEqual({ label: 'Telegram-канал', href: url });
+      expect(extractContacts(fixed.contacts)).toContainEqual({ label: 'Telegram-канал', href: url, channel: 'telegram_channel' });
       // Другой канал, вписанный оператором, не перетирается.
       expect((await run({ telegram_channel: 'https://t.me/drugoy_kanal' })).contacts).toEqual({ telegram_channel: 'https://t.me/drugoy_kanal' });
       // Контакты списком: список цел, канал — там, где его читает наблюдение.
