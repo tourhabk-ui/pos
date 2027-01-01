@@ -770,13 +770,17 @@ describe('руки находятся по шагу экшена', () => {
 });
 
 describe('расход рук доходит до книг', () => {
-  for (const h of hands()) {
+  for (const h of hands().filter((h) => h.step.id !== 'hand_fb')) {
     const id = h.step.id ?? '';
+    // Запасной шаг xAI (hand_fb, 02.01) запускается только после лимита подписки;
+    // итог и файл выполнения работы — его, если он был, иначе основного шага.
+    const effOutcome = `(steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outcome || steps.${id}.outcome)`;
+    const effFile = `(steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outputs.execution_file || steps.${id}.outputs.execution_file)`;
 
     it(`${h.file}: шаг руки назван, исход и файл выполнения выходят из работы`, () => {
       expect(id, 'у шага руки нет id — учёту не на что сослаться').not.toBe('');
-      expect(h.job.outputs?.hand_outcome).toBe(`\${{ steps.${id}.outcome }}`);
-      expect(h.job.outputs?.execution_file).toBe(`\${{ steps.${id}.outputs.execution_file }}`);
+      expect(h.job.outputs?.hand_outcome).toBe(`\${{ ${effOutcome} }}`);
+      expect(h.job.outputs?.execution_file).toBe(`\${{ ${effFile} }}`);
     });
 
     it(`${h.file}: к учёту уезжает выжимка, а не файл выполнения, — при ЛЮБОМ исходе руки`, () => {
@@ -788,7 +792,7 @@ describe('расход рук доходит до книг', () => {
       expect(reduce.if ?? '').toMatch(/always\(\)/);
       expect(upload.if ?? '').toMatch(/always\(\)/);
       // Выжимка берёт файл, названный самим экшеном.
-      expect(String(reduce.env?.HAND_EXECUTION_FILE)).toBe(`\${{ steps.${id}.outputs.execution_file }}`);
+      expect(String(reduce.env?.HAND_EXECUTION_FILE)).toBe(`\${{ ${effFile} }}`);
       // Запрет: сырой файл выполнения — транскрипт агента со всеми выводами
       // инструментов — в артефакт публичного репозитория не идёт (ревью
       // AC-1). Что в артефакте именно выжимка — ниже, исполнением шага.
