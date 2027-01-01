@@ -74,6 +74,8 @@ import { MobilePlacesSheet, type SheetSize } from '@/components/map/MobilePlaces
 import type { VedarMapHandle } from '@/components/shared/VedarMap';
 import type { LeafletZoomHandle } from '@/components/shared/LeafletMap';
 import { MapSafetyStrip } from '@/components/map/MapSafetyStrip';
+import type { MapAreaState } from '@/components/map/MapAreaChips';
+import { useMapArea } from '@/hooks/useMapArea';
 import { MapDesktopPanel, type MapCategoryOption, type MapPanelPlace, type MapSearchState } from '@/components/map/MapDesktopPanel';
 import { MapSearchResults } from '@/components/map/MapSearchResults';
 import { byPlaceName, findMapPlaces } from '@/lib/map/place-search';
@@ -378,14 +380,17 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   // Место из списка, выбранное до того, как карта отдала ручку (IdleMount): центр применится, когда ручка
   // появится — у своей карты или у запасной, если своя за это время отказала.
   const pendingCenterRef = useRef<{ lat: number; lng: number } | null>(null);
+  const area = useMapArea(allRoutes);
+  const { watch: watchArea, clear: clearArea } = area;
   const handleLeafletZoom = useCallback((h: LeafletZoomHandle | null) => {
     leafletZoomRef.current = h;
+    watchArea(h);
     const pending = pendingCenterRef.current;
     if (h && pending) {
       pendingCenterRef.current = null;
       h.centerOn(pending.lat, pending.lng, PLACE_FOCUS_ZOOM_LEAFLET);
     }
-  }, []);
+  }, [watchArea]);
   const handleZoomIn = useCallback(() => {
     if (mapHandleRef.current) mapHandleRef.current.zoomIn();
     else leafletZoomRef.current?.zoomIn();
@@ -396,12 +401,13 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   }, []);
   const handleMapControls = useCallback((h: VedarMapHandle | null) => {
     mapHandleRef.current = h;
+    watchArea(h);
     const pending = pendingCenterRef.current;
     if (h && pending) {
       pendingCenterRef.current = null;
       h.centerOn?.(pending.lat, pending.lng, PLACE_FOCUS_ZOOM);
     }
-  }, []);
+  }, [watchArea]);
   const [vedarPlaceHit, setVedarPlaceHit] = useState<VedarMapPlaceHit | null>(() => (focusPlace
     ? { id: focusPlace.id, name: focusPlace.title, kind: focusPlace.locationType, lat: focusPlace.lat, lng: focusPlace.lng }
     : null));
@@ -764,10 +770,23 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     () => (searchQuery.trim() ? findMapPlaces(allRoutes, searchQuery, mapCategoryLabel, asTyped) : null),
     [allRoutes, searchQuery, asTyped],
   );
+  // Часть карты сужает список, не точки: остальные точки за краем экрана, и
+  // при сдвиге карта не должна оказаться пустой. Запрос ищет по всему краю.
+  const queried = searchQuery.trim() !== '';
+  const inArea = useCallback(
+    <T extends { id: string }>(list: readonly T[]): T[] => (area.chosen ? list.filter((p) => area.chosen?.has(p.id)) : [...list]),
+    [area.chosen],
+  );
+  const areaState: MapAreaState = {
+    hereCount: !queried && !quakesMode && area.here ? filtered.filter((p) => area.here?.has(p.id)).length : null,
+    on: !queried && area.chosen !== null,
+    onTake: area.take,
+    onClear: area.clear,
+  };
   const visibleListPlaces = useMemo<RoutePoint[]>(() => {
     if (found) return found.hits.map(({ place, alias }) => (alias ? { ...place, foundAs: alias } : place));
-    return filtered;
-  }, [filtered, found]);
+    return inArea(filtered);
+  }, [filtered, found, inArea]);
 
   const reading = found?.reading ?? null;
   const aliasesKnown = useMemo(() => allRoutes.some((r) => (r.aliases?.length ?? 0) > 0), [allRoutes]);
@@ -782,8 +801,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   }), [reading, catalog, asTyped, aliasesKnown, searchQuery]);
 
   const sheetPlaces = useMemo(
-    () => (found ? visibleListPlaces : beforeTours).map((p) => ({ ...p, notice: p.restrictions?.[0] ?? p.parkClosure ?? null })),
-    [found, visibleListPlaces, beforeTours],
+    () => (found ? visibleListPlaces : inArea(beforeTours)).map((p) => ({ ...p, notice: p.restrictions?.[0] ?? p.parkClosure ?? null })),
+    [found, visibleListPlaces, beforeTours, inArea],
   );
   const distanceTo = useMemo(
     () => (showMyLocation && userPos ? (p: MapPanelPlace) => haversineDistance(userPos.lat, userPos.lng, p.lat, p.lng) : null),
@@ -808,9 +827,9 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       return;
     }
     setTop16Open(false);
-    if (preset === 'all') setWithTours(false);
+    if (preset === 'all') { setWithTours(false); clearArea(); }
     setActiveFilter(preset === 'on_route' ? ON_ROUTE_FILTER : 'all');
-  }, []);
+  }, [clearArea]);
 
   const handleSelectCategory = useCallback((catId: string) => {
     setTop16Open(false);
@@ -986,6 +1005,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       top16Active={top16Open}
       withTours={withToursNow}
       onWithTours={setWithTours}
+      area={areaState}
       categoryOptions={categoryOptions}
       onSelectPreset={handleSelectPreset}
       onSelectCategory={handleSelectCategory}
@@ -1055,6 +1075,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
           markers={allMarkers}
           height="100%"
           onMarkerClick={handleMarkerClick}
+          onZoomHandle={watchArea}
+          builtInZoom
           showUserLocation={showMyLocation}
           locationPriority="highAccuracy"
           className="bg-black"
@@ -1467,6 +1489,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               onWithTours={(on) => { setSearchQuery(''); setWithTours(on); }}
               onSelectPreset={handleSelectPreset}
               onSelectCategory={handleSelectCategory}
+              area={areaState}
               categoryOptions={categoryOptions}
               onRouteCount={countFor(ON_ROUTE_FILTER)}
               allCount={allRoutes.length}
