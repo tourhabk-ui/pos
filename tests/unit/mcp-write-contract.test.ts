@@ -498,8 +498,8 @@ describe('одна заявка вместо шести (#4293)', () => {
     expect(await shown(charter)).toContain('ПОМЕТКА-КУДА');
     const all = await shown({ ...car, ...charter, ...selection });
     for (const mark of ['ГДЕ', 'КУДА', 'ПОДБОР', 'КОММЕНТАРИЙ']) expect(all, mark).toContain(`ПОМЕТКА-${mark}`);
-    // Прокат исполнитель отклонит (нет такой машины), но его слова едут партнёру в строке поездки.
-    const rejected = await shown({ ...charter, car: 'Машина ПОМЕТКА-ОТКАЗ', car_date_from: DATE, car_date_to: inDays(33) });
+    // Прокат исполнитель отклонит (название длиннее 120 знаков) и слов не повторит, но они едут партнёру в строке поездки.
+    const rejected = await shown({ ...charter, car: `Машина ПОМЕТКА-ОТКАЗ ${'а'.repeat(150)}`, car_date_from: DATE, car_date_to: inDays(33) });
     expect(rejected).toMatch(/Прокат: НЕ создано/);
     expect(rejected).toContain('ПОМЕТКА-ОТКАЗ');
   });
