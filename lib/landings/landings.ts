@@ -51,6 +51,9 @@ export const MONTH_NAMES = ['Январь', 'Февраль', 'Март', 'Ап�
 /** Хаб месячных страниц. */
 export const MONTHS_HUB = { href: '/kogda-ehat-na-kamchatku', label: 'Когда ехать на Камчатку' };
 
+/** Горячие источники — где на Камчатке и купаются. Общий отбор со статьёй `goryachie-istochniki`. */
+export const HOT_SPRINGS = /(термал|горяч[а-яё]*\s+(минеральн[а-яё]*\s+)?источник|дачн[а-яё]*\s+источник|зеленовск)/i;
+
 const TOUR_SPECS: Record<string, LandingTourSpec> = {
   ...Object.fromEntries(MONTH_SLUGS.map((s, i) => [s, { kind: 'month', month: i + 1 } as LandingTourSpec])),
   'medvedi-kamchatki': { kind: 'topic', topic: 'bears' },
@@ -65,8 +68,9 @@ const TOUR_SPECS: Record<string, LandingTourSpec> = {
   'kak-dobratsya-na-kamchatku': { kind: 'none' },
   'kamchatka-samostoyatelno': { kind: 'none' },
   // Вторая партия (21.11): отбор по словам в названии и месте тура.
-  'chto-privezti-s-kamchatki': { kind: 'text', pattern: /(гастроном|рыбалк|рыболов|икр)/i },
-  'kamchatskaya-kukhnya-gde-poest': { kind: 'text', pattern: /(гастроном|кухн|рыбалк|рыболов)/i },
+  // Сувениры и кухня: рыболовный тур сюда не по теме (#4981, 01.01.2027), других нет.
+  'chto-privezti-s-kamchatki': { kind: 'none' },
+  'kamchatskaya-kukhnya-gde-poest': { kind: 'none' },
   // Только признаки катания в названии или месте тура. Общее «зимн» ловило
   // зимнюю рыбалку и «зимний маршрут». «лыж» — с границы слова.
   'gornolyzhnye-bazy-kamchatki': { kind: 'text', pattern: /(^|[^а-яё])(горнолыж|сноуборд|фрирайд|лыж)/i },
@@ -84,7 +88,7 @@ const TOUR_SPECS: Record<string, LandingTourSpec> = {
   'svyaz-i-internet-na-kamchatke': { kind: 'none' },
   'komandorskie-ostrova-kak-popast': { kind: 'text', pattern: /командор/i },
   'kurilskoe-ozero-kak-dobratsya': { kind: 'topic', topic: 'kurile' },
-  'mozhno-li-kupatsya-na-kamchatke': { kind: 'text', pattern: /(термал|паратунк|купан)/i },
+  'mozhno-li-kupatsya-na-kamchatke': { kind: 'text', pattern: HOT_SPRINGS },
   'splav-na-kamchatke': { kind: 'text', pattern: /сплав/i },
   'voshozhdenie-na-avachinskij-vulkan': { kind: 'topic', topic: 'avacha' },
   // Маршрут на Мутновский закрыт (lib/routes/closures): блок — облёты и туры
@@ -99,7 +103,9 @@ const TOUR_SPECS: Record<string, LandingTourSpec> = {
   'rybalka-na-kamchatke-gde-i-kogda-lovit': { kind: 'none' },
   'voshozhdeniya-na-vulkany-kamchatki': { kind: 'topic', topic: 'volcano' },
   // Четвёртая партия (21.11): отбор по словам в названии и месте тура.
-  'serfing-na-kamchatke': { kind: 'text', pattern: /(халактыр|серф)/i },
+  // Поездка на Халактырский пляж — не серфинг, выезд на перевал — не водопад:
+  // блок появится, когда в каталоге будет тур по теме (#4981).
+  'serfing-na-kamchatke': { kind: 'text', pattern: /серф/i },
   'sobachi-upryazhki-kamchatka': { kind: 'text', pattern: /(упряжк|ездов[а-яё]*\s+соба|каюр)/i },
   'gonka-beringiya': { kind: 'text', pattern: /(упряжк|ездов[а-яё]*\s+соба|каюр|берингия)/i },
   'nalychevo-kak-dobratsya': { kind: 'text', pattern: /налыч/i },
@@ -111,11 +117,12 @@ const TOUR_SPECS: Record<string, LandingTourSpec> = {
   'malkinskie-istochniki-kak-dobratsya': { kind: 'text', pattern: /малкин/i },
   'zelenovskie-ozerki': { kind: 'text', pattern: /зеленовск/i },
   'avachinskij-pereval-i-verblyud': { kind: 'text', pattern: /(авачинск[а-яё]*\s+перевал|верблюд)/i },
-  'vilyuchinskij-vodopad': { kind: 'text', pattern: /вилючинск/i },
+  'vilyuchinskij-vodopad': { kind: 'text', pattern: /вилючинск[а-яё]*\s+водопад/i },
   // Жилья в базе нет — витрины «лучший отель» не делаем.
   'gde-ostanovitsya-na-kamchatke': { kind: 'none' },
   // Новые страницы 14.12 (план Сыщика).
-  'severnoe-siyanie-na-kamchatke': { kind: 'winter' },
+  // Сияние не входит ни в один тур каталога (#4981).
+  'severnoe-siyanie-na-kamchatke': { kind: 'none' },
   'kamchatka-za-3-dnya-zimoy': { kind: 'topic', topic: 'snowmobile' },
 };
 

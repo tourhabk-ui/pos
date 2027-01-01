@@ -29,17 +29,3 @@ export function filterFishingToursBySeason(
     })
     .slice(0, limit);
 }
-
-/**
- * Туры для страницы вида: сезон тура совпал с сезоном рыбы либо тур сам
- * называет эту рыбу (зимняя рыбалка на микижу — на странице микижи).
- * Форель — тоже (#4713): зимние туры сами пишут «микижа (радужная форель)».
- * Порядок входа (правило 1в) не меняется.
- */
-export function fishingToursForSpecies(
-  tours: readonly FishingTour[],
-  species: { id: string; seasonMonths: readonly number[] },
-): FishingTour[] {
-  const inSeason = new Set(filterFishingToursBySeason(tours, species.seasonMonths, tours.length));
-  return tours.filter((t) => inSeason.has(t) || (t.named_species ?? []).includes(species.id));
-}

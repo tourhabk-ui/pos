@@ -159,7 +159,7 @@ function buildForelMarkdown(): string {
       ...guide,
       about,
       rules,
-      s.toursNote ? `## Туры на рыбалку\n\n${s.toursNote}` : null,
+      s.id === 'forel' ? '## Туры на рыбалку\n\nОтдельного тура на форель нет. Условия ловли микижи на рыболовных турах уточняйте у оператора.' : null,
       faq,
       `- ${link('Рыбалка на Камчатке: все виды', '/fish')}`,
     ],

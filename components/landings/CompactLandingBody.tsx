@@ -14,7 +14,7 @@ import type { Block } from '@/lib/articles/markdown';
 import { LandingBody } from '@/components/landings/LandingBody';
 import { renderLandingInline as ri } from '@/components/landings/LandingInline';
 import { photoSrc, photoSrcSet } from '@/lib/images/variant';
-import { REVIEWED_TOUR_COVERS, type LandingCallout, type LandingFigure } from '@/lib/landings/design';
+import type { LandingCallout, LandingFigure } from '@/lib/landings/design';
 import {
   CAN_GO_H2,
   FAMILY_H2,
@@ -74,6 +74,8 @@ export function CompactToc({ items }: { items: Array<{ id: string; label: string
 }
 
 const BYSTRAYA = 'splav-bystraya';
+/** Обложка тура «Сплав по реке Быстрая»: тот же кадр, что на его карточке. */
+const BYSTRAYA_COVER = '/api/images/s3/photos/tours/bystraya-rafting/01-river-volcanoes.jpg';
 
 /** Две строки вместо таблицы «Тур | Что на странице тура»: те же ссылки и те же слова. */
 function FamilyRows({ table, k }: { table: Extract<Block, { t: 'table' }>; k: string }) {
@@ -82,7 +84,7 @@ function FamilyRows({ table, k }: { table: Extract<Block, { t: 'table' }>; k: st
       {table.rows.map((r, i) => {
         const link = r[0]?.find((n) => n.t === 'link');
         const slug = link && link.t === 'link' ? link.href.split('/').pop() : '';
-        const cover = slug === BYSTRAYA ? REVIEWED_TOUR_COVERS[BYSTRAYA] : null;
+        const cover = slug === BYSTRAYA ? BYSTRAYA_COVER : null;
         return (
           <li key={i} className="landing-fam-row">
             {cover ? (

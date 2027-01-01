@@ -38,7 +38,7 @@ function makeTour(overrides: Partial<LandingBlockTour> & { id: string; title: st
 }
 
 describe('Топ-3 SEO + GEO + UX: /propusk-ustoj-m-vilyuchinskij-pereval (19.12.2026)', () => {
-  it('метаданные, дата, itemListOffers и hideMissingTourCover настроены по ТЗ', () => {
+  it('метаданные, дата, itemListOffers и крошки настроены по ТЗ', () => {
     const l = landingBySlug(SLUG);
     expect(l.title).toBe('Пропуск «Устой-М» на Вилючинский перевал 2026–2027: как оформить');
     expect(l.description).toBe(
@@ -47,7 +47,6 @@ describe('Топ-3 SEO + GEO + UX: /propusk-ustoj-m-vilyuchinskij-pereval (19.12
     expect(l.date).toBe('2026-12-26');
     const d = landingDesign(SLUG);
     expect(d.itemListOffers).toBe(true);
-    expect(d.hideMissingTourCover).toBe(true);
     expect(d.breadcrumbParent).toEqual({
       name: 'Вилючинский перевал',
       path: '/places/vilyuchinskij-pereval',
@@ -167,12 +166,13 @@ describe('Топ-3 SEO + GEO + UX: /propusk-ustoj-m-vilyuchinskij-pereval (19.12
     expect(isPropuskHeliTour(tours[1])).toBe(true);
 
     const { container } = render(<LandingTours landing={l} tours={tours} />);
-    const cards = container.querySelectorAll('[data-landing-tour]');
+    const cards = container.querySelectorAll('[data-tour-id]');
     expect(cards).toHaveLength(2);
-    expect(cards[0].getAttribute('data-landing-tour')).toBe('t1');
-    expect(cards[0].querySelector('[data-heli-badge]')).toBeNull();
-    expect(cards[1].getAttribute('data-landing-tour')).toBe('t2');
-    expect(cards[1].querySelector('[data-heli-badge]')?.textContent).toContain('Вертолёт · без проезда по дороге');
+    expect(cards[0].getAttribute('data-tour-id')).toBe('t1');
+    expect(cards[0].querySelector('[data-tour-badge]')).toBeNull();
+    expect(cards[1].getAttribute('data-tour-id')).toBe('t2');
+    expect(container.querySelector('[data-order-note]')?.textContent).toContain('Сначала наземные выезды к Вилючинскому перевалу');
+    expect(cards[1].querySelector('[data-tour-badge]')?.textContent).toContain('Вертолёт · без проезда по дороге');
   });
 
   it('внутренняя перелинковка в LANDING_CROSS_LINKS, PermitGuide, svodka и llms-full.ts', () => {
