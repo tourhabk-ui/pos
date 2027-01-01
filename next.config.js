@@ -280,6 +280,14 @@ const nextConfig = {
 
   webpack: (config, { isServer, dev }) => {
     config.resolve.fallback = { fs: false, net: false, tls: false };
+    if (!isServer) {
+      // Исправление React #418 при повторной гидрации после приостановки.
+      config.module.rules.push({
+        test: /[\\/]next[\\/]dist[\\/]compiled[\\/]react-dom[\\/]cjs[\\/]react-dom-(client|profiling)\.(development|production|profiling)\.js$/,
+        enforce: 'pre',
+        use: [require('path').join(__dirname, 'scripts', 'react-hydration-loader.js')]
+      });
+    }
     // Общие части сайта — из макета, а не из чужой страницы: иначе каждая
     // страница тянет скрипты главной (scripts/next-shared-chunks-plugin.js).
     if (!isServer && !dev) config.plugins.push(new (require('./scripts/next-shared-chunks-plugin').SharedChunksPlugin)());
