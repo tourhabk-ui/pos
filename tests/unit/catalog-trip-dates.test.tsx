@@ -172,11 +172,31 @@ describe('каталог с датами поездки — рендером', (
     fireEvent.click(screen.getByRole('button', { name: 'Убрать даты' }));
     await waitFor(() => expect(titles()).toHaveLength(3));
   });
+  it('«Назад» из тура: список на даты стоит сразу, без пустого места и нового запроса', async () => {
+    const back = shiftDate(to, 1);
+    answer(async () => ({ ok: true, status: 200, json: async () => ({ tours: { 1: null, 2: out } }) }));
+    open();
+    choose(from, back);
+    await waitFor(() => expect(titles()).toEqual(['С датой', 'По заявке']));
+    await waitFor(() => expect(window.location.search).toContain(`trip=${from}_${back}`));
+    cleanup();
+    const asked = () => fetchMock.mock.calls.filter(([u]) => String(u).includes('/tours/trip')).length;
+    const before = asked();
+    open();
+    expect(titles()).toEqual(['С датой', 'По заявке']);
+    expect(asked()).toBe(before);
+    // Ответ старше пяти минут — места могли уйти: спрашиваем снова.
+    cleanup();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 6 * 60_000);
+    open();
+    await waitFor(() => expect(asked()).toBe(before + 1));
+    now.mockRestore();
+  });
   it('даты не загрузились — туры на месте, сбой назван, есть «Повторить»', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     answer(async () => ({ ok: false, status: 503, json: async () => ({}) }));
     open();
-    choose(from, to);
+    choose(from, shiftDate(to, 2)); // свои даты: ответ на прошлые помнится
     expect(await screen.findByText(/Даты туров не загрузились/)).toBeTruthy();
     expect(titles()).toHaveLength(3);
     expect(screen.queryByTestId('trip-summary')).toBeNull();
