@@ -576,11 +576,11 @@ describe('витрина называет правило и показывает
     expect(details.contains(note) && details.contains(sortNote)).toBe(true);
   });
 
-  it('сортировка: «Сначала со свободными местами» и цена; «Рекомендуемые» и «Новые» нет', () => {
+  it('сортировка: «Сначала с местами» (длиннее на телефоне обрезалось) и цена; «Рекомендуемые» и «Новые» нет', () => {
     storefront();
     const select = screen.getByLabelText('Сортировка') as HTMLSelectElement;
     const labels = [...select.options].map((o) => o.textContent);
-    expect(labels).toEqual(['Сначала со свободными местами', 'Цена: дешевле', 'Цена: дороже']);
+    expect(labels).toEqual(['Сначала с местами', 'Цена: дешевле', 'Цена: дороже']);
     expect(select.value).toBe('recommended');
   });
 
