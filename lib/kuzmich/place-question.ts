@@ -57,7 +57,8 @@ const finite = (n: number | null | undefined): n is number => typeof n === 'numb
 export function placeQuestionChips(card: PlaceCardForQuestions): string[] {
   const out: string[] = [];
   if (typeof card.eco?.permitRequired === 'boolean') out.push(Q_PERMIT);
-  if ((card.accessInfo ?? '').trim() || card.routeText) out.push(Q_ACCESS);
+  // Текст маршрута — не всегда дорога к месту: вопрос только при записанном пути (ревью #5047).
+  if ((card.accessInfo ?? '').trim()) out.push(Q_ACCESS);
   if (finite(card.lat) && finite(card.lng)) out.push(Q_WEATHER);
   if ((card.tours?.length ?? 0) > 0) out.push(Q_TOURS);
   return out;
@@ -99,4 +100,18 @@ export function placeCardFromResponse(body: unknown): PlaceCardForQuestions | nu
     lng: typeof d.lng === 'number' ? d.lng : null,
     tours: Array.isArray(d.tours) ? d.tours : null,
   };
+}
+
+/** Вводная «О месте «Узон»: », которую ставит placeQuestionMessage. */
+const PLACE_LEAD = /^\s*О месте «[^»\n]{1,120}»:\s*/u;
+
+/**
+ * Вопрос без вводной — для ответа без связи (ревью безопасности PR 5047).
+ * Памятки выбираются по словам в строке, и слово из названия места
+ * («Вулкан Горелый») подменяло памятку о травме памяткой о пепле, а шаблоны
+ * «потерял паспорт», привязанные к началу строки, с вводной не совпадали.
+ * Серверу и очереди вопрос уходит с вводной, как был.
+ */
+export function withoutPlaceLead(text: string): string {
+  return text.replace(PLACE_LEAD, '');
 }

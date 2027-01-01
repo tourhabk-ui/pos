@@ -28,7 +28,7 @@ import type { VoiceState } from '@/hooks/use-voice-input';
 import { tourPath } from '@/lib/tours/tour-url';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { ASK_PARAM, sanitizeAsk } from '@/lib/kuzmich/ask-link';
-import { parsePlaceContext, placeCardFromResponse, placeQuestionChips, placeQuestionMessage } from '@/lib/kuzmich/place-question';
+import { parsePlaceContext, placeCardFromResponse, placeQuestionChips, placeQuestionMessage, withoutPlaceLead } from '@/lib/kuzmich/place-question';
 import { sharedPostWaiting, takeSharedPost } from '@/lib/kuzmich/shared-post';
 import { TURN_STOPPED_TEXT, isAbortError } from '@/lib/kuzmich/turn-control';
 import { StopTurnButton, RetryTurnButton, TurnSteps } from '@/components/kuzmich/TurnControls';
@@ -634,10 +634,12 @@ export default function KuzmichClient() {
       // Остановил сам человек — не «нет связи». Ждавшие в очереди строки
       // возвращаются в поле ввода, а не уходят сами: он мог передумать.
       stopped = isAbortError(err);
-      const earlier = prior.filter((m) => m.role === 'user').map((m) => m.content);
+      // Памятка без связи выбирается по самому вопросу, без вводной «О месте
+      // «…»:» (ревью безопасности PR 5047); в очередь вопрос встаёт как был.
+      const earlier = prior.filter((m) => m.role === 'user').map((m) => withoutPlaceLead(m.content));
       let content = stopped ? TURN_STOPPED_TEXT : 'Нет связи. Попробуйте позже.';
       if (!stopped && isOfflineFailure(err)) {
-        const reply = offlineKuzmichReply(text.trim(), earlier, readSavedRouteFacts());
+        const reply = offlineKuzmichReply(withoutPlaceLead(text.trim()), earlier, readSavedRouteFacts());
         // Ответа в телефоне нет — вопрос ждёт связи. Вопрос с фото не ждёт:
         // без снимка он ушёл бы не тем вопросом.
         const kept = reply.kind === 'none' && !fileNow ? waitingRef.current.add(text, asked?.at) : null;

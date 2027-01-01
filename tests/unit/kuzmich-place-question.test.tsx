@@ -7,8 +7,9 @@ import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { detectEmergency } from '@/lib/safety/sos-detector';
+import { offlineKuzmichReply } from '@/lib/kuzmich/offline-answer';
 import {
-  parsePlaceContext, placeCardFromResponse, placeQuestionChips, placeQuestionHref, placeQuestionMessage,
+  parsePlaceContext, placeCardFromResponse, placeQuestionChips, placeQuestionHref, placeQuestionMessage, withoutPlaceLead,
   Q_ACCESS, Q_PERMIT, Q_TOURS, Q_WEATHER,
 } from '@/lib/kuzmich/place-question';
 
@@ -37,6 +38,10 @@ describe('адрес', () => {
 });
 
 describe('готовые вопросы — только при ответе в данных', () => {
+  it('текст маршрута без записанного пути — вопроса «как добраться» нет (ревью #5047)', () => {
+    expect(placeQuestionChips({ name: 'X', routeText: { text: 'маршрут' } })).toEqual([]);
+  });
+
   it('всё известно — четыре вопроса', () => {
     expect(placeQuestionChips({ name: 'Узон', eco: { permitRequired: true }, accessInfo: 'вертолёт', lat: 54.5, lng: 160, tours: [1] }))
       .toEqual([Q_PERMIT, Q_ACCESS, Q_WEATHER, Q_TOURS]);
@@ -64,6 +69,22 @@ describe('крик о помощи после перехода с карточк
     expect(detectEmergency('О месте «Узон»: Помогите!').detected).toBe(true);
     expect(detectEmergency('О месте «Узон»: help').detected).toBe(true);
     expect(detectEmergency(`О месте «Узон»: ${Q_PERMIT}`).detected).toBe(false);
+  });
+});
+
+describe('ответ без связи выбирается по вопросу, а не по названию места (ревью безопасности PR 5047)', () => {
+  it.each([
+    ['Вулкан Горелый', 'У друга перелом, что делать?'],
+    ['Река Хакыцын — сезон медведей', 'У друга перелом, что делать?'],
+    ['Узон', 'я потерял паспорт'],
+  ])('место «%s», вопрос «%s» — та же памятка, что без вводной', (place, q) => {
+    const sent = `О месте «${place}»: ${q}`;
+    expect(withoutPlaceLead(sent)).toBe(q);
+    expect(offlineKuzmichReply(withoutPlaceLead(sent)).text).toBe(offlineKuzmichReply(q).text);
+  });
+
+  it('без вводной текст не меняется', () => {
+    expect(withoutPlaceLead('Погода на Горелом?')).toBe('Погода на Горелом?');
   });
 });
 
