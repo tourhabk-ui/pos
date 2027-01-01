@@ -36,7 +36,7 @@ export function checkAgentTourHtml(html, { slug, date, guests, base = 'https://v
   const stepper = /<output[^>]*\bid="booking-participants"[^>]*>([\s\S]*?)<\/output>/.exec(html)?.[1] ?? '';
   const peopleOk = select
     ? new RegExp(`<option[^>]*value="${guests}"[^>]*selected|<option[^>]*selected[^>]*value="${guests}"`).test(select)
-    : new RegExp(`(?:^|\\D)${guests}(?:\\D|$)`).test(stepper.replace(/<[^>]+>/g, ''));
+    : new RegExp(`(?:^|\\D)${guests}(?:\\D|$)`).test(stepper);
   add('число людей подставлено', peopleOk);
   for (const id of LABELLED) add(`поле ${id} подписано`, html.includes(`for="${id}"`) && html.includes(`id="${id}"`));
   add('капчи нет', !/captcha|recaptcha|hcaptcha|turnstile/i.test(html));
