@@ -19,7 +19,6 @@ vi.mock('@/lib/kuzmich/tour-availability-tool', async (orig) => ({
 }));
 vi.mock('@/components/layout/Header', () => ({ Header: () => null }));
 vi.mock('@/components/shared/BottomNav', () => ({ default: () => null }));
-vi.mock('@/components/marketplace/CatalogFooter', () => ({ CatalogFooter: () => null }));
 
 import CompareToursPage, { metadata } from '@/app/catalog/compare/page';
 import { CompareToggle } from '@/components/tours/CompareToggle';

@@ -10,7 +10,6 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { Header } from '@/components/layout/Header';
 import BottomNav from '@/components/shared/BottomNav';
-import { CatalogFooter } from '@/components/marketplace/CatalogFooter';
 import { CompareForget } from '@/components/tours/CompareForget';
 import { CompareTable } from '@/components/tours/CompareTable';
 import { pageContainer } from '@/lib/layout/page-width';
@@ -121,7 +120,6 @@ export default async function CompareToursPage(props: {
           <Empty>Сравнить можно от двух до четырёх туров. Откройте тур в каталоге и нажмите «Добавить к сравнению», потом ещё один.</Empty>
         )}
       </main>
-      <CatalogFooter />
       <BottomNav activePath="/catalog" />
     </div>
   );
