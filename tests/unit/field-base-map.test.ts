@@ -155,7 +155,6 @@ describe('адрес хранилища приходит с сервера, а �
    * пустую строку — и это не чинилось ничем на стороне клиента.
    */
   const SRC = readFileSync(join(process.cwd(), 'lib/map/pack-source.ts'), 'utf-8');
-  const PAGE = readFileSync(join(process.cwd(), 'app/planning/page.tsx'), 'utf-8');
   const CLIENT = readFileSync(
     join(process.cwd(), 'app/planning/_PlanningClient.tsx'), 'utf-8');
 
