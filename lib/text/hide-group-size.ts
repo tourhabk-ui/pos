@@ -120,14 +120,14 @@ function filterLine(line: string): string {
  let out = '';
  let i = 0;
  while (i < s.length) {
-   const before = s.slice(0, i);
+   const before = s.slice(Math.max(0, i - 64), i);
    const boundary = i === 0 || /(?:[,;:([>]|[.!?][ \t]+|[ \t][—–-][ \t])[ \t]*$/.test(before)
-     || /^\s*(?:[-*+•]|\d+[.)])\s+$/.test(before);
+     || /^\s*(?:[-*+•]|\d+[.)])\s+$/.test(i <= 64 ? before : s.slice(0, 0));
    if (boundary && /[^\s]/.test(s[i])) {
      whole.lastIndex = i;
      const m = whole.exec(s);
      if (m && m[0]) {
-       const rest = s.slice(i + m[0].length);
+       const rest = s.slice(i + m[0].length, i + m[0].length + 80);
        if (/^\s*(?:$|[,;.!?)<]|[ \t][—–-][ \t])/.test(rest)) {
          out += M;
          i += m[0].length;
