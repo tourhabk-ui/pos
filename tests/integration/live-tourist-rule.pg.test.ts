@@ -167,4 +167,27 @@ withPg('одно правило «живой турист»', () => {
       await pool.query(`DELETE FROM page_views WHERE session_id = 'sess-midnight'`);
     }
   });
+
+  it('вкладка за полночь: вход из SEO-сервиса вчера действует и на сегодняшние страницы', async () => {
+    const DAY = 86_400_000, KMT = 12 * 3_600_000;
+    const todayStart = Math.floor((now.getTime() + KMT) / DAY) * DAY - KMT;
+    const split = todayStart - DAY;
+    const at = (ms: number) => new Date(ms).toISOString();
+    await pool.query(
+      `INSERT INTO page_views (path, referrer, visitor_hash, session_id, is_bot, is_self, client_beacon, created_at)
+       VALUES ('/',        'https://www.keys.so/ru/domain/vedarai.ru', 'seo-night', 'sess-seo-night', FALSE, FALSE, TRUE, $1),
+              ('/catalog', NULL,                                        'seo-night', 'sess-seo-night', FALSE, FALSE, TRUE, $2)`,
+      [at(split - 10 * 60_000), at(split + 5 * 60_000)],
+    );
+    try {
+      const { rows } = await pool.query<{ d: string; visitors: number; bot_views: number }>(
+        PEOPLE_DAY_SQL, [at(split - DAY), at(split), at(todayStart), SUSPECTED_MIN_REPEATS],
+      );
+      const byDay = Object.fromEntries(rows.map((r) => [r.d, r]));
+      expect(byDay.yesterday).toMatchObject({ visitors: 0, bot_views: 1 });
+      expect(byDay.today).toMatchObject({ visitors: 0, bot_views: 1 });
+    } finally {
+      await pool.query(`DELETE FROM page_views WHERE session_id = 'sess-seo-night'`);
+    }
+  });
 });
