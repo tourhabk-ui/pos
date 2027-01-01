@@ -44,15 +44,15 @@ const h = vi.hoisted(() => {
     clustered: [] as unknown[],
     roCallbacks: [] as Array<() => void>,
     /** Слои подложки по порядку появления; событие — как его сообщил бы Leaflet. */
-    tileLayers: [] as Array<(type: string) => void>,
+    tileLayers: [] as Array<(type: string, tile?: number) => void>,
     /** Где точка ляжет на экране карты после подгонки (подменяется в тесте). */
     toPixel: ((p: [number, number]) => ({ x: 600 + (p[1] - 158) * 10, y: 400 })) as (p: [number, number]) => { x: number; y: number },
   };
   const layer = () => ({ addTo() { return this; }, remove() {}, on() { return this; }, setUrl() {} });
   const tiles = () => {
-    const on: Array<[string, () => void]> = [];
-    state.tileLayers.push((type) => { for (const [t, cb] of on) if (t === type) cb(); });
-    return { ...layer(), on(type: string, cb: () => void) { on.push([type, cb]); return this; } };
+    const on: Array<[string, (e: { tile: unknown }) => void]> = [];
+    state.tileLayers.push((type, tile) => { for (const [t, cb] of on) if (t === type) cb({ tile }); });
+    return { ...layer(), on(type: string, cb: (e: { tile: unknown }) => void) { on.push([type, cb]); return this; } };
   };
   const leaflet = {
     Control: { Attribution: { prototype: { options: {} as Record<string, unknown> } } },
@@ -283,15 +283,13 @@ describe('плашка об отказе геолокации — над пол�
 // 01.01: тёмная пелена на всю карту закрывала места и линии, о которых сама
 // говорила «на месте», — без связи карта была чёрным экраном.
 describe('подложка не пришла', () => {
-  const noTiles = () => { for (let i = 0; i < 40; i++) h.state.tileLayers[0]('tileerror'); };
-  /** Круг загрузки слоя: сколько тайлов пришло и сколько отказало. */
-  const round = (layer: number, came: number, failed: number) => {
+  /** Слой просит тайлы и получает на каждый один и тот же ответ. */
+  const tiles = (layer: number, from: number, to: number, answer: 'tileload' | 'tileerror') => {
     const say = h.state.tileLayers[layer];
-    say('loading');
-    for (let i = 0; i < came; i++) say('tileload');
-    for (let i = 0; i < failed; i++) say('tileerror');
-    say('load');
+    for (let i = from; i < to; i++) { say('tileloadstart', i); say(answer, i); }
   };
+  const noTiles = () => tiles(0, 0, 40, 'tileerror');
+  const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 5)); });
 
   it('об этом говорит плашка ниже середины карты, а не пелена поверх точек', async () => {
     const told = vi.fn();
@@ -310,10 +308,11 @@ describe('подложка не пришла', () => {
 
     // Часть тайлов — ещё не подложка; пришли все — слова и фон сняты, экран об этом узнал.
     const host = note?.parentElement as HTMLElement;
-    h.state.tileLayers[0]('tileload');
-    round(0, 5, 1);
+    tiles(0, 40, 45, 'tileload');
+    await settle();
     expect(container.querySelector('[data-tiles-missing]')).toBeTruthy();
-    round(0, 6, 0);
+    for (let i = 0; i < 40; i++) h.state.tileLayers[0]('tileunload', i);
+    await settle();
     expect(container.querySelector('[data-tiles-missing]')).toBeNull();
     expect(host.style.background).toBe('');
     expect(told.mock.calls).toEqual([[true], [false]]);
@@ -326,7 +325,8 @@ describe('подложка не пришла', () => {
     noTiles();
     rerender(ui('relief'));
     expect(container.querySelector('[data-tiles-missing]')).toBeTruthy();
-    round(h.state.tileLayers.length - 1, 6, 0);
+    tiles(h.state.tileLayers.length - 1, 0, 6, 'tileload');
+    await settle();
     expect(container.querySelector('[data-tiles-missing]')).toBeNull();
     expect(told.mock.calls).toEqual([[true], [false]]);
   });
