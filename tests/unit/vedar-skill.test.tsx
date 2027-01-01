@@ -58,7 +58,7 @@ describe('SKILL.md', () => {
     expect(md).toMatch(/press "Send" themselves/);
     expect(md).toMatch(/Do not open the link or press the button for the person/);
     // Прокат с 17.11 — тот же путь /confirm, кода подтверждения нет.
-    expect(md).toMatch(/all six requests, self-drive car rental included/);
+    expect(md).toMatch(/every part of the request, self-drive car rental included/);
     expect(md).not.toMatch(/confirmation code/i);
     // Прежний путь «агент ставит флаг согласия» навык не учит.
     expect(md).not.toMatch(/consent flag/i);

@@ -25,7 +25,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { load as loadYaml } from 'js-yaml';
 import semver from 'semver';
-import { PUBLIC_MCP_TOOLS, PUBLIC_MCP_TOOL_NAMES, WRITE_TOOL_NAMES, CHANGE_TOOL_NAMES, TOOL_ENGLISH } from '@/lib/mcp/public-tools';
+import { LISTED_REQUEST_TOOL_NAMES, PUBLIC_MCP_TOOLS, PUBLIC_MCP_TOOL_NAMES, CHANGE_TOOL_NAMES, TOOL_ENGLISH } from '@/lib/mcp/public-tools';
 
 const ROOT = process.cwd();
 const read = (p: string) => readFileSync(join(ROOT, p), 'utf8');
@@ -190,7 +190,7 @@ describe('карточка для каталога коннекторов DeepSe
     // имени из шести заявок; наборы заявок и отмены не знают черновиков плана
     // (make_trip_plan, edit_trip_plan), а они пишут в базу (ревью на #3341).
     const changing = PUBLIC_MCP_TOOLS.filter((t) => t.annotations?.readOnlyHint !== true).map((t) => t.name);
-    for (const name of [...WRITE_TOOL_NAMES, ...CHANGE_TOOL_NAMES, 'make_trip_plan', 'edit_trip_plan']) expect(changing, name).toContain(name);
+    for (const name of [...LISTED_REQUEST_TOOL_NAMES, ...CHANGE_TOOL_NAMES, 'make_trip_plan', 'edit_trip_plan']) expect(changing, name).toContain(name);
     for (const p of card.prompts) {
       for (const name of changing) expect(p.text, name).not.toContain(name);
       expect(p.text).not.toMatch(/@|\+7|\d{6,}/);
@@ -272,7 +272,7 @@ const CLAIMS: Array<{ en: string; zh: string; tool: string }> = [
   { en: 'transfers', zh: '包车接送', tool: 'search_transfers' },
   { en: 'weather', zh: '天气', tool: 'get_weather' },
   { en: 'trip plans', zh: '行程规划', tool: 'make_trip_plan' },
-  { en: 'booking requests are confirmed by a human', zh: '预订申请由人工确认', tool: 'create_booking_request' },
+  { en: 'booking requests are confirmed by a human', zh: '预订申请由人工确认', tool: 'create_trip_request' },
 ];
 
 describe('файлы подачи dsh-vedar в awesome-dsh-plugin и 1024Store (CN-dsh, 15.10)', () => {
@@ -342,8 +342,8 @@ describe('файлы подачи dsh-vedar в awesome-dsh-plugin и 1024Store (
       expect(store.description.zh, c.zh).toContain(c.zh);
       expect(PUBLIC_MCP_TOOL_NAMES.has(c.tool), c.tool).toBe(true);
     }
-    expect(WRITE_TOOL_NAMES.has('create_booking_request')).toBe(true);
-    expect(TOOL_ENGLISH.create_booking_request.lead).toMatch(/human-confirmed/);
+    expect(LISTED_REQUEST_TOOL_NAMES.includes('create_trip_request')).toBe(true);
+    expect(TOOL_ENGLISH.create_trip_request.lead).toMatch(/human-confirmed/i);
   });
 
   it('README подачи называет те пути, по которым файлы лягут в магазинах', () => {

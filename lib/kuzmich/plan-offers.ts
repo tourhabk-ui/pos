@@ -229,11 +229,11 @@ export function formatPlanOffers(
     lines.push(`${o.stays.length > 0 || o.nightsInTours > 0 ? 'Ещё' : lead} ${nightsRu(o.gapNights)} — у незаполненных дней плана: зоны ночёвки у них нет, жильё не искали.`);
   }
   if (agent && o.stays.some((s) => s.byRequest?.state === 'ok')) {
-    lines.push('Заявка хозяину — create_stay_request (accommodation, даты стоянки, гости) с согласия человека или форма на карточке; даты и цену подтверждает хозяин.');
+    lines.push('Заявка хозяину — create_trip_request (stay, check_in, check_out, participants) с согласия человека или форма на карточке; даты и цену подтверждает хозяин.');
   }
   if (o.stays.some((s) => s.result.state === 'ok')) {
     lines.push(`Бронь номера — на карточке по ссылке: даты стоянки, гости и номер уже подставлены. ${STAY_PAY_ON_SITE}.`
-      + (agent ? ' create_stay_request такие объекты не принимает: у них свои номера на платформе.' : ''));
+      + (agent ? ' create_trip_request такие объекты не принимает: у них свои номера на платформе.' : ''));
   }
 
   // ── Машина с водителем под заказ ───────────────────────────────────────
@@ -247,7 +247,7 @@ export function formatPlanOffers(
       lines.push(`- ещё ${o.charter.items.length - shown.length} — ${site}/transfers`);
     }
     lines.push(agent
-      ? 'Заявка на машину — request_charter: куда (destination), дата выезда (date_from), перевозчик (carrier); с plan_id число людей возьмётся из плана. Направления и цены прайса — search_transfers. Машину подтверждает менеджер Ведара, расчёт — напрямую с перевозчиком.'
+      ? 'Заявка на машину — create_trip_request: куда (transfer_destination), дата выезда (transfer_date), перевозчик (carrier); с plan_id число людей возьмётся из плана. Направления и цены прайса — search_transfers. Машину подтверждает менеджер Ведара, расчёт — напрямую с перевозчиком.'
       : 'Заявка на машину — формой на странице перевозчика: куда и когда пишет заказчик. Машину подтверждает менеджер Ведара, расчёт — напрямую с перевозчиком.');
   } else if (o.charter.state === 'empty') {
     lines.push(`Машина с водителем под заказ: перевозчиков с прайсом на платформе пока нет. Трансферы: ${site}/transfers`);
@@ -267,7 +267,7 @@ export function formatPlanOffers(
       lines.push(`- ещё ${r.items.length - shown.length} — ${site}/car-rental`);
     }
     lines.push(agent
-      ? 'Заявка на прокат — create_car_rental_request: машина как в прайсе (car), прокатчик (company); с plan_id даты аренды возьмутся из плана. Машины и цены — search_car_rental. Машину подтверждает менеджер Ведара, расчёт — напрямую с прокатчиком.'
+      ? 'Заявка на прокат — create_trip_request: машина как в прайсе (car), прокатчик (car_company); с plan_id даты аренды возьмутся из плана. Машины и цены — search_car_rental. Машину подтверждает менеджер Ведара, расчёт — напрямую с прокатчиком.'
       : 'Заявка на прокат — формой на странице прокатчика: машина и даты. Машину подтверждает менеджер Ведара, расчёт — напрямую с прокатчиком.');
   } else if (r.state === 'paused') {
     // Пауза — не «проката нет»: называется, когда вернётся (те же слова, что у экрана).

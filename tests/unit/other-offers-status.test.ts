@@ -182,7 +182,7 @@ describe('чтение: три исхода и «не про эту заявку
     // Молчавшая компания — это её календарь, а не её слово; ответившая — её слово, но не бронь.
     expect(o!.how).toContain('said: null — компания не отвечала: строка построена по её календарю, места и дату она подтверждает сама');
     expect(o!.how).toContain('said: take — компания сама ответила Ведару, что возьмёт на эту дату: это её слово, но ещё не бронь');
-    expect(o!.how).toContain('create_booking_request');
+    expect(o!.how).toContain('create_trip_request');
     expect(o!.how).toContain('только после его согласия');
     expect(o!.how).toContain('компанию выбирает человек, не вы');
     // Дата Ведара (метка 1543): агенту названо, что мест на ней не обещать.
@@ -316,7 +316,7 @@ describe('get_request_status и страница заявки', () => {
     expect(data.other_offers).toMatchObject({ state: 'listed', place: 'Вулкан Горелый', date: '2027-01-15', participants: 3, more_companies: 1 });
     expect(data.other_offers.offers).toHaveLength(2);
     expect(data.other_offers).not.toHaveProperty('how');
-    expect(JSON.stringify(data)).not.toContain('create_booking_request');
+    expect(JSON.stringify(data)).not.toContain('create_trip_request');
   });
 
   it('pageOtherOffers: нет списка — null; есть — всё, кроме how', () => {

@@ -440,7 +440,7 @@ export function renderComparison(input: CompareRenderInput): string {
       : []),
     ...(rest.length > 0 ? [`Другие строки — по запросу (criteria): ${rest.map((c) => CRITERION_HEADING[c].toLowerCase()).join(', ')}.`] : []),
     'Детали одного тура — get_tour_details, все даты и итог на другую дату — get_tour_availability с people, '
-      + 'заявка — create_booking_request с номером тура. Выбирает человек: не выделяй ни один тур и не ставь оценок.',
+      + 'заявка — create_trip_request с номером тура. Выбирает человек: не выделяй ни один тур и не ставь оценок.',
     ...(input.pageUrl ? [`Эта же таблица на сайте — дай человеку ссылку: ${input.pageUrl}`] : []),
   ];
   return [head.join('\n'), ...sections, tail.join('\n')].join('\n\n');

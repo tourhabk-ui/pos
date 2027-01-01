@@ -78,14 +78,12 @@ const DISAMBIGUATION: Array<[string, string]> = [
   ['get_tour_details', 'get_tours'],
   ['get_place_info', 'get_guardian_context'],
   ['get_guardian_context', 'get_place_info'],
-  ['create_booking_request', 'create_lead'],
-  ['create_stay_request', 'create_booking_request'],
 ];
 
 const ROLE_WORDS: Array<[RegExp, RegExp, string]> = [
   [/^(safety_status|get_guardian_context)$/, /\b(safety|alerts)\b/, 'safety или alerts'],
-  [/^(get_tours|get_tour_availability|make_trip_plan|create_booking_request)$/, /\blive availability\b/, 'live availability'],
-  [/^(create_lead|create_booking_request|request_charter|create_stay_request)$/, /\bhuman-confirmed\b/, 'human-confirmed'],
+  [/^(get_tours|get_tour_availability|make_trip_plan)$/, /\blive availability\b/, 'live availability'],
+  [/^create_trip_request$/, /\bhuman-confirmed\b/i, 'human-confirmed'],
 ];
 
 describe('английский слой наружу — у каждого инструмента', () => {

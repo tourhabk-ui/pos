@@ -22,7 +22,7 @@ import { planForLead, planLeadLines, asPlanForLead, type PlanLeadInputDay } from
 import { estimateGroup } from '@/lib/planner/estimate';
 import { planFromDraft, planSourceFields, planAttachNote } from '@/lib/leads/plan-from-draft';
 import { notifyAdminNewLead } from '@/lib/notifications/telegram-channel';
-import { PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES } from '@/lib/mcp/public-tools';
+import { LISTED_REQUEST_TOOL_NAMES, PUBLIC_MCP_TOOLS, } from '@/lib/mcp/public-tools';
 
 const read = (f: string) => readFileSync(join(process.cwd(), f), 'utf-8');
 const plain = (s: string) => s.replace(/ /g, ' ');
@@ -242,12 +242,12 @@ describe('связка: производители и потребители с�
   // не две: жильё, машина, прокат и поездка целиком — тоже. Поведение каждой
   // держат mcp-plan-id-writes (через POST) и agent-trip-request; здесь —
   // объявление в схеме, которую видит агент.
-  it('MCP: все шесть записей объявляют plan_id', () => {
-    for (const name of WRITE_TOOL_NAMES) {
+  it('MCP: заявка объявляет plan_id', () => {
+    for (const name of LISTED_REQUEST_TOOL_NAMES) {
       const tool = PUBLIC_MCP_TOOLS.find((t) => t.name === name);
       expect((tool?.inputSchema as { properties?: Record<string, unknown> } | undefined)?.properties, name).toHaveProperty('plan_id');
     }
-    expect(WRITE_TOOL_NAMES.size).toBe(6);
+    expect(LISTED_REQUEST_TOOL_NAMES).toHaveLength(1);
   });
 });
 

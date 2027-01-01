@@ -15,7 +15,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES } from '../lib/mcp/public-tools';
+import { PUBLIC_MCP_TOOLS, LISTED_REQUEST_TOOL_NAMES } from '../lib/mcp/public-tools';
 import {
   SISTER_REPOS, checkSister, censusOutcome, censusTable, censusVerdict,
   type FileReader, type SisterFinding, type SourceFacts,
@@ -38,7 +38,7 @@ function ownFacts(): SourceFacts {
   const manifest = JSON.parse(readFileSync(join(ROOT, 'server.json'), 'utf-8')) as { version: string; description: string };
   return {
     toolNames: PUBLIC_MCP_TOOLS.map((t) => t.name),
-    requestCount: WRITE_TOOL_NAMES.size,
+    requestCount: LISTED_REQUEST_TOOL_NAMES.length,
     manifest: { version: manifest.version, description: manifest.description },
   };
 }

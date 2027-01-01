@@ -49,7 +49,7 @@ vi.mock('@/lib/db-pool', () => ({ pool: { query, connect: async () => ({ query, 
 vi.mock('@/lib/rental/rental', () => ({
   loadRentalCompanies: async () => [{
     slug: 'test-prokat', name: 'Тест Прокат',
-    offers: [{ title: 'Suzuki Jimny', priceRubPerDay: 5000, priceIsFrom: false, depositRub: 10000 }],
+    offers: [{ title: 'Suzuki Jimny', bodyKind: 'suv', priceRubPerDay: 5000, priceIsFrom: false, depositRub: 10000 }],
   }],
 }));
 const line = (to: string, priceRub: number) => ({ from: 'Петропавловск-Камчатский', to, priceRub, note: null, conditions: null, validYear: 2026 });
@@ -70,8 +70,11 @@ import { implausiblePhone, normalizePhone } from '@/lib/mcp/normalize-phone';
 import Ajv from 'ajv';
 import { isTestKey, issueTestKey, WRITE_OUTPUT_SCHEMA, WRITE_NO_TOUR_OUTPUT_SCHEMA } from '@/lib/mcp/test-run';
 import { compactOutputSchema } from '@/lib/mcp/compact-output-schema';
-import { PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES } from '@/lib/mcp/public-tools';
-import { confirmTokenOf, isDraft, sendAsHuman } from '../helpers/mcp-two-step';
+import {
+  PUBLIC_MCP_TOOLS, LISTED_REQUEST_TOOL_NAMES, CREATE_LEAD_TOOL, BOOKING_REQUEST_TOOL, STAY_REQUEST_TOOL,
+  REQUEST_CHARTER_TOOL, CAR_RENTAL_REQUEST_TOOL,
+} from '@/lib/mcp/public-tools';
+import { confirmTokenOf, isDraft, pendingPurposesOf, sendAsHuman } from '../helpers/mcp-two-step';
 
 const TOUR = { id: 27, title: 'Сплав по реке Быстрая', operator_id: 'op-uuid-1', base_price: 13000, price_unit: 'person', nearest_free_date: null };
 const STAY_ID = '3b2551c7-ed5c-47c8-bb93-41ca6a278c1e';
@@ -101,8 +104,11 @@ async function call(name: string, args: Record<string, unknown>) {
  * поле, а сужение схемы спрятало бы его.
  */
 const ajv = new Ajv({ strict: false });
+/** Прежние имена (#4293) в tools/list не стоят, но хост помнит их схему: ответ обязан ей соответствовать и дальше. */
+const LEGACY = [CREATE_LEAD_TOOL, BOOKING_REQUEST_TOOL, STAY_REQUEST_TOOL, REQUEST_CHARTER_TOOL, CAR_RENTAL_REQUEST_TOOL];
 function publishedOutputSchema(tool: string): unknown {
-  return PUBLIC_MCP_TOOLS.find((t) => t.name === tool)?.outputSchema;
+  return PUBLIC_MCP_TOOLS.find((t) => t.name === tool)?.outputSchema
+    ?? compactOutputSchema(LEGACY.find((t) => t.name === tool)?.outputSchema);
 }
 function undeclaredKeys(schema: unknown, value: unknown, path = ''): string[] {
   const s = schema as { properties?: Record<string, unknown>; items?: unknown };
@@ -121,9 +127,6 @@ function fitsPublishedSchema(tool: string, structured: unknown): void {
   expect(undeclaredKeys(schema, structured), tool).toEqual([]);
 }
 
-/** Заявки, путь которых идёт через тур: у них в ответе бывают place_status и group. */
-const TOUR_WRITERS = new Set(['create_booking_request', 'create_trip_request']);
-
 const PERSON = { name: 'Иван Петров', phone: '+79001234567', consent: true };
 const DATE = inDays(30);
 const ARGS: Record<string, Record<string, unknown>> = {
@@ -131,7 +134,8 @@ const ARGS: Record<string, Record<string, unknown>> = {
   create_booking_request: { ...PERSON, tour: '27', date: DATE, participants: 2 },
   create_stay_request: { ...PERSON, accommodation: STAY_ID, check_in: DATE, check_out: inDays(32), guests: 2 },
   request_charter: { ...PERSON, destination: 'Вулкан Авачинский', date_from: DATE, passengers: 4 },
-  create_trip_request: { ...PERSON, tour: '27', tour_date: DATE },
+  // Две части: одна часть ведёт себя как обычная заявка её исполнителя (mcp-one-request.test.ts).
+  create_trip_request: { ...PERSON, tour: '27', tour_date: DATE, stay: STAY_ID, check_in: DATE, check_out: inDays(32), participants: 2 },
   // Прокат с 17.11 — тем же путём /confirm (слово владельца «Да, на /confirm»).
   create_car_rental_request: { ...PERSON, car: 'Suzuki Jimny', date_from: DATE, date_to: inDays(33) },
 };
@@ -344,16 +348,15 @@ describe('настоящая заявка: ключ, страница и под�
     });
   });
 
-  it('у всех шести пишущих инструментов объявлены поле test и outputSchema', () => {
-    const writers = PUBLIC_MCP_TOOLS.filter((t) => WRITE_TOOL_NAMES.has(t.name));
-    expect(writers.map((t) => t.name).sort()).toEqual([...WRITE_TOOL_NAMES].sort());
-    for (const t of writers) {
+  it('у заявки объявлены поле test и outputSchema — наружу без описаний полей (#4238)', () => {
+    const writers = PUBLIC_MCP_TOOLS.filter((t) => LISTED_REQUEST_TOOL_NAMES.includes(t.name));
+    expect(writers.map((t) => t.name)).toEqual(['create_trip_request']);
+    for (const t of [...writers, ...LEGACY]) {
       expect((t.inputSchema as { properties: Record<string, { type?: string }> }).properties.test?.type, t.name).toBe('boolean');
-      // Наружу — схема без описаний полей (#4238). Статус места тура и группу
-      // сверх мест отдают только заявка на тур и поездка целиком.
-      const source = TOUR_WRITERS.has(t.name) ? WRITE_OUTPUT_SCHEMA : WRITE_NO_TOUR_OUTPUT_SCHEMA;
-      expect(t.outputSchema, t.name).toEqual(compactOutputSchema(source));
     }
+    expect(writers[0]!.outputSchema).toEqual(compactOutputSchema(WRITE_OUTPUT_SCHEMA));
+    // Статус места тура и группу сверх мест из прежних имён отдаёт только заявка на тур.
+    for (const t of LEGACY) expect(t.outputSchema, t.name).toEqual(t === BOOKING_REQUEST_TOOL ? WRITE_OUTPUT_SCHEMA : WRITE_NO_TOUR_OUTPUT_SCHEMA);
   });
 });
 
@@ -378,4 +381,111 @@ describe('телефон, которого не бывает, — отказ д�
       nothingSent();
     });
   }
+});
+
+/**
+ * Одна заявка вместо шести (#4293). Пять прежних имён сервер исполняет, но в
+ * tools/list не ставит: хосты держат старый список у себя, и отказ по живому
+ * вчера имени сломал бы их молча. Заявка с одной частью — та же заявка, что
+ * под прежним именем.
+ */
+describe('одна заявка вместо шести (#4293)', () => {
+  const SAME: Record<string, Record<string, unknown>> = {
+    create_lead: { ...PERSON, selection: ARGS.create_lead!.comment },
+    create_booking_request: { ...PERSON, tour: '27', tour_date: DATE, participants: 2 },
+    create_stay_request: { ...PERSON, stay: STAY_ID, check_in: DATE, check_out: inDays(32), participants: 2 },
+    request_charter: { ...PERSON, transfer_destination: 'Вулкан Авачинский', transfer_date: DATE, participants: 4 },
+    create_car_rental_request: { ...PERSON, car: 'Suzuki Jimny', car_date_from: DATE, car_date_to: inDays(33) },
+  };
+  const OLD = LEGACY.map((t) => t.name);
+  const noToken = (s: string) => s.replace(/confirm#[A-Za-z0-9_-]{32}/g, 'confirm#…');
+  /** Последняя строка журнала вызовов: инструмент и «как просили». */
+  const journal = () => {
+    const row = query.mock.calls.filter(([sql]) => /INSERT INTO mcp_tool_calls/.test(String(sql))).at(-1)?.[1] as unknown[];
+    return { tool: row[0], requested: row[5] };
+  };
+
+  it('в tools/list заявка одна, прежних имён нет ни в списке, ни в отказе по чужому имени', async () => {
+    const res = await POST(new NextRequest('http://localhost/api/mcp', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-real-ip': '10.9.9.1' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    }));
+    const names = ((await res.json()).result.tools as Array<{ name: string }>).map((t) => t.name);
+    expect(names).toContain('create_trip_request');
+    expect(names.filter((n) => OLD.includes(n))).toEqual([]);
+  });
+
+  it.each(Object.keys(SAME))('%s: прежнее имя и часть create_trip_request — один черновик и одно согласие', async (old) => {
+    const before = await call(old, ARGS[old]!);
+    const now = await call('create_trip_request', SAME[old]!);
+    expect(isDraft(before.content[0]!.text), before.content[0]!.text).toBe(true);
+    expect(noToken(now.content[0]!.text)).toBe(noToken(before.content[0]!.text));
+    expect(await pendingPurposesOf(now.content[0]!.text)).toEqual(await pendingPurposesOf(before.content[0]!.text));
+    nothingSent();
+  });
+
+  it.each(Object.keys(SAME))('%s: проба под обоими именами — один исход и один исполнитель', async (old) => {
+    const before = await call(old, { ...ARGS[old], test: true });
+    const now = await call('create_trip_request', { ...SAME[old], test: true });
+    const shape = (r: typeof now) => r.structuredContent?.requests.map((q) => [q.tool, q.outcome]);
+    expect(shape(now)).toEqual([[old, 'test']]);
+    expect(shape(now)).toEqual(shape(before));
+    fitsPublishedSchema('create_trip_request', now.structuredContent);
+  });
+
+  it('отказ единственной части — отказ её исполнителя с тем же кодом, а не «ни одна часть не создана»', async () => {
+    query.mockImplementation(async (sql: string) => (/COUNT\(\*\)/.test(sql) ? { rows: [{ a: '0', b: '0', c: '0' }] } : { rows: [] }));
+    const before = await call('create_booking_request', { ...ARGS.create_booking_request, tour: 'Несуществующий тур' });
+    const now = await call('create_trip_request', { ...SAME.create_booking_request, tour: 'Несуществующий тур' });
+    expect(now.content[0]!.text).toBe(before.content[0]!.text);
+    expect((now.structuredContent as { error?: { code: string } }).error?.code).toBe('tour_not_found');
+  });
+
+  it('две части, одна отказана: вторая создана, отказ назван', async () => {
+    const draft = await call('create_trip_request', {
+      ...PERSON, tour: '27', tour_date: DATE, participants: 2, car: 'Нет такой машины', car_date_from: DATE, car_date_to: inDays(33),
+    });
+    expect(isDraft(draft.content[0]!.text), draft.content[0]!.text).toBe(true);
+    const out = await sendAsHuman(draft.content[0]!.text, '10.8.251.1');
+    expect(out).toMatchObject({ kind: 'ok', recorded: true });
+    const text = out.kind === 'ok' ? out.text : '';
+    expect(text).toMatch(/создано частей 1 из 2/);
+    expect(text).toMatch(/— Тур: создано\./);
+    expect(text).toMatch(/— Прокат: НЕ создано\. .*Нет такой машины/);
+    expect(createLeadMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('согласие — ровно тем, кому уйдут выбранные части', async () => {
+    const purposes = async (args: Record<string, unknown>) =>
+      [...await pendingPurposesOf((await call('create_trip_request', { ...PERSON, ...args })).content[0]!.text)].sort();
+    const tour = { tour: '27', tour_date: DATE, participants: 2 };
+    const car = { car: 'Suzuki Jimny', car_date_from: DATE, car_date_to: inDays(33) };
+    expect(await purposes(tour)).toEqual(['operator']);
+    expect(await purposes(car)).toEqual(['rental']);
+    expect(await purposes({ selection: 'Хотим на вулкан в августе, четверо' })).toEqual(['operators']);
+    expect(await purposes({ ...tour, ...car })).toEqual(['operator', 'rental']);
+  });
+
+  it('журнал: прежнее имя у чужого агента — «алиас: старое имя», каким бы написанием ни пришло', async () => {
+    for (const old of OLD) {
+      await call(old, ARGS[old]!);
+      expect(journal(), old).toEqual({ tool: old, requested: 'алиас: старое имя' });
+    }
+    await call('vedar:create_lead', ARGS.create_lead!);
+    expect(journal()).toEqual({ tool: 'create_lead', requested: 'алиас: старое имя' });
+    await call('create_trip_request', SAME.create_booking_request!);
+    expect(journal()).toEqual({ tool: 'create_trip_request', requested: null });
+  });
+
+  it('нажатие человека на /confirm прежним именем не помечается: имя из черновика, а не от агента', async () => {
+    const draft = await call('create_booking_request', ARGS.create_booking_request!);
+    await sendAsHuman(draft.content[0]!.text, '10.8.251.2');
+    expect(journal()).toEqual({ tool: 'create_booking_request', requested: null });
+  });
+
+  it('прокат понимает имена полей, которыми исполнитель называет их в отказе', async () => {
+    const { car_date_from: from, car_date_to: to, ...rest } = SAME.create_car_rental_request!;
+    const r = await call('create_trip_request', { ...rest, date_from: from, date_to: to, company: 'test-prokat' });
+    expect(isDraft(r.content[0]!.text), r.content[0]!.text).toBe(true);
+  });
 });

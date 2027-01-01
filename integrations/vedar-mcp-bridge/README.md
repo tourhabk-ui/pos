@@ -20,8 +20,7 @@ python3 vedar_mcp_bridge.py --schema vedar_tools.json   # снимок схем�
 `dashscope-intl.aliyuncs.com` — задаётся `LLM_BASE_URL`.
 
 Что мост держит сам:
-- шесть заявок (`create_lead`, `create_booking_request`, `create_stay_request`,
-  `request_charter`, `create_car_rental_request`, `create_trip_request`) не уходят без `consent: true` от человека в этом диалоге;
+- заявка (`create_trip_request`) не уходит без `consent: true` от человека в этом диалоге;
 - отмена и перенос заявки (`change_request`) идут только с подтверждением человека у терминала:
   в интерактивном режиме мост спрашивает «Выполнить? [да/нет]», а в `--serve` и при одиночном
   вопросе спросить некого — вызова нет, и модели сказано почему;

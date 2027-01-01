@@ -1,22 +1,29 @@
 /**
- * Заявка на поездку целиком: тур + жильё + машина одним вызовом (break-map
- * 01.11). Сама ничего не пишет — раскладывает поездку на части и зовёт те же
+ * Единственная заявка внешнего агента (#4293): тур, жильё, машина с водителем,
+ * прокат без водителя и подбор тура — частями одного вызова (break-map 01.11).
+ * Сама ничего не пишет — раскладывает поездку на части и зовёт те же
  * исполнители, что у отдельных инструментов (проверки дат, мест, согласия,
  * доставка партнёру — их). Общее: номер поездки и строка «в этой же
  * поездке …» в комментарии каждой части, чтобы оператор тура, владелец
  * жилья и менеджер с перевозчиком видели одну поездку, а не три заявки.
  *
  * Машина без перевозчика при нескольких перевозчиках — не отказ, а заявка
- * менеджеру Ведара (create_lead) с той же строкой поездки.
+ * менеджеру Ведара (createLead) с той же строкой поездки.
+ *
+ * Часть одна — это обычная заявка, а не «поездка»: ответ, отказ и его код те
+ * же, что у её исполнителя, номера поездки и строки о ней нет. Иначе заявка
+ * на один тур приходила бы оператору со словами «в этой же поездке: тур».
  */
 import { randomBytes } from 'node:crypto';
 import { pickHeadcount } from '@/lib/agent/headcount';
 import { getPublicBaseUrl } from '@/lib/config';
 import { textFailed, textRepeated } from '@/lib/agent/request-outcome';
 import { planAttachNote, type PlanAttach } from '@/lib/leads/plan-from-draft';
+import { McpUserError, MCP_INTERNAL_ERROR_TEXT } from '@/lib/mcp/jsonrpc';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { OPERATOR_NO_CHANNEL_MARK, OPERATOR_REACH_UNKNOWN_MARK } from '@/lib/mcp/request-confirm-note';
 
-export type LegKind = 'tour' | 'stay' | 'transfer';
+export type LegKind = 'tour' | 'stay' | 'transfer' | 'car' | 'selection';
 
 export interface TripLegResult {
   kind: LegKind;
@@ -34,6 +41,8 @@ export interface TripDeps {
   bookTour(args: Record<string, unknown>): Promise<string>;
   requestStay(args: Record<string, unknown>): Promise<string>;
   requestCharter(args: Record<string, unknown>): Promise<string>;
+  /** Машина без водителя — прокатчику (#4293). */
+  rentCar(args: Record<string, unknown>): Promise<string>;
   /**
    * Заявка менеджеру на части без адресата. `tripPart` — что это часть
    * поездки, а не подбор тура: лид получает род `trip_manager`, и крон
@@ -76,7 +85,22 @@ export function needsCarrierChoice(text: string): boolean {
   return /укажите, кому адресовать/i.test(text);
 }
 
+/**
+ * Отказ части словами для агента. Отказ исполнителя (McpUserError) — как есть;
+ * всё прочее — наш сбой: его текст (SQL, имя переменной) наружу не идёт, он в логе.
+ */
+function partErrorText(err: unknown): string {
+  if (err instanceof McpUserError) return err.message;
+  logSwallowedFailure('trip-request', 'part', err);
+  return `${MCP_INTERNAL_ERROR_TEXT} Часть не создана.`;
+}
+
 const MANAGER_PENDING = '__manager_pending__';
+
+/** Чем часть названа менеджеру; частей «тур» и «прокат» у него не бывает — адресат у них есть. */
+const MANAGER_INTEREST: Record<LegKind, string> = {
+  tour: 'Тур', car: 'Прокат', stay: 'Жильё на подбор', transfer: 'Трансфер / машина под заказ', selection: 'Подбор тура',
+};
 
 /** Страница поездки: ключи частей — во фрагменте (#), на сервер и в метрику не уходят. */
 export function tripPageUrl(tripId: string, keys: string[], base = getPublicBaseUrl()): string {
@@ -129,14 +153,29 @@ export async function runTripRequest(raw: Record<string, unknown>, deps: TripDep
   // менеджеру Ведара с датами и гостями, а не строчка в комментарии.
   const wantStayMatch = !wantStay && (raw.stay_wanted === true || raw.stay_wanted === 'true' || str(raw.lodging) !== '');
   const wantTransfer = Boolean(dest);
-  if (!wantTour && !wantStay && !wantStayMatch && !wantTransfer) {
-    return { tripId: null, legs: [], text: 'В поездке нет ни одной части — заявка не создана. Передайте tour+tour_date, stay+check_in+check_out и/или transfer_destination+transfer_date.' };
+  // Прокат без водителя и подбор тура (#4293) — те же исполнители, что у прежних отдельных заявок.
+  const car = str(raw.car);
+  // Исполнитель проката в отказе называет поля по-своему (company, date_from) —
+  // агент, который так и ответил, не должен получить тот же отказ снова. Даты
+  // без приставки берутся, только когда машины с водителем в заявке нет: там они её.
+  const carFrom = str(raw.car_date_from) || (wantTransfer ? '' : str(raw.date_from));
+  const carTo = str(raw.car_date_to) || (wantTransfer ? '' : str(raw.date_to));
+  const carCompany = str(raw.car_company) || str(raw.company);
+  const carPickup = str(raw.car_pickup) || str(raw.pickup);
+  const wantCar = Boolean(car);
+  const selection = str(raw.selection);
+  const wantSelection = Boolean(selection);
+  const wanted = [wantTour, wantStay, wantStayMatch, wantTransfer, wantCar, wantSelection].filter(Boolean).length;
+  if (wanted === 0) {
+    return { tripId: null, legs: [], text: 'В заявке нет ни одной части — заявка не создана. Передайте хотя бы одну: tour+tour_date, stay+check_in+check_out, transfer_destination+transfer_date, car+car_date_from+car_date_to или selection (что подобрать).' };
   }
   const missing: string[] = [];
   if (wantTour && !tourDate) missing.push('tour_date');
   if (wantStay && (!checkIn || !checkOut)) missing.push('check_in/check_out');
   if (wantStayMatch && !checkIn) missing.push('check_in');
   if (wantTransfer && !tDate) missing.push('transfer_date');
+  // Даты проката из плана берёт сам исполнитель — и говорит об этом в ответе.
+  if (wantCar && !facts && (!carFrom || !carTo)) missing.push('car_date_from/car_date_to');
   if (missing.length) {
     const why = noFreeDay
       ? ` В плане тур «${tour}» стоит на ${noFreeDay}, но мест в этот день нет, а свободной даты план не знает — спросите у человека другую дату.`
@@ -144,19 +183,23 @@ export async function runTripRequest(raw: Record<string, unknown>, deps: TripDep
     return { tripId: null, legs: [], text: `Не хватает дат: ${missing.join(', ')} — заявка не создана.${why}` };
   }
 
+  const sole = wanted === 1;
   const tripId = (deps.newTripId ?? newTripId)();
   const parts: string[] = [];
   if (wantTour) parts.push(`тур «${tour}» ${tourDate}`);
   if (wantStay) parts.push(`жильё «${stay}» ${checkIn}–${checkOut}`);
   if (wantStayMatch) parts.push(`жильё на подбор ${checkIn}${checkOut ? `–${checkOut}` : ''}`);
   if (wantTransfer) parts.push(`машина «${dest}» ${tDate}${tDateTo ? `–${tDateTo}` : ''}`);
+  if (wantCar) parts.push(`прокат «${car}»${carFrom ? ` ${carFrom}${carTo ? `–${carTo}` : ''}` : ''}`);
+  if (wantSelection) parts.push('подбор тура');
   const peopleLine = people !== undefined ? `, ${str(people)} чел.` : '';
   const tripLine = `[Поездка ${tripId}${peopleLine}] В этой же поездке: ${parts.join('; ')}.`;
   const userComment = str(raw.comment);
   const comment = (tripLine + (userComment ? ` ${userComment}` : '')).slice(0, 1000);
 
   const common = {
-    name: raw.name, phone: raw.phone, consent: raw.consent, comment,
+    name: raw.name, phone: raw.phone, consent: raw.consent,
+    ...(sole ? (userComment ? { comment: userComment } : {}) : { comment }),
     ...(plan.kind === 'attached' ? { plan_id: plan.planId } : {}),
   };
   const legs: TripLegResult[] = [];
@@ -165,7 +208,9 @@ export async function runTripRequest(raw: Record<string, unknown>, deps: TripDep
       const text = await fn();
       legs.push({ kind, ok: !legFailed(text), text });
     } catch (err) {
-      legs.push({ kind, ok: false, text: err instanceof Error ? err.message : 'Часть не создана.' });
+      // Отказ единственной части — отказ вызова: с его текстом и кодом причины.
+      if (sole) throw err;
+      legs.push({ kind, ok: false, text: partErrorText(err) });
     }
   };
 
@@ -174,6 +219,13 @@ export async function runTripRequest(raw: Record<string, unknown>, deps: TripDep
   }
   if (wantStay) {
     await run('stay', () => deps.requestStay({ ...common, accommodation: stay, check_in: checkIn, check_out: checkOut, ...(people !== undefined ? { guests: people } : {}), notify_url: raw.notify_url }));
+  }
+  if (wantCar) {
+    await run('car', () => deps.rentCar({
+      ...common, car, ...(carCompany ? { company: carCompany } : {}),
+      ...(carFrom ? { date_from: carFrom } : {}), ...(carTo ? { date_to: carTo } : {}),
+      ...(carPickup ? { pickup: carPickup } : {}), notify_url: raw.notify_url,
+    }));
   }
   // Части без адресата (машина без перевозчика, жильё на подбор) — ОДНА
   // заявка менеджеру: две create_lead на один телефон за сутки не пропустит write-guard.
@@ -197,25 +249,41 @@ export async function runTripRequest(raw: Record<string, unknown>, deps: TripDep
     const outLine = checkOut ? `выезд ${checkOut}` : 'выезд не назван, уточнить';
     manager.push({ kind: 'stay', line: `Жильё на подбор: ${inLine}, ${outLine}${people !== undefined ? `, гостей ${str(people)}` : ''}.` });
   }
+  if (wantSelection) {
+    if (manager.length) {
+      // Менеджер уже ведёт часть этой поездки: вторую заявку без адресата на тот
+      // же телефон сторож записи не пропустит — подбор едет в той же.
+      legs.push({ kind: 'selection', ok: true, text: MANAGER_PENDING });
+      manager.push({ kind: 'selection', line: `Подобрать тур: ${selection}` });
+    } else {
+      await run('selection', () => deps.createLead({
+        ...common,
+        comment: (sole ? [selection, userComment].filter(Boolean).join(' ') : `${selection} ${comment}`).slice(0, 2000),
+        ...(people !== undefined ? { participants: people } : {}),
+        notify_url: raw.notify_url,
+      }));
+    }
+  }
   if (manager.length) {
     let leadText: string;
     let ok = true;
     try {
       leadText = await deps.createLead({
         ...common,
+        notify_url: raw.notify_url,
         comment: `${comment} ${manager.map((m) => m.line).join(' ')}`.slice(0, 2000),
-        interest: manager.map((m) => (m.kind === 'stay' ? 'Жильё на подбор' : 'Трансфер / машина под заказ')).join(' + '),
+        interest: manager.map((m) => MANAGER_INTEREST[m.kind]).join(' + '),
         ...(people !== undefined ? { participants: people } : {}),
       }, {
         tripId,
-        parts: manager.map((m) => (m.kind === 'stay' ? 'stay' as const : 'transfer' as const)),
+        parts: manager.map((m) => m.kind).filter((k): k is 'transfer' | 'stay' => k === 'transfer' || k === 'stay'),
       });
       ok = !legFailed(leadText);
     } catch (err) {
-      leadText = err instanceof Error ? err.message : 'Часть не создана.';
+      leadText = partErrorText(err);
       ok = false;
     }
-    const what = (k: LegKind) => (k === 'stay' ? 'Жильё подберёт менеджер Ведара (объект не назван)' : 'Машину подберёт менеджер Ведара (перевозчик не выбран)');
+    const what = (k: LegKind) => (k === 'selection' ? 'Тур подберёт менеджер Ведара' : k === 'stay' ? 'Жильё подберёт менеджер Ведара (объект не назван)' : 'Машину подберёт менеджер Ведара (перевозчик не выбран)');
     manager.forEach((m, i) => {
       const leg = legs.find((l) => l.kind === m.kind && l.text === MANAGER_PENDING);
       if (!leg) return;
@@ -230,10 +298,18 @@ export async function runTripRequest(raw: Record<string, unknown>, deps: TripDep
   const planTours = facts ? [...new Set([...Object.keys(facts.tourDates), ...Object.keys(facts.tourNoFree)])] : [];
   const others = planTours.filter((id) => id !== tour);
   const otherPlanTours = others.length > 0 && !deps.test
-    ? ` В плане есть и другие туры (${others.map((id) => `ID${id}`).join(', ')}) — по ним заявки нет: каждый тур — своя заявка (create_booking_request с его ID), если человек их хочет.`
+    ? ` В плане есть и другие туры (${others.map((id) => `ID${id}`).join(', ')}) — по ним заявки нет: каждый тур — своя заявка (create_trip_request с его ID в tour), если человек их хочет.`
     : '';
 
-  const LABEL: Record<LegKind, string> = { tour: 'Тур', stay: 'Жильё', transfer: 'Машина' };
+  if (sole && legs.length === 1 && manager.length === 0) {
+    // Из плана взято здесь, до исполнителя, — он этого не скажет; номер
+    // непрочитанного плана до него не доходит вовсе.
+    const notes = (fromPlan.length ? ` Из плана взято: ${fromPlan.join('; ')}.` : '')
+      + (plan.kind === 'attached' ? '' : planAttachNote(plan)) + otherPlanTours;
+    return { tripId, legs, tripUrl: null, text: legs[0].text + notes };
+  }
+
+  const LABEL: Record<LegKind, string> = { tour: 'Тур', stay: 'Жильё', transfer: 'Машина', car: 'Прокат', selection: 'Подбор тура' };
   // Фраза у части может быть своим вариантом (оператор без мессенджера) —
   // вырезается любой, а строка о передаче остаётся в тексте части.
   const strip = (t: string) => (deps.confirmNote ? t.split(deps.confirmNote).join('') : t)

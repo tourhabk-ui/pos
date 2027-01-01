@@ -100,9 +100,9 @@ describe('rentalAnswer: три исхода', () => {
     }
   });
 
-  it('на MCP заявка — create_car_rental_request, в чате инструмента заявки нет', () => {
+  it('на MCP заявка — create_trip_request с car, в чате инструмента заявки нет', () => {
     const mcp = rentalAnswer([LAGUNA], undefined, BASE, { surface: 'mcp' });
-    expect(mcp).toMatch(/create_car_rental_request/);
+    expect(mcp).toMatch(/create_trip_request \(car/);
     const chat = rentalAnswer([LAGUNA], undefined, BASE, { surface: 'chat' });
     expect(chat).toMatch(/инструмента заявки на прокат у агента нет/);
     expect(chat).not.toMatch(/request_\w+/);
@@ -218,7 +218,7 @@ describe('исполнитель Кузьмича и реестр', () => {
     expect(loadMock).toHaveBeenCalledTimes(1);
     expect(out).toContain('Suzuki Jimny');
     expect(out).not.toContain('Toyota HiAce');
-    expect(out).toMatch(/create_car_rental_request/);
+    expect(out).toMatch(/create_trip_request \(car/);
   });
 
   it('схема: необязательные query, type и даты, лишние поля отброшены, у Кузьмича и MCP одна русская часть', () => {

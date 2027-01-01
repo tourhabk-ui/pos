@@ -34,7 +34,7 @@ dsh plugin --profile web add github:tourhabk-ui/dsh-vedar
 
 读取：`get_tours`、`get_tour_details`、`get_tour_availability`、`compare_tours`、`get_place_info`、`get_volcano_status`、`safety_status`、`get_guardian_context`、`get_weather`、`get_flight_board`、`get_events`、`search_accommodations`、`search_gear`、`search_transfers`、`search_car_rental`、`make_trip_plan`、`edit_trip_plan`、`get_request_status`、`search`、`fetch`。
 
-写入（六种申请，均由人工确认，无在线支付）：`create_trip_request`（整趟行程）、`create_lead`（选团）、`create_booking_request`（指定团和日期的预订申请）、`create_stay_request`（住宿申请）、`request_charter`（包车申请）、`create_car_rental_request`（租车申请）。
+写入（一种申请，由人工确认，无在线支付）：`create_trip_request`（指定团和日期、住宿、包车、自驾租车、选团）。
 
 变更：`change_request` 凭申请密钥准备取消或改期团队游申请，仅在用户本人要求时调用；调用本身不改变申请，返回 Ведар 页面链接，由用户本人确认。
 

@@ -8,7 +8,7 @@
  * пересказывает человеку «инструмент не сработал». Теперь в тексте и в поле
  * data стоят все живые имена и ближайшее по написанию, если оно есть.
  */
-import { PUBLIC_MCP_TOOL_NAMES } from '@/lib/mcp/public-tools';
+import { CALLABLE_MCP_TOOL_NAMES, HIDDEN_REQUEST_TOOL_NAMES, PUBLIC_MCP_TOOL_NAMES } from '@/lib/mcp/public-tools';
 
 function levenshtein(a: string, b: string): number {
   const m = a.length, n = b.length;
@@ -64,12 +64,21 @@ export function nearestToolName(requested: string, names: Iterable<string> = PUB
  * остаются отказом. Проверки пишущих инструментов (согласие, телефон) алиас
  * не обходит: исполняется тот же инструмент с тем же входом.
  */
-export type ToolAliasKind = 'префикс' | 'написание';
+export type ToolAliasKind = 'префикс' | 'написание' | 'старое имя';
+
+/**
+ * Прежнее имя заявки (#4293): исполняется, но в tools/list его нет. Род один,
+ * каким бы написанием имя ни пришло: по этим строкам журнала решают, когда
+ * прежние имена снять.
+ */
+export function legacyRequestKind(toolName: string): ToolAliasKind | null {
+  return HIDDEN_REQUEST_TOOL_NAMES.has(toolName) ? 'старое имя' : null;
+}
 
 /** Живое имя и род алиаса: префикс сервера или иное написание; null — не алиас и не живое имя. */
 export function resolveToolAliasDetailed(
   requested: string,
-  names: ReadonlySet<string> = PUBLIC_MCP_TOOL_NAMES,
+  names: ReadonlySet<string> = CALLABLE_MCP_TOOL_NAMES,
 ): { name: string; kind: ToolAliasKind | null } | null {
   if (names.has(requested)) return { name: requested, kind: null };
   const raw = requested.trim();
@@ -86,7 +95,7 @@ export function resolveToolAliasDetailed(
   return t && names.has(t) ? { name: t, kind: 'префикс' } : null;
 }
 
-export function resolveToolAlias(requested: string, names: ReadonlySet<string> = PUBLIC_MCP_TOOL_NAMES): string | null {
+export function resolveToolAlias(requested: string, names: ReadonlySet<string> = CALLABLE_MCP_TOOL_NAMES): string | null {
   return resolveToolAliasDetailed(requested, names)?.name ?? null;
 }
 

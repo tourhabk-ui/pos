@@ -49,7 +49,7 @@ describe('llms.txt: коммерческий слой виден моделям'
 
   it('MCP описан с честными границами: запись — только заявки', () => {
     expect(LLMS).toMatch(/MCP-сервер/);
-    expect(LLMS).toMatch(/create_booking_request/);
+    expect(LLMS).toMatch(/create_trip_request/);
     expect(LLMS).toMatch(/Мгновенного подтверждения и оплаты через MCP нет by design/);
   });
 

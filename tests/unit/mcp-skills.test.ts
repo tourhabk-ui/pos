@@ -282,7 +282,7 @@ describe('содержание навыка', () => {
   it('подбор тура называет нужные инструменты', () => {
     const { files } = skillNamed(false, TOUR_PICK_SKILL_NAME);
     const text = files[0].text;
-    for (const must of ['get_tours', 'get_tour_details', 'compare_tours', 'get_tour_availability', 'get_guardian_context', 'safety_status', 'create_booking_request', 'create_lead']) {
+    for (const must of ['get_tours', 'get_tour_details', 'compare_tours', 'get_tour_availability', 'get_guardian_context', 'safety_status', 'create_trip_request']) {
       expect(text).toContain(`\`${must}\``);
     }
   });

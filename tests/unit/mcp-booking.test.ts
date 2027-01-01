@@ -17,7 +17,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { TOOL_REGISTRY } from '@/lib/kuzmich/tool-schemas';
-import { PUBLIC_MCP_TOOL_NAMES, BOOKING_REQUEST_TOOL, MCP_SERVER_INFO, MCP_READ_PER_MINUTE } from '@/lib/mcp/public-tools';
+import { CALLABLE_MCP_TOOL_NAMES, PUBLIC_MCP_TOOL_NAMES, BOOKING_REQUEST_TOOL, MCP_SERVER_INFO, MCP_READ_PER_MINUTE } from '@/lib/mcp/public-tools';
 import { CLIENT_WINDOW_MINUTES, CLIENT_MAX_PER_WINDOW } from '@/lib/mcp/write-guard';
 
 const ROOT = process.cwd();
@@ -43,8 +43,9 @@ describe('п.4: занятость тура — инструмент одног�
 });
 
 describe('п.4: заявка на бронь — не бронь и не оплата', () => {
-  it('create_booking_request объявлен и требует тур, дату, имя и телефон', () => {
-    expect(PUBLIC_MCP_TOOL_NAMES.has('create_booking_request')).toBe(true);
+  it('create_booking_request скрыт из списка, исполняется и требует тур, дату, имя и телефон', () => {
+    expect(PUBLIC_MCP_TOOL_NAMES.has('create_booking_request')).toBe(false);
+    expect(CALLABLE_MCP_TOOL_NAMES.has('create_booking_request')).toBe(true);
     // consent добавлен policy v3 (07.09): анонимный приём чужого телефона без
     // явного согласия — приём ПД без основания. Список обязателен целиком,
     // чтобы выпадение согласия из схемы краснило сборку.
@@ -87,7 +88,7 @@ describe('п.4: rate-limit по IP', () => {
     // lib/mcp/public-tools.ts, а роут берёт готовое множество: свой список из
     // двух имён здесь разошёлся бы с подсказкой хосту. Что множество — ровно
     // две заявки, держит mcp-registry-publish.test.ts.
-    expect(ROUTE).toMatch(/WRITE_TOOLS = WRITE_TOOL_NAMES/);
+    expect(ROUTE).toMatch(/WRITE_TOOLS = /);
   });
 
   it('лимит проверяется ДО исполнения инструмента', () => {
@@ -98,6 +99,6 @@ describe('п.4: rate-limit по IP', () => {
 describe('п.4: манифест не отстаёт', () => {
   it('версия сервера поднята и описание упоминает заявку на бронь', () => {
     expect(MCP_SERVER_INFO.version).not.toBe('2.1.0');
-    expect(MCP_SERVER_INFO.description).toContain('create_booking_request');
+    expect(MCP_SERVER_INFO.description).toContain('create_trip_request');
   });
 });

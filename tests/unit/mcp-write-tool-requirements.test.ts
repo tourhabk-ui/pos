@@ -10,22 +10,23 @@ vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn(async () => ({ rows: [] }
 
 import { GET } from '@/app/llms-full.txt/route';
 import { llmsEnFile } from '@/lib/mcp/en-layer';
-import { PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES } from '@/lib/mcp/public-tools';
+import { LISTED_REQUEST_TOOL_NAMES, PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES } from '@/lib/mcp/public-tools';
 import { writeToolRequirements, writeToolRequirementsEn, writeToolRequirementsRu } from '@/lib/mcp/write-tool-requirements';
 
 describe('обязательные поля заявок для агентов', () => {
-  it('список совпадает с required самих схем; у шести заявок есть phone и consent', () => {
+  it('список совпадает с required самих схем; у заявки есть phone и consent', () => {
     const reqs = writeToolRequirements();
     for (const r of reqs) {
       const tool = PUBLIC_MCP_TOOLS.find((t) => t.name === r.tool);
       expect(r.required).toEqual((tool?.inputSchema as { required?: string[] }).required);
       if (WRITE_TOOL_NAMES.has(r.tool)) expect(r.required).toEqual(expect.arrayContaining(['name', 'phone', 'consent']));
     }
-    expect(reqs.map((r) => r.tool)).toEqual(expect.arrayContaining([...WRITE_TOOL_NAMES, 'change_request']));
+    expect(reqs.map((r) => r.tool)).toEqual(expect.arrayContaining([...LISTED_REQUEST_TOOL_NAMES, 'change_request']));
   });
 
   it('строки называют поля и правило «спросить человека»', () => {
-    expect(writeToolRequirementsEn()).toContain('create_lead (name, phone, comment, consent)');
+    expect(writeToolRequirementsEn()).toContain('create_trip_request (name, phone, consent)');
+    for (const line of [writeToolRequirementsEn(), writeToolRequirementsRu()]) expect(line).toContain('tour + tour_date; stay + check_in + check_out');
     expect(writeToolRequirementsEn()).toMatch(/ask before calling and never invent them; without consent no request is created/);
     expect(writeToolRequirementsRu()).toMatch(/спросите их до вызова и не придумывайте; без согласия заявка не создаётся/);
   });

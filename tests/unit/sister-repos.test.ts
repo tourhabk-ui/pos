@@ -26,7 +26,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, write
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
-import { PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES } from '@/lib/mcp/public-tools';
+import { LISTED_REQUEST_TOOL_NAMES, PUBLIC_MCP_TOOLS, } from '@/lib/mcp/public-tools';
 import { MCP_DESCRIPTION_ZH, MCP_TITLE_ZH } from '@/lib/mcp/zh-layer';
 import {
   SISTER_REPOS, checkSister, censusOutcome, censusTable, censusVerdict, manifestLag,
@@ -42,7 +42,7 @@ const { load } = requireCjs('js-yaml') as { load: (src: string) => unknown };
 const NAMES = PUBLIC_MCP_TOOLS.map((t) => t.name);
 const LIVE: SourceFacts = {
   toolNames: NAMES,
-  requestCount: WRITE_TOOL_NAMES.size,
+  requestCount: LISTED_REQUEST_TOOL_NAMES.length,
   manifest: JSON.parse(read('server.json')) as { version: string; description: string },
 };
 
@@ -100,6 +100,12 @@ describe('правило: какое число видов заявок назы
   });
 
   it('цифра перед «requests» — предел частоты, а не состав', () => {
+    // С #4293 заявка одна — и это тоже число, с которым сверяют соседей.
+    expect(requestCountClaims('One write tool is a request confirmed by a human')).toEqual([1]);
+    expect(requestCountClaims('one human-confirmed request, create_trip_request')).toEqual([1]);
+    expect(requestCountClaims('Заявка одна — create_trip_request')).toEqual([1]);
+    expect(requestCountClaims('新建记录只有一种申请')).toEqual([1]);
+    expect(requestCountClaims('one request per minute')).toEqual([]);
     expect(requestCountClaims('limited to 5 requests per hour')).toEqual([]);
     expect(requestCountClaims('Two-step car rental request')).toEqual([]);
   });
@@ -254,7 +260,7 @@ describe('копии внутри этого репозитория называ
     const patch = read('integrations/dsh-vedar/cordis.patch.yml');
     expect(requestCountLag(patch, LIVE.requestCount)).toEqual([]);
     expect(requestCountClaims(patch).length, 'число пишущих инструментов не названо').toBeGreaterThan(0);
-    for (const name of WRITE_TOOL_NAMES) expect(patch, name).toContain(name);
+    for (const name of LISTED_REQUEST_TOOL_NAMES) expect(patch, name).toContain(name);
   });
 
   it('README: оба абзаца о сервере не называют неверного числа инструментов и видов заявок', () => {
@@ -264,7 +270,7 @@ describe('копии внутри этого репозитория называ
     expect(toolCountClaims(mcpPart).filter((n) => n !== NAMES.length)).toEqual([]);
     expect(requestCountLag(readme, LIVE.requestCount)).toEqual([]);
     const zh = readme.split('\n').find((l) => l.startsWith('**中文（面向中文 AI 代理与开发者）。**')) ?? '';
-    for (const name of WRITE_TOOL_NAMES) expect(zh, name).toContain('`' + name + '`');
+    for (const name of LISTED_REQUEST_TOOL_NAMES) expect(zh, name).toContain('`' + name + '`');
   });
 
   it('страница /mcp не называет другого числа видов заявок', () => {
@@ -279,7 +285,7 @@ describe('копии внутри этого репозитория называ
     const card = JSON.parse(read('integrations/dsh-mcp-connector-registry/connectors/vedar.json')) as { description: string };
     expect(requestCountLag(card.description, LIVE.requestCount)).toEqual([]);
     expect(requestCountClaims(card.description).length, 'число видов заявок не названо').toBeGreaterThan(0);
-    for (const name of WRITE_TOOL_NAMES) expect(card.description, name).toContain(name);
+    for (const name of LISTED_REQUEST_TOOL_NAMES) expect(card.description, name).toContain(name);
   });
 
   it('карточка называет каждый инструмент, меняющий состояние, и их число — по аннотациям сервера', () => {

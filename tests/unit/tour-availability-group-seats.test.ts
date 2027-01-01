@@ -175,9 +175,9 @@ describe('get_tour_availability: исход гейта на дате, где м�
     availability.mockResolvedValueOnce([{ date: '2027-01-15', remaining: 2 }, { date: '2027-01-16', remaining: 3 }]);
     const out = await ask();
     expect(slotLine(out, '2027-01-15')).toMatch(new RegExp(`свободно 2, .*; на 4 чел\\. мест по календарю не хватит, но ${REQUEST_TAIL}$`));
-    expect(out).toContain(`На даты, где сказано «${REQUEST_TAIL}», create_booking_request не откажет группе на 4 чел. из-за мест`);
+    expect(out).toContain(`На даты, где сказано «${REQUEST_TAIL}», create_trip_request не откажет группе на 4 чел. из-за мест`);
     // Что заявка ушла, ответ не обещает: у гейта есть отказы не из-за мест (ревью #4193).
-    expect(out).toContain('ушла ли заявка, скажет ответ create_booking_request');
+    expect(out).toContain('ушла ли заявка, скажет ответ create_trip_request');
     expect(out).not.toMatch(/оператор получит|уйдёт оператору/);
     expect(out).not.toContain(DONT_SEND);
     expect(out).not.toMatch(/итого за 4/);
@@ -243,8 +243,8 @@ describe('get_tour_availability: исход гейта на дате, где м�
     availability.mockResolvedValue([]);
     const out = await ask();
     expect(out).toContain('свободных мест с 15.01.2027 по 16.01.2027 нет');
-    expect(out).toContain('Группе на 4 чел. create_booking_request не откажет из-за мест на дату этого окна: заявка идёт оператору запросом на всю группу');
-    expect(out).toContain('Ушла ли заявка, скажет ответ create_booking_request.');
+    expect(out).toContain('Группе на 4 чел. create_trip_request не откажет из-за мест на дату этого окна: заявка идёт оператору запросом на всю группу');
+    expect(out).toContain('Ушла ли заявка, скажет ответ create_trip_request.');
     // Расписание уже прочитано до пустого окна — второй раз не читается. Строка
     // «как подтвердится» (#4478) — свой один запрос с тем же правилом внутри.
     expect(q.mock.calls.filter(([sql]) => /ta_sched/.test(String(sql)) && sql !== HOW_CONFIRMED_SQL)).toHaveLength(1);

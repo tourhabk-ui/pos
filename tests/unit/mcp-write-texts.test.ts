@@ -10,21 +10,18 @@
  *   инструментов это честно: «не только чтение»).
  *
  * Сторож сверяет тексты с реестром, а не с числом в памяти: заявки — это
- * WRITE_TOOL_NAMES, черновики — инструменты с пометкой «не только чтение»,
+ * LISTED_REQUEST_TOOL_NAMES (с #4293 она одна), черновики — инструменты с пометкой «не только чтение»,
  * которых нет среди заявок.
  *
  * Описание MCP — начало инструкции сервера, а у неё потолок 2048 знаков
  * (mcp-server-instructions). Фраза о черновике туда не влезает, поэтому
- * описание говорит «Заявок шесть» — правду, не «Записей шесть, и все
- * заявки»; о черновике говорят разметка инструментов (readOnlyHint: false)
+ * описание говорит «Заявка одна», а не «Запись одна»; о черновике говорят разметка инструментов (readOnlyHint: false)
  * и карточка A2A.
  */
 import { describe, it, expect } from 'vitest';
-import { MCP_SERVER_INFO, PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES, CHANGE_TOOL_NAMES } from '@/lib/mcp/public-tools';
+import { LISTED_REQUEST_TOOL_NAMES, MCP_SERVER_INFO, PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES, CHANGE_TOOL_NAMES } from '@/lib/mcp/public-tools';
 import { A2A_DESCRIPTION } from '@/lib/a2a/agent-card';
-
-const COUNT_RU: Record<number, string> = { 4: 'четыре', 5: 'пять', 6: 'шесть', 7: 'семь', 8: 'восемь' };
-const COUNT_EN: Record<number, string> = { 4: 'four', 5: 'five', 6: 'six', 7: 'seven', 8: 'eight' };
+import { requestCountClaims } from '@/lib/mcp/sister-repos';
 
 /**
  * Пишут, но не заявки: черновик без человека и без ПД. Изменение заявки по
@@ -41,15 +38,15 @@ describe('тексты для агентов: заявки и черновики
 
   it('пишущих три рода и только они: заявки, черновики плана, изменение заявки по ключу', () => {
     const writers = PUBLIC_MCP_TOOLS.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort();
-    expect(writers).toEqual([...WRITE_TOOL_NAMES, ...DRAFT_WRITERS, ...CHANGE_TOOL_NAMES].sort());
+    expect(writers).toEqual([...LISTED_REQUEST_TOOL_NAMES, ...DRAFT_WRITERS, ...CHANGE_TOOL_NAMES].sort());
     expect([...CHANGE_TOOL_NAMES]).toEqual(['change_request']);
     for (const name of CHANGE_TOOL_NAMES) expect(WRITE_TOOL_NAMES.has(name), name).toBe(false);
   });
 
   it('описание MCP: заявок столько, сколько в реестре, и каждая названа; «записей» не говорит', () => {
     const d = MCP_SERVER_INFO.description;
-    expect(d).toContain(`Заявок ${COUNT_RU[WRITE_TOOL_NAMES.size]}`);
-    for (const name of WRITE_TOOL_NAMES) expect(d, name).toContain(name);
+    expect(requestCountClaims(d)).toEqual([LISTED_REQUEST_TOOL_NAMES.length]);
+    for (const name of LISTED_REQUEST_TOOL_NAMES) expect(d, name).toContain(name);
     // «Записей N» — ложь: пишут ещё и черновики плана.
     expect(d).not.toMatch(/Записей/);
   });
@@ -61,15 +58,15 @@ describe('тексты для агентов: заявки и черновики
     expect(first).toMatch(/зимник/);
     expect(first).toMatch(/перевал/);
     expect(first).toMatch(/местных операторов/);
-    expect(first).not.toMatch(/Заявок/);
+    expect(first).not.toMatch(/Заявк/);
     expect(MCP_SERVER_INFO.description).not.toMatch(/бесплатн/i);
   });
 
   it('карточка A2A — то же по-английски и по-русски', () => {
-    expect(A2A_DESCRIPTION).toContain(`${COUNT_EN[WRITE_TOOL_NAMES.size]} human-confirmed requests`);
-    expect(A2A_DESCRIPTION).toContain(`Заявок ${COUNT_RU[WRITE_TOOL_NAMES.size]}`);
+    // Число названо дважды: по-английски и по-русски.
+    expect(requestCountClaims(A2A_DESCRIPTION)).toEqual([1, 1].map(() => LISTED_REQUEST_TOOL_NAMES.length));
     expect(A2A_DESCRIPTION).not.toMatch(/Записей/);
-    for (const name of [...WRITE_TOOL_NAMES, ...DRAFT_WRITERS, ...CHANGE_TOOL_NAMES]) {
+    for (const name of [...LISTED_REQUEST_TOOL_NAMES, ...DRAFT_WRITERS, ...CHANGE_TOOL_NAMES]) {
       // По разу в английской и в русской части.
       expect(A2A_DESCRIPTION.split(name).length - 1, name).toBeGreaterThanOrEqual(2);
     }

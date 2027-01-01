@@ -87,7 +87,7 @@ export const SISTER_REPOS: readonly SisterRepo[] = [
 /** Сведения этого репозитория, с которыми сверяют соседние. */
 export interface SourceFacts {
   toolNames: readonly string[];
-  /** Сколько видов заявок создают пишущие инструменты (`WRITE_TOOL_NAMES`). */
+  /** Сколько видов заявок создают заявки из списка сервера (`LISTED_REQUEST_TOOL_NAMES`). */
   requestCount: number;
   manifest: { version: string; description: string };
 }
@@ -134,9 +134,9 @@ export function toolCountClaims(text: string): number[] {
 }
 
 const WORD_NUMBERS: Readonly<Record<string, number>> = {
-  two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8,
-  'два': 2, 'две': 2, 'три': 3, 'четыре': 4, 'пять': 5, 'шесть': 6, 'семь': 7, 'восемь': 8,
-  '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8,
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8,
+  'одна': 1, 'два': 2, 'две': 2, 'три': 3, 'четыре': 4, 'пять': 5, 'шесть': 6, 'семь': 7, 'восемь': 8,
+  '一': 1, '二': 2, '两': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8,
 };
 
 /**
@@ -150,13 +150,16 @@ const WORD_NUMBERS: Readonly<Record<string, number>> = {
 export function requestCountClaims(text: string): number[] {
   const found: number[] = [];
   const patterns = [
-    /\b(two|three|four|five|six|seven|eight)\s+(?:write\s+tools|request\s+types|requests)\b/gi,
+    /\b(two|three|four|five|six|seven|eight)\s+(?:human-confirmed\s+)?(?:write\s+tools|request\s+types|requests)\b/gi,
+    // С #4293 заявка одна. «one request» само по себе — ещё не число видов («one request per minute»).
+    /\b(one)\s+(?:write\s+tool|request\s+type|human-confirmed\s+request|request\s+confirmed)\b/gi,
+    /заявка\s+(одна)(?![а-яё])/gi,
     /(?<![а-яё])(два|две|три|четыре|пять|шесть|семь|восемь)\s+заяв/gi,
     /заявок\s+(два|две|три|четыре|пять|шесть|семь|восемь)(?![а-яё])/gi,
     // «Заявки те же четыре» (страница /mcp, раздел A2A, до 14.11): число после
     // «заявки» через «те же», порядок слов обратный.
     /заявки\s+те\s+же\s+(два|две|три|четыре|пять|шесть|семь|восемь)(?![а-яё])/gi,
-    /([二两三四五六七八])\s*种申请/g,
+    /([一二两三四五六七八])\s*种申请/g,
   ];
   for (const re of patterns) {
     for (const m of text.matchAll(re)) {

@@ -26,8 +26,8 @@ vi.mock('@/lib/planner', () => ({
 }));
 
 import { SERVER_INSTRUCTIONS, buildServerInstructions, paymentRule } from '@/lib/mcp/server-instructions';
-import {
-  PUBLIC_MCP_TOOLS, PUBLIC_MCP_TOOL_NAMES, WRITE_TOOL_NAMES,
+import { LISTED_REQUEST_TOOL_NAMES,
+  PUBLIC_MCP_TOOLS, PUBLIC_MCP_TOOL_NAMES, 
   BOOKING_REQUEST_TOOL, REQUEST_CHARTER_TOOL, CAR_RENTAL_REQUEST_TOOL, STAY_REQUEST_TOOL,
 } from '@/lib/mcp/public-tools';
 import { paginateTourText, TOURS_PAGE_SIZE, NO_SELLER_NAMES } from '@/lib/kuzmich/tour-filter';
@@ -321,9 +321,9 @@ describe('правило 5: МЧС — обязательной только т�
 });
 
 describe('правило 6: заявка — только с согласием человека', () => {
-  it('у каждого пишущего инструмента consent обязателен и булев; все пять названы в инструкции', () => {
-    expect(WRITE_TOOL_NAMES.size).toBeGreaterThan(0);
-    for (const name of WRITE_TOOL_NAMES) {
+  it('у каждого пишущего инструмента consent обязателен и булев; каждый назван в инструкции', () => {
+    expect(LISTED_REQUEST_TOOL_NAMES.length).toBeGreaterThan(0);
+    for (const name of LISTED_REQUEST_TOOL_NAMES) {
       const tool = PUBLIC_MCP_TOOLS.find((t) => t.name === name);
       expect(tool, name).toBeDefined();
       const schema = tool!.inputSchema as { required?: string[]; properties: Record<string, { type?: string }> };

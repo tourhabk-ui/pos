@@ -31,7 +31,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { load } from 'js-yaml';
-import { CHANGE_TOOL_NAMES, PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES } from '@/lib/mcp/public-tools';
+import { LISTED_REQUEST_TOOL_NAMES, CHANGE_TOOL_NAMES, PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES } from '@/lib/mcp/public-tools';
 
 const ROOT = process.cwd();
 const WF_PATH = '.github/workflows/dsh-registry-acceptance.yml';
@@ -194,7 +194,7 @@ describe('шаг «состав сервера» — исполнением на
   it('у каждой заявки — «consent обязателен: да» и имя с телефоном; у отмены и черновиков плана — нет', () => {
     const r = runFacts(live);
     const row = (name: string) => r.out.split('\n').find((l) => l.startsWith(`| ${name} |`)) ?? '';
-    for (const name of WRITE_TOOL_NAMES) expect(row(name), name).toMatch(/\| да \| да \|$/);
+    for (const name of LISTED_REQUEST_TOOL_NAMES) expect(row(name), name).toMatch(/\| да \| да \|$/);
     for (const name of [...CHANGE_TOOL_NAMES, 'make_trip_plan', 'edit_trip_plan']) expect(row(name), name).toMatch(/\| нет \| нет \|$/);
   });
 

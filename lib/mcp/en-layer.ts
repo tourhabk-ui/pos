@@ -27,7 +27,7 @@ export function llmsEnFile(base: string, acceptsPayments: boolean = platformAcce
     '',
     '- Vedar Kamchatka is NOT a travel agency, a tour operator, Booking.com, Ostrovok or Viator: it does not sell or fulfil tours itself. Local operators fulfil services under their own names.',
     '- MCP here means Model Context Protocol (the AI-agent protocol), not a partner, channel or marketing programme.',
-    '- The only new records are six human-confirmed requests: create_trip_request (whole trip: tour + stay + vehicle), create_lead (tour selection), create_booking_request (specific tour and date), create_stay_request (accommodation), request_charter (whole-vehicle charter), create_car_rental_request (self-drive car rental).',
+    '- The only new record is one human-confirmed request, create_trip_request: tour on a date, accommodation, whole-vehicle charter, self-drive car rental or tour selection — one part or several in one call.',
     '- change_request cancels a tour request or moves it to another date by the status key issued when the request was created, and only when the person asks: before the operator answers it is done at once; after, it goes to the operator as a request and nothing changes until they act. A cancelled request cannot be restored.',
     `- ${agentSendRuleEn(base)}`,
     `- ${writeToolRequirementsEn()}`,

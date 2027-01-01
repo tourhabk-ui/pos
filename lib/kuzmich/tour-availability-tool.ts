@@ -1235,7 +1235,7 @@ async function onRequestWindow(
     ...runs.map((r) => `- ${r.from === r.to ? dayIn(r.from, today)
       : `${r.from.slice(0, 4) === r.to.slice(0, 4) ? shortDate(r.from) : dayIn(r.from, today)}–${dayIn(r.to, today)}`}: ${runWord}, ${r.label}`),
     'Числа мест у тура без календаря нет — дату и группу подтверждает оператор. '
-      + 'Заявку на дату отправляет create_booking_request; дойдёт ли она до оператора напрямую — в строке «Как подтвердится» ниже. Не обещай, что место закреплено, до его ответа.',
+      + 'Заявку на дату отправляет create_trip_request; дойдёт ли она до оператора напрямую — в строке «Как подтвердится» ниже. Не обещай, что место закреплено, до его ответа.',
     ...(people !== null && tour.base_price != null
       ? [`Итог — сумма, которую посчитает заявка на эту дату и число людей (правила цены тура). ${GROUP_TOTAL_EXCLUDES_SENTENCE}`]
       : ['Итоговую сумму за группу на дату даёт этот же инструмент с параметром people.']),
@@ -1322,9 +1322,9 @@ const GROUP_REQUEST_TAIL = 'из-за мест заявку на всю груп
 
 /** Что делать с датой, где группа уйдёт запросом, — одной строкой на ответ. */
 function groupRequestLine(people: number): string {
-  return `На даты, где сказано «${GROUP_REQUEST_TAIL}», create_booking_request не откажет группе на ${people} чел. из-за мест: `
+  return `На даты, где сказано «${GROUP_REQUEST_TAIL}», create_trip_request не откажет группе на ${people} чел. из-за мест: `
     + 'заявка идёт оператору запросом, и он отвечает, возьмёт ли всю группу. Мест и итога не обещай; '
-    + 'ушла ли заявка, скажет ответ create_booking_request.';
+    + 'ушла ли заявка, скажет ответ create_trip_request.';
 }
 
 /**
@@ -1429,7 +1429,7 @@ async function platformClosedLines(tourId: number | string, from: string, to: st
       : `${dates.slice(0, SHOWN_CLOSED).map((d) => dayIn(d, today)).join(', ')}${dates.length > SHOWN_CLOSED ? ` и ещё ${dates.length - SHOWN_CLOSED}` : ''}`;
   return [
     `${one ? 'Дату' : 'Даты'} ${span} в календаре закрыл Ведар по описанию тура — оператор ${one ? 'её' : 'их'} не закрывал и не подтверждал. `
-    + `Мест на ${one ? 'неё' : 'них'} в системе нет, но это не отказ оператора: create_booking_request на такую дату отправит ему заявку вопросом, ходит ли он в этот день.`,
+    + `Мест на ${one ? 'неё' : 'них'} в системе нет, но это не отказ оператора: create_trip_request на такую дату отправит ему заявку вопросом, ходит ли он в этот день.`,
   ];
 }
 
@@ -1464,8 +1464,8 @@ async function emptyWindowAnswer(
   const lines = [
     `Тур "${tour.title}" (ID${tour.id}): свободных мест с ${dayIn(from, today)} по ${dayIn(to, today)} нет — по расписанию и броням; не обещай места на эти даты.`,
     ...(viaRequest && people !== null
-      ? [`Группе на ${people} чел. create_booking_request не откажет из-за мест на дату этого окна: заявка идёт оператору запросом на всю группу, и он отвечает, возьмёт ли. `
-        + 'Ушла ли заявка, скажет ответ create_booking_request.']
+      ? [`Группе на ${people} чел. create_trip_request не откажет из-за мест на дату этого окна: заявка идёт оператору запросом на всю группу, и он отвечает, возьмёт ли. `
+        + 'Ушла ли заявка, скажет ответ create_trip_request.']
       : []),
   ];
   if (before?.state === 'found') {

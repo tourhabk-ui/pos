@@ -329,7 +329,7 @@ export async function recordPendingSent(claim: { tool: string; via: PendingVia; 
 }
 
 export type PendingRead =
-  | { kind: 'found'; tool: string; draftText: string; name: string; phone: string; comment: string; consentPurposes: PdConsentPurpose[]; expiresAt: string; parts: { tour: boolean; stay: boolean; transfer: boolean; carrier: boolean } }
+  | { kind: 'found'; tool: string; draftText: string; name: string; phone: string; comment: string; consentPurposes: PdConsentPurpose[]; expiresAt: string; parts: { tour: boolean; stay: boolean; transfer: boolean; carrier: boolean; car: boolean; selection: boolean } }
   | { kind: 'sent' }
   | { kind: 'expired' }
   | { kind: 'missing' }
@@ -358,7 +358,7 @@ export async function readPendingRequest(token: string): Promise<PendingRead> {
       comment: str(r.args.comment),
       consentPurposes: (r.consent_purposes ?? []).filter(isPurpose),
       expiresAt: new Date(r.expires_at).toISOString(),
-      parts: { tour: Boolean(r.args.tour), stay: Boolean(r.args.stay), transfer: Boolean(r.args.transfer_destination || r.args.stay_wanted), carrier: Boolean(r.args.carrier) },
+      parts: { tour: Boolean(r.args.tour), stay: Boolean(r.args.stay), transfer: Boolean(r.args.transfer_destination || r.args.stay_wanted), carrier: Boolean(r.args.carrier), car: Boolean(r.args.car), selection: Boolean(r.args.selection) },
     };
   } catch (err) {
     console.error('[mcp-pending] заявка не прочитана, SQLSTATE', sqlState(err));

@@ -104,11 +104,12 @@ beforeEach(() => {
 });
 
 describe('MCP create_lead', () => {
-  it('tools/list отдаёт create_lead и НЕ отдаёт квотные инструменты', async () => {
+  it('tools/list отдаёт create_trip_request и НЕ отдаёт прежние заявки и квотные инструменты', async () => {
     const res = await POST(rpc('tools/list'));
     const json = await res.json();
     const names = json.result.tools.map((t: { name: string }) => t.name);
-    expect(names).toContain('create_lead');
+    expect(names).toContain('create_trip_request');
+    expect(names).not.toContain('create_lead');
     expect(names).toContain('get_weather');
     expect(names).not.toContain('search_kamchatka');
     expect(names).not.toContain('search_taaft');
@@ -189,11 +190,11 @@ describe('MCP create_lead', () => {
     expect(json.result.content[0].text).toContain('10 символах');
   });
 
-  it('GET-описание сервера упоминает create_lead', async () => {
+  it('GET-описание сервера упоминает create_trip_request', async () => {
     // GET принимает запрос с 19.09 (сторож mcp-transport-accept).
     const res = await GET(new NextRequest('https://vedarai.ru/api/mcp'));
     const json = await res.json();
-    expect(json.description).toContain('create_lead');
+    expect(json.description).toContain('create_trip_request');
   });
 });
 

@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { runTripRequest } from '@/lib/agent/trip-request';
+import { McpUserError } from '@/lib/mcp/jsonrpc';
 import { planChatRequest, parseChatContact } from '@/lib/kuzmich/chat-request';
 import { requestOutcome, SEAT_REQUEST_DUPLICATE_TEXT } from '@/lib/agent/request-outcome';
 
@@ -9,6 +10,7 @@ function deps() {
     bookTour: vi.fn(async () => `Заявка на тур создана. ${NOTE}`),
     requestStay: vi.fn(async () => `Запрос хозяину отправлен. ${NOTE}`),
     requestCharter: vi.fn(async () => 'Перевозчиков несколько — укажите, кому адресовать.'),
+    rentCar: vi.fn(async () => `Заявка на прокат создана. ${NOTE}`),
     createLead: vi.fn(async () => `Заявка менеджеру создана. ${NOTE}`),
     confirmNote: NOTE,
   };
@@ -38,12 +40,27 @@ describe('create_trip_request', () => {
   });
 });
 
+describe('сбой исполнителя части', () => {
+  it('текст внутренней ошибки наружу не идёт; отказ исполнителя — как есть', async () => {
+    const two = { tour: '36', tour_date: '2099-11-09', stay: 'Кутха', check_in: '2099-11-09', check_out: '2099-11-11', name: 'Тест', phone: '+79990000000', consent: true };
+    const d = {
+      ...deps(),
+      bookTour: vi.fn(async () => { throw new Error('column "secret_col" does not exist'); }),
+      requestStay: vi.fn(async () => { throw new McpUserError('Объект не принимает заявки.', 'stay_closed'); }),
+    };
+    const r = await runTripRequest(two, d as never);
+    expect(r.text).not.toContain('secret_col');
+    expect(r.text).toMatch(/— Тур: НЕ создано\. Внутренняя ошибка сервера — повторите позже\. Часть не создана\./);
+    expect(r.text).toMatch(/— Жильё: НЕ создано\. Объект не принимает заявки\./);
+  });
+});
+
 describe('повтор поездки (#3199, M11)', () => {
   const REPEAT = `${SEAT_REQUEST_DUPLICATE_TEXT} Запрос мест по туру "Мутновский вулкан" на 2099-11-09 не отправлен.`;
-  const args = { tour: '36', tour_date: '2099-11-09', name: 'Тест', phone: '+70000000000', consent: true };
+  const args = { tour: '36', tour_date: '2099-11-09', stay: 'Кутха', check_in: '2099-11-09', check_out: '2099-11-11', name: 'Тест', phone: '+70000000000', consent: true };
 
   it('все части уже отправлены раньше — шапка говорит «новых частей нет», а не «ни одна часть не создана»', async () => {
-    const d = { ...deps(), bookTour: vi.fn(async () => REPEAT) };
+    const d = { ...deps(), bookTour: vi.fn(async () => REPEAT), requestStay: vi.fn(async () => REPEAT) };
     const r = await runTripRequest(args, d as never);
     expect(r.text).toMatch(/^Поездка TRIP-[A-Z0-9]+: новых частей нет — такие заявки уже отправлены раньше/);
     expect(r.text).not.toMatch(/ни одна часть не создана/);
@@ -54,14 +71,14 @@ describe('повтор поездки (#3199, M11)', () => {
   });
 
   it('настоящий отказ — по-прежнему «ни одна часть не создана»', async () => {
-    const d = { ...deps(), bookTour: vi.fn(async () => 'На 2099-11-09 у тура "Мутновский вулкан" нет свободных мест — заявка не создана.') };
+    const d = { ...deps(), bookTour: vi.fn(async () => 'На 2099-11-09 у тура "Мутновский вулкан" нет свободных мест — заявка не создана.'), requestStay: vi.fn(async () => 'Жильё по запросу "Кутха" не найдено — заявка не создана.') };
     const r = await runTripRequest(args, d as never);
     expect(r.text).toMatch(/: ни одна часть не создана\./);
   });
 
   it('повтор одной части при отказе другой — шапка не говорит «уже отправлены»', async () => {
     const d = { ...deps(), bookTour: vi.fn(async () => REPEAT), requestStay: vi.fn(async () => 'Жильё по запросу "Кутха" не найдено — заявка не создана.') };
-    const r = await runTripRequest({ ...args, stay: 'Кутха', check_in: '2099-11-09', check_out: '2099-11-11' }, d as never);
+    const r = await runTripRequest(args, d as never);
     expect(r.text).toMatch(/: ни одна часть не создана\./);
   });
 });

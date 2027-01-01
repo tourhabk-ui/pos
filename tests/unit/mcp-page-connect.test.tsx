@@ -20,7 +20,7 @@ vi.mock('@/components/layout/Header', () => ({ Header: () => null }));
 
 import McpLandingPage from '@/app/mcp/page';
 import { MCP_CONNECT_OPTIONS, MCP_TRANSPORT_SPELLINGS, MCP_ENDPOINT } from '@/lib/mcp/connect';
-import { MCP_READ_PER_MINUTE, WRITE_TOOL_NAMES } from '@/lib/mcp/public-tools';
+import { LISTED_REQUEST_TOOL_NAMES, MCP_READ_PER_MINUTE, } from '@/lib/mcp/public-tools';
 import { CLIENT_MAX_PER_WINDOW, CLIENT_MAX_PER_DAY, CLIENT_WINDOW_MINUTES } from '@/lib/mcp/write-limits';
 import { NOTIFY_TOOL_NAMES, NOTIFY_HOW_TO_VERIFY, NOTIFY_RESPONSE_RULES } from '@/lib/mcp/request-notify-schema';
 import { SERVER_INSTRUCTIONS } from '@/lib/mcp/server-instructions';
@@ -95,13 +95,12 @@ describe('/mcp: правда о записях и лимитах', () => {
   it('заявок столько, сколько пишущих инструментов; подтверждает человек; проба названа; лимиты — числа сервера; мост mcp-remote назван', () => {
     const { container } = page();
     const text = container.textContent ?? '';
-    // Число — из реестра, не из памяти: до 08.11 здесь держалось «Записей пять»
-    // при шести заявках (create_trip_request) — та же болезнь, что у llms.txt.
-    // Абзац «Как подключить вручную», а не вся страница: «Заявок шесть» есть и
+    // Число — из реестра, не из памяти: с #4293 заявка одна.
+    // Абзац «Как подключить вручную», а не вся страница: «Заявка одна» есть и
     // в инструкции сервера на той же странице — она не судит этот абзац.
     const manual = [...container.querySelectorAll('p')].find((p) => /Чтение анонимно/.test(p.textContent ?? ''))?.textContent ?? '';
-    const COUNT_RU: Record<number, string> = { 5: 'пять', 6: 'шесть', 7: 'семь', 8: 'восемь' };
-    expect(manual).toContain(`Заявок ${COUNT_RU[WRITE_TOOL_NAMES.size]}`);
+    expect(LISTED_REQUEST_TOOL_NAMES).toHaveLength(1);
+    expect(manual).toContain('Заявка одна');
     expect(manual).toMatch(/test: true: те же\s+проверки, но ничего не записывается и никому не уходит/);
     expect(text).not.toMatch(/записи две/);
     expect(text).toContain('подтверждает её человек');
@@ -118,7 +117,7 @@ describe('/mcp: уведомления об изменении заявки (29.
     expect(section).not.toBeNull();
     const text = section!.textContent ?? '';
     expect(text).toContain('notify_url');
-    for (const n of NOTIFY_TOOL_NAMES) expect(text).toContain(n);
+    for (const n of NOTIFY_TOOL_NAMES) expect(text.includes(n), n).toBe(LISTED_REQUEST_TOOL_NAMES.includes(n));
     expect(text).toContain(NOTIFY_HOW_TO_VERIFY);
     expect(text).toMatch(/старше 5 минут/);
     // Правило ответа целиком (ревью 29.10): не «410 отключает», а любой 4xx,

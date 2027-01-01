@@ -138,7 +138,7 @@ export const OTHER_OFFERS_PROPERTY = {
         properties: {
           company: { type: 'string' },
           tour: { type: 'string' },
-          tour_id: { type: 'string', description: 'Tour ID for create_booking_request' },
+          tour_id: { type: 'string', description: 'Tour ID for create_trip_request (tour)' },
           price: { type: ['string', 'null'], description: 'Price in words with unit; null — not recorded' },
           seats: { type: 'string', enum: ['calendar', 'vedar', 'by_request'], description: 'calendar — tour calendar has seats for the group; vedar — the date is open in the calendar, but Vedar, not the operator, set its seat count: do not promise seats, the operator confirms them; by_request — no schedule, the operator confirms' },
           url: { type: 'string', description: 'Request form with date and people filled in, for the person' },
@@ -180,7 +180,7 @@ export const OTHER_STAYS_PROPERTY = {
         type: 'object',
         properties: {
           name: { type: 'string' },
-          accommodation_id: { type: 'string', description: 'Stay ID for create_stay_request' },
+          accommodation_id: { type: 'string', description: 'Stay ID for create_trip_request (stay)' },
           type: { type: ['string', 'null'], description: 'Stay type in words; null — not recorded' },
           dates: { type: 'string', enum: ['calendar', 'by_request'], description: 'calendar — rooms free for all nights by the Vedar calendar; by_request — no rooms on Vedar, nights not blocked: the owner confirms dates and price' },
           price_from: { type: ['number', 'null'], description: 'Price per night from, RUB; null — not given' },
@@ -268,7 +268,7 @@ export const GET_REQUEST_STATUS_TOOL = {
   // помещаться в 1024 знака моста; пояснения полей (partner_replies,
   // partner_messages и прочие) живут в outputSchema.
   description:
-    'Состояние заявки по ключу статуса из ответа пишущего инструмента (у create_trip_request — ключи частей поездки): '
+    'Состояние заявки по ключу статуса из ответа пишущего инструмента (частей несколько — ключ у каждой): '
     + 'ждёт оператора, оператор связался, подтверждена, отказ, другая дата, нет ответа. '
     + 'Заявка на жильё — передана (delivered), после ответа владельца кнопкой — в работе (in_progress) или отказ (declined). '
     + 'Ключ у каждой заявки свой, живёт 90 дней; без ключа состояние не узнать. '

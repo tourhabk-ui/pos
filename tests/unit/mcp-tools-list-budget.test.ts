@@ -12,8 +12,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES, CREATE_LEAD_TOOL, BOOKING_REQUEST_TOOL, STAY_REQUEST_TOOL,
-  CAR_RENTAL_REQUEST_TOOL, REQUEST_CHARTER_TOOL, TRIP_REQUEST_TOOL,
+  PUBLIC_MCP_TOOLS, WRITE_TOOL_NAMES, TRIP_REQUEST_TOOL,
 } from '@/lib/mcp/public-tools';
 import { compactOutputSchema, OUTPUT_FIELD_NOTES_KEPT } from '@/lib/mcp/compact-output-schema';
 
@@ -35,10 +34,13 @@ import { compactOutputSchema, OUTPUT_FIELD_NOTES_KEPT } from '@/lib/mcp/compact-
  * 01.01.2027, #5017: +1,1 тыс. — схема ответа get_tours (туры страницы
  * полями: цена с единицей, ближайшая дата, места и причина числа мест).
  * Агент, который читает только поля, получал бы иначе один текст; 61,9 → 63 тыс.
+ *
+ * 02.01.2027, #4293: −21 тыс. — заявка в списке одна, пять прежних имён сервер
+ * исполняет, но не показывает; 63 → 42,5 тыс.
  */
-const TOOLS_LIST_BUDGET_CHARS = 63_000;
-/** 10.12: самый тяжёлый — create_trip_request, 5,6 тыс.; 22.12 с ключом повтора и причиной отказа (#4466) — 6 тыс. */
-const TOOL_BUDGET_CHARS = 6_100;
+const TOOLS_LIST_BUDGET_CHARS = 42_500;
+/** 10.12: самый тяжёлый — create_trip_request, 5,6 тыс.; 22.12 с ключом повтора и причиной отказа (#4466) — 6 тыс.; 02.01.2027 она же несёт прокат и подбор за пять снятых из списка (#4293) — 7,2 тыс. */
+const TOOL_BUDGET_CHARS = 7_400;
 
 /** Все описания в схеме: путь поля (последнее имя в properties) и текст. */
 function notesOf(node: unknown, field: string | null = null, out: Array<{ field: string | null; text: unknown }> = []) {
@@ -83,7 +85,7 @@ describe('вес tools/list (#4238)', () => {
   });
 
   it('правила полей дошли до заявки: ссылку человеку и не публиковать, не открывать за него, места не обещать', () => {
-    const booking = PUBLIC_MCP_TOOLS.find((t) => t.name === 'create_booking_request');
+    const booking = PUBLIC_MCP_TOOLS.find((t) => t.name === 'create_trip_request');
     const notes = notesOf(booking?.outputSchema);
     const note = (field: string) => notes.filter((n) => n.field === field).map((n) => String(n.text)).join(' ');
     expect(note('status_page')).toMatch(/never publish/);
@@ -99,8 +101,7 @@ describe('вес tools/list (#4238)', () => {
   });
 
   it('сжатие меняет только описания: поля, типы, required и enum у заявок те же, что в исходной схеме', () => {
-    const source = new Map<string, unknown>([CREATE_LEAD_TOOL, BOOKING_REQUEST_TOOL, STAY_REQUEST_TOOL,
-      CAR_RENTAL_REQUEST_TOOL, REQUEST_CHARTER_TOOL, TRIP_REQUEST_TOOL].map((t) => [t.name, t.outputSchema]));
+    const source = new Map<string, unknown>([TRIP_REQUEST_TOOL].map((t) => [t.name, t.outputSchema]));
     const writers = PUBLIC_MCP_TOOLS.filter((t) => WRITE_TOOL_NAMES.has(t.name));
     expect(writers.map((t) => t.name).sort()).toEqual([...source.keys()].sort());
     for (const t of writers) expect(withoutNotes(t.outputSchema), t.name).toEqual(withoutNotes(source.get(t.name)));
