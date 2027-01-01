@@ -37,7 +37,7 @@ const needsWords = (s: TourPlaceStatus): boolean => s.closed || s.color !== 'gre
 
 /** Чистая сборка строк: место называется один раз, со всеми его турами. */
 export function renderTourPlaces(tours: readonly TourPlaces[], offStorefront: readonly number[] = []): string {
-  if (tours.length === 0) return '';
+  if (tours.length === 0 && offStorefront.length === 0) return '';
   const byPlace = new Map<string, { status: TourPlaceStatus; ids: number[] }>();
   const noPlace: number[] = [];
   for (const t of tours) {

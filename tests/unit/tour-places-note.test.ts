@@ -40,6 +40,11 @@ describe('обстановка у главных мест туров', () => {
     expect(text).toMatch(/на сегодня, а не на дату тура.*112\.$/);
   });
 
+  it('на витрине нет ни одного названного тура — это тоже сказано', async () => {
+    query.mockResolvedValue({ rows: [] });
+    expect(await withTourPlaces('ID7: Тур', NOW)).toMatch(/на витрине сейчас нет, статуса нет: ID7\./);
+  });
+
   it('база отказала — сказано, что не прочитано, а ответ о турах цел', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     query.mockRejectedValue(new Error('down'));
