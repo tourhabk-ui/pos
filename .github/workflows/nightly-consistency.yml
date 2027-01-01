@@ -58,6 +58,8 @@ jobs:
         with: { node-version: '22' }
 
       - name: Снять три канала
+        # Меньше срока задания: срок шага — отказ и тревога, срок задания — отмена и тишина.
+        timeout-minutes: 11
         run: |
           set -uo pipefail
           curl -s --max-time 60 "$BASE/llms.txt"    -o llms.txt    || true

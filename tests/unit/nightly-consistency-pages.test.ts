@@ -99,8 +99,13 @@ describe('скрипт сверки: неполный канал не сравн
 });
 
 describe('страница не ответила — спрашивается ещё раз (#5087)', () => {
-  const STEP = (load(WF) as { jobs: { check: { steps: { name?: string; run?: string }[] } } })
-    .jobs.check.steps.find((st) => st.name === 'Снять три канала')!.run!;
+  const JOB = (load(WF) as { jobs: { check: { 'timeout-minutes': number; steps: { name?: string; run?: string; 'timeout-minutes'?: number }[] } } }).jobs.check;
+  const COLLECT = JOB.steps.find((st) => st.name === 'Снять три канала')!;
+  const STEP = COLLECT.run!;
+
+  it('сайт еле отвечает — срок выходит у шага, а не у задания: отмена задания тревогу не поднимает', () => {
+    expect(COLLECT['timeout-minutes']).toBeLessThan(JOB['timeout-minutes'] - 2);
+  });
 
   /** Настоящий шаг в настоящем bash; подложены только curl и sleep. `fails` — сколько раз страница 2 молчит. */
   function collect(fails: number) {
