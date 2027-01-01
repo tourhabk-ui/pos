@@ -195,8 +195,225 @@ jobs:
       # ── Заметка прошлого свипа (issue #4680) ─────────────────────────────
       # Скрипт из main, не из упавшей ветки. Сбой загрузки не мешает агенту
       # стартовать: continue-on-error, а сам скрипт выходит с кодом 0.
-      - name: Скрипт заметки продолжения из main
+      # ── До платного агента: есть ли что чинить (02.01) ───────────────────
+      # Скрипт здесь, а не в рабочей копии упавшей ветки. Отпечаток — ветка,
+      # упавшие проверки и конкретные ошибки; время и длительность убраны.
+      # Метку sweep-handled-* кладёт sweep только когда агент оставил патч или диагноз.
+      # Если провайдер отказал или агент ничего не оставил, следующий запуск
+      # попробует снова. Сбой API — агент идёт, как раньше.
+      - name: CI всё ещё красный, и это падение ещё не разобрано
+        id: dedup
         if: steps.branch.outputs.exists == 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const { execFileSync } = require('child_process');
+          const { createHash } = require('crypto');
+
+          const repo = process.env.REPO;
+          const branch = process.env.BRANCH;
+          const runId = process.env.RUN_ID;
+          const sha = process.env.SHA;
+          const output = (key, value) => fs.appendFileSync(process.env.GITHUB_OUTPUT, key + '=' + value + '\n');
+          const api = (path) => JSON.parse(execFileSync('gh', ['api', 'repos/' + repo + path], {
+            encoding: 'utf8', maxBuffer: 20 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'],
+          }));
+          const hash = (s) => createHash('sha256').update(s).digest('hex').slice(0, 32);
+          const warn = (what) => console.log('::warning::' + what + ' — агент запускается.');
+
+          function skip(reason) {
+            console.log('Свип не нужен: ' + reason);
+            output('sweep', 'false');
+          }
+
+          function normalize(s) {
+            return s
+              .split('/home/runner/work/pos/pos/').join('')
+              .replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g, '<time>')
+              .replace(/\b\d+(?:\.\d+)?\s?ms\b/g, '<duration>')
+              .replace(/\b0x[0-9a-f]+\b/gi, '<hex>')
+              .trim();
+          }
+
+          function parseLog(text) {
+            const groups = new Map();
+            for (let raw of text.split('\n')) {
+              raw = raw.replace(/^\uFEFF/, '').replace(/\r$/, '')
+                .replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, '');
+              const first = raw.indexOf('\t');
+              const second = first < 0 ? -1 : raw.indexOf('\t', first + 1);
+              let job = '', step = '', line = raw;
+              if (first >= 0 && second >= 0) {
+                job = raw.slice(0, first);
+                step = raw.slice(first + 1, second);
+                line = raw.slice(second + 1);
+              }
+              line = line.replace(/^\uFEFF?\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z ?/, '');
+              const key = JSON.stringify([job, step]);
+              if (!groups.has(key)) groups.set(key, []);
+              groups.get(key).push(line);
+            }
+            return groups;
+          }
+
+          function errorsOf(lines) {
+            const found = new Set();
+            let lintFile = '';
+            for (let i = 0; i < lines.length; i++) {
+              const line = lines[i];
+              let m;
+              if ((m = /^\s*FAIL\s+(.+)$/.exec(line))) {
+                let detail = '';
+                for (let j = i + 1; j < lines.length; j++) {
+                  if (!lines[j].trim()) continue;
+                  if (!/^\s*FAIL\s+/.test(lines[j])) detail = lines[j].trim();
+                  break;
+                }
+                // Vitest повторяет ошибку у неудавшихся попыток.
+                found.add('test:' + normalize(m[1]) + ' | ' + normalize(detail));
+              } else if ((m = /^(.+?)\(\d+,\d+\):\s*error\s+(TS\d+):\s*(.*)$/.exec(line)) ||
+                         (m = /^(.+?):\d+:\d+\s+-\s+error\s+(TS\d+):\s*(.*)$/.exec(line))) {
+                found.add('ts:' + normalize(m[1]) + ':' + m[2] + ':' + normalize(m[3]));
+              } else if (/^(?:\/|[A-Za-z0-9_.-]+\/)[^\s:]+\.[A-Za-z0-9]+$/.test(line.trim()) && !line.startsWith(' ')) {
+                lintFile = line.trim();
+              } else if ((m = /^\s+\d+:\d+\s+error\s+(.+)$/.exec(line))) {
+                found.add('lint:' + normalize(lintFile) + ':' + normalize(m[1]));
+              } else if ((m = /^\s*\d+\)\s+(\[[^\]]+\].+)$/.exec(line))) {
+                found.add('e2e:' + normalize(m[1]));
+              } else if ((m = /^(?:##\[error\]|::error(?:::|\s))(.*)$/.exec(line))) {
+                const msg = m[1].trim();
+                if (msg && !/^Process completed with exit code \d+\.?$/.test(msg)) {
+                  found.add('error:' + normalize(msg));
+                }
+              }
+            }
+            return [...found].sort();
+          }
+
+          function fingerprint() {
+            const data = api('/actions/runs/' + runId + '/jobs?filter=latest&per_page=100');
+            if (!Array.isArray(data.jobs)) throw new Error('нет списка работ');
+            if (data.total_count > data.jobs.length) throw new Error('список работ неполный');
+            const failed = data.jobs.filter((j) => j.conclusion === 'failure' || j.conclusion === 'timed_out');
+            if (!failed.length) return '';
+            const log = fs.readFileSync('.agent-out/failed.log', 'utf8');
+            if (!log.trim()) return '';
+            const groups = parseLog(log);
+            const items = [];
+            for (const job of failed) {
+              const steps = (job.steps || []).filter((s) => s.conclusion === 'failure' || s.conclusion === 'timed_out');
+              const names = steps.length ? steps.map((s) => s.name) : [''];
+              for (const step of names) {
+                let lines = [];
+                for (const [key, value] of groups) {
+                  const [j, s] = JSON.parse(key);
+                  if ((j === job.name && (!step || s === step || (s === 'UNKNOWN STEP' && names.length === 1))) || (j === '' && s === '' && failed.length === 1 && names.length === 1)) {
+                    lines = lines.concat(value);
+                  }
+                }
+                if (!lines.length) return '';
+                let errors = errorsOf(lines);
+                if (!errors.length) {
+                  // Неизвестный вид ошибки: сравнение только для того же коммита.
+                  // Так новое изменение с другой ошибкой в той же проверке не потеряется.
+                  errors = ['unknown:' + sha];
+                }
+                items.push({ job: job.name, step, errors });
+              }
+            }
+            items.sort((a, b) => {
+              const x = JSON.stringify(a), y = JSON.stringify(b);
+              return x < y ? -1 : x > y ? 1 : 0;
+            });
+            return 'sweep-handled-' + hash(branch) + '-' + hash(JSON.stringify(items));
+          }
+
+          function main() {
+            let branchRuns = null;
+            const loadBranchRuns = () => {
+              if (!branchRuns) {
+                const d = api('/actions/workflows/ci.yml/runs?branch=' + encodeURIComponent(branch) + '&per_page=100');
+                if (!Array.isArray(d.workflow_runs)) throw new Error('нет списка прогонов');
+                branchRuns = d.workflow_runs.filter((r) => r.head_branch === branch);
+              }
+              return branchRuns;
+            };
+
+            try {
+              const current = api('/actions/runs/' + runId);
+              if (current.status && current.status !== 'completed') {
+                skip('CI уже перезапущен и ещё идёт.');
+                return;
+              }
+              if (current.status === 'completed' && current.conclusion && current.conclusion !== 'failure') {
+                skip('CI больше не красный (' + current.conclusion + ').');
+                return;
+              }
+            } catch {
+              warn('Не смог проверить текущее состояние CI');
+            }
+
+            // На main более свежие прогоны уже проверил первый шаг.
+            if (branch !== 'main') {
+              try {
+                const newer = loadBranchRuns()
+                  .filter((r) => Number(r.id) > Number(runId))
+                  .filter((r) => r.status !== 'completed' || ['success', 'failure'].includes(r.conclusion))
+                  .sort((a, b) => Number(b.id) - Number(a.id))[0];
+                if (newer) {
+                  skip('у ветки есть более свежий прогон CI (' + newer.id + ', ' + newer.status + '/' + (newer.conclusion || '-') + ') — он и решит.');
+                  return;
+                }
+              } catch {
+                warn('Не смог проверить более свежие прогоны CI ветки');
+              }
+            }
+
+            try {
+              const name = fingerprint();
+              if (!name) {
+                console.log('Точный состав падения не определён — повтор не отсекается.');
+                return;
+              }
+              output('artifact', name);
+              const d = api('/actions/artifacts?name=' + encodeURIComponent(name) + '&per_page=100');
+              const previous = (d.artifacts || [])
+                .filter((a) => a.name === name && !a.expired && a.workflow_run)
+                .filter((a) => Date.now() - Date.parse(a.created_at) < 7 * 24 * 60 * 60 * 1000)
+                .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+              if (!previous.length) return;
+              const repoId = api('').id;
+              for (const a of previous) {
+                if (a.workflow_run.head_repository_id !== repoId) continue;
+                const source = api('/actions/runs/' + a.workflow_run.id);
+                const path = source.path || '';
+                if (path !== '.github/workflows/ci-sweeper.yml' && !path.startsWith('.github/workflows/ci-sweeper.yml@')) continue;
+                const recovered = loadBranchRuns().some((r) =>
+                  r.status === 'completed' && r.conclusion === 'success' &&
+                  Date.parse(r.updated_at) > Date.parse(a.created_at));
+                if (recovered) {
+                  console.log('После прошлого разбора CI ветки становился зелёным — это новое падение.');
+                  return;
+                }
+                skip('это падение ветки уже разобрано, результат доставлен прогоном ' + a.workflow_run.id + '.');
+                return;
+              }
+            } catch {
+              warn('Не смог сравнить падение с прошлыми свипами');
+            }
+          }
+          main();
+          NODE
+
+      - name: Скрипт заметки продолжения из main
+        if: steps.branch.outputs.exists == 'true' && steps.dedup.outputs.sweep != 'false'
         continue-on-error: true
         uses: actions/checkout@v7
         with:
@@ -210,7 +427,7 @@ jobs:
           persist-credentials: false
 
       - name: Скрипт заметки продолжения — вне рабочей копии
-        if: steps.branch.outputs.exists == 'true'
+        if: steps.branch.outputs.exists == 'true' && steps.dedup.outputs.sweep != 'false'
         continue-on-error: true
         run: |
           set +e
@@ -221,7 +438,7 @@ jobs:
 
       - name: Заметка прошлого свипа — скачать
         id: handoff_dl
-        if: steps.branch.outputs.exists == 'true'
+        if: steps.branch.outputs.exists == 'true' && steps.dedup.outputs.sweep != 'false'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -254,7 +471,7 @@ jobs:
 
       - name: Заметка прошлого свипа — в промпт
         id: handoff
-        if: steps.branch.outputs.exists == 'true'
+        if: steps.branch.outputs.exists == 'true' && steps.dedup.outputs.sweep != 'false'
         continue-on-error: true
         env:
           BRANCH: ${{ github.event.workflow_run.head_branch }}
@@ -267,7 +484,7 @@ jobs:
           exit 0
 
       - name: Read codebase rules
-        if: steps.branch.outputs.exists == 'true'
+        if: steps.branch.outputs.exists == 'true' && steps.dedup.outputs.sweep != 'false'
         id: ctx
         run: |
           {
@@ -282,7 +499,7 @@ jobs:
       # bubblewrap («bubblewrap is required for subprocess env scrubbing»).
       # Экшен ставит его сам только при allowed_non_write_users — ставим здесь.
       - name: bubblewrap для изоляции подпроцессов
-        if: steps.branch.outputs.exists == 'true'
+        if: steps.branch.outputs.exists == 'true' && steps.dedup.outputs.sweep != 'false'
         run: |
           # Вне раннера GitHub (симуляция шагов в tests/unit) — не ставим ничего.
           [ "${GITHUB_ACTIONS:-}" = "true" ] || exit 0
@@ -304,7 +521,7 @@ jobs:
       # приходить из ветки PR. У переходника ключа нет — он идёт насквозь от
       # экшена к api.x.ai.
       - name: Переходник xAI (только AGENTS_PROVIDER=xai)
-        if: vars.AGENTS_PROVIDER == 'xai'
+        if: steps.dedup.outputs.sweep != 'false' && vars.AGENTS_PROVIDER == 'xai'
         uses: actions/checkout@v7
         with:
           ref: main
@@ -315,7 +532,7 @@ jobs:
           persist-credentials: false
 
       - name: Запуск переходника xAI
-        if: vars.AGENTS_PROVIDER == 'xai'
+        if: steps.dedup.outputs.sweep != 'false' && vars.AGENTS_PROVIDER == 'xai'
         env:
           # Только «задан ли» — сам ключ переходнику не отдаётся (он идёт от
           # экшена насквозь), а пустой секрет останавливает прогон здесь.
@@ -331,7 +548,7 @@ jobs:
 
       - name: Run Claude sweeper
         id: hand
-        if: steps.branch.outputs.exists == 'true'
+        if: steps.branch.outputs.exists == 'true' && steps.dedup.outputs.sweep != 'false'
         uses: anthropics/claude-code-action@a1c1ca95b1c7d4bc259239f197fef687e3c00ebf # v1, ставит Claude Code 2.1.358
         # У агента нет токена GitHub с правом записи (22.12, слово владельца
         # «го»). Экшен сам пишет токен в .git/config (configureGitAuth: origin
@@ -346,13 +563,15 @@ jobs:
         # tests/unit/agent-write-jobs.test.ts.
         env:
           ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com' }}
-          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-haiku-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-haiku-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.3' || '' }}
           # AGENTS_PROVIDER=xai: Claude Code сам зовёт лёгкую и среднюю модели
           # (подагенты, служебные запросы) по своим именам claude-*; на api.x.ai
-          # таких нет, поэтому все роли ведут на grok-4.7. Вне xai пусто — как было.
-          ANTHROPIC_DEFAULT_SONNET_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
-          ANTHROPIC_DEFAULT_OPUS_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
-          CLAUDE_CODE_SUBAGENT_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
+          # таких нет, поэтому все роли ведут на grok-4.3 (02.01): свипер готовит патч по известному логу, отправляет его человек. Вне xai пусто — как было.
+          ANTHROPIC_DEFAULT_SONNET_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.3' || '' }}
+          ANTHROPIC_DEFAULT_OPUS_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.3' || '' }}
+          CLAUDE_CODE_SUBAGENT_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.3' || '' }}
+          # Без FORCE подагент с model: sonnet (poisk, razbor-vyvoda) остаётся на grok-4.7.
+          CLAUDE_CODE_SUBAGENT_MODEL_FORCE: ${{ vars.AGENTS_PROVIDER == 'xai' && '1' || '' }}
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
         with:
           # Ключ Console из репозиторного секрета — решение владельца 13.10:
@@ -397,9 +616,9 @@ jobs:
           # экшен выпускает себе токен приложения с правом записи.
           github_token: ${{ github.token }}
           claude_args: |
-            --model ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-opus-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || 'claude-opus-5-5' }}
+            --model ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-opus-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.3' || 'claude-opus-5-5' }}
             --allowedTools "Bash,Read,Write,Edit,Glob,Grep"
-            --max-turns 50
+            --max-turns 40
           show_full_output: true
           prompt: |
             Ты — CI Sweeper кодовой базы Ведар (Next.js 15, TypeScript strict,
@@ -428,8 +647,11 @@ jobs:
             человек, и без расхода на модель. Ты чинишь известное падение по логу, а
             не ищешь неизвестное.
 
-            У тебя не больше 50 ходов — это потолок прогона. Не успеваешь
+            У тебя не больше 40 ходов — это потолок прогона. Не успеваешь
             починить — исход diagnose с тем, что успел выяснить.
+            Читай только нужные файлы и фрагменты, объединяй независимые чтения
+            и поиски в одном ходе. Готовую правку сразу закоммить локально и
+            запиши .agent-out/sweep.json.
 
             ══ ЧЕМ ЗАКОНЧИТЬ ══
             Ровно один исход, записанный в .agent-out/sweep.json:
@@ -587,8 +809,8 @@ jobs:
       # агент работал дольше минуты, 22 кончились готовой правкой с коммитом и
       # были выброшены: агент закончил сам, но за 51–73 хода, а экшен считает
       # отказом всё, что больше --max-turns. Прогон оплачен, правка есть —
-      # решает её CI, как и любую другую. Потолок ходов прежний (решение
-      # владельца 06.09). Отменённый свип (его заменил более свежий) не пишет.
+      # решает её CI, как и любую другую. Потолок ходов 02.01 снижен
+      # с 50 (решение владельца 06.09) до 40 ради экономии. Отменённый свип (его заменил более свежий) не пишет.
       - name: Вывод агента — к записи
         id: result
         if: ${{ !cancelled() && steps.hand.outcome != 'skipped' }}
@@ -617,12 +839,50 @@ jobs:
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Вывод агента — артефактом
+        id: output_upload
         if: ${{ !cancelled() && steps.result.outputs.ready == 'true' }}
         uses: actions/upload-artifact@v7
         with:
           name: sweep-output
           path: ${{ runner.temp }}/sweep-output/
           if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+      # Метка разобранного падения. Только готовый патч или диагноз, который
+      # доставит deliver. Первый rerun метку не оставляет: если перезапуск снова
+      # упадёт, свипер должен разобрать его заново.
+      - name: Разобранное падение — подготовить метку
+        id: handled
+        if: "${{ !cancelled() && steps.output_upload.outcome == 'success' && steps.result.outputs.ready == 'true' && steps.dedup.outputs.artifact != '' }}"
+        continue-on-error: true
+        env:
+          HANDLED: ${{ steps.dedup.outputs.artifact }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/sweep-output"
+          action=$(jq -r .action "$out/sweep.json")
+          save=no
+          case "$action" in
+            fix) if [ -s "$out/fix.patch" ]; then save=yes; fi ;;
+            diagnose) save=yes ;;
+            rerun) if [ "$ATTEMPT" != 1 ]; then save=yes; fi ;;
+          esac
+          if [ "$save" = yes ]; then
+            mkdir -p "$RUNNER_TEMP/sweep-handled"
+            echo "$HANDLED" > "$RUNNER_TEMP/sweep-handled/handled.txt"
+            echo "save=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Разобранное падение — метка против повторного свипа
+        if: "${{ !cancelled() && steps.handled.outputs.save == 'true' }}"
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.dedup.outputs.artifact }}
+          path: ${{ runner.temp }}/sweep-handled/handled.txt
+          if-no-files-found: warn
           retention-days: 7
           overwrite: true
 
