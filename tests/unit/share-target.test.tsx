@@ -68,6 +68,9 @@ describe('что прислали', () => {
   });
   it('ссылка на Ведар открывает свою страницу, похожий чужой адрес — нет', () => {
     expect(read({ text: 'Смотри https://vedarai.ru/places/gorelyj?from=x' })).toEqual({ kind: 'page', path: '/places/gorelyj?from=x' });
+    for (const end of ['.', ',', ')', '!', '…', ').']) {
+      expect(read({ text: `Смотри (https://vedarai.ru/places/gorelyj${end} Красиво` }), end).toEqual({ kind: 'page', path: '/places/gorelyj' });
+    }
     expect(read({ url: 'https://vedarai.ru.evil.com/places/x' }).kind).toBe('link_only');
     expect(read({ url: 'https://vedarai.ru/share?text=a' }).kind).toBe('link_only');
   });

@@ -13,7 +13,8 @@ import { sanitizeAsk } from '@/lib/kuzmich/ask-link';
 export const SHARED_POST_MAX = 1000;
 const KEY = 'vedar_shared_post';
 const OWN_HOSTS = ['vedarai.ru', 'www.vedarai.ru'];
-const URL_RE = /\bhttps?:\/\/[^\s<>«»"]+/gi;
+/** Знак препинания после ссылки — часть фразы, а не адреса. */
+const URL_RE = /\bhttps?:\/\/[^\s<>«»"]*[^\s<>«»".,;:!?)\]…]/gi;
 
 export type SharedIn =
   /** Ничего не прислано: страницу открыли сами. */
