@@ -15,9 +15,9 @@ const RegionCard = dynamic(() => import('@/components/Offline/RegionCard'), {
 });
 
 function formatBytes(bytes: number): string {
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} КБ`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} ГБ`;
 }
 
 interface StorageInfo {
@@ -130,10 +130,10 @@ export default function OfflineManagePage() {
         <section className="rounded-xl border border-[var(--accent)]/20 bg-[var(--accent)]/5 px-4 py-3 text-sm space-y-1">
           <p className="font-medium text-[var(--accent)]">Как это работает</p>
           <ul className="text-[var(--text-secondary)] space-y-0.5 text-xs leading-relaxed list-disc list-inside">
-            <li>Тайлы карты (zoom 7–12) кэшируются в Service Worker</li>
-            <li>Маршруты и точки сохраняются в IndexedDB на устройстве</li>
-            <li>Один регион занимает ~3–45 MB в зависимости от площади</li>
-            <li>После скачивания карта работает без интернета</li>
+            <li>Вес указан на карточке: карта подробная, с рельефом, поэтому большая. Качайте по Wi-Fi</li>
+            <li>Соседние регионы делят часть карты: второй докачает только недостающее</li>
+            <li>Прервалось — нажмите «Обновить», скачанное не потеряется</li>
+            <li>После скачивания карта и список маршрутов региона открываются без интернета</li>
           </ul>
         </section>
 
@@ -151,7 +151,7 @@ export default function OfflineManagePage() {
 
         {/* Footer note */}
         <p className="text-xs text-[var(--text-muted)] text-center leading-relaxed">
-          Тайлы карт: OpenStreetMap (ODbL). Карты актуальны на момент скачивания.
+          Карта: OpenStreetMap (ODbL), рельеф: Copernicus DEM (ESA). Карты актуальны на момент скачивания.
           Рекомендуем обновлять перед каждой поездкой.
         </p>
       </div>

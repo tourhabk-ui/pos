@@ -121,7 +121,7 @@ describe('запись о карте несёт, чем себя провери�
 
   it('проба кладётся общей выборкой, а не своим выражением', () => {
     expect(code(read('app/planning/_PlanningClient.tsx')))
-      .toMatch(/sampleUrls:\s*evenSample\(mapPlan\.urls,\s*SAVED_PROBE_SIZE\)/);
+      .toMatch(/sampleUrls:\s*packSample\(mapPlan\.urls,\s*SAVED_PROBE_SIZE\)/);
   });
 
   it('размер пробы назван константой — число в двух местах разошлось бы', () => {

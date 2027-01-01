@@ -1,9 +1,9 @@
 'use client';
 
 import { type Region } from '@/lib/geo/regions';
-import { estimateTilesMb } from '@/lib/offline/tiles';
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
+import { plural } from '@/lib/home/data-freshness';
 import { useOfflineRegion } from '@/lib/offline/useOfflineRegion';
 import { ProgressRing } from '@/components/ui/ProgressRing';
 
@@ -12,11 +12,6 @@ export const OFFLINE_DONE_BEAT_MS = 2600;
 
 interface RegionCardProps {
   region: Region;
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function formatDate(ts: number): string {
@@ -98,13 +93,13 @@ export default function RegionCard({ region }: RegionCardProps) {
                 <path strokeLinecap="round" strokeLinejoin="round" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
                 <path strokeLinecap="round" strokeLinejoin="round" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
               </svg>
-              {regionMeta.routesCount} маршрутов скачано
+              {regionMeta.routesCount} {plural(regionMeta.routesCount, 'маршрут', 'маршрута', 'маршрутов')}
             </span>
             <span className="flex items-center gap-1">
               <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582 4 8-4s8 1.79 8 4" />
               </svg>
-              {regionMeta.tilesCount} тайлов, ~{estimateTilesMb(region.bbox)} MB
+              {regionMeta.sizeBytes > 0 ? `карта ${Math.max(1, Math.round(regionMeta.sizeBytes / 1e6))} МБ` : 'вес карты не записан'}
             </span>
             <span>Скачан {formatDate(regionMeta.downloadedAt)}</span>
           </>
@@ -122,7 +117,7 @@ export default function RegionCard({ region }: RegionCardProps) {
               <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582 4 8-4s8 1.79 8 4" />
               </svg>
-              {region.estimatedSizeRange}
+              карта ~{region.mapMb} МБ
             </span>
           </>
         )}
@@ -135,11 +130,11 @@ export default function RegionCard({ region }: RegionCardProps) {
             <span>
               {status === 'fetching-routes'
                 ? 'Загрузка маршрутов...'
-                : `Кэширование тайлов... ${progress.percent}%`}
+                : `Скачиваем карту, не закрывайте страницу. ${progress.percent}%`}
             </span>
             {status === 'caching-tiles' && (
               <span className="text-[var(--text-muted)]">
-                {progress.done}/{progress.total}
+                {progress.done}/{progress.total} {progress.unit}
               </span>
             )}
           </div>
@@ -175,11 +170,11 @@ export default function RegionCard({ region }: RegionCardProps) {
 
       {/* Action button */}
       <div className="flex gap-2 mt-auto">
-        {!isCached && !isPartial && !isDownloading && (
+        {status === 'idle' && (
           <button
             onClick={download}
             disabled={isDownloading}
-            className="flex-1 flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[var(--accent)] text-white text-sm font-medium hover:opacity-90 active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+            className="flex-1 flex items-center justify-center gap-2 px-4 min-h-[44px] rounded-lg bg-[var(--accent)] text-white text-sm font-medium hover:opacity-90 active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
@@ -189,7 +184,7 @@ export default function RegionCard({ region }: RegionCardProps) {
         )}
 
         {isDownloading && (
-          <div className="flex-1 flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[var(--bg-tertiary)] text-[var(--text-secondary)] text-sm">
+          <div className="flex-1 flex items-center justify-center gap-2 px-4 min-h-[44px] rounded-lg bg-[var(--bg-tertiary)] text-[var(--text-secondary)] text-sm">
             <ProgressRing
               percent={status === 'caching-tiles' ? progress.percent : null}
               label={status === 'caching-tiles' ? `Скачано ${progress.percent}%` : 'Готовим список маршрутов'}
@@ -201,7 +196,7 @@ export default function RegionCard({ region }: RegionCardProps) {
         {justDone && (
           <div
             role="status"
-            className="flex-1 flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[var(--bg-tertiary)] text-[var(--success)] text-sm font-medium"
+            className="flex-1 flex items-center justify-center gap-2 px-4 min-h-[44px] rounded-lg bg-[var(--bg-tertiary)] text-[var(--success)] text-sm font-medium"
           >
             <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
             Можно без сети
@@ -212,7 +207,7 @@ export default function RegionCard({ region }: RegionCardProps) {
           <>
             <button
               onClick={remove}
-              className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-red-500/30 text-red-500 text-sm font-medium hover:bg-red-500/10 active:scale-95 transition-all"
+              className="flex items-center justify-center gap-1.5 px-3 min-h-[44px] rounded-lg border border-red-500/30 text-red-500 text-sm font-medium hover:bg-red-500/10 active:scale-95 transition-all"
               title="Удалить скачанный регион"
             >
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -222,7 +217,7 @@ export default function RegionCard({ region }: RegionCardProps) {
             </button>
             <button
               onClick={download}
-              className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border border-[var(--border)] text-[var(--text-secondary)] text-sm hover:bg-[var(--bg-tertiary)] active:scale-95 transition-all"
+              className="flex items-center justify-center gap-1.5 px-3 min-h-[44px] rounded-lg border border-[var(--border)] text-[var(--text-secondary)] text-sm hover:bg-[var(--bg-tertiary)] active:scale-95 transition-all"
               title="Обновить скачанный регион"
             >
               <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -236,7 +231,7 @@ export default function RegionCard({ region }: RegionCardProps) {
         {status === 'error' && (
           <button
             onClick={download}
-            className="flex-1 flex items-center justify-center gap-2 px-4 py-2 rounded-lg border border-[var(--border)] text-[var(--text-secondary)] text-sm hover:bg-[var(--bg-tertiary)] active:scale-95 transition-all"
+            className="flex-1 flex items-center justify-center gap-2 px-4 min-h-[44px] rounded-lg border border-[var(--border)] text-[var(--text-secondary)] text-sm hover:bg-[var(--bg-tertiary)] active:scale-95 transition-all"
           >
             Повторить
           </button>

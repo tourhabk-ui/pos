@@ -2,14 +2,14 @@
 
 /**
  * Хук для управления скачиванием региона для офлайн-доступа.
- * Координирует SW (тайлы) + IndexedDB (маршруты) + SOS-контакты.
+ * Карта — свои файлы (lib/offline/region-map-save), маршруты — IndexedDB.
  */
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import type { RegionId } from '@/lib/geo/regions';
 import { REGIONS } from '@/lib/geo/regions';
-import { generateTileUrls } from '@/lib/offline/tiles';
 import { probeCoverage, type CoverageReport } from '@/lib/offline/coverage';
+import { deletePackUrls, releasablePackUrls, savedRouteMapUrls } from '@/lib/offline/pack-ownership';
 import {
   saveRegion,
   getRegion,
@@ -40,6 +40,8 @@ export interface DownloadProgress {
   total: number;
   /** 0-100 */
   percent: number;
+  /** В чём считаются done и total. */
+  unit: 'МБ' | 'файлов';
 }
 
 export interface UseOfflineRegionReturn {
@@ -51,14 +53,26 @@ export interface UseOfflineRegionReturn {
   remove: () => Promise<void>;
 }
 
-const EMPTY_PROGRESS: DownloadProgress = { done: 0, failed: 0, total: 0, percent: 0 };
+const EMPTY_PROGRESS: DownloadProgress = { done: 0, failed: 0, total: 0, percent: 0, unit: 'МБ' };
+
+/** Регионы, которые качаются сейчас: экраны показывают их в трёх местах, а закачка — одна. */
+const running = new Set<RegionId>();
+
+/** Кто ещё держит файлы карты: другие регионы, полевые пакеты, карты маршрутов. */
+async function otherPackHolders(regionId: RegionId): Promise<string[][]> {
+  const [regions, packs] = await Promise.all([listRegions(), listFieldPackRecords()]);
+  return [
+    ...regions.filter((m) => m.id !== regionId).map((m) => m.fileUrls ?? []),
+    ...packs.map((p) => (p.manifest as { tiles?: { sampleUrls?: string[] } | null } | null)?.tiles?.sampleUrls ?? []),
+    ...savedRouteMapUrls(),
+  ];
+}
 
 export function useOfflineRegion(regionId: RegionId): UseOfflineRegionReturn {
   const [status, setStatus] = useState<DownloadStatus>('idle');
   const [progress, setProgress] = useState<DownloadProgress>(EMPTY_PROGRESS);
   const [regionMeta, setRegionMeta] = useState<RegionMeta | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const swMessageHandlerRef = useRef<((event: MessageEvent) => void) | null>(null);
 
   // Загружаем сохранённые метаданные при монтировании — и проверяем их
   // делом: запись «скачано» без тайлов в Cache Storage — это partial,
@@ -68,10 +82,9 @@ export function useOfflineRegion(regionId: RegionId): UseOfflineRegionReturn {
     getRegion(regionId).then(async (meta) => {
       if (cancelled || !meta) return;
       setRegionMeta(meta);
-      const region = REGIONS[regionId];
-      const tiles: CoverageReport | null = region
-        ? await probeCoverage(generateTileUrls(region.bbox))
-        : null;
+      // Записи до 28.08 держат растровые тайлы, которых карта больше не
+      // читает: для похода такой региона нет, сколько бы тайлов ни уцелело.
+      const tiles: CoverageReport | null = meta.fileUrls ? await probeCoverage(meta.fileUrls) : null;
 
       // Маршруты тоже проверяются ДЕЛОМ, а не записью. Прежний комментарий
       // утверждал, что при пропавших тайлах «маршруты в IndexedDB живы», —
@@ -88,7 +101,7 @@ export function useOfflineRegion(regionId: RegionId): UseOfflineRegionReturn {
       }
 
       if (cancelled) return;
-      if (tiles?.state === 'none' || tiles?.state === 'partial' || routesShort) {
+      if (!meta.fileUrls || tiles?.state === 'none' || tiles?.state === 'partial' || routesShort) {
         // Что-то из обещанного не на месте: карта, маршруты или и то и другое.
         setStatus('partial');
       } else {
@@ -101,17 +114,8 @@ export function useOfflineRegion(regionId: RegionId): UseOfflineRegionReturn {
     return () => { cancelled = true; };
   }, [regionId]);
 
-  // Очищаем SW listener при размонтировании
-  useEffect(() => {
-    return () => {
-      if (swMessageHandlerRef.current) {
-        navigator.serviceWorker?.removeEventListener('message', swMessageHandlerRef.current);
-      }
-    };
-  }, []);
-
   const download = useCallback(async () => {
-    if (status === 'fetching-routes' || status === 'caching-tiles') return;
+    if (running.has(regionId)) return;
 
     setError(null);
     setProgress(EMPTY_PROGRESS);
@@ -123,6 +127,7 @@ export function useOfflineRegion(regionId: RegionId): UseOfflineRegionReturn {
       return;
     }
 
+    running.add(regionId);
     try {
       // ── Шаг 1: Запрашиваем маршруты из API ────────────────────────────
       setStatus('fetching-routes');
@@ -161,113 +166,56 @@ export function useOfflineRegion(regionId: RegionId): UseOfflineRegionReturn {
       // писалась и не читалась ни разу — то есть могла молча разойтись с
       // реестром, не давая взамен ничего (перепись 22.08.2026).
 
-      // ── Шаг 4: Отправляем тайлы в SW ──────────────────────────────────
-      const tileUrls = generateTileUrls(bbox);
-      const totalTiles = tileUrls.length;
-
-      if (!('serviceWorker' in navigator)) {
-        throw new Error('Service Worker не поддерживается в этом браузере');
-      }
-
-      const sw = await navigator.serviceWorker.ready;
-      if (!sw.active) throw new Error('Service Worker не активен');
-
+      // ── Шаг 3: карта. Запись кладётся ДО первого файла — с долгом: закрыли
+      //    страницу на середине, и регион останется «скачан не полностью», а
+      //    не сотней мегабайт без хозяина.
+      const before = await getRegion(regionId);
+      const base = { id: regionId, version: 2, routesCount: routesWithRegion.length };
       setStatus('caching-tiles');
-      setProgress({ done: 0, failed: 0, total: totalTiles, percent: 0 });
-
-      // ── Шаг 5: Слушаем прогресс от SW ─────────────────────────────────
-      // Промис отдаёт число НЕскачанных тайлов: ноль — пакет целый,
-      // больше нуля — частичный, и это различие обязано доехать до статуса.
-      const failedTiles = await new Promise<number>((resolve, reject) => {
-        // Таймаут 15 минут (большой регион) — очищается ТОЛЬКО настоящим
-        // завершением (resolve/reject ниже), не сразу после postMessage.
-        // `Promise.resolve().then(() => clearTimeout(timeout))` раньше
-        // гасил таймер на следующий микротаск ПОСЛЕ postMessage — то есть
-        // почти сразу, независимо от того, ответил SW хоть что-то или нет.
-        // Обещанные 15 минут ожидания были мёртвым кодом (аудит 28.08).
-        const timeout = setTimeout(() => {
-          navigator.serviceWorker.removeEventListener('message', handler);
-          swMessageHandlerRef.current = null;
-          reject(new Error('Таймаут скачивания тайлов (15 мин)'));
-        }, 15 * 60 * 1000);
-
-        const handler = (event: MessageEvent) => {
-          const data = event.data;
-          if (!data || data.regionId !== regionId) return;
-
-          if (data.type === 'TILE_PROGRESS') {
-            const percent = data.total > 0
-              ? Math.round(((data.done + data.failed) / data.total) * 100)
-              : 0;
-            setProgress({ done: data.done, failed: data.failed, total: data.total, percent });
-          }
-
-          // Массовая закачка отключена (M0, владелец 28.08): SW отвечает
-          // этим ВМЕСТО TILES_DONE, честно, без единой попытки скачать
-          // тайл. Причина — словами в error, не тихая пустота.
-          if (data.type === 'TILES_UNAVAILABLE') {
-            clearTimeout(timeout);
-            navigator.serviceWorker.removeEventListener('message', handler);
-            swMessageHandlerRef.current = null;
-            reject(new Error(data.reason || 'Скачивание карты для офлайна временно недоступно'));
-            return;
-          }
-
-          if (data.type === 'TILES_DONE') {
-            clearTimeout(timeout);
-            navigator.serviceWorker.removeEventListener('message', handler);
-            swMessageHandlerRef.current = null;
-            setProgress({
-              done: data.done,
-              failed: data.failed,
-              total: data.total,
-              percent: 100,
-            });
-            // Если тайлы не скачались вовсе — ошибка, а не "скачано"
-            if (data.failed > 0 && data.done === 0) {
-              reject(new Error(`Тайлы не скачаны: ${data.failed} ошибок из ${data.total}`));
-            } else {
-              resolve(Number(data.failed) || 0);
-            }
-          }
-        };
-
-        swMessageHandlerRef.current = handler;
-        navigator.serviceWorker.addEventListener('message', handler);
-
-        sw.active!.postMessage({
-          type: 'CACHE_TILES',
-          tiles: tileUrls,
-          regionId,
-        });
-      });
-
-      // ── Шаг 6: Сохраняем метаданные региона ───────────────────────────
+      // Реестр карт — по нажатию: хук стоит и на главной, где он лишний вес.
+      const { saveRegionMap } = await import('@/lib/offline/region-map-save');
+      const saved = await saveRegionMap(
+        regionId,
+        (p) => setProgress({
+          done: p.done, failed: 0, total: p.total, unit: p.unit,
+          percent: p.total > 0 ? Math.min(99, Math.floor((p.done / p.total) * 100)) : 0,
+        }),
+        (urls, missing) => saveRegion({
+          ...base, downloadedAt: Date.now(), fileUrls: urls, tilesCount: urls.length, tilesFailed: missing, sizeBytes: 0,
+        }),
+      );
+      if (!saved.ok) {
+        // Ничего не легло и раньше ничего не было — записи о регионе тоже нет.
+        if (!before) await deleteRegion(regionId);
+        throw new Error(saved.error);
+      }
       const meta: RegionMeta = {
-        id: regionId,
-        downloadedAt: Date.now(),
-        version: 1,
-        tilesCount: totalTiles,
-        routesCount: routesWithRegion.length,
-        sizeBytes: 0, // точный размер — через StorageEstimate
-        tilesFailed: failedTiles,
+        ...base, downloadedAt: Date.now(), fileUrls: saved.urls, tilesCount: saved.urls.length,
+        tilesFailed: saved.failed, sizeBytes: saved.bytes,
       };
       await saveRegion(meta);
       setRegionMeta(meta);
       // Частичная закачка не становится «cached»: неполный пакет, выданный
       // за готовый, обнаруживается уже в поле — без связи и без шанса дочитать.
-      setStatus(failedTiles > 0 ? 'partial' : 'cached');
+      setStatus(saved.failed > 0 ? 'partial' : 'cached');
 
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Неизвестная ошибка';
       setError(message);
       setStatus('error');
+    } finally {
+      running.delete(regionId);
     }
-  }, [regionId, status]);
+  }, [regionId]);
 
   const remove = useCallback(async () => {
+    // Закачка идёт и после ухода с экрана: удалённое она положила бы обратно.
+    if (running.has(regionId)) {
+      setError('Регион ещё скачивается. Удалить его можно, когда закачка кончится.');
+      return;
+    }
     try {
-      // ── 1. Тайлы. Основной объём региона — от 6 до 22 МБ, и до 22.08.2026
+      // ── 1. Тайлы. Основной объём региона — от 6 до 22 МБ (записи до 28.08), и до 22.08.2026
       //    они не удалялись НИКОГДА: команда service worker'у отвечала
       //    «готово», не удалив ничего. Считаем адреса, которые не держит
       //    никто из остающихся, и отдаём готовый список.
@@ -296,7 +244,16 @@ export function useOfflineRegion(regionId: RegionId): UseOfflineRegionReturn {
         }
       }
 
-      // ── 2. Метаданные и маршруты из IndexedDB
+      // ── 2. Файлы своей карты — только те клетки, которые никто не держит.
+      //    Не смогли прочитать соседей — не стираем: место дешевле дыры в карте.
+      try {
+        const meta = await getRegion(regionId);
+        if (meta?.fileUrls) await deletePackUrls(releasablePackUrls(meta.fileUrls, await otherPackHolders(regionId)));
+      } catch (err) {
+        console.error('[offline] файлы карты региона не удалены:', err instanceof Error ? err.message : err);
+      }
+
+      // ── 3. Метаданные и маршруты из IndexedDB
       await deleteRegion(regionId);
 
       setRegionMeta(null);

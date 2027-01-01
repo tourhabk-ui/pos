@@ -22,7 +22,7 @@
 import { planPackFiles, type PackFile } from '@/lib/offline/pack-files';
 import { measurePackFiles, downloadPackFiles, totalMb, type PackDownloadResult } from '@/lib/offline/pack-download';
 import { savedMapKey, requestPersistentStorage, SAVED_PROBE_SIZE, type SavedMapRecord } from '@/lib/offline/saved-map';
-import { evenSample } from '@/lib/offline/coverage';
+import { packSample } from '@/lib/offline/pack-ownership';
 import type { RegionPack, ViewBounds } from '@/lib/map/field-base-map';
 import { routeFactsFromBundle, saveRouteFacts, type RouteFacts } from '@/lib/offline/route-facts';
 
@@ -174,17 +174,13 @@ export async function planRouteMap(routeId: string, regionPacks: readonly Region
   }
 }
 
+export type PackStorageResult = { ok: true; persisted: boolean } | { ok: false; error: string };
+
 /**
- * Положить карту в телефон по плану и записать, что лежит.
- *
- * Запись идёт под `savedMapKey(routeId)` — её читает полевой экран, так что
- * карта, сохранённая с карточки маршрута, видна и там, и проверяется делом.
+ * Есть ли куда класть карту — до закачки, а не после сотни мегабайт. Одна
+ * проверка на карту маршрута и на регион (lib/offline/region-map-save).
  */
-export async function saveRouteMap(
-  routeId: string,
-  plan: RouteMapPlan,
-  onProgress: (p: RouteMapProgress) => void,
-): Promise<RouteMapSaveResult> {
+export async function preparePackStorage(mb: number): Promise<PackStorageResult> {
   if (typeof navigator === 'undefined' || !navigator.serviceWorker) {
     return { ok: false, error: 'Браузер не умеет сохранять карту офлайн (нет service worker)' };
   }
@@ -202,14 +198,35 @@ export async function saveRouteMap(
     if (!reg.active) {
       return { ok: false, error: 'Офлайн-хранилище ещё не проснулось — повторите через несколько секунд' };
     }
-    // Места — до закачки, а не после сотни мегабайт трафика.
     const est = await navigator.storage?.estimate?.().catch(() => null);
-    if (est && typeof est.quota === 'number' && typeof est.usage === 'number' && plan.mb > 0) {
+    if (est && typeof est.quota === 'number' && typeof est.usage === 'number' && mb > 0) {
       const freeMb = Math.floor((est.quota - est.usage) / 1e6);
-      if (freeMb < plan.mb * 1.1) {
-        return { ok: false, error: `Не хватит места: карта ~${plan.mb} МБ, свободно ~${freeMb} МБ` };
+      if (freeMb < mb * 1.1) {
+        return { ok: false, error: `Не хватит места: карта ~${mb} МБ, свободно ~${freeMb} МБ` };
       }
     }
+    return { ok: true, persisted };
+  } catch (err) {
+    console.error('[field-pack] хранилище карты не готово:', err instanceof Error ? err.message : err);
+    return { ok: false, error: 'Не удалось сохранить карту. Попробуйте ещё раз.' };
+  }
+}
+
+/**
+ * Положить карту в телефон по плану и записать, что лежит.
+ *
+ * Запись идёт под `savedMapKey(routeId)` — её читает полевой экран, так что
+ * карта, сохранённая с карточки маршрута, видна и там, и проверяется делом.
+ */
+export async function saveRouteMap(
+  routeId: string,
+  plan: RouteMapPlan,
+  onProgress: (p: RouteMapProgress) => void,
+): Promise<RouteMapSaveResult> {
+  const room = await preparePackStorage(plan.mb);
+  if (!room.ok) return room;
+  const { persisted } = room;
+  try {
     const byMb = plan.mb > 0;
     onProgress(byMb ? { done: 0, total: plan.mb, unit: 'МБ' } : { done: 0, total: plan.tiles, unit: 'файлов' });
     const res = await downloadPackFiles(plan.files, (p) => {
@@ -232,7 +249,7 @@ export async function saveRouteMap(
       at: Date.now(), tiles: plan.tiles, mb: Math.round(res.bytes / 1e6) || plan.mb,
       zooms: plan.zooms, droppedZooms: plan.dropped,
       coverage: plan.coverage, bufferKm: plan.bufferKm, persisted,
-      sampleUrls: evenSample(plan.urls, SAVED_PROBE_SIZE),
+      sampleUrls: packSample(plan.urls, SAVED_PROBE_SIZE),
       failedFiles: res.failed.length,
     };
     // Приватный режим отказывает в записи, а карта при этом уже сохранена —

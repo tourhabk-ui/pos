@@ -18,6 +18,7 @@
 import { MapPin, Compass, Download, CheckCircle } from 'lucide-react';
 import { useGeo } from '@/contexts/GeoContext';
 import { useOfflineRegion } from '@/lib/offline/useOfflineRegion';
+import { REGIONS } from '@/lib/geo/regions';
 
 export function OnSiteBanner() {
   const { mode, location, region, disableOnSite } = useGeo();
@@ -42,13 +43,13 @@ export function OnSiteBanner() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {status === 'idle' && (
+          {(status === 'idle' || status === 'error') && (
             <button
               onClick={() => void download()}
               className="flex items-center gap-1 px-2.5 min-h-[44px] rounded-lg border border-[var(--border)] text-[var(--text-muted)] text-xs hover:text-[var(--text-primary)] transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
-              Офлайн
+              {status === 'error' ? 'Повторить' : 'Офлайн'} · {REGIONS['avacha-group'].mapMb} МБ
             </button>
           )}
           {status === 'caching-tiles' && (
