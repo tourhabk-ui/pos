@@ -19,6 +19,7 @@ import EmergencyAction, { EmergencyMiniAppLine } from '@/components/shared/Emerg
 import { AssistantButton } from '@/components/shared/AssistantButton';
 import { MarkerType, type MapMarkerGeometry } from '@/components/shared/leaflet-types';
 import { PLACE_KIND_COLOR } from '@/lib/map/place-marker-icons';
+import { placeReach } from '@/lib/map/place-reach';
 import { photoSrc } from '@/lib/images/variant';
 import { PLACE_GROUPS, placeMatchesFilter } from '@/lib/map/place-filter';
 import type { VedarMapPlaceHit, VedarMapQuake } from '@/components/shared/VedarMap';
@@ -804,10 +805,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     () => (found ? visibleListPlaces : inArea(beforeTours)).map((p) => ({ ...p, notice: p.restrictions?.[0] ?? p.parkClosure ?? null })),
     [found, visibleListPlaces, beforeTours, inArea],
   );
-  const distanceTo = useMemo(
-    () => (showMyLocation && userPos ? (p: MapPanelPlace) => haversineDistance(userPos.lat, userPos.lng, p.lat, p.lng) : null),
-    [showMyLocation, userPos],
-  );
+  const reach = useMemo(() => placeReach(showMyLocation ? userPos : null), [showMyLocation, userPos]);
 
   const categoryOptions = useMemo<MapCategoryOption[]>(() => {
     return LOCATION_FILTERS
@@ -878,14 +876,14 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     return {
       recent: recentPlaces.flatMap((r) => { const p = byId.get(r.id); return p ? [{ id: p.id, title: p.title }] : []; }),
       kinds: SEARCH_KINDS.map((k) => ({ ...k, count: countFor(k.id) })).filter((k) => k.count > 0),
-      near: distanceTo && allRoutes.map((place) => ({ place, m: distanceTo(place) })).sort((a, b) => a.m - b.m).slice(0, 3)
-        .map(({ place, m }) => ({ place, distance: formatDistanceLabel(m) })),
+      near: reach.fromMe ? allRoutes.map((place) => ({ place, m: reach.metres(place) })).sort((a, b) => a.m - b.m).slice(0, 3)
+        .map(({ place, m }) => ({ place, distance: formatDistanceLabel(m) })) : null,
       onPickRecent: (id) => { const p = byId.get(id); if (p) handlePickFound(p); },
       onRemoveRecent: (id) => setRecentPlaces(removeRecentPlace(readRecentPlaces(), id)),
       onPickKind: (id) => { handleSelectCategory(id); setSearchOpen(false); openMobileList(); },
       onPick: handlePickFound,
     };
-  }, [allRoutes, recentPlaces, countFor, distanceTo, handlePickFound, handleSelectCategory]);
+  }, [allRoutes, recentPlaces, countFor, reach, handlePickFound, handleSelectCategory]);
 
   const mobilePresets = useMemo(
     () => formatPresetLabels({ onRoute: countFor(ON_ROUTE_FILTER), all: allRoutes.length, loading }),
@@ -1009,7 +1007,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       categoryOptions={categoryOptions}
       onSelectPreset={handleSelectPreset}
       onSelectCategory={handleSelectCategory}
-      distanceTo={distanceTo}
+      reach={reach}
       onPick={handlePickFound}
       onClose={closeMobileList}
       size={listSize}
@@ -1642,7 +1640,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                   <MapSearchResults
                     query={searchQuery}
                     places={sheetPlaces}
-                    distanceTo={distanceTo}
+                    reach={reach}
                     search={search}
                     start={searchStart}
                     total={allRoutes.length}
