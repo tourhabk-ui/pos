@@ -101,14 +101,15 @@ jobs:
     runs-on: ubuntu-latest
     # Срок самого ревью — REVIEW_DEADLINE_S ниже; здесь — он и запас на
     # установку, проверку итога и учёт (сторож держит запас не меньше 5 мин).
-    timeout-minutes: 50
+    timeout-minutes: 55
     outputs:
       # Ревью шло: нужно было и счёт не пуст. Пустой счёт — модель не звали,
       # и учёту записывать нечего.
       ran: ${{ steps.scope.outputs.run == 'true' && steps.balance.outputs.empty != 'true' }}
       # Непусто — счётчики выжаты и уехали к учёту; не доехали — учёт краснеет.
       usage_file: ${{ steps.usage.outputs.file }}
-      vendor: ${{ steps.review_fb.outputs.model != '' && 'anthropic' || 'deepseek' }}
+      deepseek_usage_file: ${{ steps.usage.outputs.deepseek_file }}
+      vendor: ${{ steps.usage.outputs.vendor == 'anthropic' && 'anthropic' || (steps.usage.outputs.vendor == 'deepseek' && 'deepseek' || (steps.review_fb.outputs.model != '' && 'anthropic' || 'deepseek')) }}
     env:
       DEEPSEEK_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
       # Только признак наличия: сам токен получает лишь шаг запасного ревью.
@@ -283,15 +284,30 @@ jobs:
       # моделей сделано на ней.
       - name: Claude Code
         if: ${{ (env.DEEPSEEK_KEY != '' || env.SUBSCRIPTION_AVAILABLE == 'yes') && steps.scope.outputs.run == 'true' }}
+        timeout-minutes: 5
         env:
           SUB_FALLBACK: ${{ steps.balance.outputs.fallback }}
+          FALLBACK_PREFIX: ${{ runner.temp }}/claude-subscription
         run: |
           set -euo pipefail
+          # Все установки — до ревью и без токена подписки. Посреди ревью клиент не меняется.
+          unset DEEPSEEK_KEY
           VERSION=2.1.319
           # Sonnet 5.6 вышел после 2.1.319 — запасной путь ставит версию рук.
-          [ "${SUB_FALLBACK:-}" = "true" ] && VERSION=2.1.358
-          npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@$VERSION" > /dev/null
+          if [ "${SUB_FALLBACK:-}" = "true" ]; then VERSION=2.1.358; fi
+          timeout --kill-after=10 120 npm install -g --no-audit --no-fund "@anthropic-ai/claude-code@$VERSION" > /dev/null
           claude --version
+          if [ "${SUB_FALLBACK:-}" != "true" ] && [ "${SUBSCRIPTION_AVAILABLE:-}" = "yes" ]; then
+            mkdir -p "$FALLBACK_PREFIX"
+            if timeout --kill-after=10 120 npm install -g --prefix "$FALLBACK_PREFIX" --no-audit --no-fund @anthropic-ai/claude-code@2.1.358 > /dev/null \
+              && [ -x "$FALLBACK_PREFIX/bin/claude" ]; then
+              "$FALLBACK_PREFIX/bin/claude" --version || echo "::warning::Не удалось проверить версию запасного Claude Code."
+            else
+              # DeepSeek остаётся основным: его ревью не отменяется из-за запасного клиента.
+              rm -rf "$FALLBACK_PREFIX"
+              echo "::warning::Claude Code 2.1.358 для запасного ревью не установлен. Ревью DeepSeek идёт; если посреди него понадобится запасной путь, ревью будет красным."
+            fi
+          fi
 
       # Claude Code с CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 (шаг «Ревью») без
       # bubblewrap не стартует вовсе (проба 07.11, run 1). Шаг тот же, что у рук.
@@ -486,11 +502,12 @@ jobs:
           TIMED_OUT=false
           case "$RC" in 124|137) TIMED_OUT=true; echo "::warning::Ревью не уложилось в $(( REVIEW_DEADLINE_S / 60 )) мин — claude остановлен по сроку." ;; esac
           # 402 во время ревью — запасной шаг на подписке, если токен есть.
-          # Смотрим только ошибочный итоговый result, а не текст модели.
+          # Судим по первому ошибочному result, как и шаг «Ревью состоялось»:
+          # после него могут прийти ответы фоновых подзадач. Текст модели не смотрим.
           FALLBACK=false
           if [ "${SUBSCRIPTION_AVAILABLE:-}" = "yes" ] && [ "$RC" -ne 124 ] && [ "$RC" -ne 137 ] && [ -s "$TRANSCRIPT" ] \
-            && jq -R -s -e '[split("\n")[] | fromjson? | objects | select(.type == "result")] | last
-              | select(. != null and .is_error == true)
+            && jq -R -s -e '[split("\n")[] | fromjson? | objects | select(.type == "result" and .is_error == true)] | .[0]
+              | select(. != null)
               | (.api_error_status == 402) or (((.result // "") | tostring) | test("API Error: 402|Insufficient Balance";"i"))' "$TRANSCRIPT" > /dev/null 2>&1; then
             FALLBACK=true
             echo "::warning::DeepSeek ответил 402 — ревью один раз повторится по подписке Claude (claude-sonnet-5-6)."
@@ -508,6 +525,7 @@ jobs:
           [ "$TAMPERED" = "true" ] && echo "::error::Ревьюер записал в файлы команд раннера — записанное обнулено, ревью не засчитывается."
           {
             echo "model=$MODEL"
+            echo "started=$START"
             echo "fallback=$FALLBACK"
             echo "attempt=$ATTEMPT"
             echo "rc=$RC"
@@ -524,30 +542,35 @@ jobs:
         env:
           RULES_FILE: ${{ runner.temp }}/review-rules.md
           TRANSCRIPT: ${{ runner.temp }}/transcript.jsonl
-          SUBSCRIPTION_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          DEEPSEEK_TRANSCRIPT: ${{ runner.temp }}/transcript-deepseek.jsonl
+          FALLBACK_PREFIX: ${{ runner.temp }}/claude-subscription
           PREVIOUS_SECONDS: ${{ steps.review.outputs.seconds }}
+          PREVIOUS_START: ${{ steps.review.outputs.started }}
           MID_RUN: ${{ steps.review.outputs.fallback }}
         run: |
           # +e: отказ claude не обрывает шаг — итог судит следующий шаг.
           set +e -uo pipefail
           unset DEEPSEEK_KEY ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN CLAUDE_CODE_DISABLE_THINKING
           MODEL=claude-sonnet-5-6
-          # Если DeepSeek ответил 402 посреди ревью, стоит старая версия клиента.
-          # Ставим новую до того, как токен уйдёт в окружение.
+          # После 402 посреди ревью сохраняем расход DeepSeek и берём клиент,
+          # установленный заранее в отдельный каталог. Здесь ничего не устанавливается.
           if [ "${MID_RUN:-}" = "true" ]; then
-            if ! env -u SUBSCRIPTION_TOKEN npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.358 > /dev/null; then
-              echo "::error::Не удалось установить Claude Code 2.1.358 для запасного ревью."
+            if [ -e "$TRANSCRIPT" ] && ! mv -f -- "$TRANSCRIPT" "$DEEPSEEK_TRANSCRIPT"; then
+              echo "::error::Не удалось сохранить расход DeepSeek — запасное ревью не запускается."
               exit 1
             fi
-            rm -f "$TRANSCRIPT"
+            if [ ! -x "$FALLBACK_PREFIX/bin/claude" ]; then
+              echo "::error::Claude Code 2.1.358 для запасного ревью не был установлен заранее — запасное ревью не состоялось."
+              exit 1
+            fi
+            export PATH="$FALLBACK_PREFIX/bin:$PATH"
           fi
           hash -r
-          if [ -z "${SUBSCRIPTION_TOKEN:-}" ]; then
+          if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}" ]; then
             echo "::error::Токена подписки Claude нет — запасное ревью не состоялось."
             exit 1
           fi
-          export CLAUDE_CODE_OAUTH_TOKEN="$SUBSCRIPTION_TOKEN"
-          unset SUBSCRIPTION_TOKEN
           export ANTHROPIC_DEFAULT_OPUS_MODEL="$MODEL" ANTHROPIC_DEFAULT_SONNET_MODEL="$MODEL"
           export ANTHROPIC_DEFAULT_HAIKU_MODEL="$MODEL" CLAUDE_CODE_SUBAGENT_MODEL="$MODEL"
           export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1 API_TIMEOUT_MS=600000
@@ -608,6 +631,14 @@ jobs:
           PREVIOUS=0
           case "${PREVIOUS_SECONDS:-}" in ''|*[!0-9]*) ;; *) PREVIOUS=$PREVIOUS_SECONDS ;; esac
           DEADLINE_AT=$(( START + REVIEW_DEADLINE_S - PREVIOUS ))
+          # Общий срок считается от начала DeepSeek, включая время между шагами.
+          case "${PREVIOUS_START:-}" in
+            ''|*[!0-9]*) ;;
+            *)
+              FROM_PRIMARY=$(( PREVIOUS_START + REVIEW_DEADLINE_S ))
+              [ "$FROM_PRIMARY" -ge "$DEADLINE_AT" ] || DEADLINE_AT=$FROM_PRIMARY
+              ;;
+          esac
           review
           RC=$?
           ATTEMPT=1
@@ -822,35 +853,69 @@ jobs:
         continue-on-error: true
         env:
           TRANSCRIPT: ${{ runner.temp }}/transcript.jsonl
+          DEEPSEEK_TRANSCRIPT: ${{ runner.temp }}/transcript-deepseek.jsonl
+          MAIN_VENDOR: ${{ steps.review_fb.outputs.model != '' && 'anthropic' || 'deepseek' }}
+          PRE_FALLBACK: ${{ steps.balance.outputs.fallback }}
         run: |
           dst="$RUNNER_TEMP/hand-usage/hand-usage.json"
+          ds="$RUNNER_TEMP/hand-usage/hand-usage-deepseek.json"
           mkdir -p "$RUNNER_TEMP/hand-usage"
-          rm -f "$dst" "$dst.tmp"
+          rm -f "$dst" "$dst.tmp" "$ds" "$ds.tmp"
+          # Построчно и мимо битых строк: claude, остановленный по сроку, может
+          # оборвать последнюю строку, а расход до неё — настоящий и в книги
+          # обязан доехать.
+          extract_usage() {
+              if ! jq -R -s -c '
+                def n: if type == "number" then . else null end;
+                def ident: if type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._:@/\\[\\]-]{0,127}$") then . else null end;
+                def model_usage: if type == "object" then {inputTokens: (.inputTokens | n), outputTokens: (.outputTokens | n), cacheCreationInputTokens: (.cacheCreationInputTokens | n), cacheReadInputTokens: (.cacheReadInputTokens | n)} else null end;
+                def msg_usage: if type == "object" then {input_tokens: (.input_tokens | n), output_tokens: (.output_tokens | n), cache_creation_input_tokens: (.cache_creation_input_tokens | n), cache_read_input_tokens: (.cache_read_input_tokens | n)} else null end;
+                [ split("\n")[] | fromjson? | objects |
+                  if .type == "result" then
+                    {type: "result", total_cost_usd: (.total_cost_usd | n),
+                     modelUsage: (if (.modelUsage | type) == "object" then (.modelUsage | with_entries({key: (.key | ident // ""), value: (.value | model_usage)})) else null end)}
+                  elif .type == "assistant" and (.message | type) == "object" then
+                    {type: "assistant", message: {id: (.message.id | ident), model: (.message.model | ident), usage: (.message.usage | msg_usage)}}
+                  else empty end
+                ]
+              ' "$1" > "$2.tmp"; then
+                echo "::warning::Файл выполнения не выжат: jq его не прочёл — учёт назовёт расход неразобранным"
+                echo '{"hands_usage":"unreadable"}' > "$2.tmp"
+              fi
+            mv "$2.tmp" "$2"
+          }
+          if [ -s "$DEEPSEEK_TRANSCRIPT" ]; then
+            extract_usage "$DEEPSEEK_TRANSCRIPT" "$ds"
+            # Ошибочный итог 402 может обнулить modelUsage: тогда считаем по ответам модели.
+            if jq -e 'type == "array"' "$ds" > /dev/null 2>&1; then
+              jq -c '
+                def total($o; $keys): [ $keys[] as $k | ($o[$k] // 0) | numbers ] | add // 0;
+                ([.[] | select(.type == "result" and (.modelUsage | type) == "object" and (.modelUsage | length) > 0)] | last) as $r
+                | ([.[] | select(.type == "assistant") | .message.usage | objects
+                    | total(.; ["input_tokens","output_tokens","cache_creation_input_tokens","cache_read_input_tokens"])] | add // 0) as $assist
+                | (if $r == null then 0 else ([$r.modelUsage[] | objects
+                    | total(.; ["inputTokens","outputTokens","cacheCreationInputTokens","cacheReadInputTokens"])] | add // 0) end) as $reported
+                | if $r != null and $reported == 0 and $assist > 0 then [.[] | select(.type == "assistant")]
+                  elif $assist == 0 and $reported == 0 then []
+                  else . end
+              ' "$ds" > "$ds.tmp"
+              mv "$ds.tmp" "$ds"
+            fi
+            if [ "$(cat "$ds")" = "[]" ]; then
+              rm -f "$ds"
+              echo "DeepSeek до перехода токенов не потратил — записывать нечего."
+            else
+              echo "deepseek_file=$ds" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+          VENDOR="${MAIN_VENDOR:-deepseek}"
+          if [ -s "$DEEPSEEK_TRANSCRIPT" ] || [ "${PRE_FALLBACK:-}" = "true" ]; then VENDOR=anthropic; fi
+          echo "vendor=$VENDOR" >> "$GITHUB_OUTPUT"
           if [ ! -s "$TRANSCRIPT" ]; then
             echo "Файла выполнения нет — выжимать нечего; что это значит, скажет учёт"
             exit 0
           fi
-          # Построчно и мимо битых строк: claude, остановленный по сроку, может
-          # оборвать последнюю строку, а расход до неё — настоящий и в книги
-          # обязан доехать.
-          if ! jq -R -s -c '
-            def n: if type == "number" then . else null end;
-            def ident: if type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._:@/\\[\\]-]{0,127}$") then . else null end;
-            def model_usage: if type == "object" then {inputTokens: (.inputTokens | n), outputTokens: (.outputTokens | n), cacheCreationInputTokens: (.cacheCreationInputTokens | n), cacheReadInputTokens: (.cacheReadInputTokens | n)} else null end;
-            def msg_usage: if type == "object" then {input_tokens: (.input_tokens | n), output_tokens: (.output_tokens | n), cache_creation_input_tokens: (.cache_creation_input_tokens | n), cache_read_input_tokens: (.cache_read_input_tokens | n)} else null end;
-            [ split("\n")[] | fromjson? | objects |
-              if .type == "result" then
-                {type: "result", total_cost_usd: (.total_cost_usd | n),
-                 modelUsage: (if (.modelUsage | type) == "object" then (.modelUsage | with_entries({key: (.key | ident // ""), value: (.value | model_usage)})) else null end)}
-              elif .type == "assistant" and (.message | type) == "object" then
-                {type: "assistant", message: {id: (.message.id | ident), model: (.message.model | ident), usage: (.message.usage | msg_usage)}}
-              else empty end
-            ]
-          ' "$TRANSCRIPT" > "$dst.tmp"; then
-            echo "::warning::Файл выполнения не выжат: jq его не прочёл — учёт назовёт расход неразобранным"
-            echo '{"hands_usage":"unreadable"}' > "$dst.tmp"
-          fi
-          mv "$dst.tmp" "$dst"
+          extract_usage "$TRANSCRIPT" "$dst"
           echo "file=$dst" >> "$GITHUB_OUTPUT"
 
       - name: Счётчики расхода — к учёту
@@ -860,6 +925,16 @@ jobs:
         with:
           name: hand-usage-security-review
           path: ${{ runner.temp }}/hand-usage/hand-usage.json
+          if-no-files-found: warn
+          retention-days: 1
+
+      - name: Счётчики DeepSeek до перехода — к учёту
+        if: ${{ always() && steps.usage.outputs.deepseek_file != '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: hand-usage-security-review-deepseek
+          path: ${{ runner.temp }}/hand-usage/hand-usage-deepseek.json
           if-no-files-found: warn
           retention-days: 1
 
@@ -876,7 +951,7 @@ jobs:
     needs: review
     if: ${{ always() && needs.review.outputs.ran == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -902,4 +977,24 @@ jobs:
           HAND_VENDOR: ${{ needs.review.outputs.vendor == 'anthropic' && 'anthropic' || 'deepseek' }}
           EXECUTION_FILE: ${{ runner.temp }}/hand/hand-usage.json
           HAND_EXECUTION_FILE: ${{ needs.review.outputs.usage_file }}
+        run: node scripts/hands-usage.mjs --run
+
+      # Если 402 случился посреди ревью, расход DeepSeek до перехода пишется
+      # отдельно и под своим вендором — даже если учёт Claude завершился ошибкой.
+      - name: Счётчики DeepSeek до перехода — из работы ревью
+        if: ${{ always() && needs.review.outputs.deepseek_usage_file != '' }}
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: hand-usage-security-review-deepseek
+          path: ${{ runner.temp }}/hand-deepseek
+
+      - name: Расход DeepSeek до перехода — в книги
+        if: ${{ always() && needs.review.outputs.deepseek_usage_file != '' }}
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          AGENT_ID: security-review
+          HAND_VENDOR: deepseek
+          EXECUTION_FILE: ${{ runner.temp }}/hand-deepseek/hand-usage-deepseek.json
+          HAND_EXECUTION_FILE: ${{ needs.review.outputs.deepseek_usage_file }}
         run: node scripts/hands-usage.mjs --run
