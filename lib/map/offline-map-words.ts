@@ -42,3 +42,6 @@ export function mapStatusWords(diag: string, isOffline: boolean): MapStatusWords
   if (/^сбой кадра/.test(diag)) return { words: 'Карта показывается с ошибкой.', details: diag };
   return { words: diag, details: null };
 }
+
+/** Слова о непришедшей подложке — одни на карту и на экран вокруг неё. */
+export const TILES_MISSING_RU = 'Подложка не загрузилась, точки и линии на месте';

@@ -17,7 +17,13 @@ function dateRu(iso: string): string {
   return `${d}.${m}.${y}`;
 }
 
-export function ProtectedAreaCard({ area, asOf, onClose }: { area: ProtectedAreaInfo; asOf: string; onClose: () => void }) {
+export function ProtectedAreaCard({ area, asOf, onClose, bottomPx }: {
+  area: ProtectedAreaInfo;
+  asOf: string;
+  onClose: () => void;
+  /** Отступ снизу, когда под карточкой панель своей высоты (экран без связи). */
+  bottomPx?: number;
+}) {
   const cardRef = useRef<HTMLDivElement>(null);
   useOverlayEscape(true, onClose, cardRef);
   return (
@@ -25,6 +31,7 @@ export function ProtectedAreaCard({ area, asOf, onClose }: { area: ProtectedArea
       ref={cardRef}
       role="dialog"
       aria-label={area.title}
+      style={bottomPx === undefined ? undefined : { bottom: bottomPx }}
       className="absolute left-3 right-3 lg:right-auto lg:w-96 bottom-[88px] lg:bottom-14 z-[600] flex items-start gap-3 px-4 py-3 rounded-lg border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-md"
     >
       <Trees className="w-5 h-5 mt-0.5 flex-shrink-0 text-[var(--success)]" aria-hidden="true" />

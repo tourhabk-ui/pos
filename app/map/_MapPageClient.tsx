@@ -27,7 +27,7 @@ import { useMapQuakes, MAP_QUAKE_HOURS } from '@/hooks/useMapQuakes';
 import { QuakeCard } from '@/components/map/QuakeCard';
 import { ProtectedAreaCard } from '@/components/map/ProtectedAreaCard';
 import { useProtectedAreas } from '@/hooks/use-protected-areas';
-import { protectedAreaAt, type ProtectedAreaInfo } from '@/lib/map/protected-areas';
+import { AREAS_GAPS_RU, protectedAreaAt, type ProtectedAreaInfo } from '@/lib/map/protected-areas';
 import { trackLine } from '@/lib/map/line-standard';
 import { builtRegionPacks } from '@/lib/map/field-base-map';
 import { resolvePackSource, BUILT_PACK_REGIONS, OVERVIEW_MIN_ZOOM } from '@/lib/map/pack-source';
@@ -1096,14 +1096,24 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
           // левый угол под ним (ODbL требует, чтобы её было видно).
           topInset={offlineTopInset}
           attributionPosition="topleft"
+          // Границы заповедников: файл в прекэше, связь им не нужна (#5038).
+          protectedAreas={areasShown}
+          onMapClick={handleLandTap}
           // Плашка об отказе геолокации — над полосой фильтров.
           bottomInset={offlineBottomInset}
         />
         </MapErrorBoundary>
 
+        {/* Раскрыта панель 112 — правило входа ей не мешает. */}
+        {areaHit && areasShown && !showSos && (
+          <ProtectedAreaCard area={areaHit} asOf={areasShown.asOf} onClose={() => setAreaHit(null)} bottomPx={offlineBottomInset + 8} />
+        )}
+
         {/* Фильтры — снизу, поверх карты, крупные для перчаток */}
         <div ref={offlineBottomRef} className="absolute bottom-0 left-0 right-0 z-[500]">
           <div className="bg-black/60  border-t border-white/10 px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            {/* Меню «Слои» без связи нет, а чего на слое не хватает, сказать надо. */}
+            {areasShown && <p className="text-xs leading-snug text-white mb-2">Пунктир — заповедники и парки. {AREAS_GAPS_RU}</p>}
             <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-1">
               {!compact && allRoutes.length > 0 && (
                 <button
