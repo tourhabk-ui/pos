@@ -38,7 +38,7 @@ export interface StructuredTour {
   title: string;
   url: string;
   operator: string | null;
-  price: { amount: number; unit: string | null; per_person_estimate: number | null } | null;
+  price: { amount: number; unit: 'per_person' | 'per_tour' | 'per_day_per_person' | null; per_person_estimate: number | null } | null;
   duration: string | null;
   nearest_free_date: string | null;
   any_day_open: boolean | null;
@@ -58,6 +58,13 @@ export function tourIdsInText(text: string): string[] {
     if (!out.includes(m[1]!)) out.push(m[1]!);
   }
   return out;
+}
+
+/** Единицы цены, которые объявляет схема; другая записанная — как «не записано» (null). */
+const PRICE_UNITS = new Set(['per_person', 'per_tour', 'per_day_per_person']);
+
+function unitOf(unit: string | null): 'per_person' | 'per_tour' | 'per_day_per_person' | null {
+  return unit && PRICE_UNITS.has(unit) ? (unit as 'per_person' | 'per_tour' | 'per_day_per_person') : null;
 }
 
 function seatsOf(e: CatalogTourEntry): { seats: number | null; seats_note: SeatsNote } {
@@ -83,7 +90,7 @@ export function toursStructured(text: string, entries: ReadonlyMap<string, Catal
       title: e.card.title,
       url: `${base}${tourPath({ id })}`,
       operator: e.card.operator,
-      price: e.price ? { amount: e.price.amount, unit: e.price.unit, per_person_estimate: e.price.each } : null,
+      price: e.price ? { amount: e.price.amount, unit: unitOf(e.price.unit), per_person_estimate: e.price.each } : null,
       duration: e.card.duration,
       nearest_free_date: e.order.nearestFreeDate ? String(e.order.nearestFreeDate).slice(0, 10) : null,
       any_day_open: e.order.anyDayOpen ?? null,

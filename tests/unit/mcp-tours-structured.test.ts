@@ -62,6 +62,12 @@ describe('туры страницы полями', () => {
     expect(s.tours[1]!.price).toEqual({ amount: 15000, unit: 'per_person', per_person_estimate: null });
   });
 
+  it('незнакомая единица цены — null по схеме, а не сырое значение базы', () => {
+    const odd = toursStructured('ID5: "x"', new Map([['5', entry({ price: { amount: 9000, unit: 'per_boat', each: null } })]]), 'https://vedarai.ru');
+    expect(odd.tours[0]!.price).toEqual({ amount: 9000, unit: null, per_person_estimate: null });
+    expect(conforms({ text: 'x', ...odd }, TOURS_OUTPUT_SCHEMA as unknown as Record<string, unknown>)).toEqual([]);
+  });
+
   it('число мест — только из календаря оператора; у прочих null и причина', () => {
     expect(s.tours.map((t) => [t.seats, t.seats_note])).toEqual([
       [null, 'no_schedule'], [4, 'calendar'], [null, 'vedar_opened'], [0, 'none_free'],

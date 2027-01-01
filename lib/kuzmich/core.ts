@@ -850,7 +850,9 @@ export async function loadTourCatalogEntries(): Promise<TourCatalog | null> {
       entries.set(String(r.id), { line, price: tourPrice(r), ...tourMatchEntry(r), order: orderKey(r), seasonStart: r.season_start ?? null, seasonEnd: r.season_end ?? null,
         activityType: r.activity_type ?? null, hasSchedule: r.has_schedule,
         card: {
-          title: r.title, operator: r.operator_name ?? null, duration: dur || null,
+          // Название и компанию пишет оператор: в поля — обезвреженными, как в
+          // строке каталога (клиент, читающий одни поля, получает те же слова).
+          title: untrustedField(r.title, TITLE_MAX), operator: r.operator_name?.trim() ? untrustedField(r.operator_name) : null, duration: dur || null,
           seats: r.has_schedule === false || r.vedar_seats === true || r.available_slots == null ? null : r.available_slots,
           vedarSeats: r.vedar_seats === true,
         },
