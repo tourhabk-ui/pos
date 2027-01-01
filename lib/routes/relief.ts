@@ -241,3 +241,41 @@ export function distanceAlongTrack(
   sum += haversineM(points[pr.segment], pr.point);
   return sum;
 }
+
+/** Ближе этого две части пути для GPS — одно место. */
+export const SAME_PLACE_M = 50;
+/** Участки ближе этого по ходу — один изгиб тропы, а не второй проход. */
+export const SECOND_PASS_M = 500;
+
+export type PlaceOnTrack = { kind: 'at'; dM: number } | { kind: 'ambiguous' };
+
+/**
+ * Где человек на профиле: метры от начала линии в шкале профиля.
+ *
+ * Путь, который возвращается по той же тропе или замыкается в кольцо, проходит
+ * одно место дважды. По координате не отличить «иду туда» от «иду обратно», а
+ * остаток подъёма у них разный — поэтому ответ «не определить», а не ближайшая
+ * из двух веток.
+ */
+export function placeOnTrack(
+  track: Array<[number, number]>,
+  scaleDm: number[],
+  pos: { lat: number; lng: number },
+): PlaceOnTrack | null {
+  if (scaleDm.length !== track.length) return null;
+  const dM = distanceAlongTrack(track, pos.lat, pos.lng, scaleDm);
+  if (dM === null) return null;
+  const points = track.map(([lat, lng]) => ({ lat, lng }));
+  const own = projectOnTrack(pos, points);
+  if (!own) return null;
+  const limitKm = own.offTrackKm + SAME_PLACE_M / 1000;
+  const rest = [
+    points.filter((_, i) => scaleDm[i] <= dM - SECOND_PASS_M),
+    points.filter((_, i) => scaleDm[i] >= dM + SECOND_PASS_M),
+  ];
+  const twice = rest.some(part => {
+    const other = projectOnTrack(pos, part);
+    return other !== null && other.offTrackKm <= limitKm;
+  });
+  return twice ? { kind: 'ambiguous' } : { kind: 'at', dM };
+}
