@@ -441,6 +441,15 @@ describe('одна заявка вместо шести (#4293)', () => {
     expect((now.structuredContent as { error?: { code: string } }).error?.code).toBe('tour_not_found');
   });
 
+  it('исполнитель отказал исключением — у одной части это отказ вызова с тем же кодом, а не «готово» с текстом отказа', async () => {
+    const before = await call('create_lead', { ...ARGS.create_lead, comment: 'мало' });
+    const now = await call('create_trip_request', { ...PERSON, selection: 'мало' });
+    expect(before.isError).toBe(true);
+    expect(now.isError).toBe(true);
+    expect(now.content[0]!.text).toBe(before.content[0]!.text);
+    nothingSent();
+  });
+
   it('две части, одна отказана: вторая создана, отказ назван', async () => {
     const draft = await call('create_trip_request', {
       ...PERSON, tour: '27', tour_date: DATE, participants: 2, car: 'Нет такой машины', car_date_from: DATE, car_date_to: inDays(33),
@@ -464,6 +473,13 @@ describe('одна заявка вместо шести (#4293)', () => {
     expect(await purposes(car)).toEqual(['rental']);
     expect(await purposes({ selection: 'Хотим на вулкан в августе, четверо' })).toEqual(['operators']);
     expect(await purposes({ ...tour, ...car })).toEqual(['operator', 'rental']);
+  });
+
+  it('черновик без записанных текстов согласия: получатели — по частям заявки', async () => {
+    const { consentPurposesForTool } = await import('@/lib/mcp/pending-confirm');
+    expect(consentPurposesForTool('create_trip_request', { car: 'Suzuki Jimny' })).toEqual(['rental']);
+    expect(consentPurposesForTool('create_trip_request', { selection: 'вулкан' })).toEqual(['operators']);
+    expect(consentPurposesForTool('create_trip_request', { tour: '27', car: 'Suzuki Jimny' })).toEqual(['operator', 'rental']);
   });
 
   it('журнал: прежнее имя у чужого агента — «алиас: старое имя», каким бы написанием ни пришло', async () => {
