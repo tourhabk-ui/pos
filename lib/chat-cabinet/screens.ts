@@ -394,7 +394,7 @@ export function todayScreen(args: {
     lines.push(`Не прочиталось: ${args.inbox.failed.map((k) => INBOX_KIND_LABELS[k]).join(', ')}. Это не «таких нет».`);
   }
   lines.push(shown.length === 0 ? 'Новых и на ближайшие два дня заявок нет.' : 'Заявки — по дате поездки:');
-  shown.forEach((item, i) => lines.push(`${i + 1}. ${inboxItemLine(item)}`));
+  shown.forEach((item, i) => lines.push(`${i + 1}. ${inboxItemLine({ ...item, people: null })}`));
   if (args.departures === null) {
     // Выезды — только у оператора.
   } else if (args.departures === 'failed') {
@@ -404,7 +404,7 @@ export function todayScreen(args: {
       const deps = args.departures.filter((d) => d.date === day);
       lines.push(deps.length === 0
         ? `${label} (${ruShort(day)}): подтверждённых выездов нет.`
-        : `${label} (${ruShort(day)}): ${deps.map((d) => `«${escapeLine(d.title)}» — ${d.people} чел`).join('; ')}.`);
+        : `${label} (${ruShort(day)}): ${deps.map((d) => `«${escapeLine(d.title)}» — выезд есть`).join('; ')}.`);
       // Строка обстановки на каждый выезд — всегда, и «спокойно», и «не смог
       // проверить» (#2969). Решение о выезде — за оператором.
       for (const d of deps) lines.push(departureSituationLine(d, args.situationsFailed === true));
