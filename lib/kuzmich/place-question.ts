@@ -17,6 +17,8 @@
  * Модуль чистый: без сети и без базы.
  */
 
+import { detectEmergency } from '@/lib/safety/sos-detector';
+
 export const PLACE_CONTEXT = 'place';
 
 /** id места из адреса: ark_id (UUID) или слаг карточки. Иное — null. */
@@ -62,13 +64,17 @@ export function placeQuestionChips(card: PlaceCardForQuestions): string[] {
 }
 
 /**
- * Текст, который уходит Кузьмичу. Если турист сам назвал место — как есть,
- * иначе впереди «О месте «Узон»:», чтобы Кузьмич знал, о чём речь.
+ * Текст, который уходит Кузьмичу. Если турист сам назвал место или пишет о
+ * беде — как есть, иначе впереди «О месте «Узон»:», чтобы Кузьмич знал, о чём
+ * речь.
  */
 export function placeQuestionMessage(placeName: string, question: string): string {
   const q = question.trim();
   const name = placeName.trim();
   if (!name) return q;
+  // Крик о помощи уходит как написан: ни одна вводная не должна стоять между
+  // ним и детектором ЧП (ревью безопасности PR 5047).
+  if (detectEmergency(q).detected) return q;
   if (q.toLocaleLowerCase('ru').includes(name.toLocaleLowerCase('ru'))) return q;
   return `О месте «${name}»: ${q}`;
 }

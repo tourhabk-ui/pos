@@ -6,6 +6,7 @@
 import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
+import { detectEmergency } from '@/lib/safety/sos-detector';
 import {
   parsePlaceContext, placeCardFromResponse, placeQuestionChips, placeQuestionHref, placeQuestionMessage,
   Q_ACCESS, Q_PERMIT, Q_TOURS, Q_WEATHER,
@@ -50,6 +51,19 @@ describe('готовые вопросы — только при ответе в 
   it('ответ сервера без места — null, а не пустое имя', () => {
     expect(placeCardFromResponse({ success: false, error: 'Место не найдено' })).toBeNull();
     expect(placeCardFromResponse({ success: true, data: { name: '  ' } })).toBeNull();
+  });
+});
+
+describe('крик о помощи после перехода с карточки места (ревью безопасности PR 5047)', () => {
+  it.each(['Помогите!', 'help', 'please help me', 'Нужна помощь', 'Помогите, пожалуйста'])('«%s» уходит без вводной и видно детектору', (cry) => {
+    expect(placeQuestionMessage('Узон', cry)).toBe(cry);
+    expect(detectEmergency(placeQuestionMessage('Узон', cry)).detected).toBe(true);
+  });
+
+  it('детектор видит крик и за вводной, если её прислал старый клиент', () => {
+    expect(detectEmergency('О месте «Узон»: Помогите!').detected).toBe(true);
+    expect(detectEmergency('О месте «Узон»: help').detected).toBe(true);
+    expect(detectEmergency(`О месте «Узон»: ${Q_PERMIT}`).detected).toBe(false);
   });
 });
 
