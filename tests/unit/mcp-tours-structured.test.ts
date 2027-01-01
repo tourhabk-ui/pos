@@ -57,20 +57,20 @@ describe('туры страницы полями', () => {
     expect(s.tours[1]!.url).toBe('https://vedarai.ru/catalog/tours/7');
   });
 
-  it('нет цены — null, а не ноль; единица и оценка на человека — полями', () => {
+  it('нет цены — null, а не ноль; единица цены — полем', () => {
     expect(s.tours[0]!.price).toBeNull();
-    expect(s.tours[1]!.price).toEqual({ amount: 15000, unit: 'per_person', per_person_estimate: null });
+    expect(s.tours[1]!.price).toEqual({ amount: 15000, unit: 'per_person' });
   });
 
   it('незнакомая единица цены — null по схеме, а не сырое значение базы', () => {
     const odd = toursStructured('ID5: "x"', new Map([['5', entry({ price: { amount: 9000, unit: 'per_boat', each: null } })]]), 'https://vedarai.ru');
-    expect(odd.tours[0]!.price).toEqual({ amount: 9000, unit: null, per_person_estimate: null });
+    expect(odd.tours[0]!.price).toEqual({ amount: 9000, unit: null });
     expect(conforms({ text: 'x', ...odd }, TOURS_OUTPUT_SCHEMA as unknown as Record<string, unknown>)).toEqual([]);
   });
 
-  it('число мест — только из календаря оператора; у прочих null и причина', () => {
-    expect(s.tours.map((t) => [t.seats, t.seats_note])).toEqual([
-      [null, 'no_schedule'], [4, 'calendar'], [null, 'vedar_opened'], [0, 'none_free'],
+  it('наличие мест — по календарю оператора; у прочих причина', () => {
+    expect(s.tours.map((t) => t.seats_note)).toEqual([
+      'no_schedule', 'calendar', 'vedar_opened', 'none_free',
     ]);
   });
 
@@ -85,6 +85,22 @@ describe('туры страницы полями', () => {
   });
 });
 
+describe('публичный ответ без размера группы и числа мест', () => {
+  it('цена за группу остаётся ценой за группу; ни мест, ни расчёта на человека нет', () => {
+    const result = toursStructured('ID95: Халактырский пляж', new Map([
+      ['95', entry({ price: { amount: 15000, unit: 'per_tour', each: 3000 }, card: { seats: 5 } })],
+    ]), BASE);
+    expect(result.tours[0]!.price).toEqual({ amount: 15000, unit: 'per_tour' });
+    for (const key of ['seats', 'per_person_estimate', 'max_participants', 'group_size']) {
+      expect(result.tours[0]).not.toHaveProperty(key);
+      expect(result.tours[0]!.price).not.toHaveProperty(key);
+    }
+    const item = TOURS_OUTPUT_SCHEMA.properties.tours.items;
+    expect(Object.keys(item.properties)).not.toContain('seats');
+    expect(Object.keys(item.properties.price.properties)).not.toContain('per_person_estimate');
+    expect(conforms({ text: '…', ...result }, TOURS_OUTPUT_SCHEMA as unknown as Record<string, unknown>)).toEqual([]);
+  });
+});
 describe('tools/list', () => {
   it('get_tours объявляет схему ответа с текстом и турами', () => {
     const t = PUBLIC_MCP_TOOLS.find((x) => x.name === 'get_tours')!;

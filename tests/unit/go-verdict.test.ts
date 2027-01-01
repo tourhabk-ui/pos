@@ -360,3 +360,20 @@ describe('зональная единица не поднимает вердик
     expect(v.reason).toContain('сильный ветер');
   });
 });
+
+describe('лавинная опасность — названная опасность (#5106)', () => {
+  const avalanche = { title: 'Лавинная опасность', severity: 2, type: 'avalanche', zonal: true };
+  const signals = (extra: Partial<RouteSignals>): RouteSignals =>
+    ({ alerts: [avalanche], volcanoes: [], inSeason: null, weather: null, closures: [], ...extra });
+
+  it('причина — первая опасность по порядку, а сводка без названной опасности уступает', () => {
+    const sea = { title: 'Ветер на море', severity: 2, type: 'weather', zonal: true };
+    const info = { title: 'На контроле ЦУКС', severity: 2, type: 'info', zonal: true };
+    expect(goVerdict(signals({ alerts: [info, avalanche, sea] }))).toMatchObject({ status: 'caution', reason: 'Лавинная опасность' });
+  });
+
+  it('закрытый парком маршрут при лавинах — красный, как при метели', () => {
+    const park = { status: 'closed' as const, title: 'Тропа', readOn: '2027-01-01' };
+    expect(goVerdict(signals({ park })).status).toBe('no');
+  });
+});

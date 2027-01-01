@@ -32,6 +32,9 @@
  *    опасности, которая будет действовать на территории края со 2 по 5
  *    января», 01.01) — тоже одна строка. Правило знает только лавинную
  *    опасность по всему краю: у дорог и нескольких мест порядок слов меняет смысл.
+ *    С #5108 — и заголовок МЧС «Экстренное предупреждение на 2-5 января 2027 г.
+ *    (лавинная опасность)»; тем же ключом схлопываются предупреждения места
+ *    (safety-ingest) и маршрута (collect-signals).
  */
 
 import { APPROACH_TITLE_RE } from '@/lib/safety/approach-title';
@@ -162,21 +165,32 @@ export function isSameAnnouncement(titleA: string, titleB: string): boolean {
  * территория одна, и переставить «закрыто» и «открыто» негде.
  */
 const KRAI_AVALANCHE_WORD_RE =
-  /^(?:о|с|со|по|на|в|которая|будет|действовать|действует|объявлена|лавинн(?:ая|ой|ую)|опасност[ьи]|территории|камчатского|края|январ[ья]|феврал[ья]|марта?|апрел[ья]|ма[йя]|октябр[ья]|ноябр[ья]|декабр[ья]|\d+|г|года?)$/;
+  /^(?:о|с|со|по|на|в|экстренное|предупреждение|которая|будет|действовать|действует|объявлена|лавинн(?:ая|ой|ую)|опасност[ьи]|территории|камчатского|края|январ[ья]|феврал[ья]|марта?|апрел[ья]|ма[йя]|октябр[ья]|ноябр[ья]|декабр[ья]|\d+|г|года?)$/;
 
 /**
- * Одно объявление о лавинной опасности в крае, сказанное в другом порядке
- * слов. Даты должны совпасть целиком и по порядку; без дат правило молчит.
+ * Ключ датированного объявления о лавинной опасности по краю: его даты. Другие
+ * слова или нет дат — null, и правило молчит.
+ *
+ * Край назван словом «края» или формой МЧС «Экстренное предупреждение … (лавинная
+ * опасность)». Год не в счёт (#5108): одна сводка его пишет, другая нет, а
+ * действующих объявлений с разницей в год не бывает.
+ */
+export function kraiAvalancheKey(title: string): string | null {
+  const norm = normalizeAlertText(title);
+  const words = norm.split(/[\s.]+/).filter(Boolean);
+  if (!words.every((w) => KRAI_AVALANCHE_WORD_RE.test(w))) return null;
+  if (!/лавинн/.test(norm) || !/края|экстренное предупреждение/.test(norm)) return null;
+  const found = words.filter((w) => /^\d{1,2}$/.test(w) || /^(?:янв|фев|мар|апр|ма[йя]$|окт|ноя|дек)/.test(w));
+  return found.some((w) => /^\d+$/.test(w)) ? found.join(' ') : null;
+}
+
+/**
+ * Одно объявление о лавинной опасности в крае, сказанное другими словами.
+ * Даты должны совпасть целиком и по порядку.
  */
 export function isSameDatedNotice(titleA: string, titleB: string): boolean {
-  const dates = (title: string): string | null => {
-    const norm = normalizeAlertText(title);
-    if (!norm.split(/[\s.]+/).filter(Boolean).every((w) => KRAI_AVALANCHE_WORD_RE.test(w)) || !/лавинн/.test(norm) || !/края/.test(norm)) return null;
-    const found = tokenize(norm).filter((w) => /^\d+$/.test(w) || /^(?:янв|фев|мар|апр|ма[йя]$|окт|ноя|дек)/.test(w));
-    return found.some((w) => /^\d+$/.test(w)) ? found.join(' ') : null;
-  };
-  const a = dates(titleA);
-  return a !== null && a === dates(titleB);
+  const a = kraiAvalancheKey(titleA);
+  return a !== null && a === kraiAvalancheKey(titleB);
 }
 
 function sameZones(a: FeedRowLike, b: FeedRowLike): boolean {
@@ -254,7 +268,18 @@ export function filterAndDedupeFeedRows<T extends FeedRowLike>(rows: readonly T[
         if (!wrapped && !isSameDatedNotice(out[i].title, row.title)) continue;
         const rowWins = wrapped ? row.title.length > out[i].title.length : row.title.length < out[i].title.length;
         const [keep, drop] = rowWins ? [row, out[i]] : [out[i], row];
-        out[i] = strongerOf(mergeRowMeta(keep, drop), drop);
+        const joined = strongerOf(mergeRowMeta(keep, drop), drop);
+        // Разные описания одной лавинной опасности: ни запрет, ни район
+        // из второго описания не теряются (#5109).
+        const keptDescription = keep.description?.trim();
+        const droppedDescription = drop.description?.trim();
+        if (isSameDatedNotice(keep.title, drop.title) && keptDescription && droppedDescription
+            && !keptDescription.includes(droppedDescription)) {
+          joined.description = droppedDescription.includes(keptDescription)
+            ? drop.description
+            : keptDescription + '\n\n' + droppedDescription;
+        }
+        out[i] = joined;
       } else if (rel === 'b_refines') {
         out[i] = mergeRowMeta(row, out[i]);
       } else {

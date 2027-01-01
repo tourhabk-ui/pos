@@ -18,7 +18,8 @@ import { join } from 'node:path';
 import {
   collectRouteSignals, isInSeason, seasonMonthWindow, CORRIDOR_VOLCANO_KM, type QueryFn,
 } from '@/lib/routes/collect-signals';
-import { goVerdict } from '@/lib/routes/go-verdict';
+import { goVerdict, VERDICT_LABELS } from '@/lib/routes/go-verdict';
+import { routeCardVerdict } from '@/lib/routes/route-card-status';
 
 const ROUTE_ID = '00000000-0000-0000-0000-000000000001';
 
@@ -216,6 +217,75 @@ describe('дубли одного документа не занимают дв�
     });
     expect(s.alerts?.[0].type).toBe('info');
     expect(goVerdict(s).reason).toContain('дождь');
+  });
+});
+
+describe('предупреждения 01.01.2027 (#5106, #5108)', () => {
+  const SEA = 'Экстренное предупреждение на 2 января 2027 г. (ураганный ветер на акваториях)';
+  const AV1 = 'О лавинной опасности, которая будет действовать на территории края со 2 по 5 января';
+  const AV2 = 'Со 2 по 5 января на территории края будет действовать лавинная опасность';
+  const AV3 = 'Экстренное предупреждение на 2-5 января 2027 г. (лавинная опасность)';
+  const row = (title: string, alert_type: string, severity = 2) => ({ title, severity, alert_type, zonal: true });
+  const signals = (alerts: unknown[]) => collectRouteSignals(ROUTE_ID, { query: stubQuery(withRoute({ alerts })), month: 7 });
+
+  it('причина «Осторожно» — сухопутное, море стоит после; одни лавины — одной строкой', async () => {
+    const s = await signals([row(SEA, 'weather'), row(AV1, 'avalanche'), row(AV2, 'avalanche'), row(AV3, 'avalanche'), row('Снег', 'weather', 1)]);
+    expect(s.alerts?.map((a) => a.title)).toEqual([AV1, SEA, 'Снег']);
+    expect(goVerdict(s)).toMatchObject({ status: 'caution', reason: AV1 });
+  });
+
+  it('из повторов остаётся строгая копия: прямой запрет не уступает краевой', async () => {
+    const s = await signals([row(AV1, 'avalanche'), { ...row(AV2, 'avalanche'), zonal: false }]);
+    expect(s.alerts).toEqual([{ title: AV2, severity: 2, type: 'avalanche', zonal: false }]);
+    expect(goVerdict(s)).toMatchObject({ status: 'no', code: 'alert_ban' });
+  });
+
+  it('объявление другого рода лавинное не вытесняет', async () => {
+    const s = await signals([row(AV1, 'info'), row(AV2, 'avalanche')]);
+    expect(s.alerts?.map((a) => a.type)).toEqual(['info', 'avalanche']);
+    expect(goVerdict(s).reason).toBe(AV2);
+  });
+
+  it('другой род предупреждения не вытесняет названную опасность (#5109)', async () => {
+    const wind = 'Сильный ветер на акваториях';
+    const s = await signals([row(wind, 'weather'), row(wind, 'info')]);
+    expect(s.alerts?.map((a) => a.type).sort()).toEqual(['info', 'weather']);
+    expect(goVerdict({ ...s, park: { status: 'closed', title: 'Тропа', readOn: '2027-01-01' } }))
+      .toMatchObject({ status: 'no', code: 'park_closed_hazard' });
+
+    const severe = await signals([
+      row(AV1, 'weather', 3),
+      { ...row(AV1, 'park_status_unknown', 3), zonal: false },
+    ]);
+    expect(severe.alerts?.map((a) => a.type)).toContain('weather');
+    const card = routeCardVerdict({
+      verdict: { ...goVerdict(severe), label: VERDICT_LABELS[goVerdict(severe).status] },
+      signals: severe,
+    });
+    expect(card?.verdict.status).toBe('no');
+  });
+
+  it('более важное морское остаётся первым; одно морское — причиной остаётся оно', async () => {
+    const heavier = await signals([row(AV1, 'avalanche', 1), row(SEA, 'weather', 2)]);
+    expect(heavier.alerts?.[0].title).toBe(SEA);
+    expect(goVerdict(await signals([row(SEA, 'weather')])).reason).toBe(SEA);
+  });
+});
+
+describe('вторая шкала вулкана (#5107)', () => {
+  const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+  const one = async (v: Record<string, unknown>) =>
+    (await collectRouteSignals(ROUTE_ID, { query: stubQuery(withRoute({ volcanoes: [{ name: 'Мутновский', acc: 'green', ...v }] })), month: 1 })).volcanoes;
+
+  it('свежая сводка КФ ЕГС доходит, устаревшая и неразобранная — нет', async () => {
+    expect(await one({ observed_at: day(1), kfegs_color: 'yellow', kfegs_date: day(1) }))
+      .toEqual([{ name: 'Мутновский', acc: 'green', kfegs: { color: 'yellow', date: day(1) } }]);
+    expect(await one({ kfegs_color: 'yellow', kfegs_date: day(10) })).toEqual([{ name: 'Мутновский', acc: 'green' }]);
+    expect(await one({ kfegs_color: null, kfegs_date: day(1) })).toEqual([{ name: 'Мутновский', acc: 'green' }]);
+  });
+
+  it('старое наблюдение KVERT помечено', async () => {
+    expect(await one({ observed_at: day(20) })).toEqual([{ name: 'Мутновский', acc: 'green', accStale: true }]);
   });
 });
 

@@ -8,8 +8,9 @@
  * paginateTourText. Поля берутся из записи каталога, из которой напечатана
  * строка (CatalogTourEntry), а не разбором строки.
  *
- * Третье состояние у каждого поля (§4.0): нет цены — `price: null`, нет числа
- * мест — `seats: null` с причиной в `seats_note`, а не ноль.
+ * Третье состояние у каждого поля (§4.0): нет цены — price: null,
+ * нет данных о наличии — seats_note: 'unknown'. Число мест, размер группы
+ * и цена на человека при полной группе публично не отдаются (#5105).
  *
  * Полный текст ответа кладёт рядом поле `text` (lib/mcp/answer-text): клиент,
  * который показывает модели только поля, получает и все оговорки текста.
@@ -38,11 +39,10 @@ export interface StructuredTour {
   title: string;
   url: string;
   operator: string | null;
-  price: { amount: number; unit: 'per_person' | 'per_tour' | 'per_day_per_person' | null; per_person_estimate: number | null } | null;
+  price: { amount: number; unit: 'per_person' | 'per_tour' | 'per_day_per_person' | null } | null;
   duration: string | null;
   nearest_free_date: string | null;
   any_day_open: boolean | null;
-  seats: number | null;
   seats_note: SeatsNote;
   season: { start: string | null; end: string | null };
 }
@@ -67,12 +67,12 @@ function unitOf(unit: string | null): 'per_person' | 'per_tour' | 'per_day_per_p
   return unit && PRICE_UNITS.has(unit) ? (unit as 'per_person' | 'per_tour' | 'per_day_per_person') : null;
 }
 
-function seatsOf(e: CatalogTourEntry): { seats: number | null; seats_note: SeatsNote } {
+function seatsOf(e: CatalogTourEntry): { seats_note: SeatsNote } {
   const c = e.card;
-  if (e.hasSchedule === false) return { seats: null, seats_note: 'no_schedule' };
-  if (c?.vedarSeats) return { seats: null, seats_note: 'vedar_opened' };
-  if (c?.seats == null) return { seats: null, seats_note: 'unknown' };
-  return c.seats > 0 ? { seats: c.seats, seats_note: 'calendar' } : { seats: 0, seats_note: 'none_free' };
+  if (e.hasSchedule === false) return { seats_note: 'no_schedule' };
+  if (c?.vedarSeats) return { seats_note: 'vedar_opened' };
+  if (c?.seats == null) return { seats_note: 'unknown' };
+  return c.seats > 0 ? { seats_note: 'calendar' } : { seats_note: 'none_free' };
 }
 
 /**
@@ -90,7 +90,7 @@ export function toursStructured(text: string, entries: ReadonlyMap<string, Catal
       title: e.card.title,
       url: `${base}${tourPath({ id })}`,
       operator: e.card.operator,
-      price: e.price ? { amount: e.price.amount, unit: unitOf(e.price.unit), per_person_estimate: e.price.each } : null,
+      price: e.price ? { amount: e.price.amount, unit: unitOf(e.price.unit) } : null,
       duration: e.card.duration,
       nearest_free_date: e.order.nearestFreeDate ? String(e.order.nearestFreeDate).slice(0, 10) : null,
       any_day_open: e.order.anyDayOpen ?? null,
@@ -124,14 +124,12 @@ export const TOURS_OUTPUT_SCHEMA = {
             properties: {
               amount: { type: 'number', description: 'RUB' },
               unit: { type: ['string', 'null'], enum: ['per_person', 'per_tour', 'per_day_per_person', null], description: 'null — unit not on file, amount cannot be compared' },
-              per_person_estimate: { type: ['number', 'null'], description: 'Only for a per-group price: estimate per person for a full group' },
             },
-            required: ['amount', 'unit', 'per_person_estimate'],
+            required: ['amount', 'unit'],
           },
           duration: NULLABLE_STRING,
           nearest_free_date: { type: ['string', 'null'], description: 'YYYY-MM-DD, nearest date with free seats' },
           any_day_open: { type: ['boolean', 'null'], description: 'Operator accepts requests for any day of the season' },
-          seats: { type: ['integer', 'null'], description: 'Free seats on nearest_free_date; null — see seats_note' },
           seats_note: {
             type: 'string',
             enum: ['calendar', 'vedar_opened', 'no_schedule', 'none_free', 'unknown'],
@@ -143,7 +141,7 @@ export const TOURS_OUTPUT_SCHEMA = {
             required: ['start', 'end'],
           },
         },
-        required: ['id', 'title', 'url', 'operator', 'price', 'duration', 'nearest_free_date', 'any_day_open', 'seats', 'seats_note', 'season'],
+        required: ['id', 'title', 'url', 'operator', 'price', 'duration', 'nearest_free_date', 'any_day_open', 'seats_note', 'season'],
       },
     },
   },
