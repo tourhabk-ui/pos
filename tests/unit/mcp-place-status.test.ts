@@ -202,10 +202,19 @@ describe('MCP get_guardian_context: structuredContent по своей схеме
     expect(r.structuredContent).toMatchObject({ found: true, places: [{ name: 'Вулкан Авачинский', level: 'red', color: 'red', closed: false }] });
   });
 
+  // 01.01: Claude показывает модели одни поля — опасности и коды вулканов до неё не доходили.
+  it('всё, что сказано текстом, есть и в полях — вместе со ссылкой на Ведар', async () => {
+    guardianPlace = { ...PLACE_BASE, hazard_types: ['rockfall'], volcano_acc: 'ORANGE', volcano_observed_at: fresh() };
+    const r = await call('get_guardian_context', { place: 'Вулкан Авачинский' });
+    const fields = r.structuredContent as { text: string };
+    expect(fields.text).toBe(r.content.map((c) => c.text).join(''));
+    expect(fields.text).toMatch(/код KVERT: ОРАНЖЕВЫЙ/);
+  });
+
   it('места нет: found=false и пустой список — по той же схеме', async () => {
     const r = await call('get_guardian_context', { place: 'Несуществующее место' });
     expect(r.isError).toBeUndefined();
-    expect(r.structuredContent).toEqual({ found: false, places: [], routes: [] });
+    expect(r.structuredContent).toEqual({ found: false, places: [], routes: [], text: r.content.map((c) => c.text).join('') });
     expect(validGuardian(r.structuredContent)).toBe(true);
   });
 
