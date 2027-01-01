@@ -16,6 +16,8 @@
 -- Занятие. «Треккинг» у этих маршрутов — умолчание импорта. Ставится только то,
 -- что говорит строка «способ передвижения»; подходящего рода в каталоге нет
 -- (обычная машина, лодка по озеру) — NULL, «не записано».
+-- Подножье Козельского — 'other' («Маршрут»): при пустом занятии плитка взяла бы
+-- категорию volcano и подписала поездку на машине «Восхождение на вулкан».
 --
 -- Источник — https://visitkamchatka.ru/upload/route_passports/<файл>, строки
 -- «Протяженность», «Предполагаемое время», «Способ передвижения»:
@@ -84,7 +86,7 @@ INSERT INTO _activity_1661 VALUES
   ('visitkamchatka-bear-watching',        'bear_watching'),
   ('visitkamchatka-kuril-lake',           NULL),
   ('visitkamchatka-kuril-river',          NULL),
-  ('visitkamchatka-kozel-volcano-summer', NULL),
+  ('visitkamchatka-kozel-volcano-summer', 'other'),
   ('visitkamchatka-teploe-lake-summer',   NULL),
   ('visitkamchatka-bezymyanniy-summer',   NULL),
   ('visitkamchatka-ukp-tranzit',          NULL);

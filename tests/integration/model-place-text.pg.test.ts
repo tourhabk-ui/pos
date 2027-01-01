@@ -1589,7 +1589,10 @@ describe('очередь Editor', () => {
       expect(pair[1]!.logged).toBe(1);
       expect(after['talovsk-centre']).toMatchObject({ note: 'в одну сторону', hours: null, act: 'trekking' });
       expect(after['lake-topolov-winter']).toMatchObject({ hours: null });
-      expect(after['kozel-volcano-summer']).toMatchObject({ note: 'в обе стороны, на машине', hours: 4, act: null });
+      expect(after['kozel-volcano-summer']).toMatchObject({ note: 'в обе стороны, на машине', hours: 4, act: 'other' });
+      // Вулкан без занятия плитка подписала бы «Восхождение на вулкан».
+      const { knownActivityLabel } = await import('@/lib/tours/labels');
+      expect(knownActivityLabel(after['kozel-volcano-summer'].act)).toBe('Маршрут');
       expect(after['ukp-tranzit']).toMatchObject({ note: 'в одну сторону, на машине', hours: 2, act: null });
       expect(after['nalychevo-tranzit']).toMatchObject({ note: 'на снегоходе', hours: 3, act: 'snowmobile' });
       expect(after['olga']).toMatchObject({ note: 'в одну сторону, по морю', act: 'boat_trip' });
