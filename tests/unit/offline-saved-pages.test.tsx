@@ -5,7 +5,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import React from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { loadSavedPages, savedPageTitle } from '@/lib/offline/saved-pages';
+import { CATEGORY_PAGES } from '@/lib/routes/category-meta';
+import { loadSavedPages, ROUTE_SECTIONS, savedPageTitle } from '@/lib/offline/saved-pages';
 import { SavedPages } from '@/components/PWA/SavedPages';
 
 vi.mock('@/components/safety/SosQrScanner', () => ({ SosQrScanner: () => null }));
@@ -51,9 +52,24 @@ describe('сохранённые карточки', () => {
     ]);
   });
 
-  it('заголовок тура — без цены: она на день сохранения', () => {
-    expect(savedPageTitle('<title>Халактырский пляж: тур 4,5 ч, 7 000 ₽ за человека | Ведар</title>')).toBe('Халактырский пляж');
+  it('имя тура — без срока и цены: она на день сохранения', () => {
+    for (const tail of [': тур 4,5 ч, 7 000 ₽ за человека', ': тур 1 день, 9 000 ₽', ': тур Полдня', ' — 9 000 ₽ за человека']) {
+      expect(savedPageTitle(`<title>Халактырский пляж${tail} | Ведар</title><meta property="og:title" content="Халактырский пляж"/>`)).toBe('Халактырский пляж');
+    }
     expect(savedPageTitle('<title>Малки &amp; Дачные — маршрут | Ведар</title>')).toBe('Малки & Дачные');
+  });
+
+  it('раздел каталога — не маршрут, и список разделов совпадает с каталогом', async () => {
+    expect([...ROUTE_SECTIONS].sort()).toEqual(Object.keys(CATEGORY_PAGES).sort());
+    expect(await loadSavedPages(storage({ main: [{ url: '/routes/vulkani', title: 'Туры на вулканы', date: D(1) }] }))).toEqual([]);
+  });
+
+  it('две копии одной страницы — названа та, что откроется: первая по порядку памяти', async () => {
+    const pages = await loadSavedPages(storage({
+      old: [{ url: '/places/a', title: 'Прежняя копия', date: D(1) }],
+      fresh: [{ url: '/places/a', title: 'Новая копия', date: D(4) }],
+    }));
+    expect(pages!.map((p) => p.title)).toEqual(['Прежняя копия']);
   });
 
   it('памяти нет или она не читается — null, а не пусто', async () => {

@@ -29,24 +29,36 @@ export const SAVED_PAGE_KIND_LABEL: Record<SavedPageKind, string> = {
 /** Сколько показываем: дальше список не просматривают, а чтение копий стоит времени. */
 export const SAVED_PAGES_SHOWN = 12;
 
+/** Разделы каталога живут по тем же адресам, что карточки: /routes/vulkani. Список сверяет тест. */
+export const ROUTE_SECTIONS: ReadonlySet<string> = new Set([
+  'vulkani', 'rybalka', 'termalnye_istochniki', 'geyzery', 'morskie_progulki', 'trekking', 'vertoletnye_tury',
+  'medvedi', 'snegohod', 'dzhip', 'lakes', 'mountains', 'rivers', 'eco',
+]);
+
 /** Род карточки по адресу; null — не карточка (раздел, форма, данные). */
 export function savedPageKind(path: string): SavedPageKind | null {
-  if (/^\/routes\/[^/]+$/.test(path)) return 'route';
+  const route = /^\/routes\/([^/]+)$/.exec(path)?.[1];
+  if (route) return ROUTE_SECTIONS.has(route) ? null : 'route';
   if (/^\/places\/[^/]+$/.test(path)) return 'place';
   if (/^\/catalog\/tours\/[^/]+$/.test(path)) return 'tour';
   if (/^\/trip\/[a-f0-9-]{36}$/i.test(path)) return 'trip';
   return null;
 }
 
-/** Имя из <title> без приписок для поиска; null — заголовка нет. */
+/**
+ * Имя без приписок для поиска; null — заголовка нет. Берётся og:title: у тура
+ * в нём одно название, а <title> несёт ещё срок, цену на день сохранения и
+ * оператора.
+ */
 export function savedPageTitle(html: string): string | null {
-  const raw = /<title[^>]*>([^<]*)<\/title>/i.exec(html)?.[1];
+  const raw = /<meta property="og:title" content="([^"]*)"/i.exec(html)?.[1]
+    ?? /<title[^>]*>([^<]*)<\/title>/i.exec(html)?.[1];
   if (!raw) return null;
   const text = raw
     .replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
   const name = text.split(' | ')[0]!
     .replace(/ — маршрут(?: на Камчатке)?$/, '')
-    .replace(/: (?:туры|тур [\d,]+ (?:ч|дн).*)$/, '')
+    .replace(/: туры$/, '')
     .trim();
   return name || null;
 }
@@ -65,13 +77,12 @@ export async function loadSavedPages(
       for (const request of await cache.keys()) {
         const url = new URL(request.url);
         const kind = url.search === '' ? savedPageKind(url.pathname) : null;
-        if (!kind) continue;
+        // Копий может быть две; service worker отдаёт первую по порядку памяти — её и называем.
+        if (!kind || found.has(url.pathname)) continue;
         const response = await cache.match(request);
         if (!response || !/text\/html/.test(response.headers.get('content-type') ?? '')) continue;
         const at = Date.parse(response.headers.get('date') ?? '');
-        const prev = found.get(url.pathname);
-        const time = Number.isNaN(at) ? 0 : at;
-        if (!prev || time > prev.at) found.set(url.pathname, { kind, response, at: time });
+        found.set(url.pathname, { kind, response, at: Number.isNaN(at) ? 0 : at });
       }
     }
     const newest = [...found].sort((a, b) => b[1].at - a[1].at).slice(0, limit);
