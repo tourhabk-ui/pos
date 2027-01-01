@@ -173,8 +173,9 @@ export function coverageIsShort(r: CoverageReport): boolean {
  *
  * Ошибка похода в хранилище НЕ считается отсутствием тайла: отличить «тайла
  * нет» от «спросить не вышло» здесь можно, и смешивать их значило бы
- * показать дыру там, где её нет. Неудавшиеся проверки просто не идут в счёт,
- * а если не вышло ни одной — исход `cannot_check`.
+ * показать дыру там, где её нет. Неудавшиеся проверки не идут в счёт, но и «на месте»
+ * при них не говорится: всё отвеченное нашлось, а часть не ответила — исход
+ * `cannot_check` (01.01.2027). Найденная дыра остаётся дырой.
  */
 export async function probeCoverage(
   tileUrls: string[],
@@ -196,5 +197,7 @@ export async function probeCoverage(
     checked++;
     if (h) present++;
   }
-  return coverageFromCounts(need, checked, present);
+  const report = coverageFromCounts(need, checked, present);
+  if (report.state !== 'covered' || checked === probe.length) return report;
+  return { ...report, state: 'cannot_check', ratio: null, reason: 'часть карты проверить не удалось' };
 }

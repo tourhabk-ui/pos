@@ -47,6 +47,16 @@ describe('файл карты в телефоне', () => {
     expect((await probeCoverage([OWN])).state).toBe('covered');
   });
 
+  it('часть файлов проверить не вышло — не «карта на месте», а «проверить не удалось»', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const other = OWN.replace('53n158e', '55n158e');
+    vi.stubGlobal('caches', phone([OWN], async () => { throw new Error('занято'); }).api);
+    expect(await probeCoverage([OWN, other])).toMatchObject({ state: 'cannot_check', ratio: null });
+    expect((await probeCoverage([OWN])).state).toBe('covered');
+    vi.stubGlobal('caches', phone([OWN]).api);
+    expect((await probeCoverage([OWN, other])).state).toBe('partial');
+  });
+
   it('удаление стирает обе копии и не трогает соседа', async () => {
     const other = OWN.replace('53n158e', '55n158e');
     const p = phone([OWN, S3, other, TILE]);
