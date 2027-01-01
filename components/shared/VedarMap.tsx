@@ -355,7 +355,7 @@ const BY_HAND = { byHand: true } as const;
  * ряду снаружи. Второй объект с теми же методами разошёлся бы при следующей
  * правке (§12 — про три экрана и три правила).
  */
-function handleFor(map: MLMap): VedarMapHandle {
+export function handleFor(map: MLMap): VedarMapHandle {
   return {
     zoomIn: () => map.zoomIn(undefined, BY_HAND),
     zoomOut: () => map.zoomOut(undefined, BY_HAND),
