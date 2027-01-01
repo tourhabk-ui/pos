@@ -60,7 +60,7 @@ describe('вход агента', () => {
     for (const res of await Promise.all(calls)) {
       expect(res.status).toBe(401);
       const text = await res.text();
-      expect(text).toContain('<CRON_SECRET>');
+      expect(JSON.parse(text)).toEqual({ success: false, error: 'Нужен заголовок Authorization: Bearer <CRON_SECRET>' });
       expect(text).not.toContain(SECRET);
       expect(text).not.toContain(WRONG);
     }
