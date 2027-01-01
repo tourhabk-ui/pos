@@ -12,6 +12,8 @@
 
 import { activityLabel, locationLabel } from '@/lib/tours/labels';
 import type { FacetOptionDef, FacetSpec, FacetState, QuickPreset } from '@/lib/search/facets';
+import { QUERY_STOP_WORDS, sopkaTerms, stemRu, translateEn } from '@/lib/search/query-words';
+import { tourFitsPlan, tourQueryPlan } from '@/lib/search/tour-query-plan';
 export type { QuickPreset };
 
 export type PartySizeBucket = '1' | '2' | '3-4' | '5+';
@@ -359,11 +361,14 @@ export function tourPassesExclude(tour: CatalogFacetTour, excludeKey: string): b
   return true;
 }
 
-/** Клиентский поиск по названию, описанию, месту и оператору (регистронезависимо, е/ё). */
+/**
+ * Клиентский поиск по названию, описанию, месту и оператору (регистронезависимо,
+ * е/ё). Слово находится как набрано или основой с начала слова («вулканы» —
+ * «вулкан»); время и длина поездки сверяются с полями тура, а не с текстом
+ * (lib/search/tour-query-plan).
+ */
 export function matchCatalogTourSearch(tour: CatalogFacetTour, query: string): boolean {
   const norm = (s: string) => s.toLowerCase().replace(/ё/g, 'е');
-  const words = norm(query).split(/\s+/).filter(Boolean);
-  if (words.length === 0) return true;
   const hay = norm(
     [
       tour.title,
@@ -375,7 +380,18 @@ export function matchCatalogTourSearch(tour: CatalogFacetTour, query: string): b
       tour.location_type ? locationLabel(tour.location_type) : '',
     ].join(' '),
   );
-  return words.every((w) => hay.includes(w));
+  const asTyped = norm(query).split(/\s+/).filter(Boolean);
+  if (asTyped.every((w) => hay.includes(w))) return true;
+  const plan = tourQueryPlan(query);
+  if (!tourFitsPlan(tour, plan)) return false;
+  const words = norm(plan.rest).split(/[^a-zа-я0-9-]+/).filter((w) => w && !QUERY_STOP_WORDS.has(w));
+  if (words.length === 0) return plan.narrowed;
+  const tokens = ` ${hay.split(/[^a-zа-я0-9]+/).join(' ')}`;
+  const stems = words.map((w) => translateEn(w) ?? [stemRu(w)]);
+  const sopka = sopkaTerms(words.map(stemRu));
+  return words.every((w, i) => hay.includes(w)
+    || stems[i].some((s) => tokens.includes(` ${s}`))
+    || (sopka[i] && tokens.includes(' вулкан')));
 }
 
 function locationOptionLabel(raw: string): string {
