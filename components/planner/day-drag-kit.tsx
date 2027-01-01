@@ -47,6 +47,12 @@ export const DRAG_WAIT_MS = 3000;
 
 let loaded: DayDragKit | null = null;
 
+/** Загрузить набор заранее: следующий список получит его с первого кадра. */
+export async function loadDayDragKit(): Promise<DayDragKit> {
+  loaded ??= (await import('./DayDrag')).DRAG_DAY_KIT;
+  return loaded;
+}
+
 /**
  * null — ещё грузится. Набор, с которым список показан, до конца страницы не
  * меняется: смена компонента пересоздала бы карточки вместе с тем, что человек
@@ -59,8 +65,8 @@ export function useDayDragKit(needed: boolean): DayDragKit | null {
     let alive = true;
     const settle = (next: DayDragKit) => { if (alive) { alive = false; setKit(next); } };
     const timer = setTimeout(() => settle(PLAIN_DAY_KIT), DRAG_WAIT_MS);
-    import('./DayDrag')
-      .then((m) => { loaded = m.DRAG_DAY_KIT; settle(m.DRAG_DAY_KIT); })
+    loadDayDragKit()
+      .then(settle)
       .catch((err: unknown) => { logSwallowedFailure('planner-day-drag', 'загрузка перетаскивания дней', err); settle(PLAIN_DAY_KIT); });
     return () => { alive = false; clearTimeout(timer); };
   }, [needed, kit]);

@@ -8,7 +8,7 @@
  * кладут, но не читают, — провод в никуда; его ловит ещё и
  * tests/unit/planner-link-params.test.ts.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import React from 'react';
 
@@ -28,6 +28,10 @@ vi.mock('@/components/auth/Protected', () => ({
 import { plannerRebuildHref, type RebuildSource } from '@/lib/trips/rebuild-link';
 import { TripDetailClient } from '@/app/hub/tourist/trips/[id]/_TripDetailClient';
 import { PlannerClient } from '@/app/planner/_PlannerClient';
+import { loadDayDragKit } from '@/components/planner/day-drag-kit';
+
+// Перетаскивание дней грузится отдельно (planner-lazy-weight): здесь — заранее.
+beforeAll(async () => { await loadDayDragKit(); });
 
 const FULL: RebuildSource = {
   arrival_date: '2030-08-01', departure_date: '2030-08-05',
