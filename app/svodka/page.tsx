@@ -7,6 +7,7 @@ import BottomNav from '@/components/shared/BottomNav';
 import { SvodkaCopy } from '@/components/svodka/SvodkaCopy';
 import { loadSvodka, svodkaText, volcanoPhrase, weatherPhrase, type VolcanoLine } from '@/lib/svodka/svodka';
 import { emptyPlanNote, svodkaPlanLines } from '@/lib/svodka/plan-lines';
+import { REOPENED_LATER_NOTE } from '@/lib/safety/reopened-later';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { JsonLd } from '@/components/seo/JsonLd';
 import { liveWebPageJsonLd } from '@/lib/seo/live-page-jsonld';
@@ -102,6 +103,9 @@ export default async function SvodkaPage() {
                   return (
                     <li key={t} className="border-l-2 border-[var(--warning)] pl-3">
                       {t}
+                      {plan.reopened[i] && (
+                        <span className="block text-sm text-[var(--text-secondary)]">{REOPENED_LATER_NOTE}.</span>
+                      )}
                       {basis && (
                         <span className="block text-sm text-[var(--text-secondary)]">
                           Основание:{' '}

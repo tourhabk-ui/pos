@@ -21,6 +21,7 @@
 
 import { isUnnamedRoadClosure } from '@/lib/safety/unnamed-road-closure';
 import type { AlertBasis } from '@/lib/safety/alert-basis';
+import { reopenedLater } from '@/lib/safety/reopened-later';
 
 const MONTHS: Record<string, number> = {
   января: 1, февраля: 2, марта: 3, апреля: 4, мая: 5, июня: 6,
@@ -112,20 +113,24 @@ export function isBareHazardLabel(title: string): boolean {
 export interface PlanFeed {
   feedTitles: string[] | null;
   feedBasis?: (AlertBasis | null)[] | null;
+  feedWhen?: ({ createdAt: string | null } | null)[] | null;
 }
 
 export interface PlanLines {
   titles: string[] | null;
   basis: (AlertBasis | null)[] | null;
+  /** Закрытие, после которого пришло сообщение о возобновлении движения (lib/safety/reopened-later). */
+  reopened: boolean[];
   /** Убрано действующих строк без места или без названия дороги (просроченные не в счёт). */
   vague: number;
 }
 
 /** Один очищенный список для блока «Что меняет планы» и текста пересылки. */
 export function svodkaPlanLines(safety: PlanFeed, now: Date): PlanLines {
-  if (safety.feedTitles === null) return { titles: null, basis: null, vague: 0 };
+  if (safety.feedTitles === null) return { titles: null, basis: null, reopened: [], vague: 0 };
   const titles: string[] = [];
   const basis: (AlertBasis | null)[] = [];
+  const when: ({ createdAt: string | null } | null)[] = [];
   let vague = 0;
   safety.feedTitles.forEach((title, i) => {
     if (isExpiredByExplicitDate(title, now)) return;
@@ -135,8 +140,9 @@ export function svodkaPlanLines(safety: PlanFeed, now: Date): PlanLines {
     }
     titles.push(title);
     basis.push(safety.feedBasis?.[i] ?? null);
+    when.push(safety.feedWhen?.[i] ?? null);
   });
-  return { titles, basis, vague };
+  return { titles, basis, reopened: reopenedLater(titles, when), vague };
 }
 
 /**
