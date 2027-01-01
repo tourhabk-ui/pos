@@ -307,6 +307,7 @@ jobs:
         run: |
           src="${HAND_EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}"
           kind=$(node "$RUNNER_TEMP/hand-failure-kind.mjs" "$src" 2>/dev/null || echo other)
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
           if [ "$kind" = "spending_limit" ]; then
             echo "provider_blocked=true" >> "$GITHUB_OUTPUT"
             echo "::warning title=provider-credits::нет кредитов ${PROVIDER}: провайдер ответил 402 / spending-limit, ночной разбор пропущен; бесплатного запасного провайдера нет"
@@ -342,6 +343,32 @@ jobs:
             exit 0
           fi
           echo "::warning title=Агент сообщил о проблеме::$msg"
+
+      # Отметки для страницы «Пульса»: причина видна в списке шагов без чтения лога.
+      - name: 'Пульс: нет кредитов xAI'
+        if: always() && steps.verdict.outputs.provider_blocked == 'true' && vars.AGENTS_PROVIDER == 'xai'
+        continue-on-error: true
+        run: 'true'
+
+      - name: 'Пульс: нет кредитов Anthropic'
+        if: always() && steps.verdict.outputs.provider_blocked == 'true' && (vars.AGENTS_PROVIDER == '' || vars.AGENTS_PROVIDER == 'anthropic')
+        continue-on-error: true
+        run: 'true'
+
+      - name: 'Пульс: нет кредитов OpenRouter'
+        if: always() && steps.verdict.outputs.provider_blocked == 'true' && vars.AGENTS_PROVIDER == 'openrouter'
+        continue-on-error: true
+        run: 'true'
+
+      - name: 'Пульс: нет кредитов провайдера'
+        if: always() && steps.verdict.outputs.provider_blocked == 'true' && vars.AGENTS_PROVIDER != '' && vars.AGENTS_PROVIDER != 'xai' && vars.AGENTS_PROVIDER != 'anthropic' && vars.AGENTS_PROVIDER != 'openrouter'
+        continue-on-error: true
+        run: 'true'
+
+      - name: 'Пульс: лимит ходов'
+        if: always() && steps.verdict.outputs.kind == 'max_turns'
+        continue-on-error: true
+        run: 'true'
 
       # ── Расход руки — в книги (аудит 15.10, AC-1) ──────────────────────
       # К работе учёта usage-books уезжают ОДНИ СЧЁТЧИКИ, а не файл выполнения.

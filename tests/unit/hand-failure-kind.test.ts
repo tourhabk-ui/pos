@@ -18,12 +18,15 @@ describe('чем кончилась рука', () => {
   });
 
   it('причина шага словами: нет кредитов xAI с ДД.ММ', () => {
-    expect(reasonFromLog('2027-01-01T01:46:52Z   "api_error_status": 402,')).toBe('spending_limit');
-    expect(reasonFromLog('##[error]Claude execution failed: Reached maximum number of turns (120)')).toBe('max_turns');
-    expect(reasonFromLog('echo "провайдер ответил 402 / spending-limit"')).toBeNull();
+    const log = (result: object) => JSON.stringify(result, null, 2) + '\nLog saved to /home/runner/work/_temp/claude-execution-output.json';
+    expect(reasonFromLog(log({ type: 'result', is_error: true, api_error_status: 402 }))).toBe('spending_limit');
+    expect(reasonFromLog(log({ type: 'result', is_error: true, subtype: 'error_max_turns' }))).toBe('max_turns');
+    expect(reasonFromLog('"api_error_status": 402')).toBeNull();
     expect(reasonFromLog('echo "Reached maximum number of turns (120)"')).toBeNull();
+    expect(reasonFromLog(log({ type: 'result', is_error: true, result: 'crash' }))).toBeNull();
     expect(reasonFromLog('ok')).toBeNull();
     expect(reasonWords({ kind: 'spending_limit', since: '2026-12-28' })).toBe('нет кредитов xAI с 28.12');
+    expect(reasonWords({ kind: 'spending_limit', since: '2026-12-28', provider: 'Anthropic' })).toBe('нет кредитов Anthropic с 28.12');
   });
 
   it('разорванный шаг называет причину; пропуск из-за кредитов делает живой шаг разорванным', () => {

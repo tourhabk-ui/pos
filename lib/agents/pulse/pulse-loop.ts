@@ -193,6 +193,8 @@ export function judgeLoop(input: LoopInput): PulseLoop {
     if (st.state === 'ok' && skippedAlive) {
       st.state = 'broken';
       st.words = `${st.words}; ${reason}`;
+    } else if (st.state === 'ok' && reason === 'причину последнего прогона прочитать не удалось') {
+      st.words = st.words + '; ' + reason;
     } else if (st.state === 'broken') {
       st.words = `${st.words}; ${reason}`;
     }
