@@ -545,6 +545,19 @@ function PlannerBanner({ wide }: { wide: boolean }) {
 
 /* ─── Marketplace Client ─── */
 
+interface TripTours { trip: string; tours: Record<string, string | null> | null }
+
+/**
+ * Последний ответ на даты поездки. «Назад» из тура собирает каталог заново:
+ * без него список на миг пустел, и человек терял место, где смотрел. Живёт,
+ * пока открыта вкладка; старше TRIP_KEEP_MS — спрашиваем снова: места уходят.
+ */
+const TRIP_KEEP_MS = 5 * 60_000;
+let lastTrip: (TripTours & { at: number }) | null = null;
+function keptTrip(trip: string): TripTours | null {
+  return lastTrip && lastTrip.trip === trip && Date.now() - lastTrip.at < TRIP_KEEP_MS ? lastTrip : null;
+}
+
 interface MarketplaceClientProps {
   /** Первый рендер с сервера (SEO): данные, снятые RSC-страницей каталога. */
   initialTours?: Tour[];
@@ -750,27 +763,33 @@ export default function MarketplaceClient({
   // Дни поездки: какие туры в них помещаются, отвечает сервер — он знает
   // свободные места. Не ответил — туры не прячем и говорим об этом словами.
   const trip = facetState.single.trip ?? '';
-  const [tripTours, setTripTours] = useState<{ trip: string; tours: Record<string, string | null> | null } | null>(null);
+  const [tripAnswer, setTripAnswer] = useState<TripTours | null>(null);
   const [tripAttempt, setTripAttempt] = useState(0);
   useEffect(() => {
-    if (!trip) { setTripTours(null); return; }
+    if (!trip) { setTripAnswer(null); return; }
+    const kept = keptTrip(trip);
+    if (kept) { setTripAnswer(kept); return; }
     let cancelled = false;
     const [from, to] = trip.split('_');
-    setTripTours(null);
+    setTripAnswer(null);
     fetch(`/api/hub/marketplace/tours/trip?from=${from}&to=${to}`)
       .then(async (r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const data = (await r.json()) as { tours?: Record<string, string | null> };
         if (!data.tours) throw new Error('ответ без туров');
-        if (!cancelled) setTripTours({ trip, tours: data.tours });
+        if (cancelled) return;
+        lastTrip = { trip, tours: data.tours, at: Date.now() };
+        setTripAnswer(lastTrip);
       })
       .catch((e: unknown) => {
         if (cancelled) return;
         console.error('[catalog] туры на даты поездки не загрузились', e instanceof Error ? e.message : e);
-        setTripTours({ trip, tours: null });
+        setTripAnswer({ trip, tours: null });
       });
     return () => { cancelled = true; };
   }, [trip, tripAttempt]);
+  // Сохранённый ответ — сразу в первом кадре, а не после эффекта.
+  const tripTours = tripAnswer?.trip === trip ? tripAnswer : trip ? keptTrip(trip) : null;
   const tripDates = trip && tripTours?.trip === trip ? tripTours.tours : null;
   const tripFailed = trip !== '' && tripTours?.trip === trip && tripTours.tours === null;
   const tripLoading = trip !== '' && tripTours?.trip !== trip;
