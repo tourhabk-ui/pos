@@ -482,6 +482,24 @@ describe('одна заявка вместо шести (#4293)', () => {
     expect(consentPurposesForTool('create_trip_request', { tour: '27', car: 'Suzuki Jimny' })).toEqual(['operator', 'rental']);
   });
 
+  it('каждый свободный текст агента, который уйдёт адресату, человек видит до отправки (ревью #5117)', async () => {
+    const shown = async (args: Record<string, unknown>) => {
+      const r = await call('create_trip_request', { ...PERSON, ...args });
+      expect(isDraft(r.content[0]!.text), r.content[0]!.text).toBe(true);
+      const { readPendingRequest } = await import('@/lib/mcp/pending-request');
+      const page = await readPendingRequest(confirmTokenOf(r.content[0]!.text));
+      return page.kind === 'found' ? `${page.draftText}\n${page.comment}` : '';
+    };
+    const car = { car: 'Suzuki Jimny', car_date_from: DATE, car_date_to: inDays(33), car_pickup: 'у гостиницы ПОМЕТКА-ГДЕ' };
+    const charter = { transfer_destination: 'Вулкан Авачинский ПОМЕТКА-КУДА', transfer_date: DATE, participants: 4 };
+    const selection = { selection: 'Хотим на вулкан, ПОМЕТКА-ПОДБОР', comment: 'ПОМЕТКА-КОММЕНТАРИЙ' };
+    expect(await shown(selection)).toMatch(/ПОМЕТКА-ПОДБОР[\s\S]*ПОМЕТКА-КОММЕНТАРИЙ/);
+    expect(await shown(car)).toContain('ПОМЕТКА-ГДЕ');
+    expect(await shown(charter)).toContain('ПОМЕТКА-КУДА');
+    const all = await shown({ ...car, ...charter, ...selection });
+    for (const mark of ['ГДЕ', 'КУДА', 'ПОДБОР', 'КОММЕНТАРИЙ']) expect(all, mark).toContain(`ПОМЕТКА-${mark}`);
+  });
+
   it('журнал: прежнее имя у чужого агента — «алиас: старое имя», каким бы написанием ни пришло', async () => {
     for (const old of OLD) {
       await call(old, ARGS[old]!);
