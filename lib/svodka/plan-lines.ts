@@ -17,6 +17,11 @@
  *  3. Дорожное закрытие, в котором дорога не названа («Движение закрыто в связи
  *     с ограниченной видимостью…»). Само закрытие остаётся в ленте сайта и в
  *     мини-приложении с пометкой «Дорога в сообщении не названа».
+ *
+ * Что собирается в одну строку: «Вулкан X: не приближаться» у нескольких
+ * вулканов — «Не приближаться к вулканам: X, Y». 01.01 пять таких строк подряд
+ * занимали на телефоне треть списка. Граница «не ближе N км к вершине» и
+ * запрет со своим основанием остаются отдельными строками.
  */
 
 import { isUnnamedRoadClosure } from '@/lib/safety/unnamed-road-closure';
@@ -110,6 +115,22 @@ export function isBareHazardLabel(title: string): boolean {
   return BARE_RE.test(words);
 }
 
+const VOLCANO_BAN_RE = /^Вулкан (\p{Lu}[\p{L} -]*): не приближаться$/u;
+
+/** Запреты без основания — одной строкой на месте первого; один запрет остаётся как есть. */
+function joinVolcanoBans(plan: { titles: string[]; basis: (AlertBasis | null)[]; reopened: boolean[] }) {
+  const names = plan.titles.map((t, i) => (plan.basis[i] ? null : VOLCANO_BAN_RE.exec(t.trim())?.[1] ?? null));
+  const bans = names.filter((n) => n !== null);
+  if (bans.length < 2) return plan;
+  const first = names.findIndex((n) => n !== null);
+  const keep = plan.titles.map((_, i) => i).filter((i) => names[i] === null || i === first);
+  return {
+    titles: keep.map((i) => (i === first ? `Не приближаться к вулканам: ${bans.join(', ')}` : plan.titles[i]!)),
+    basis: keep.map((i) => plan.basis[i] ?? null),
+    reopened: keep.map((i) => plan.reopened[i] ?? false),
+  };
+}
+
 export interface PlanFeed {
   feedTitles: string[] | null;
   feedBasis?: (AlertBasis | null)[] | null;
@@ -142,7 +163,7 @@ export function svodkaPlanLines(safety: PlanFeed, now: Date): PlanLines {
     basis.push(safety.feedBasis?.[i] ?? null);
     when.push(safety.feedWhen?.[i] ?? null);
   });
-  return { titles, basis, reopened: reopenedLater(titles, when), vague };
+  return { ...joinVolcanoBans({ titles, basis, reopened: reopenedLater(titles, when) }), vague };
 }
 
 /**
