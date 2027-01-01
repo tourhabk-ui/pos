@@ -314,23 +314,23 @@ export function LandingContent({ landing, tours, showH1 = true, beforeLead, afte
         ? <CompactBefore blocks={before} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} toc={toc} />
         : (
           <>
-            {lead && <LandingBody blocks={lead} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} />}
+            {lead && <LandingBody slug={landing.slug} blocks={lead} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} />}
             {lead && afterLead}
             {lead && design.afterLeadPhoto && <LandingFigureView figure={design.afterLeadPhoto} />}
             {lead && !flow && topicTours}
             {flow
-              ? <LandingBody blocks={flowHead} ids={ids} callouts={callouts} figures={figures} afterLead={toc} openQa={firstQa} />
-              : <LandingBody blocks={rest} ids={ids} callouts={callouts} figures={figures} afterLead={!lead && afterLead ? <>{afterLead}{toc}</> : toc} openQa={firstQa} />}
+              ? <LandingBody slug={landing.slug} blocks={flowHead} ids={ids} callouts={callouts} figures={figures} afterLead={toc} openQa={firstQa} />
+              : <LandingBody slug={landing.slug} blocks={rest} ids={ids} callouts={callouts} figures={figures} afterLead={!lead && afterLead ? <>{afterLead}{toc}</> : toc} openQa={firstQa} />}
             {flow && topicTours}
           </>
         )}
       {!lead && (middle ?? topicTours)}
       {flow && flowTail.length > 0 && (
-        <LandingBody blocks={flowTail} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} beforeSources={kuzmich && hasSources ? <LandingKuzmich /> : undefined} />
+        <LandingBody slug={landing.slug} blocks={flowTail} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} beforeSources={kuzmich && hasSources ? <LandingKuzmich /> : undefined} />
       )}
       {!flow && after.length > 0 && (design.compact
         ? <CompactAfter blocks={after} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} kuzmich={kuzmich && hasSources ? <LandingKuzmich /> : undefined} />
-        : <LandingBody blocks={after} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} beforeSources={kuzmich && hasSources ? <LandingKuzmich /> : undefined} />
+        : <LandingBody slug={landing.slug} blocks={after} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} beforeSources={kuzmich && hasSources ? <LandingKuzmich /> : undefined} />
       )}
       {kuzmich && !hasSources && <LandingKuzmich />}
       {isMonthLanding(landing) && <MonthsNav current={landing.path} />}

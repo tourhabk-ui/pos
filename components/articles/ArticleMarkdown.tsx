@@ -9,6 +9,8 @@ import Link from 'next/link';
 import { inlineText, type Block, type Inline } from '@/lib/articles/markdown';
 import { ArticleTableScroll } from './ArticleTableScroll';
 import { FootnoteRef } from './FootnoteRef';
+import { HotSpringCards } from './HotSpringCards';
+import { WinterClothesList, WinterMonthCards } from './WinterArticleBlocks';
 
 /** Сводный список горячих источников (миграция 1597): чуть больше воздуха между пунктами. */
 function roomyList(prev: Block | undefined): boolean {
@@ -84,10 +86,12 @@ export function insetIndex(blocks: readonly Block[], section: number): number | 
   return starts[Math.min(section, starts.length - 1)];
 }
 
-export function ArticleMarkdown({ blocks, inset }: {
+export function ArticleMarkdown({ blocks, inset, slug }: {
   blocks: Block[];
   /** Вставка между разделами (туры по теме). */
   inset?: { afterSection: number; node: ReactNode };
+  /** Slug статьи: включает блоки очереди SEO-GEO №15 и №17. */
+  slug?: string;
 }) {
   // Нумерованный список сразу после «## Источники» — якоря для сносок [n].
   let inSources = false;
@@ -111,6 +115,10 @@ export function ArticleMarkdown({ blocks, inset }: {
           </p>
         );
       case 'ul':
+        // №15: список из 8 источников заменяется карточками. Заголовок и абзац после списка не трогаются.
+        if (roomyList(blocks[i - 1]) && (slug === undefined || slug === 'goryachie-istochniki')) {
+          return <HotSpringCards key={k} />;
+        }
         return (
           <ul key={k} className={`list-disc pl-6 ${roomyList(blocks[i - 1]) ? 'space-y-2.5' : 'space-y-1'} text-[var(--text-primary)] leading-relaxed`}>
             {b.items.map((it, j) => <li key={j}>{renderInline(it, `${k}.${j}`)}</li>)}
@@ -152,9 +160,27 @@ export function ArticleMarkdown({ blocks, inset }: {
   };
   return (
     <div className="space-y-4">
-      {blocks.map((b, i) => (i === insetAt
-        ? <Fragment key={`b${i}.inset`}><div className="py-4">{inset?.node}</div>{renderBlock(b, i)}</Fragment>
-        : renderBlock(b, i)))}
+      {blocks.map((b, i) => {
+        const before = slug === 'zima' && b.t === 'h2'
+          ? b.text === 'Что делать на Камчатке зимой?'
+            ? <WinterMonthCards key={`b${i}.months`} />
+            : b.text === 'Какие риски у зимней поездки?'
+              ? <WinterClothesList key={`b${i}.clothes`} />
+              : null
+          : null;
+        const body = renderBlock(b, i);
+        if (i === insetAt) {
+          return (
+            <Fragment key={`b${i}.inset`}>
+              {before}
+              <div className="py-4">{inset?.node}</div>
+              {body}
+            </Fragment>
+          );
+        }
+        if (before) return <Fragment key={`b${i}.before`}>{before}{body}</Fragment>;
+        return body;
+      })}
     </div>
   );
 }

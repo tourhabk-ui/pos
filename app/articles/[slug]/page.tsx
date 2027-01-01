@@ -167,7 +167,7 @@ export default async function ArticlePage({ params }: Props) {
           )}
 
           {blocks ? (
-            <ArticleMarkdown blocks={blocks} inset={tours ? { afterSection: ARTICLE_TOURS_AFTER_SECTION, node: tours } : undefined} />
+            <ArticleMarkdown blocks={blocks} slug={article.slug} inset={tours ? { afterSection: ARTICLE_TOURS_AFTER_SECTION, node: tours } : undefined} />
           ) : paragraphs.length === 0 ? (
             // Текста нет — так и сказано. Пустая страница читалась бы как сбой.
             <p className="text-[var(--text-secondary)]">
