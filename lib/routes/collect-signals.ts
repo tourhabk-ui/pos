@@ -481,7 +481,7 @@ async function loadVolcanoes(
          LEFT JOIN LATERAL (
            SELECT b.color, b.observed_date
              FROM volcano_bulletin_kfegs b
-            WHERE b.place_ark_id = vs.place_ark_id
+            WHERE b.place_ark_id = p.ark_id
             ORDER BY b.observed_date DESC
             LIMIT 1
          ) kb ON TRUE
