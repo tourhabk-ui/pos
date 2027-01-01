@@ -59,6 +59,13 @@ export interface TripDeps {
   confirmNoteFor?: (reach: 'none' | 'unknown') => string;
   /** Пробный прогон (`test: true`, lib/mcp/test-run): части проверяются, ничего не записано — сводка так и говорит. */
   test?: boolean;
+  /**
+   * Черновик для человека: те же проверки, что у пробы, но текст он прочтёт на
+   * /confirm перед «Отправить». До 01.01.2027 там стояло «проба, test: true» и
+   * «НЕ создано» у частей, которые уйдут: «не отправлена» в тексте черновика
+   * читалось как отказ.
+   */
+  draft?: boolean;
   newTripId?: () => string;
   /**
    * План по plan_id (аудит планировщика 07.11, M7). Читается один раз на
@@ -104,6 +111,9 @@ const daysInLine = (from: string, to: string): string => {
   const days = [dayInLine(from), dayInLine(to)].filter(Boolean).join('–');
   return days ? ` ${days}` : '';
 };
+
+/** Так начинается ответ исполнителя, чья часть дошла до черновика (`draftText`, lib/mcp/human-confirmation). */
+const DRAFT_PART = /^Черновик заявки \(не отправлена\): /;
 
 const MANAGER_PENDING = '__manager_pending__';
 
@@ -212,11 +222,12 @@ export async function runTripRequest(raw: Record<string, unknown>, deps: TripDep
     ...(sole ? (userComment ? { comment: userComment } : {}) : { comment }),
     ...(plan.kind === 'attached' ? { plan_id: plan.planId } : {}),
   };
+  const failed = (text: string) => (deps.draft && DRAFT_PART.test(text) ? false : legFailed(text));
   const legs: TripLegResult[] = [];
   const run = async (kind: LegKind, fn: () => Promise<string>) => {
     try {
       const text = await fn();
-      legs.push({ kind, ok: !legFailed(text), text });
+      legs.push({ kind, ok: !failed(text), text });
     } catch (err) {
       // Отказ единственной части — отказ вызова: с его текстом и кодом причины.
       if (sole) throw err;
@@ -288,7 +299,8 @@ export async function runTripRequest(raw: Record<string, unknown>, deps: TripDep
         tripId,
         parts: manager.map((m) => m.kind).filter((k): k is 'transfer' | 'stay' => k === 'transfer' || k === 'stay'),
       });
-      ok = !legFailed(leadText);
+      ok = !failed(leadText);
+      if (deps.draft) leadText = leadText.replace(DRAFT_PART, '');
     } catch (err) {
       leadText = partErrorText(err);
       ok = false;
@@ -338,7 +350,11 @@ export async function runTripRequest(raw: Record<string, unknown>, deps: TripDep
   const seenByAll = deps.test && okCount > 0
     ? ` Каждый адресат увидит в комментарии заявки всю поездку${peopleLine}: ${parts.join('; ')}.`
     : '';
-  const head = (deps.test
+  const head = (deps.draft && !allRepeated
+    ? okCount === 0
+      ? 'Поездка не создана: ни одна часть не прошла проверку.'
+      : `Черновик поездки (не отправлена): после «Отправить» уйдёт частей ${okCount} из ${legs.length}.${seenByAll}`
+    : deps.test && !deps.draft
     ? `Поездка ${tripId} (проба, test: true): проверки прошли у частей ${okCount} из ${legs.length}; ничего не записано и никому не передано.${seenByAll}`
     : allRepeated
       ? `Поездка ${tripId}: новых частей нет — такие заявки уже отправлены раньше; ответ придёт по ссылкам, выданным в первый раз.`
@@ -352,6 +368,10 @@ export async function runTripRequest(raw: Record<string, unknown>, deps: TripDep
   const tripUrl = okCount > 0 && keys.length ? tripPageUrl(tripId, keys) : null;
   const tripNote = tripUrl ? `\nВся поездка одной ссылкой для человека: ${tripUrl} (части, статус каждой, согласие). Ссылку не публикуйте.` : '';
   const done = deps.test ? 'проверено' : 'создано';
-  const body = legs.map((l) => `— ${LABEL[l.kind]}: ${l.ok ? done : 'НЕ создано'}. ${strip(l.text)}`).join('\n');
+  const part = (l: TripLegResult): string => {
+    if (!deps.draft) return `${l.ok ? done : 'НЕ создано'}. ${strip(l.text)}`;
+    return l.ok ? `уйдёт — ${strip(l.text).replace(DRAFT_PART, '')}` : `НЕ уйдёт. ${strip(l.text)}`;
+  };
+  const body = legs.map((l) => `— ${LABEL[l.kind]}: ${part(l)}`).join('\n');
   return { tripId, legs, tripUrl, text: `${head}\n${body}${tripNote}${okCount > 0 && !deps.test ? finalNote : ''}` };
 }

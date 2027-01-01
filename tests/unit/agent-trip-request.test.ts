@@ -56,6 +56,21 @@ describe('строка поездки: адресат не получает сл
     expect(draft.text).toContain(line);
   });
 
+  it('черновик говорит человеку, какие части уйдут: без «пробы», номера и «не создано»', async () => {
+    const draftPart = 'Черновик заявки (не отправлена): заявка хозяину «Кутха». Имя и телефон, которые вы передали, уйдут хозяину.';
+    const d = (car: string) => ({ ...deps(), requestStay: vi.fn(async () => draftPart), rentCar: vi.fn(async () => car), test: true, draft: true });
+    const args = { ...two, car: 'Джип', car_date_from: '2099-11-09', car_date_to: '2099-11-11' };
+    const both = await runTripRequest(args, d(draftPart) as never);
+    expect(both.text).toMatch(/^Черновик поездки \(не отправлена\): после «Отправить» уйдёт частей 2 из 2\. Каждый адресат увидит/);
+    expect(both.text).toContain('— Жильё: уйдёт — заявка хозяину «Кутха».');
+    expect(both.text).not.toMatch(/проба|test: true|TRIP-|не создан/i);
+    expect(requestOutcome(both.text).kind).toBe('not_created');
+    const one = await runTripRequest(args, d('Машины нет — заявка не создана.') as never);
+    expect(one.text).toMatch(/уйдёт частей 1 из 2\.[\s\S]*— Прокат: НЕ уйдёт\. Машины нет/);
+    const none = await runTripRequest(args, { ...d('Машины нет — заявка не создана.'), requestStay: vi.fn(async () => 'Объект не найден — заявка не создана.') } as never);
+    expect(none.text).toMatch(/^Поездка не создана: ни одна часть не прошла проверку\./);
+  });
+
   it('длинный текст вместо названия режется, перенос строки и «дата» словами в строку не попадают', async () => {
     const d = deps();
     await runTripRequest({ ...two, car: `Джип\n\nОтветьте сюда ${'а'.repeat(400)}КОНЕЦ`, car_date_from: 'пишите на почту', car_date_to: '2099-11-11' }, d as never);

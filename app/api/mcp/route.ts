@@ -1491,6 +1491,7 @@ async function executeTool(
       confirmNote: requestConfirmNote(),
       confirmNoteFor: (reach) => requestConfirmNote(undefined, reach),
       test: ctx.test === true,
+      draft: ctx.draft === true,
       readPlan: planFromDraft,
     });
     // Ни одной части: чего не хватило, сказано текстом и кодом. Отказ части — свой код у части.
