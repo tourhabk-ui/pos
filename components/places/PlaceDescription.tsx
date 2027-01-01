@@ -66,7 +66,7 @@ export default function PlaceDescription({ essence, description, descriptionSour
         <button
           type="button"
           onClick={() => setExpanded(v => !v)}
-          className="mt-2.5 text-sm font-medium text-[var(--ocean)] hover:text-[var(--accent)] transition-colors"
+          className="mt-1 inline-flex min-h-[44px] items-center text-sm font-medium text-[var(--ocean)] hover:text-[var(--accent)] transition-colors"
         >
           {expanded ? 'Свернуть' : 'Читать полностью'}
         </button>

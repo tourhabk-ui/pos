@@ -159,7 +159,7 @@ export async function GET(req: NextRequest) {
            UNION ALL
            SELECT d.tool, d.created, d.opened, d.sent, d.expired
              FROM mcp_pending_daily d
-            WHERE d.day >= (NOW() - ($1 || ' days')::interval)::date
+            WHERE d.day >= ((NOW() - ($1 || ' days')::interval) AT TIME ZONE 'Asia/Kamchatka')::date
               AND d.is_self = FALSE
               AND d.via = 'mcp'
               AND d.tool = ANY($2::text[])

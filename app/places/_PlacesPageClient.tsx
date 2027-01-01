@@ -371,7 +371,7 @@ export default function PlacesPageClient({
                     name="q"
                     value={searchInput}
                     onChange={(e) => setSearchInput(e.target.value)}
-                    placeholder="Поиск места по названию или району"
+                    placeholder="Поиск по названию или району"
                     aria-label="Поиск места по названию"
                     className="ds-input w-full pl-10 pr-9 min-h-[44px] rounded-xl bg-[var(--bg-card)] border-[var(--border)] text-sm"
                   />

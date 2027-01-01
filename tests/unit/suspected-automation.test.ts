@@ -22,6 +22,7 @@ describe('журнал и выгрузка не меняют состав и н�
       'time_utc', 'time_kamchatka', 'path', 'is_not_found', 'is_bot', 'anomaly_bot', 'is_self',
       'client_beacon', 'ua_family', 'device', 'referrer_host', 'from_path', 'dwell_ms', 'session_id',
       'utm_source', 'utm_medium', 'utm_campaign', 'target_step', 'visit_target', 'suspected_bot',
+      'offline_sos',
     ]);
     const select = EXPORT_SQL.slice(EXPORT_SQL.lastIndexOf('SELECT'));
     expect(select).not.toMatch(/ip_hash|visitor_hash|user_agent|\breferrer\b(?!_host)/);

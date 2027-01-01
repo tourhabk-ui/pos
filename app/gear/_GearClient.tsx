@@ -3,6 +3,7 @@
 import { pageContainer } from '@/lib/layout/page-width';
 import { useMemo, useState, useEffect } from 'react';
 import Image from 'next/image';
+import Link from 'next/link';
 import { Backpack, Star, X } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
 import { GearBookingForm } from '@/components/gear/GearBookingForm';
@@ -193,8 +194,13 @@ export default function GearClient() {
             <div className="ds-card p-8 text-center space-y-2">
               <Backpack className="w-10 h-10 mx-auto text-[var(--text-muted)]" />
               <p className="text-sm text-[var(--text-secondary)]">
-                Партнёры пока не выставили снаряжение в аренду. Загляните позже.
+                Партнёры пока не выставили снаряжение в аренду. Что входит
+                в тур, смотрите на его странице.
               </p>
+              <div className="flex flex-wrap justify-center gap-3 pt-2">
+                <Link href="/tools/equipment" className="ds-btn ds-btn-primary">Что взять с собой</Link>
+                <Link href="/catalog" className="ds-btn ds-btn-secondary">Туры</Link>
+              </div>
             </div>
           )}
 

@@ -52,7 +52,7 @@ export default function IncidentsBoard({ alerts, closed, recomputedAt, now }: Pr
     <>
       <section className="pb-10">
         <div className={pageContainer('showcase')}>
-          <h2 className="text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)] mb-2">
+          <h2 className="text-xs font-semibold uppercase tracking-widest text-[var(--text-muted)] mb-2">
             Активные предупреждения
           </h2>
           <p className={`text-xs mb-4 ${stale ? 'text-[var(--warning)]' : 'text-[var(--text-muted)]'}`}>{freshness}</p>
@@ -84,7 +84,7 @@ export default function IncidentsBoard({ alerts, closed, recomputedAt, now }: Pr
                     {(a.active_alerts?.length ?? 0) > 0 && (
                       <div className="mt-2 ml-6 flex flex-wrap gap-1.5">
                         {a.active_alerts!.map((tag) => (
-                          <span key={tag} className="text-[10px] bg-[var(--bg-hover)] text-[var(--text-secondary)] px-2 py-0.5 rounded">
+                          <span key={tag} className="text-xs bg-[var(--bg-hover)] text-[var(--text-secondary)] px-2 py-0.5 rounded">
                             {tag}
                           </span>
                         ))}
@@ -108,7 +108,7 @@ export default function IncidentsBoard({ alerts, closed, recomputedAt, now }: Pr
 
       <section className="pb-10 border-t border-[var(--border)] pt-10">
         <div className={pageContainer('showcase')}>
-          <h2 className="text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)] mb-4">
+          <h2 className="text-xs font-semibold uppercase tracking-widest text-[var(--text-muted)] mb-4">
             Временно закрытые места
           </h2>
 

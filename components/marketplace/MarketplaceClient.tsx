@@ -153,7 +153,7 @@ const ACTIVITY_IMAGES: Record<string, string> = {
  * новизна в порядок не входит. Цену включает сам турист, с подписью под выбором.
  */
 const SORT_OPTIONS = [
-  { value: 'recommended', label: 'Сначала со свободными местами' },
+  { value: 'recommended', label: 'Сначала с местами' },
   { value: 'price_asc',   label: 'Цена: дешевле' },
   { value: 'price_desc',  label: 'Цена: дороже' },
 ];
@@ -1043,7 +1043,7 @@ export default function MarketplaceClient({
                 className="group text-xs leading-relaxed text-[var(--text-secondary)]"
                 data-testid="catalog-order-note"
               >
-                <summary className="cursor-pointer select-none list-none inline-flex items-center gap-1 hover:text-[var(--text-primary)]">
+                <summary className="cursor-pointer select-none list-none inline-flex min-h-[44px] items-center gap-1 underline hover:text-[var(--text-primary)]">
                   <span>Как устроен порядок туров</span>
                 </summary>
                 <div className="mt-1 space-y-1 max-w-2xl">

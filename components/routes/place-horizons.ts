@@ -8,17 +8,12 @@
  * потребителя удаляется вместе с ним).
  */
 
+import { distanceKm as geoDistanceKm } from '@/lib/geo/kamchatka';
+import { cityKmRounded } from '@/lib/places/distance-to-city';
+
 export interface GeoPoint { lat: number; lng: number; }
 
-const R_EARTH_KM = 6371;
-const rad = (d: number) => (d * Math.PI) / 180;
-
-/** Дистанция по гаверсинусу, округление до целого км */
+/** Расстояние с тем же счётом и округлением, что на странице места: ближе километра — десятые, а не «0 км». */
 export function distanceKm(a: GeoPoint, b: GeoPoint): number {
-  const dLat = rad(b.lat - a.lat);
-  const dLng = rad(b.lng - a.lng);
-  const s =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
-  return Math.round(2 * R_EARTH_KM * Math.asin(Math.sqrt(s)));
+  return cityKmRounded(geoDistanceKm(a, b));
 }

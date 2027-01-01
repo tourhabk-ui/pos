@@ -74,10 +74,12 @@ describe('/catalog и /routes', () => {
     expect(src).toContain("const CATALOG_TITLE = 'Туры на Камчатку от местных операторов: даты и заявка';");
     expect(src).not.toMatch(/Туры на Камчатку \$\{years\}/);
   });
-  it('/routes: «лучше» с критерием «новичку»', () => {
+  // 01.01.2027: по GSC основной запрос шире маршрутов для новичков — весь каталог вулканов.
+  it('/routes: весь каталог вулканов без слова «лучшие»', () => {
     const src = readFileSync('app/routes/(list)/page.tsx', 'utf8');
     const meta = src.slice(src.indexOf('const BASE_METADATA'), src.indexOf('interface PageProps'));
-    expect(meta).toMatch(/какие лучше новичку/);
+    expect(meta).toMatch(/title: 'Маршруты к вулканам Камчатки — длина и сложность'/);
+    expect(meta).not.toMatch(/лучш/i);
     expect(meta).not.toMatch(NO_PRICE_YEAR);
   });
 });

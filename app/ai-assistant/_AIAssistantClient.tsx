@@ -7,6 +7,7 @@ import {
   Mic, MicOff, Star, Clock, Ruler, AlertTriangle,
   Car, Bookmark, RefreshCw,
 } from 'lucide-react';
+import { funnelBeacon } from '@/lib/funnel/beacon';
 import { useVoiceInput } from '@/hooks/use-voice-input';
 import { Header } from '@/components/layout/Header';
 import BottomNav from '@/components/shared/BottomNav';
@@ -329,6 +330,7 @@ function AIAssistantContent({ initialQuery }: { initialQuery: string | null }) {
     setLoading(true);
 
     try {
+      funnelBeacon('tool_kuzmich_ask', 'assistant');
       const res = await fetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

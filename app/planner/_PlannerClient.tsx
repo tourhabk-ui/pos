@@ -12,7 +12,7 @@ import { parseInterestWords } from '@/lib/planner/interest-words';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
-import { Reorder, useDragControls } from 'framer-motion';
+import { DaysWaiting, useDayDragKit, type DayDragKit } from '@/components/planner/day-drag-kit';
 import {
   Check, AlertTriangle, Sparkles, Loader,
   Wind, GripVertical,
@@ -516,6 +516,8 @@ interface DayCardProps {
    * пересоздалась бы под пальцем.
    */
   onDragDone?: () => void;
+  /** Чем рисуется карточка в списке: с перетаскиванием или без. */
+  kit: DayDragKit;
   /** Многодневный тур одним блоком (21.11): дни отрезка и первый ли это день. */
   run?: TourRun;
 }
@@ -539,7 +541,7 @@ function DayPriceTag({ day }: { day: DayPlan }) {
 function DayCard({
   day, idx, isEditing, transport, flightBadge, isLocked, isConfirmed, topTour, requestArrival, requestGuests,
   onToggleEdit, onTransportChange, onShowPartners, onDelete, onShowMap, onConfirm, onRef, onAskSeats,
-  editRefusal = null, onDragDone, run, photo = null, dateLabel = '', placeCard = null, extra = null,
+  editRefusal = null, onDragDone, run, photo = null, dateLabel = '', placeCard = null, extra = null, kit,
 }: DayCardProps) {
   // Продолжение многодневного тура — в блоке его первого дня (21.11).
   const continuation = run !== undefined && run.first !== day.day;
@@ -548,7 +550,7 @@ function DayCard({
   // Свободный день (lib/planner/calendar-days): убирать нечего, операторов
   // под «ничего» нет — только заменить маршрутом с карты.
   const free = isFreeDay(day);
-  const dragControls = useDragControls();
+  const DayItem = kit.Item;
   const { Icon: TransIcon } = TRANSPORT_OPTIONS[transport];
   const FlightIcon = day.type === 'arrival' ? PlaneLanding : PlaneTakeoff;
   const [showDetail, setShowDetail] = useState(false);
@@ -566,10 +568,8 @@ function DayCard({
   const typeConf = dayTypeConfig[day.type] ?? dayTypeConfig.activity;
 
   return (
-    <Reorder.Item
+    <DayItem
       value={day}
-      dragControls={dragControls}
-      dragListener={false}
       onDragEnd={onDragDone}
       className={`rounded-lg select-none transition-all ${
         isConfirmed
@@ -581,6 +581,7 @@ function DayCard({
       style={{ listStyle: 'none', ...(continuation ? { display: 'none' } : {}) }}
       data-day-continuation={continuation ? 'true' : undefined}
     >
+      {(startDrag) => (
       <div ref={onRef}>
         {/* День как журнал (22.11): кадр тура с подписью автора — сверху. */}
         {photo && day.type === 'activity' && <DayPhoto photo={photo} />}
@@ -602,9 +603,9 @@ function DayCard({
             ? <CheckCircle className="w-3.5 h-3.5 text-[var(--success)] shrink-0" />
             : isLocked
             ? <Lock className="w-3.5 h-3.5 text-[var(--text-muted)]/40 shrink-0" />
-            : <GripVertical
+            : startDrag && <GripVertical
                 className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0 cursor-grab active:cursor-grabbing touch-none"
-                onPointerDown={(e) => { e.stopPropagation(); dragControls.start(e); }}
+                onPointerDown={(e) => { e.stopPropagation(); startDrag(e); }}
               />
           }
           <div
@@ -816,7 +817,8 @@ function DayCard({
           </div>
         )}
       </div>
-    </Reorder.Item>
+      )}
+    </DayItem>
   );
 }
 
@@ -1038,7 +1040,7 @@ function PartnersModal({ activityType, onClose }: {
                     className="flex items-center gap-1.5 text-xs text-[var(--ocean)] hover:underline"
                     /* Открытый контакт исполнителя — действие исполнения
                        (стратегия 14.08, шаг словаря lib/funnel/steps). */
-                    onClick={() => funnelBeacon('partner_contact', p.id)}
+                    onClick={() => funnelBeacon('partner_contact', p.id, 'phone')}
                   >
                     <Phone className="w-3 h-3" />{phone}
                   </a>
@@ -1505,6 +1507,8 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
   const [builtFor, setBuiltFor] = useState<PlanSnapshot | null>(null);
   const [days, setDays]   = useState<DayPlan[]>([]);
   const [loading, setLoading] = useState(false);
+  // Просится с началом сборки — к готовому плану перетаскивание уже здесь.
+  const dayKit = useDayDragKit(loading || offlineSnapshot !== null, days.length > 0);
   const [error, setError]   = useState('');
   // Отказ правки дня (plan-ops): показывается под списком дней — баннер
   // error живёт в панели шагов анкеты, на экране плана его не видно.
@@ -3636,8 +3640,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
               </div>
 
               <PlannerLodgingProvider days={days} local={(planProfile?.tripOrigin ?? tripOrigin) === 'local'} tier={(planProfile?.budgetTier ?? budgetTier) as 'economy' | 'comfort' | 'premium'}>
-              <Reorder.Group
-                axis="y"
+              {!dayKit ? <DaysWaiting days={days} /> : <dayKit.List
                 values={days}
                 onReorder={(newDays) => {
                   const broken = orderProblem(newDays);
@@ -3655,6 +3658,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
                 {days.map((day, idx) => (
                   <DayCard
                     key={day.uiKey ?? day.day}
+                    kit={dayKit}
                     day={day}
                     idx={idx}
                     isEditing={day.day === editingDayId}
@@ -3708,7 +3712,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
                     }}
                   />
                 ))}
-              </Reorder.Group>
+              </dayKit.List>}
               </PlannerLodgingProvider>
 
               <SafetyBlock items={safetyBlock(days, recommendation.warnings ?? [])} planItems={splitPlanShape(recommendation.warnings ?? []).aboutPlan.map((w) => w.message)} />

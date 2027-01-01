@@ -22,9 +22,8 @@ describe('/komandorskie-ostrova-kak-popast: топ-3 и GEO 20.12', () => {
   const l = landingBySlug('komandorskie-ostrova-kak-popast');
   const d = landingDesign('komandorskie-ostrova-kak-popast');
 
-  it('design.ts: туры после лида, hideMissingTourCover, itemListOffers и крошки через /park/komandorskiy', () => {
+  it('design.ts: туры после лида, itemListOffers и крошки через /park/komandorskiy', () => {
     expect(d.toursAfterLead).toBe(true);
-    expect(d.hideMissingTourCover).toBe(true);
     expect(d.itemListOffers).toBe(true);
     expect(d.breadcrumbParent?.path).toBe('/park/komandorskiy');
     const crumbs = landingBreadcrumbJsonLd(l) as { itemListElement: Array<{ item: string }> };

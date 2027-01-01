@@ -72,6 +72,60 @@ withPg('каталог маршрутов: порядок, сортировки,
     return { titles: items.map((i) => i.title), total: meta.total };
   }
 
+  it('страница вида берёт длину, сложность и часы из строки маршрута — по любому из двух номеров', async () => {
+    const slugs = ['t-vid-1', 't-vid-2', 't-vid-3'];
+    for (const [i, slug] of slugs.entries()) {
+      await pool.query(
+        `INSERT INTO kamchatka_routes (category, title, slug, is_visible, lat, lng, distance_km, distance_note, difficulty, duration_hours, ark_id)
+         VALUES ('trekking', $1::text, $1::text, TRUE, 53.25, 158.83, $2::numeric, 'в одну сторону', 'hard', 7, $3::uuid)`,
+        [slug, 30 + i, i === 0 ? 'c0101000-0000-4000-8000-000000000001' : null]);
+    }
+    try {
+      const { default: CategoryPage } = await import('@/components/routes/CategoryPage');
+      const found: Array<Record<string, unknown>> = [];
+      const walk = (n: unknown): void => {
+        if (Array.isArray(n)) { n.forEach(walk); return; }
+        if (!n || typeof n !== 'object' || !('props' in n)) return;
+        const props = (n as { props: Record<string, unknown> }).props;
+        if (props.route) found.push(props.route as Record<string, unknown>);
+        walk(props.children);
+      };
+      walk(await CategoryPage({ category: 'trekking' }));
+      expect(found.filter((r) => slugs.includes(String(r.title)))).toMatchObject(slugs.map((title, i) => ({
+        title, pathFigures: true, distanceKm: 30 + i, distanceNote: 'в одну сторону', difficulty: 'hard', durationHours: 7 })));
+    } finally {
+      await pool.query('DELETE FROM kamchatka_routes WHERE slug = ANY($1)', [slugs]);
+    }
+  });
+
+  it('фильтр занятия находит маршрут без записанного занятия по категории — как подписана плитка', async () => {
+    // [slug, категория, занятие]
+    const rows: Array<[string, string, string | null]> = [
+      ['t-zan-trek-kat', 'trekking', null],
+      ['t-zan-trek', 'volcano', 'trekking'],
+      ['t-zan-zima', 'trekking', 'winter_hiking'],
+      ['t-zan-istochnik', 'hot_spring', null],
+      ['t-zan-more', 'sea_cruise', null],
+      ['t-zan-dzhip', 'excursion', 'jeep_safari'],
+    ];
+    for (const [slug, category, activity] of rows) {
+      await pool.query(
+        `INSERT INTO kamchatka_routes (category, title, slug, is_visible, lat, lng, activity_type)
+         VALUES ($2::text, $1::text, $1::text, TRUE, 53.25, 158.83, $3::text)`, [slug, category, activity]);
+    }
+    try {
+      const found = async (activity: string) =>
+        (await list({ activity_type: activity })).titles.filter((t) => t.startsWith('t-zan-')).sort();
+      expect(await found('trekking')).toEqual(['t-zan-trek', 't-zan-trek-kat']);
+      expect(await found('thermal')).toEqual(['t-zan-istochnik']);
+      expect(await found('boat_trip')).toEqual(['t-zan-more']);
+      expect(await found('jeep')).toEqual(['t-zan-dzhip']);
+      expect(await found('fishing')).toEqual([]);
+    } finally {
+      await pool.query(`DELETE FROM kamchatka_routes WHERE slug LIKE 't-zan-%'`);
+    }
+  });
+
   it('строка маршрута по любому из двух номеров находится без чтения всей таблицы (1640)', async () => {
     const c = await pool.connect();
     try {

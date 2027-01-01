@@ -163,7 +163,7 @@ export default function PlaceCard({ route, eager = false }: { route: RouteItem; 
         {km != null && (
           <p className="inline-flex items-center gap-1 text-[13px] text-[var(--text-secondary)] tabular-nums" data-testid="place-card-distance">
             <Navigation className="h-3.5 w-3.5 text-[var(--text-muted)]" aria-hidden="true" />
-            {km} км {anchorLabel}
+            {km.toLocaleString('ru-RU')} км {anchorLabel}
           </p>
         )}
 

@@ -65,6 +65,7 @@ import { useInsetAbove, useInsetBelow } from '@/hooks/useInsetBelow';
 import { geolocationWatch } from '@/lib/geo/current-position';
 import type { MapFocus } from '@/lib/map/map-target';
 import { MapFocusNotice } from '@/components/map/MapFocusNotice';
+import { MapStatusNote } from '@/components/map/MapStatusNote';
 import { MapFallbackNotice, type MapUnavailableReason } from '@/components/map/MapFallbackNotice';
 import { MapCategoryOptions } from '@/components/map/MapCategoryOptions';
 import { useBackToClose } from '@/hooks/use-back-to-close';
@@ -76,6 +77,7 @@ import { MapSafetyStrip } from '@/components/map/MapSafetyStrip';
 import { MapDesktopPanel, type MapCategoryOption, type MapPanelPlace, type MapSearchState } from '@/components/map/MapDesktopPanel';
 import { MapSearchResults } from '@/components/map/MapSearchResults';
 import { byPlaceName, findMapPlaces } from '@/lib/map/place-search';
+import { funnelBeacon } from '@/lib/funnel/beacon';
 import { addRecentPlace, readRecentPlaces, removeRecentPlace, type RecentPlace } from '@/lib/map/recent-places';
 import type { MapSearchStartProps } from '@/components/map/MapSearchStart';
 import { MapVoiceButton } from '@/components/map/MapVoiceButton';
@@ -545,6 +547,12 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   // Единый источник номеров — работает ВСЕГДА, офлайн (см. lib/safety/emergency-numbers.ts).
   // tel: ссылки работают через мобильную сеть, интернет НЕ нужен.
   const SOS_CONTACTS = EMERGENCY_NUMBERS;
+
+  // Открыта карточка места — с карты, из списка или поиска (#4946).
+  const openPlaceId = selectedPlaceId ?? vedarPlaceHit?.id ?? null;
+  useEffect(() => {
+    if (openPlaceId) funnelBeacon('tool_map_place', openPlaceId);
+  }, [openPlaceId]);
 
   const selectedPlaceData = selectedPlaceId ? allRoutes.find(r => r.id === selectedPlaceId) ?? null : null;
 
@@ -1407,11 +1415,11 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                   <MapFallbackNotice reason={vedarFailure} />
                   {mapDiag && (
                     /vedar-satellite|tiles\.maps\.eox\.at/i.test(mapDiag) ? null : (
-                    <p role="status" data-theme="dark"
-                      className="fx-glass-dense max-w-full px-3 py-2 rounded-2xl text-[11px] leading-snug break-words"
+                    <div role="status" data-theme="dark"
+                      className="fx-glass-dense max-w-full px-3 py-2 rounded-2xl text-sm leading-snug break-words"
                       style={{ borderColor: 'var(--warning)', color: 'var(--glass-fg)' }}>
-                      {mapDiag}
-                    </p>
+                      <MapStatusNote diag={mapDiag} isOffline={isOffline} />
+                    </div>
                     )
                   )}
                 </div>
@@ -1708,11 +1716,11 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                 )}
                 {mapDiag && (
                   /vedar-satellite|tiles\.maps\.eox\.at/i.test(mapDiag) ? null : (
-                  <p role="status" data-theme="dark"
-                    className="pointer-events-auto fx-glass-dense max-w-full px-3 py-2 rounded-2xl text-[11px] leading-snug break-words"
+                  <div role="status" data-theme="dark"
+                    className="pointer-events-auto fx-glass-dense max-w-full px-3 py-2 rounded-2xl text-sm leading-snug break-words"
                     style={{ borderColor: 'var(--warning)', color: 'var(--glass-fg)' }}>
-                    {mapDiag}
-                  </p>
+                    <MapStatusNote diag={mapDiag} isOffline={isOffline} />
+                  </div>
                   )
                 )}
               </div>

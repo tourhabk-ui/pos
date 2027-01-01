@@ -5,12 +5,11 @@
  * «Редакция Ведар · факты проверены …» и dateModified совпадают.
  *
  * Оформление (ТЗ Сыщика 21.11, lib/landings/design): «Коротко» в рамке,
- * оглавление с якорями, цветные блоки, фото в тексте, карточки туров с
- * обложкой, FAQ в <details>, блок «Спросите Кузьмича». Всё — в HTML сервера.
+ * оглавление с якорями, цветные блоки, фото в тексте, строки туров
+ * (components/tours/TopicTours), FAQ в <details>, блок «Спросите Кузьмича». Всё — в HTML сервера.
  */
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import { JsonLd } from '@/components/seo/JsonLd';
 import { LandingBody, SOURCES_RE, isLeadBlock } from '@/components/landings/LandingBody';
 import { LandingFigureView } from '@/components/landings/LandingMedia';
@@ -25,17 +24,12 @@ import { articleJsonLd } from '@/lib/articles/article-jsonld';
 import { isMonthLanding, monthLinks, MONTHS_HUB, relatedLandings, guideAnchor, type Landing } from '@/lib/landings/landings';
 import { RelatedLandings } from '@/components/landings/KamchatkaGuide';
 import { applyContextualLinks } from '@/lib/landings/contextual-links';
-import { AVACHA_SUMMIT_SLUGS, isPropuskHeliTour, tourBlockHeading, tourBlockNote, type LandingBlockTour } from '@/lib/landings/tours';
-import { landingDesign, landingOgImagePath, reviewedTourCover } from '@/lib/landings/design';
-import { isOwnImageUrl } from '@/lib/images/own-image-url';
-import { landingDates, landingDuration, landingPrice, landingSeason } from '@/lib/seo/query-landing-view';
+import { AVACHA_SUMMIT_SLUGS, isPropuskHeliTour, landingOrderNote, tourBlockHeading, tourBlockNote, type LandingBlockTour } from '@/lib/landings/tours';
+import { landingDesign, landingOgImagePath } from '@/lib/landings/design';
+import { TopicToursList } from '@/components/tours/TopicTours';
+import { landingTopicTour, moreToursLabel, type TopicTour } from '@/lib/tours/topic-tour';
 import { plural } from '@/lib/home/data-freshness';
-import { tourPath } from '@/lib/tours/tour-url';
-import { OFFER_ORDER_NOTE_TURNS } from '@/lib/tours/offer-order';
-import { photoSrc } from '@/lib/images/variant';
 import { slugify } from '@/lib/text/slugify';
-import { operatorPausedOnTourBlocks } from '@/lib/operators/site-pause';
-import { tourPhotoPosition } from '@/lib/tours/photo-focus';
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://vedarai.ru';
 
@@ -102,41 +96,27 @@ export function LandingKuzmich() {
   );
 }
 
-function tourCover(t: LandingBlockTour, ownIfUnreviewed = false): string | null {
-  if (operatorPausedOnTourBlocks(t.operator_slug)) return null;
-  const reviewed = reviewedTourCover(t.slug, t.cover);
-  // UX-ревью #4357: своё фото тура из базы, если оно есть (только своё, чужое не подставляем).
-  if (!reviewed && ownIfUnreviewed && t.cover && isOwnImageUrl(t.cover)) return t.cover.trim();
-  return reviewed;
+const AVACHA_SUMMIT_HEADING = 'Восхождение на вершину';
+const AVACHA_OTHER_HEADING = 'Перевал, вездеходы и облёты';
+const HELI_BADGE = 'Вертолёт · без проезда по дороге';
+
+function landingRow(slug: string) {
+  return (t: LandingBlockTour): TopicTour => ({
+    ...landingTopicTour(t),
+    ...(slug === 'propusk-ustoj-m-vilyuchinskij-pereval' && isPropuskHeliTour(t) ? { badge: HELI_BADGE } : {}),
+  });
 }
 
-function TourCover({ src, eager }: { src: string | null; eager?: boolean }) {
-  if (!src) {
-    return <span className="landing-tour-cover landing-tour-cover--plain" aria-hidden="true" />;
-  }
-  // Одна копия 640, как у карточек каталога и главной. Со всеми размерами телефон
-  // с плотным экраном брал 1280: две обложки весили 615 КБ вместо 167 (замер 31.12).
-  return (
-    <img
-      className="landing-tour-cover"
-      src={photoSrc(src, 640)}
-      alt=""
-      width={640}
-      height={400}
-      {...(eager ? { fetchPriority: 'high' as const } : { loading: 'lazy' as const })}
-      decoding="async"
-      style={{ objectPosition: tourPhotoPosition(src) }}
-    />
-  );
-}
-
-export function LandingTours({ landing, tours, compact = false }: { landing: Landing; tours: LandingBlockTour[] | null; compact?: boolean }) {
-  if (landing.tours.kind === 'none') return null;
-  // Без героя первая обложка — LCP (/chto-vzyat-s-soboj-na-kamchatku и ещё три). Остальные и страницы с героем — lazy, как 23.11.
-  const hideMissing = landingDesign(landing.slug).hideMissingTourCover === true;
-  const firstCoverId = tours && !landingDesign(landing.slug).hero
-    ? tours.find((t) => tourCover(t))?.id
-    : undefined;
+/** Блок «Туры по теме» посадочной: те же строки, что у статей и страниц рыб. Подходящих туров нет — блока нет. */
+export function LandingTours({ landing, tours }: { landing: Landing; tours: LandingBlockTour[] | null }) {
+  if (landing.tours.kind === 'none' || tours?.length === 0) return null;
+  const fishing = landing.tours.kind === 'topic' && landing.tours.topic === 'fishing';
+  const easy = landing.tours.kind === 'easy';
+  // Авачинский: восхождение на вершину видно сразу, перевал и облёты — под раскрытием,
+  // названным словами: прогулка к перевалу не должна читаться восхождением (19.12).
+  const summitCount = landing.slug === 'voshozhdenie-na-avachinskij-vulkan' && tours
+    ? tours.filter((t) => (AVACHA_SUMMIT_SLUGS as readonly string[]).includes(t.slug ?? '')).length
+    : null;
   return (
     <section className="space-y-3" aria-labelledby="landing-tours" data-landing-tours>
       <h2 id="landing-tours" className="ds-h2 landing-h2" style={{ fontFamily: 'var(--font-playfair)' }}>{tourBlockHeading(landing.tours, landing.slug)}</h2>
@@ -144,84 +124,23 @@ export function LandingTours({ landing, tours, compact = false }: { landing: Lan
         <p className="ds-card p-4 text-sm" style={{ color: 'var(--warning)' }}>
           Туры сейчас не загрузились. Полный список — в <Link className="underline" href="/catalog">каталоге</Link>.
         </p>
-      ) : tours.length === 0 ? (
-        <p className="ds-card p-4 text-sm" style={{ color: 'var(--text-secondary)' }}>
-          Подходящих туров на витрине сейчас нет. Все туры — в <Link className="underline" href="/catalog">каталоге</Link>.
-        </p>
       ) : (
         <>
-          <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>{tourBlockNote(landing.tours)}</p>
-          {/* Правило порядка — словами на странице (CLAUDE.md §0): блок идёт кругом компаний (#3988). */}
-          <p className="text-xs" style={{ color: 'var(--text-secondary)' }} data-landing-order-note>
-            {landing.slug === 'propusk-ustoj-m-vilyuchinskij-pereval'
-              ? 'Сначала наземные выезды к Вилючинскому перевалу, затем вертолётные облёты.'
-              : OFFER_ORDER_NOTE_TURNS.ru}
-          </p>
-          {(() => {
-            const renderCard = (t: LandingBlockTour) => {
-              const cover = tourCover(t, hideMissing);
-              const noImage = hideMissing && !cover;
-              return (
-                <li key={t.id} className={`landing-tour-card text-sm${noImage ? ' landing-tour-card--noimage' : ''}`} data-landing-tour={t.id}>
-                  <Link className="landing-tour-link" href={tourPath(t)}>
-                    {!noImage && <TourCover src={cover} eager={firstCoverId === t.id} />}
-                    <span className="landing-tour-title">{t.title}</span>
-                  </Link>
-                  <div className="landing-tour-meta">
-                    {landing.slug === 'propusk-ustoj-m-vilyuchinskij-pereval' && isPropuskHeliTour(t) && (
-                      <p>
-                        <span
-                          data-heli-badge=""
-                          className="inline-block rounded-full border border-[var(--border)] bg-[var(--bg-primary)] px-2 py-0.5 text-[11px] font-medium text-[var(--accent)]"
-                        >
-                          Вертолёт · без проезда по дороге
-                        </span>
-                      </p>
-                    )}
-                    {cover && (
-                      <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                        Фото: <OperatorNameLink name={t.operator_name} slug={t.operator_slug} isPublic={t.operator_public} />
-                      </p>
-                    )}
-                    <p style={{ color: 'var(--text-secondary)' }}>
-                      Оператор: <OperatorNameLink name={t.operator_name} slug={t.operator_slug} isPublic={t.operator_public} />
-                    </p>
-                    <p style={{ color: 'var(--text-primary)' }}>
-                      {[landingPrice(t, 'ru') ?? 'цена по запросу', landingDuration(t, 'ru'), landingSeason(t, 'ru'), landingDates(t, 'ru')].filter(Boolean).join(' · ')}
-                    </p>
-                    {compact && <p className="landing-tour-age text-xs" data-landing-age="">возраст не указан — спросите оператора</p>}
-                  </div>
-                </li>
-              );
-            };
-            if (landing.slug === 'voshozhdenie-na-avachinskij-vulkan') {
-              const summitSet = new Set<string>(AVACHA_SUMMIT_SLUGS);
-              const summit = tours.filter((t) => t.slug && summitSet.has(t.slug));
-              const other = tours.filter((t) => !t.slug || !summitSet.has(t.slug));
-              return (
-                <div className="space-y-4">
-                  {summit.length > 0 && (
-                    <div className="space-y-2" data-avachinsky-tours-group="summit">
-                      <h3 className="text-base font-semibold text-[var(--text-primary)]">Восхождение на вершину</h3>
-                      <ul className="landing-tours">{summit.map(renderCard)}</ul>
-                    </div>
-                  )}
-                  {other.length > 0 && (
-                    <div className="space-y-2" data-avachinsky-tours-group="other">
-                      <h3 className="text-base font-semibold text-[var(--text-primary)]">Перевал, вездеходы и облёты</h3>
-                      <ul className="landing-tours">{other.map(renderCard)}</ul>
-                    </div>
-                  )}
-                </div>
-              );
-            }
-            return (
-              <ul className={compact ? 'landing-tours landing-tours--rail' : 'landing-tours'}>
-                {tours.map(renderCard)}
-              </ul>
-            );
-          })()}
-          <Link className="underline text-sm" style={{ color: 'var(--ocean)' }} href="/catalog">Все туры в каталоге</Link>
+          <p className="text-sm" style={{ color: 'var(--text-secondary)' }} data-tours-note="">{tourBlockNote(landing.tours)}</p>
+          <TopicToursList
+            tours={tours.map(landingRow(landing.slug))}
+            {...(summitCount !== null
+              ? {
+                  visible: summitCount || undefined,
+                  visibleHeading: summitCount > 0 ? AVACHA_SUMMIT_HEADING : AVACHA_OTHER_HEADING,
+                  moreLabel: (n: number) => moreToursLabel(n, { about: summitCount > 0 ? AVACHA_OTHER_HEADING.toLowerCase() : null }),
+                }
+              : { moreLabel: (n: number) => moreToursLabel(n, { easy }) })}
+            orderNote={landingOrderNote(landing.slug)}
+            allHref={fishing ? '/hub/fishing' : '/catalog'}
+            allLabel={fishing ? 'Все рыболовные туры' : 'Все туры в каталоге'}
+            eagerFirstCover={!landingDesign(landing.slug).hero}
+          />
         </>
       )}
     </section>
@@ -293,12 +212,14 @@ export function LandingContent({ landing, tours, showH1 = true, beforeLead, afte
   const before = lifted.before;
   const after = lifted.after;
   const ids = headingIds([...before, ...after]);
-  const showTours = !middle && landing.tours.kind !== 'none';
+  // Подходящих туров нет — нет ни блока, ни пункта оглавления; null — «не загрузились», блок это говорит.
+  const showTours = !middle && landing.tours.kind !== 'none' && tours?.length !== 0;
   // Блок туров сразу под «Коротко» (design.toursAfterLead): «голова» — всё до первого H2
   // и в ней есть «Коротко»; иначе порядок прежний. H2 и id заголовков не меняются.
   const firstH2 = before.findIndex((b) => b.t === 'h2');
   const laterTours = showTours && !design.compact && typeof design.toursAfterH2 === 'number';
-  const headBlocks = showTours && !design.compact && (design.toursAfterLead || laterTours) && firstH2 > 0 ? before.slice(0, firstH2) : null;
+  const splitLead = (showTours && (design.toursAfterLead || laterTours)) || Boolean(design.afterLeadPhoto);
+  const headBlocks = splitLead && !design.compact && firstH2 > 0 ? before.slice(0, firstH2) : null;
   const toursFirst = headBlocks !== null && headBlocks.some(isLeadBlock);
   const lead = toursFirst ? headBlocks : null;
   const rest = toursFirst ? before.slice(firstH2) : before;
@@ -394,7 +315,7 @@ export function LandingContent({ landing, tours, showH1 = true, beforeLead, afte
             {flow && <LandingTours landing={landing} tours={tours} />}
           </>
         )}
-      {!lead && (middle ?? <LandingTours landing={landing} tours={tours} compact={!!design.compact} />)}
+      {!lead && (middle ?? <LandingTours landing={landing} tours={tours} />)}
       {flow && flowTail.length > 0 && (
         <LandingBody blocks={flowTail} ids={ids} callouts={callouts} figures={figures} openQa={firstQa} beforeSources={kuzmich && hasSources ? <LandingKuzmich /> : undefined} />
       )}

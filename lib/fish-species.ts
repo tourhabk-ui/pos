@@ -64,10 +64,6 @@ export interface FishSpecies extends FishCore {
   };
   /** Вопросы-ответы для нативных <details> и разметки FAQPage JSON-LD. */
   faq?: Array<{ question: string; answer: string }>;
-  /** Пояснение под заголовком «Туры на рыбалку» (например, честная подпись про туры на лососёвых). */
-  toursNote?: string;
-  /** Сколько туров видно на странице вида; не задано — три. */
-  toursShown?: number;
   /** Всегда включать эти id в блок «Другие виды» на странице текущего вида. */
   relatedSpeciesIds?: string[];
 }
@@ -366,9 +362,6 @@ export const FISH_SPECIES: FishSpecies[] = [
         { title: 'Красная книга Камчатки: Остроголовая форель', url: 'https://www.kamchatsky-krai.ru/geography/red-book-1/forel.htm' },
       ],
     },
-    toursNote: 'Это рыболовные туры на лососёвых, а не отдельный тур на форель. Условия по микиже уточняйте у оператора.',
-    // Три летних и три зимних: в тройке жребий дня оставлял бы то одни, то другие (#4713).
-    toursShown: 6,
     faq: [
       {
         question: 'Чем форель на Камчатке отличается от микижи?',

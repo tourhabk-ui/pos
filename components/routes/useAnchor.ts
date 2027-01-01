@@ -9,9 +9,11 @@
 
 import { useCallback, useRef, useState } from 'react';
 import type { GeoPoint } from './place-horizons';
+import { PKC } from '@/lib/places/distance-to-city';
 import { geolocationOnce } from '@/lib/geo/current-position';
 
-export const PK: GeoPoint = { lat: 53.0195, lng: 158.6505 };
+/** Та же точка, что на странице места: иначе плитка пишет 29 км, а страница — 30 (01.01). */
+export const PK: GeoPoint = PKC;
 const PK_LABEL = 'от Петропавловска';
 
 export function useAnchor(): { anchor: GeoPoint; label: string; requestGeo: () => void } {

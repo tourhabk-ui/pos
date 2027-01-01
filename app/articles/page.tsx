@@ -16,6 +16,7 @@ import { BookOpen, ArrowRight } from 'lucide-react';
 import { KamchatkaGuide } from '@/components/landings/KamchatkaGuide';
 import { Header } from '@/components/layout/Header';
 import { listArticles, listArticleLinks, groupByTopic, type Article } from '@/lib/articles/queries';
+import { articleHref } from '@/lib/articles/article-redirects';
 import { parseArticleMarkdown, shortAnswer } from '@/lib/articles/markdown';
 import { articlesHubIndexable, isArticleIndexable, NOINDEX_FOLLOW } from '@/lib/articles/noindex';
 import { defaultOgImages } from '@/lib/seo/og-image';
@@ -126,7 +127,7 @@ export default async function ArticlesIndexPage() {
                     return (
                     <Link
                       key={a.slug}
-                      href={`/articles/${a.slug}`}
+                      href={articleHref(a.slug)}
                       className="ds-card p-5 block transition-all duration-200 hover:bg-[var(--bg-hover)]"
                     >
                       <h3 className="text-lg font-bold text-[var(--text-primary)] mb-2">

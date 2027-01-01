@@ -74,7 +74,7 @@ describe('/svodka: голые ярлыки и дорога без названи
   });
 
   it('список не прочитан — остаётся «не удалось», а не пустой список', () => {
-    expect(svodkaPlanLines({ feedTitles: null }, kam('2026-12-22'))).toEqual({ titles: null, basis: null, vague: 0 });
+    expect(svodkaPlanLines({ feedTitles: null }, kam('2026-12-22'))).toEqual({ titles: null, basis: null, reopened: [], vague: 0 });
   });
 });
 

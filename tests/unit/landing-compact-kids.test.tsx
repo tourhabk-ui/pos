@@ -11,6 +11,10 @@ import { parseArticleMarkdown } from '@/lib/articles/markdown';
 
 // Числа туров — из каталога (28.12): семейного тура в этих данных нет.
 const kids = landingWithLiveText(landingBySlug('kamchatka-s-detmi'), [{ slug: 'splav-bystraya', title: 'Сплав по реке Быстрая', difficulty: 'easy', duration_hours: '12' }]);
+const TOUR = {
+  id: '1', slug: 'legkij', title: 'Лёгкий тур', base_price: '5000', price_unit: 'per_person', duration_hours: '5', difficulty: 'easy',
+  operator_name: 'К', operator_slug: null, operator_public: null, season_start: null, season_end: null, next_open_date: null, any_day_open: null,
+};
 const hrefs = (html: string) => new Set([...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]));
 const h2s = (html: string) => [...html.matchAll(/<h2[^>]*id="([^"]+)"/g)].map((m) => m[1]);
 
@@ -21,9 +25,9 @@ describe('компактная посадочная /kamchatka-s-detmi', () => {
     expect(landingDesign('kogda-ehat-na-kamchatku').compact).toBeUndefined();
   });
 
-  const compact = renderToStaticMarkup(<LandingContent landing={kids} tours={[]} showH1={false} kuzmich />);
+  const compact = renderToStaticMarkup(<LandingContent landing={kids} tours={[TOUR]} showH1={false} kuzmich />);
   // Тот же текст без флага: slug, которого нет в LANDING_DESIGN, даёт общий шаблон.
-  const plain = renderToStaticMarkup(<LandingContent landing={{ ...kids, slug: 'no-compact-probe' }} tours={[]} showH1={false} kuzmich />);
+  const plain = renderToStaticMarkup(<LandingContent landing={{ ...kids, slug: 'no-compact-probe' }} tours={[TOUR]} showH1={false} kuzmich />);
 
   it('ссылки общего шаблона целы, добавлены /emergency, /sos (EmergencyAction) и подпись автора кадра', () => {
     const a = hrefs(plain);

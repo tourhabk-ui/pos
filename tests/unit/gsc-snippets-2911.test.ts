@@ -12,10 +12,10 @@ describe('разница во времени: title с +9 и ответ «пол
   const l = landingBySlug('raznica-vo-vremeni-kamchatka-moskva');
   it('title и description в лимите, факты со страницы, H1 прежний', () => {
     // 26.12 сниппет обновлён (tests/unit/gsc-snippets-0312.test.ts): title со словами «во времени», в description вместо примера с полуднем — разделы страницы.
-    expect(l.title).toBe('Разница во времени: Камчатка и Москва — 9 часов');
+    expect(l.title).toBe('Время на Камчатке и разница с Москвой — 9 часов');
     expect((l.title + BRAND_SUFFIX).length).toBeLessThanOrEqual(TITLE_LIMIT);
     expect(l.description).toBe(
-      'Камчатка на 9 часов впереди Москвы (МСК+9, UTC+12) круглый год. Таблица разницы с городами России, прилёт из Москвы на следующий день и время для звонков.',
+      'Время на Камчатке — МСК+9 (UTC+12). Разница во времени между Камчаткой и Москвой — 9 часов зимой и летом. Таблица разницы с другими городами России.',
     );
     expect(l.description.length).toBeLessThanOrEqual(160);
     expect(l.h1).toBe('Разница во времени между Камчаткой и Москвой');
@@ -28,12 +28,12 @@ describe('каталог /routes: запрос «маршруты к вулка�
   it('BASE_METADATA и og/twitter — один title и одно description', () => {
     const src = readFileSync('app/routes/(list)/page.tsx', 'utf8');
     const meta = src.slice(src.indexOf('const BASE_METADATA'), src.indexOf('interface PageProps'));
-    expect(meta).toMatch(/title: 'Маршруты к вулканам Камчатки: какие лучше новичку'/);
+    expect(meta).toMatch(/title: 'Маршруты к вулканам Камчатки — длина и сложность'/);
     expect(meta).toMatch(
-      /Для первого вулкана обычно выбирают Авачинский или Горелый: оба близко к Петропавловску, сезон — июль–сентябрь\. Ограничения и маршруты к источникам и озёрам\./,
+      /Маршруты к вулканам Камчатки: сравните длину и сложность в каталоге\. Для первого вулкана обычно выбирают Авачинский или Горелый, сезон — июль–сентябрь\./,
     );
     expect(meta).not.toMatch(/лучшие/);
-    expect(meta.match(/Маршруты к вулканам Камчатки: какие лучше новичку/g)?.length).toBe(3);
+    expect(meta.match(/Маршруты к вулканам Камчатки — длина и сложность/g)?.length).toBe(3);
   });
 });
 

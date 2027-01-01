@@ -29,7 +29,8 @@
  *  - Google Search Console: GSC_SERVICE_ACCOUNT_JSON (ключ сервисного аккаунта, JSON)
  *    либо GSC_OAUTH_CLIENT_ID + GSC_OAUTH_CLIENT_SECRET + GSC_OAUTH_REFRESH_TOKEN;
  *  - запись на сайт: CRON_SECRET.
- * Нет ключа — источник пропускается с названной причиной, сохранённые данные не трогаются.
+ * Нет ключа — источник пропускается с названной причиной и предупреждением, сохранённые данные не трогаются.
+ * Такой пропуск не влияет на код выхода; ошибки API и записи завершают прогон с кодом 1.
  */
 import { createSign } from 'node:crypto';
 import type { Fetcher } from '@/lib/seo/webmaster-census';
@@ -428,6 +429,17 @@ export async function runDailyAuto(opts: AutoOptions): Promise<AutoResult> {
     }
   }
 
-  const ok = outcomes.every((o) => o.state === 'written' || o.state === 'dry');
+  const ok = outcomes.length > 0 && outcomes.every((o) => o.state === 'written' || o.state === 'dry' || o.state === 'skipped_no_key');
   return { ok, outcomes };
+}
+
+const SOURCE_LABEL = { google: 'Google', yandex: 'Яндекс', metrika: 'Метрика' } as const;
+
+/** Отсутствие ключа — предупреждение; остальные несобранные источники — ошибка. */
+export function finishDailyAuto(result: AutoResult, log: (line: string) => void = console.log): 0 | 1 {
+  for (const o of result.outcomes) {
+    if (o.state === 'skipped_no_key') log('::warning::' + SOURCE_LABEL[o.source] + ': не собрано — ' + o.text);
+    else if (o.state !== 'written' && o.state !== 'dry') log('::error::' + SOURCE_LABEL[o.source] + ': ' + o.text);
+  }
+  return result.ok && result.outcomes.every((o) => o.state === 'written' || o.state === 'dry' || o.state === 'skipped_no_key') ? 0 : 1;
 }

@@ -11,6 +11,8 @@
  * профиля-пятисотки.
  */
 
+import type { ContactChannel } from '@/lib/funnel/contact-channel';
+
 export interface ServiceItem {
   title: string;
   desc?: string;
@@ -32,6 +34,8 @@ export interface ContactItem {
   /** Ссылка-канал (Telegram, WhatsApp, MAX, сайт): подпись + адрес. */
   label?: string;
   href?: string;
+  /** Вид канала ссылки — для счёта нажатий; есть у каждой строки с `href`. */
+  channel?: ContactChannel;
   /** Пояснение мелким текстом под строкой — например, часы звонков. */
   note?: string;
 }
@@ -151,34 +155,34 @@ function contactsFromObject(o: Record<string, unknown>): ContactItem[] {
   if (phone2) out.push({ name: str(o.admin_name_2) || undefined, phone: phone2 });
 
   const tgc = telegramContactHref(o.telegram_contact);
-  if (tgc) out.push({ label: 'Написать в Telegram', href: tgc });
+  if (tgc) out.push({ label: 'Написать в Telegram', href: tgc, channel: 'telegram' });
 
   const tg = str(o.telegram_channel);
   if (tg.startsWith('https://t.me/')) {
-    out.push({ label: 'Telegram-канал', href: tg });
+    out.push({ label: 'Telegram-канал', href: tg, channel: 'telegram_channel' });
   }
 
   const wa = str(o.whatsapp).replace(/[^\d]/g, '');
   if (/^\d{10,15}$/.test(wa)) {
-    out.push({ label: 'WhatsApp', href: `https://wa.me/${wa}` });
+    out.push({ label: 'WhatsApp', href: `https://wa.me/${wa}`, channel: 'whatsapp' });
   }
 
   const max = maxProfileHref(o.max);
-  if (max) out.push({ label: 'Написать в MAX', href: max });
+  if (max) out.push({ label: 'Написать в MAX', href: max, channel: 'max' });
 
   const tiktok = str(o.tiktok).replace(/^@/, '');
   if (/^[\w.]{2,24}$/.test(tiktok)) {
-    out.push({ label: 'TikTok', href: `https://www.tiktok.com/@${tiktok}` });
+    out.push({ label: 'TikTok', href: `https://www.tiktok.com/@${tiktok}`, channel: 'video' });
   }
 
   const email = str(o.email);
   if (/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(email)) {
-    out.push({ label: email, href: `mailto:${email}` });
+    out.push({ label: email, href: `mailto:${email}`, channel: 'email' });
   }
 
   const site = str(o.website);
   if (/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}/i.test(site)) {
-    out.push({ label: 'Сайт оператора', href: site });
+    out.push({ label: 'Сайт оператора', href: site, channel: 'site' });
   }
 
   const address = str(o.address);

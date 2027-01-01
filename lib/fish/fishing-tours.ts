@@ -21,6 +21,8 @@ export interface FishingTour {
   price_unit?: string | null;
   /** Свой снимок тура (lib/tours/hero-image), только с нашего адреса; нет — null. */
   cover?: string | null;
+  /** Записанный автор этой обложки (`partners.gallery_credits`); записи нет — null. */
+  cover_credit?: string | null;
   /** Виды, которые тур называет сам (название и описание, detectFishSpecies). */
   named_species?: string[];
   operator_name: string;
@@ -44,7 +46,7 @@ export async function getFishingTours(limit = 6): Promise<FishingTour[]> {
     const result = await query<FishingTour & { fish_text: string | null }>(`
       SELECT ot.id::int, ot.slug, ot.title, ot.base_price::float, ot.price_unit,
              CONCAT_WS(' ', ot.title, ot.short_description, ot.description) AS fish_text,
-             ${tourHeroImageSql('ot')} AS cover,
+             ${tourHeroImageSql('ot')} AS cover, p.gallery_credits ->> ${tourHeroImageSql('ot')} AS cover_credit,
              ot.duration_hours::float,
              ot.multi_day_count::int,
              p.name AS operator_name, p.slug AS operator_slug, p.is_public AS operator_public,

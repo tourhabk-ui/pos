@@ -9,7 +9,7 @@
  * Reorder подменён прослойкой: она отдаёт тесту onReorder группы и onDragEnd
  * карточки — те самые обработчики, которые зовёт framer-motion.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
 import { render, screen, fireEvent, cleanup, within, act } from '@testing-library/react';
 import React from 'react';
 import { NextRequest } from 'next/server';
@@ -77,8 +77,12 @@ vi.mock('@/lib/planner', () => ({
 }));
 
 import { PlannerClient } from '@/app/planner/_PlannerClient';
+import { loadDayDragKit } from '@/components/planner/day-drag-kit';
 import { GET as gpxGET } from '@/app/api/trips/[id]/gpx/route';
 import { GET as shareGET } from '@/app/api/trips/share/[token]/route';
+
+// Перетаскивание дней грузится отдельно (planner-lazy-weight): здесь — заранее.
+beforeAll(async () => { await loadDayDragKit(); });
 
 const day = (n: number, type: string, title: string, extra: Record<string, unknown> = {}) => ({
   day: n, type, zone: 'avachinsky', title, description: '', activityType: type === 'activity' ? 'volcano' : type,

@@ -172,6 +172,12 @@ jobs:
             echo "::error::Уборка ответила сухим прогоном — строки за сроком остались."
             exit 1
           fi
+          # Итог ИИ-программ по суткам (#4947) досчитывается тем же вызовом до уборки.
+          jq -c '.agent_clients' /tmp/purge.json
+          if [ "$(jq -r '.agent_clients.state // "нет ответа"' /tmp/purge.json)" != "done" ]; then
+            echo "::error::Итог ИИ-программ по суткам не досчитан: $(jq -c '.agent_clients' /tmp/purge.json)"
+            exit 1
+          fi
           MORE=$(jq -r '[.rows[]? | select(.more == true) | .table] | join(", ")' /tmp/purge.json)
           if [ -n "$MORE" ]; then
             echo "::warning::Не уложилось в один прогон, остаток уберёт следующий: $MORE"

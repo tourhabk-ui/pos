@@ -14,7 +14,7 @@
  *   — корень экрана стоит под шапкой сайта (полоса «План / Карта» лежала
  *     поверх её иконок), и панель шагов поднимает кнопку «Подобрать тур».
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
 import React from 'react';
 import { readFileSync } from 'node:fs';
@@ -30,8 +30,12 @@ vi.mock('@/hooks/useMyReferralCode', () => ({ useMyReferralCode: () => null }));
 vi.mock('@/lib/funnel/beacon', () => ({ funnelBeacon: vi.fn() }));
 
 import { PlannerClient } from '@/app/planner/_PlannerClient';
+import { loadDayDragKit } from '@/components/planner/day-drag-kit';
 
 import { PLANNER_HEADER_OFFSET, PAGE_ACTION_BAR_VAR } from '@/app/planner/planner-layout';
+
+// Перетаскивание дней грузится отдельно (planner-lazy-weight): здесь — заранее.
+beforeAll(async () => { await loadDayDragKit(); });
 
 const ROOT = process.cwd();
 const read = (p: string) => readFileSync(join(ROOT, p), 'utf-8');

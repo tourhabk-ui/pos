@@ -84,7 +84,7 @@ describe('форма не молчит', () => {
     expect(screen.getByRole('button', { name: /Собрать чек-лист/ })).toBeDisabled();
     expect(screen.getByText('Выберите маршрут из списка и дату поездки')).toBeTruthy();
     fireEvent.focus(screen.getByLabelText('Маршрут'));
-    await waitFor(() => expect(screen.getByText('Популярные маршруты')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('Маршруты из каталога')).toBeTruthy());
     expect(fetchMock).toHaveBeenCalledWith('/api/routes?kind=route&sort=recommended&limit=6');
     fireEvent.click(screen.getByRole('button', { name: 'Вулкан Авачинский' }));
     expect(screen.getByText('Укажите дату поездки')).toBeTruthy();

@@ -91,11 +91,11 @@ function renderToOrMarkup(): string {
 }
 
 describe('перелинковка на готовые страницы, без ложных каноникалов', () => {
-  it('старая статья «когда ехать» уже объявляет каноническим хаб, редиректа нет', () => {
+  it('старая статья «когда ехать» постоянно перенаправляется на хаб', () => {
     expect(LANDING_CANONICAL['/articles/kogda-luchshe-ehat-na-kamchatku']).toBe('/kogda-ehat-na-kamchatku');
     expect(LANDING_CROSS_LINKS['/articles/kogda-luchshe-ehat-na-kamchatku']?.href).toBe('/kogda-ehat-na-kamchatku');
     const config = readFileSync(join(root, 'next.config.js'), 'utf-8');
-    expect(config).not.toMatch(/kogda-luchshe-ehat-na-kamchatku/);
+    expect(config).toContain("{ source: '/articles/kogda-luchshe-ehat-na-kamchatku', destination: '/kogda-ehat-na-kamchatku', statusCode: 301 },");
   });
 
   it('хаб «когда ехать» ссылается на статью про зиму и на горячие источники', () => {

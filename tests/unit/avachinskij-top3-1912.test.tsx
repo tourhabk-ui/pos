@@ -139,7 +139,7 @@ describe('/voshozhdenie-na-avachinskij-vulkan — топ-3 SEO + UX (19.12)', ()
     expect(closed.safety.tone).toBe('danger');
   });
 
-  it('рендерит живую плашку, 7 параметров, 2 подгруппы туров и 8 <details> FAQ', () => {
+  it('рендерит живую плашку, 7 параметров, вершина видна, перевал под раскрытием, 8 <details> FAQ', () => {
     const base = landingBySlug('voshozhdenie-na-avachinskij-vulkan');
     const tours = [
       mkTour('zaporozhets-avacha-voskhozhdenie', { title: 'Восхождение на Авачинский вулкан', base_price: '18000', duration_hours: '13' }),
@@ -162,9 +162,16 @@ describe('/voshozhdenie-na-avachinskij-vulkan — топ-3 SEO + UX (19.12)', ()
     expect(container.querySelector('[data-avachinsky-live-status]')).toBeTruthy();
     expect(container.querySelector('[data-avachinsky-params]')).toBeTruthy();
     expect(container.querySelectorAll('[data-avachinsky-params] dt').length).toBe(7);
-    expect(container.querySelector('[data-avachinsky-tours-group="summit"]')?.textContent).toContain('Восхождение на вершину');
-    expect(container.querySelector('[data-avachinsky-tours-group="other"]')?.textContent).toContain('Перевал, вездеходы и облёты');
-    expect(container.querySelectorAll('details').length).toBe(8);
+    const block = container.querySelector('[data-landing-tours]')!;
+    expect(block.querySelector('h3')?.textContent).toBe('Восхождение на вершину');
+    const shown = block.querySelector('[data-tours-shown]')!;
+    expect(shown.textContent).toContain('Восхождение на Авачинский вулкан');
+    // Поездка на перевал не читается восхождением: она под раскрытием со своими словами.
+    expect(shown.textContent).not.toContain('Два вулкана');
+    const more = block.querySelector('[data-tours-more]')!;
+    expect(more.querySelector('summary')?.textContent).toBe('Ещё 1 тур: перевал, вездеходы и облёты');
+    expect(more.textContent).toContain('Два вулкана');
+    expect([...container.querySelectorAll('details')].filter((d) => !block.contains(d))).toHaveLength(8);
     expect(container.textContent).toContain('18 000 ₽');
     expect(container.innerHTML).toContain('href="/weather/avachinsky"');
     expect(container.innerHTML).toContain('href="/svodka"');

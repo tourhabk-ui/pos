@@ -40,6 +40,7 @@ import { A2A_EXTERNAL_PARAMS, a2aExternalSql } from '@/lib/a2a/agent-kind';
 import { A2A_CLIENT_REFUSAL_CODES } from '@/lib/a2a/client-refusal-codes';
 import { KUZMICH_ANSWER_ACTION } from '@/lib/kuzmich/answer-ceiling';
 import { SEAT_ANSWER_BOOKING_SOURCE } from '@/lib/funnel/steps';
+import { LIVE_TOURIST, SUSPECTED_MIN_REPEATS, SUSPECTED_ROWS, suspectedCte } from '@/lib/analytics/suspected-bot';
 
 export type { Metric, DaySummary } from '@/lib/analytics/day-summary-types';
 import type { Metric, DaySummary, SummaryDays, SummaryKey } from '@/lib/analytics/day-summary-types';
@@ -93,6 +94,21 @@ const dailyUnique = (col: string, hash: string) => `COUNT(DISTINCT ((${col} AT T
  */
 export const SELF_MARKED_SINCE = '2026-10-03';
 
+/**
+ * Люди за двое окон по правилу «живой турист» (#4944) — тому же, что у Пульса,
+ * дайджеста и вкладки «Люди» журнала. «Роботы» — всё, что не живой турист и не
+ * свой: боты, аномалия по адресу и подозрение на автоматику.
+ * $1 — начало вчера, $2 — начало сегодня, $3 — сейчас, $4 — порог повтора.
+ */
+export const PEOPLE_DAY_SQL = `${suspectedCte('$1::timestamptz', '$4')}
+  SELECT ${DAY_OF('created_at', '$2')} AS d,
+         ${dailyUnique('created_at', 'visitor_hash')} AND ${LIVE_TOURIST})::int AS visitors,
+         COUNT(*) FILTER (WHERE ${LIVE_TOURIST})::int                                AS views,
+         COUNT(*) FILTER (WHERE NOT ${LIVE_TOURIST} AND NOT is_self)::int            AS bot_views
+    FROM ${SUSPECTED_ROWS}
+   WHERE created_at >= $1::timestamptz AND created_at <= $3::timestamptz
+   GROUP BY 1`;
+
 /** Самая ранняя запись каждого числа. У заявок — вид, который пишется последним. */
 export const STARTS_SQL = `SELECT
     (SELECT MIN(created_at) FROM page_views) AS people,
@@ -141,14 +157,8 @@ export async function readDaySummary(now: Date = new Date(), days: SummaryDays =
   const [people, mcp, a2a, kuzmich, requests, drafts, starts] = await Promise.all([
     settle('люди', async () => {
       const { rows } = await pool.query<{ d: Day; visitors: number; views: number; bot_views: number }>(
-        `SELECT ${DAY_OF('created_at', '$2')} AS d,
-                ${dailyUnique('created_at', 'visitor_hash')} AND is_bot = FALSE AND is_self = FALSE)::int AS visitors,
-                COUNT(*) FILTER (WHERE is_bot = FALSE AND is_self = FALSE)::int                     AS views,
-                COUNT(*) FILTER (WHERE is_bot = TRUE)::int                                          AS bot_views
-           FROM page_views
-          WHERE created_at >= $1::timestamptz AND created_at <= $3::timestamptz
-          GROUP BY 1`,
-        [w.from, w.split, w.to],
+        PEOPLE_DAY_SQL,
+        [w.from, w.split, w.to, SUSPECTED_MIN_REPEATS],
       );
       return pick(rows, { visitors: 0, views: 0, bot_views: 0 }, (r) => ({ visitors: r.visitors, views: r.views, bot_views: r.bot_views }));
     }),
