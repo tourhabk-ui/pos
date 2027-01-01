@@ -50,5 +50,5 @@ export async function saveRegionMap(
   const bytes = files.reduce((sum, f) => sum + (f.bytes ?? 0), 0);
   const res = await topUpPacks(files, (missing) => onPlan(urls, missing), onProgress);
   if (!res.ok) return res;
-  return { ok: true, urls, bytes, failed: res.failed.length };
+  return { ok: true, urls, bytes, failed: res.missing };
 }

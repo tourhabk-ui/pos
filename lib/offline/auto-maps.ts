@@ -15,8 +15,7 @@
  *   - прежняя карта стирается после того, как легла новая, а не до.
  */
 import type { RegionPack } from '@/lib/map/field-base-map';
-import { evenSample } from '@/lib/offline/coverage';
-import { deletePackUrls, otherPackHolders, releasablePackUrls, savedRouteMaps } from '@/lib/offline/pack-ownership';
+import { deletePackUrls, otherPackHolders, packSample, releasablePackUrls, savedRouteMaps } from '@/lib/offline/pack-ownership';
 import { topUpPacks } from '@/lib/offline/pack-topup';
 import { routeFactsKey, saveRouteFacts } from '@/lib/offline/route-facts';
 import { planRouteMap } from '@/lib/offline/route-map-save';
@@ -144,7 +143,7 @@ async function save(routeId: string, regionPacks: readonly RegionPack[]): Promis
   const record = (failedFiles: number, persisted: boolean, at: number): SavedMapRecord => ({
     at, tiles: plan.tiles, mb: plan.mb, zooms: plan.zooms, droppedZooms: plan.dropped,
     coverage: plan.coverage, bufferKm: plan.bufferKm, persisted,
-    sampleUrls: evenSample(plan.urls, SAVED_PROBE_SIZE), failedFiles,
+    sampleUrls: packSample(plan.urls, SAVED_PROBE_SIZE), failedFiles,
     auto: { title: plan.facts?.title ?? null, seenAt: Date.now(), files: plan.files.map((f) => [f.url, f.bytes]) },
   });
   // Пока качали, человек мог сохранить карту кнопкой: её запись главнее.
@@ -162,7 +161,7 @@ async function save(routeId: string, regionPacks: readonly RegionPack[]): Promis
     if (!before && readRecord(routeId)?.auto) localStorage.removeItem(savedMapKey(routeId));
     return { state: 'failed', note: res.error };
   }
-  const rec = record(res.failed.length, res.persisted, res.downloaded > 0 || !before ? Date.now() : before.at);
+  const rec = record(res.missing, res.persisted, res.downloaded > 0 || !before ? Date.now() : before.at);
   if (!write(rec)) return { state: 'manual' };
   if (plan.facts) saveRouteFacts(plan.facts);
   for (const old of autoMapsToEvict(listAutoMaps())) await removeAutoMap(old.routeId);

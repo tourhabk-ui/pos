@@ -8,7 +8,7 @@
  * а не файлами без хозяина.
  */
 import { missingFromCache } from '@/lib/offline/map-freshness';
-import { downloadPackFiles, totalMb, type PackDownloadResult } from '@/lib/offline/pack-download';
+import { downloadPackFiles, totalMb } from '@/lib/offline/pack-download';
 import type { PackFile } from '@/lib/offline/pack-files';
 import { preparePackStorage, type RouteMapProgress } from '@/lib/offline/route-map-save';
 
@@ -16,7 +16,7 @@ import { preparePackStorage, type RouteMapProgress } from '@/lib/offline/route-m
 export type WeighedFile = PackFile & { bytes: number | null };
 
 export type TopUpResult =
-  | { ok: true; persisted: boolean; downloaded: number; failed: PackDownloadResult['failed'] }
+  | { ok: true; persisted: boolean; downloaded: number; /** Сколько файлов карты в телефоне нет. */ missing: number }
   | { ok: false; error: string };
 
 export async function topUpPacks(
@@ -44,5 +44,7 @@ export async function topUpPacks(
   if (todo.length > 0 && res.saved === 0) {
     return { ok: false, error: `Карта не сохранилась: ${res.failed[0]?.why ?? 'причина неизвестна'}` };
   }
-  return { ok: true, persisted: room.persisted, downloaded: res.saved, failed: res.failed };
+  // Сверка в конце, по кэшу: пока качали, общую с соседом клетку могли удалить.
+  const after = await missingFromCache(files);
+  return { ok: true, persisted: room.persisted, downloaded: res.saved, missing: Math.max(res.failed.length, after?.missing.length ?? 0) };
 }

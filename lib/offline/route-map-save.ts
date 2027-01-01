@@ -22,7 +22,7 @@
 import { planPackFiles, type PackFile } from '@/lib/offline/pack-files';
 import { measurePackFiles, downloadPackFiles, totalMb, type PackDownloadResult } from '@/lib/offline/pack-download';
 import { savedMapKey, requestPersistentStorage, SAVED_PROBE_SIZE, type SavedMapRecord } from '@/lib/offline/saved-map';
-import { evenSample } from '@/lib/offline/coverage';
+import { packSample } from '@/lib/offline/pack-ownership';
 import type { RegionPack, ViewBounds } from '@/lib/map/field-base-map';
 import { routeFactsFromBundle, saveRouteFacts, type RouteFacts } from '@/lib/offline/route-facts';
 
@@ -249,7 +249,7 @@ export async function saveRouteMap(
       at: Date.now(), tiles: plan.tiles, mb: Math.round(res.bytes / 1e6) || plan.mb,
       zooms: plan.zooms, droppedZooms: plan.dropped,
       coverage: plan.coverage, bufferKm: plan.bufferKm, persisted,
-      sampleUrls: evenSample(plan.urls, SAVED_PROBE_SIZE),
+      sampleUrls: packSample(plan.urls, SAVED_PROBE_SIZE),
       failedFiles: res.failed.length,
     };
     // Приватный режим отказывает в записи, а карта при этом уже сохранена —
