@@ -21,7 +21,7 @@ export default function CategoriesStrip({ categories }: { categories: CategoryLi
         <Link
           key={c.slug}
           href={`/routes/${c.slug}`}
-          className="shrink-0 rounded-full border border-[var(--border)] bg-[var(--bg-hover)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition-all duration-200 hover:border-[var(--ocean)] hover:text-[var(--ocean)]"
+          className="inline-flex min-h-[44px] shrink-0 items-center rounded-full border border-[var(--border)] bg-[var(--bg-hover)] px-4 text-sm font-medium text-[var(--text-primary)] transition-all duration-200 hover:border-[var(--ocean)] hover:text-[var(--ocean)]"
         >
           {c.name}
         </Link>

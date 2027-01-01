@@ -3,7 +3,7 @@ import { ArrowRight, BedDouble, Bus, CalendarCheck, CalendarX, MessageSquareText
 import type { Plate } from '@/app/_home/data';
 import { plateFacts, HOME_PLATES_ORDER_NOTE, HOME_TOURS_PHOTO_NOTE } from '@/lib/home/plate-facts';
 import { activityLabel } from '@/lib/tours/labels';
-import { photoSrc } from '@/lib/images/variant';
+import { photoSrc, photoSrcSet } from '@/lib/images/variant';
 import { AVAILABILITY_LABEL } from '@/lib/tours/catalog-availability';
 import { ANY_DATE_LINE } from '@/lib/tours/request-window';
 import { tourPath } from '@/lib/tours/tour-url';
@@ -62,6 +62,12 @@ function startsSame(about: string | null | undefined, description: string): bool
   return !!about && norm(about) === norm(description);
 }
 
+/**
+ * Телефон качал копию 1280 на 306 КБ для кадра в 358 точек (01.01). С md кадр
+ * стоит колонкой высотой от 400: снимок 16:10 под неё шире самой колонки.
+ */
+const FEATURED_SIZES = '(max-width: 767px) calc(100vw - 32px), 800px';
+
 function Featured({ p }: { p: Plate }) {
   const f = plateFacts(p);
   const activity = p.category && p.category !== 'tour' ? activityLabel(p.category) : null;
@@ -87,6 +93,8 @@ function Featured({ p }: { p: Plate }) {
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={photoSrc(p.imageUrl, 1280)}
+            srcSet={photoSrcSet(p.imageUrl)}
+            sizes={FEATURED_SIZES}
             alt={p.title}
             width={1280}
             height={800}
