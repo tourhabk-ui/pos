@@ -68,5 +68,7 @@ export async function saveRegionMap(
   if (todo.length > 0 && res.saved === 0) {
     return { ok: false, error: `Карта не сохранилась: ${res.failed[0]?.why ?? 'причина неизвестна'}` };
   }
-  return { ok: true, urls, bytes, failed: res.failed.length };
+  // Сверка в конце, по кэшу: пока качали, общую с соседом клетку могли удалить.
+  const after = await missingFromCache(files);
+  return { ok: true, urls, bytes, failed: Math.max(res.failed.length, after?.missing.length ?? 0) };
 }

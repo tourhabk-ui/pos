@@ -209,6 +209,11 @@ export function useOfflineRegion(regionId: RegionId): UseOfflineRegionReturn {
   }, [regionId]);
 
   const remove = useCallback(async () => {
+    // Закачка идёт и после ухода с экрана: удалённое она положила бы обратно.
+    if (running.has(regionId)) {
+      setError('Регион ещё скачивается. Удалить его можно, когда закачка кончится.');
+      return;
+    }
     try {
       // ── 1. Тайлы. Основной объём региона — от 6 до 22 МБ (записи до 28.08), и до 22.08.2026
       //    они не удалялись НИКОГДА: команда service worker'у отвечала

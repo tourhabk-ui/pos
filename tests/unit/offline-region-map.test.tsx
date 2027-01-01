@@ -13,8 +13,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import type { RegionMeta } from '@/lib/offline/db';
 import { REGIONS, REGIONS_LIST } from '@/lib/geo/regions';
 import { regionMapFiles } from '@/lib/offline/region-map-save';
-import { packOfUrl, releasablePackUrls } from '@/lib/offline/pack-ownership';
-import { evenSample } from '@/lib/offline/coverage';
+import { packOfUrl, packSample, releasablePackUrls } from '@/lib/offline/pack-ownership';
+import { builtRegionPacks } from '@/lib/map/field-base-map';
+import { planPackFiles } from '@/lib/offline/pack-files';
 import { savedMapKey, SAVED_PROBE_SIZE } from '@/lib/offline/saved-map';
 
 const db = vi.hoisted(() => ({ regions: new Map<string, unknown>(), routes: 0, packs: [] as unknown[] }));
@@ -164,11 +165,40 @@ describe('удаление не отнимает карту у соседа', ()
     expect([...cached.keys()].some((u) => u.includes('cell-52n158e.terrain'))).toBe(false);
   });
 
-  it('проба записи задевает каждую клетку любого региона', () => {
-    for (const r of REGIONS_LIST) {
-      const urls = regionMapFiles(r.id).map((f) => f.url);
-      expect(new Set(evenSample(urls, SAVED_PROBE_SIZE).map(packOfUrl)), r.id).toEqual(new Set(urls.map(packOfUrl)));
-    }
+  it('проба записи называет каждую клетку — хоть всего края', () => {
+    const krai = planPackFiles({ south: 50, west: 155, north: 65, east: 175 }, builtRegionPacks('/'))!;
+    const urls = krai.files.map((f) => f.url);
+    expect(krai.packs.length).toBeGreaterThan(SAVED_PROBE_SIZE);
+    expect(new Set(packSample(urls, SAVED_PROBE_SIZE).map(packOfUrl))).toEqual(new Set(urls.map(packOfUrl)));
+  });
+
+  it('пока регион качается, его не удалить: закачка положила бы файлы обратно', async () => {
+    let go = () => {};
+    const gate = new Promise<void>((r) => { go = r; });
+    const real = fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>;
+    vi.stubGlobal('fetch', vi.fn(async (u: string, i?: RequestInit) => { if (!i?.headers && u.startsWith('/map-packs')) await gate; return real(u, i); }));
+    const first = await card();
+    press(/Скачать/);
+    await waitFor(() => expect(db.regions.has(ID)).toBe(true));
+    first.unmount();
+    await card();
+    await waitFor(() => screen.getByRole('button', { name: /Удалить/ }));
+    press(/Удалить/);
+    await waitFor(() => expect(screen.getByText(/Регион ещё скачивается/)).toBeTruthy());
+    expect(db.regions.has(ID)).toBe(true);
+    go();
+    await waitFor(() => expect((db.regions.get(ID) as RegionMeta).tilesFailed).toBe(0));
+  });
+
+  it('общую клетку удалили, пока качалось остальное, — «не полностью», а не «готово»', async () => {
+    const shared = files(ID).find((u) => u.includes('cell-53n158e.vector'))!;
+    cached.set(shared, new Response('x'));
+    const real = fetch as unknown as (u: string, i?: RequestInit) => Promise<Response>;
+    vi.stubGlobal('fetch', vi.fn(async (u: string, i?: RequestInit) => { if (!i?.headers) cached.delete(shared); return real(u, i); }));
+    await card();
+    press(/Скачать/);
+    await waitFor(() => expect(screen.getByText('Скачан не полностью')).toBeTruthy());
+    expect((db.regions.get(ID) as RegionMeta).tilesFailed).toBe(1);
   });
 
   it('чужой адрес не стирается', () => {

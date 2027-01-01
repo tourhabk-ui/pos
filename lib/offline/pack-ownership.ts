@@ -5,11 +5,12 @@
  * делят клетки: обзор края нужен всем, клетка 53°/158° — и Авачинской группе,
  * и Налычеву. Держим КЛЕТКАМИ, а не файлами: запись о карте маршрута хранит не
  * весь список адресов, а пробу (`sampleUrls`, до 24), и сверка по точным
- * адресам сочла бы непопавший в пробу файл ничьим. В пробу попадает хотя бы
- * один файл каждой клетки — их у клетки не меньше пяти подряд.
+ * адресам сочла бы непопавший в пробу файл ничьим. Хотя бы один файл каждой
+ * клетки кладёт в пробу `packSample`.
  *
  * Ошибка в сторону «оставить» дешевле: лишнее место против дыры в карте в поле.
  */
+import { evenSample } from '@/lib/offline/coverage';
 import { PACK_CACHE_NAME } from '@/lib/offline/pack-files';
 import { parseSavedMap, SAVED_MAP_PREFIX } from '@/lib/offline/saved-map';
 
@@ -17,6 +18,13 @@ import { parseSavedMap, SAVED_MAP_PREFIX } from '@/lib/offline/saved-map';
 export function packOfUrl(url: string): string | null {
   const m = /\/map-packs\/([^/?.]+)/.exec(url);
   return m ? m[1] : null;
+}
+
+/** Проба для записи о карте: ровная выборка и по файлу на каждую клетку — по ней видно, чьи клетки держит запись. */
+export function packSample(urls: readonly string[], size: number): string[] {
+  const first = new Map<string, string>();
+  for (const u of urls) { const p = packOfUrl(u); if (p && !first.has(p)) first.set(p, u); }
+  return [...new Set([...evenSample([...urls], size), ...first.values()])];
 }
 
 /** Адреса уходящего, чьи пакеты не держит никто из остающихся. */

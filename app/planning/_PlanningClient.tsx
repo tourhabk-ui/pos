@@ -45,6 +45,7 @@ import { addCrumb, parseCrumbs, serializeCrumbs, crumbsKey, isLegacyCrumbsKey, t
 import { connectorLine, CONNECTOR_TITLES, TRAIL_TITLE, trackLine, calculatedLine } from '@/lib/map/line-standard';
 import { builtRegionPacks, chooseFieldBaseMap, fieldMapStartCenter } from '@/lib/map/field-base-map';
 import type { PackFile } from '@/lib/offline/pack-files';
+import { packSample } from '@/lib/offline/pack-ownership';
 import { planRouteMap, saveRouteMap } from '@/lib/offline/route-map-save';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { coverageNotice, parsePackManifest } from '@/lib/map/pack-manifest';
@@ -61,7 +62,7 @@ import {
   type SavedMapRecord,
 } from '@/lib/offline/saved-map';
 import {
-  probeCoverage, coverageLabel, coverageIsShort, evenSample, type CoverageReport,
+  probeCoverage, coverageLabel, coverageIsShort, type CoverageReport,
 } from '@/lib/offline/coverage';
 import { MCHS_ONLINE_FORM_URL } from '@/lib/safety/mchs-registration';
 import { alertSeverityWord } from '@/lib/safety/severity-words';
@@ -1145,7 +1146,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
       tiles: mapPlan ? {
         total: mapPlan.tiles, failed: failedTiles, droppedZooms: mapPlan.dropped,
         coverage: mapPlan.coverage, bufferKm: mapPlan.bufferKm, mb: mapPlan.mb,
-        sampleUrls: evenSample(mapPlan.urls, SAVED_PROBE_SIZE),
+        sampleUrls: packSample(mapPlan.urls, SAVED_PROBE_SIZE),
       } : null,
       safety,
       storage: { persistent: persisted },
