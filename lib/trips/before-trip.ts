@@ -25,7 +25,7 @@ import { KVERT_POLL_STALE_MS } from '@/lib/kuzmich/volcano-tool';
 import { CORRIDOR_VOLCANO_KM } from '@/lib/safety/corridor';
 import { isOfferingNote, MCHS_UNREAD_NOTE } from '@/lib/safety/mchs-bulletin';
 import { isVolcanoObservationStale, volcanoObservationDate } from '@/lib/services/safety/kvert-vona';
-import { readDayForecast } from './day-fresh';
+import { FORECAST_HORIZON_DAYS, readDayForecast } from './day-fresh';
 import { BEFORE_TRIP_DAYS, type BeforeTrip, type BeforeTripDay, type TripDayForecast } from './trip-now-types';
 
 export const VOLCANO_CODES_UNREAD_NOTE =
@@ -85,14 +85,14 @@ function pointOf(d: BeforeTripPlanDay): [number, number] | null {
 
 const iso = (v: Date | string | null): string | null => (v instanceof Date ? v.toISOString() : v);
 
-/** Вулканы с опасным кодом; null — не прочитаны, реестр пуст или опрос KVERT стоит. */
+/** Вулканы с опасным кодом; null — не прочитаны, реестр пуст (`polled` = 0) или опрос KVERT стоит. */
 async function dangerousVolcanoes(
   query: SafetyRefreshDeps['parkQuery'], nowMs: number,
 ): Promise<Array<{ lat: number; lng: number; line: string }> | null> {
   try {
     const { rows } = await query<VolcanoCodeRow>(VOLCANO_CODES_SQL, []);
     const polled = Math.max(0, ...rows.map((r) => Date.parse(iso(r.updated_at) ?? '') || 0));
-    if (rows.length === 0 || nowMs - polled > KVERT_POLL_STALE_MS) return null;
+    if (nowMs - polled > KVERT_POLL_STALE_MS) return null;
     return rows.filter((r) => CODE_WORD[r.acc]).map((r) => {
       const observed = iso(r.observed_at);
       const old = isVolcanoObservationStale(observed, nowMs)
@@ -116,7 +116,12 @@ export function daysBeforeTrip(arrival: string | null, today: string): number | 
 
 /** Собрать «Перед выездом»; null — ещё рано, поездка идёт или прошла, дат нет. */
 export async function loadBeforeTrip(
-  plan: { arrival_date: string | null; days: readonly BeforeTripPlanDay[] },
+  plan: {
+    arrival_date: string | null;
+    days: readonly BeforeTripPlanDay[];
+    /** Прогнозы, которые страница уже прочитала по точке дня, — второй раз их не спрашиваем. */
+    weather?: Readonly<Record<string, TripDayForecast>>;
+  },
   deps: BeforeTripDeps = defaultBeforeTripDeps(),
 ): Promise<BeforeTrip | null> {
   const now = deps.now();
@@ -138,16 +143,19 @@ export async function loadBeforeTrip(
   const [safety, volcanoes, forecasts] = await Promise.all([
     refreshDatedSafety(copies as unknown as DayPlan[], arrival, copies.map((c) => c.day), true, deps.safety),
     dangerousVolcanoes(deps.safety.parkQuery, now.getTime()),
-    Promise.all(dated.map(({ d, date }) => {
+    Promise.all(dated.map(async ({ d, day, date }): Promise<Pick<BeforeTripDay, 'weather' | 'weather_state'>> => {
       const point = pointOf(d);
-      return point ? deps.forecast(point, date, today) : Promise.resolve(null);
+      if (!point) return { weather: null, weather_state: 'no_point' };
+      if (Date.parse(date) - Date.parse(today) >= FORECAST_HORIZON_DAYS * 86_400_000) return { weather: null, weather_state: 'later' };
+      const weather = (d.weatherPoint ? undefined : plan.weather?.[String(day)]) ?? await deps.forecast(point, date, today);
+      return { weather, weather_state: weather ? 'ok' : 'unavailable' };
     })),
   ]);
 
   const days = dated.map(({ d, day, title, date }, i): BeforeTripDay => {
     const point = pointOf(d);
     return {
-      day, date, title, weather: forecasts[i], no_point: point === null, warnings: copies[i].dayWarnings,
+      day, date, title, ...forecasts[i], warnings: copies[i].dayWarnings,
       volcanoes: point === null ? [] : (volcanoes ?? [])
         .filter((v) => distanceKm({ lat: point[0], lng: point[1] }, v) <= CORRIDOR_VOLCANO_KM).map((v) => v.line),
     };

@@ -107,10 +107,13 @@ export interface BeforeTripDay {
   day: number;
   date: string;
   title: string;
-  /** Прогноз на дату; null — не получен (`no_point: false`) или спросить не о чем (`no_point: true`). */
+  /** Прогноз на дату; есть только при `weather_state: 'ok'`. */
   weather: TripDayForecast | null;
-  /** Точка дня не записана: погода и вулканы рядом не сверены. */
-  no_point: boolean;
+  /**
+   * `later` — дата дальше горизонта прогноза; `unavailable` — в горизонте, но
+   * не получен; `no_point` — точка дня не записана, и вулканы рядом тоже не сверены.
+   */
+  weather_state: 'ok' | 'later' | 'unavailable' | 'no_point';
   /** Закрытия парков, штормовые и паводковые предупреждения, сводки МЧС на этот день. */
   warnings: string[];
   /** Вулканы рядом с точкой дня, у которых код оранжевый или красный. */

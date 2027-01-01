@@ -68,7 +68,7 @@ describe('loadBeforeTrip', () => {
     expect(r.days[0].warnings).toHaveLength(1);
     expect(r.days[0].warnings[0]).toContain('Сильный ветер');
     expect(r.days[0].volcanoes).toEqual(['Вулкан Авачинский: оранжевый авиационный код (KVERT)']);
-    expect(r.days[1]).toMatchObject({ warnings: [], volcanoes: [], no_point: false });
+    expect(r.days[1]).toMatchObject({ warnings: [], volcanoes: [], weather_state: 'ok' });
     expect(r.all_read).toBe(true);
     expect(r.notes).toEqual([]);
   });
@@ -82,8 +82,16 @@ describe('loadBeforeTrip', () => {
 
   it('точки нет — город вместо неё не судится ни погодой, ни вулканом', async () => {
     const r = (await load())!;
-    expect(r.days[2]).toMatchObject({ no_point: true, weather: null, volcanoes: [] });
+    expect(r.days[2]).toMatchObject({ weather_state: 'no_point', weather: null, volcanoes: [] });
     expect(asked).toHaveLength(2);
+  });
+
+  it('прогноз страницы второй раз не спрашивается, день за горизонтом — «ещё нет», а не сбой', async () => {
+    const known = { ...FORECAST, tempMax: 7, date: '2027-01-03' };
+    const r = (await loadBeforeTrip({ arrival_date: '2027-01-03', days: [DAYS[0], { ...DAYS[1], day: 20 }], weather: { 1: known } }, deps()))!;
+    expect(r.days.map((d) => d.weather_state)).toEqual(['ok', 'later']);
+    expect(r.days[0].weather).toEqual(known);
+    expect(asked).toEqual([]);
   });
 
   it('не прочитали — сказано словами, «всё прочитано» не говорится', async () => {

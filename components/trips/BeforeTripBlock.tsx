@@ -18,6 +18,13 @@ import type { BeforeTrip, BeforeTripDay } from '@/lib/trips/trip-now-types';
 /** Дни, что видны сразу; дальше — свёрнуто, кроме дней с предупреждением. */
 const DAYS_SHOWN = 3;
 
+const NO_WEATHER: Record<BeforeTripDay['weather_state'], string> = {
+  ok: 'Прогноз погоды получить не удалось.',
+  unavailable: 'Прогноз погоды получить не удалось.',
+  later: 'Прогноза на эту дату ещё нет — он появится ближе к дню.',
+  no_point: 'Точка дня не записана — погоду и вулканы рядом не проверяли.',
+};
+
 const alertsOf = (d: BeforeTripDay): string[] => [...d.warnings, ...d.volcanoes];
 
 /** Строка, одна на несколько дней, — один раз и с номерами дней, а не под каждым днём. */
@@ -36,16 +43,14 @@ function DayFacts({ d, allRead, shared }: { d: BeforeTripDay; allRead: boolean; 
       <p className="font-semibold text-[var(--text-primary)]">День {d.day}, {dayDateShort(d.date)} · {d.title}</p>
       <p className="flex items-start gap-1.5 text-[var(--text-secondary)]">
         <CloudSnow className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-        {d.no_point
-          ? 'Точка дня не записана — погоду и вулканы рядом не проверяли.'
-          : weather ?? 'Прогноз погоды получить не удалось.'}
+        {weather ?? NO_WEATHER[d.weather_state]}
       </p>
       {alerts.map((t) => (
         <p key={t} className="flex items-start gap-1.5 text-[var(--text-primary)]">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[var(--warning)]" aria-hidden="true" />{t}
         </p>
       ))}
-      {all.length === 0 && allRead && !d.no_point && (
+      {all.length === 0 && allRead && d.weather_state !== 'no_point' && (
         <p className="text-[var(--text-secondary)]">Предупреждений на этот день нет.</p>
       )}
     </li>

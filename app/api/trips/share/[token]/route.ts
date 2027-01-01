@@ -146,7 +146,7 @@ export async function GET(
     const [safetyNotes, beforeTrip] = await Promise.all([
       safetyNotesForSharedDays(safetyDays, arrivalDate),
       // «Перед выездом» (#5033): только за три дня до начала, иначе null.
-      loadBeforeTrip({ arrival_date: arrivalDate, days }),
+      loadBeforeTrip({ arrival_date: arrivalDate, days, weather }),
     ]);
 
     return NextResponse.json({
