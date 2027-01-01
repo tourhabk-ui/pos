@@ -307,10 +307,13 @@ withPg('перенос выезда: от предложения до новой
     const real = globalThis.setTimeout;
     const timers = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => real(fn, ms === o.SEND_TIMEOUT_MS ? 20 : ms)) as never);
     try { expect((await o.deliverOffers({ offerId: offer.id }, { send: slow })).sent).toBe(0); } finally { timers.mockRestore(); }
+    // Повтор открыт, пока первое сообщение ещё в пути; его отказ не стирает дошедшее.
+    await pool.query('UPDATE departure_reschedule_recipients SET claimed_until = NULL WHERE offer_id = $1', [offer.id]);
     const state = () => one('SELECT delivery, last_error FROM departure_reschedule_recipients WHERE offer_id = $1', [offer.id]);
     expect(await state()).toEqual({ delivery: 'failed', last_error: 'timeout' });
-    land();
-    await vi.waitFor(async () => expect(await state()).toEqual({ delivery: 'sent', last_error: null }));
+    const landed = async () => { land(); await vi.waitFor(async () => expect(await state()).toEqual({ delivery: 'sent', last_error: null })); };
+    expect((await o.deliverOffers({ offerId: offer.id }, { send: async () => { await landed(); return { ok: false, code: 'api_error' }; } })).picked).toBe(1);
+    expect(await state()).toEqual({ delivery: 'sent', last_error: null });
     await vi.waitFor(async () => expect((await o.loadOffer(actor(), offer.id))!.status).toBe('sent'));
     expect((await o.deliverOffers({ offerId: offer.id }, { send })).picked).toBe(0);
     expect(sent).toHaveLength(1);

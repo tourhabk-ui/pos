@@ -392,6 +392,14 @@ export const CLAIM_RECIPIENTS_SQL = `
             (r.source_kind = 'lead' OR (r.source_kind = 'booking' AND EXISTS (
                SELECT 1 FROM operator_bookings b WHERE b.id::text = r.source_id AND b.lead_id IS NOT NULL))) AS can_write`;
 
+/** Замок до подсчёта: из двух пересчётов разом последний видит все доставки. */
+async function refreshStatus(offerIds: string[]): Promise<void> {
+  await transaction(async (client) => {
+    await client.query('SELECT 1 FROM departure_reschedule_offers WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE', [offerIds]);
+    await client.query(OFFER_STATUS_SQL, [offerIds]);
+  });
+}
+
 /**
  * Сообщение, не уложившееся в срок, могло всё-таки дойти: тогда оно отмечается
  * дошедшим, и добивка (не раньше чем через 10 минут) не шлёт его второй раз.
@@ -410,7 +418,7 @@ const DELIVERED_SQL = `
          delivered_at = CASE WHEN $2::boolean THEN NOW() END,
          last_error = $3::text,
          claimed_until = CASE WHEN $2::boolean THEN NULL ELSE NOW() + INTERVAL '10 minutes' END
-   WHERE id = $1::uuid`;
+   WHERE id = $1::uuid AND ($2::boolean OR delivery <> 'sent')`;
 
 /** Итог рассылки: «отправлено», только когда дошло до каждого. */
 export const OFFER_STATUS_SQL = `
@@ -482,14 +490,14 @@ export async function deliverOffers(input: { offerId?: string; now?: Date }, dep
     if (!res.ok && res.code === 'timeout') {
       ifLandsLate(sending, async () => {
         await db.query(DELIVERED_SQL, [r.id, true, null]);
-        await db.query(OFFER_STATUS_SQL, [[r.offer_id]]);
+        await refreshStatus([r.offer_id]);
       });
     }
   }
   const left = rows.slice(done.length);
   if (left.length > 0) await db.query(RELEASE_SQL, [left.map((r) => r.id)]);
   const offers = [...new Set([...done.map((r) => r.offer_id), ...(input.offerId ? [input.offerId] : [])])];
-  if (offers.length > 0) await db.query(OFFER_STATUS_SQL, [offers]);
+  if (offers.length > 0) await refreshStatus(offers);
   return { picked: done.length, sent };
 }
 

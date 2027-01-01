@@ -231,7 +231,7 @@ const CLAIM_CONFIRMED_SQL = `
 const TOURIST_TOLD_SQL = `
   UPDATE departure_reschedule_requests
      SET tourist_notified_at = CASE WHEN $2::boolean THEN NOW() END, claimed_until = CASE WHEN $2::boolean THEN NULL ELSE NOW() + INTERVAL '10 minutes' END
-   WHERE id = $1::uuid`;
+   WHERE id = $1::uuid AND ($2::boolean OR tourist_notified_at IS NULL)`;
 
 /** «Перенос подтверждён» туристу — один раз; недошедшее повторяет крон. */
 export async function notifyTourists(input: { requestId?: string } = {}, deps: DeliverDeps = {}): Promise<{ picked: number; sent: number }> {
