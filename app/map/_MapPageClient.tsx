@@ -539,6 +539,11 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   }, [vedarReady]);
   const [userPos, setUserPos] = useState<{ lat: number; lng: number } | null>(null);
   const [showMyLocation, setShowMyLocation] = useState(false);
+  // Когда место было определено в последний раз, если сейчас GPS его не даёт;
+  // null — место свежее. Старые координаты под «Вы здесь» человек продиктовал
+  // бы спасателям как нынешние.
+  const [posLostAt, setPosLostAt] = useState<number | null>(null);
+  const lastFixAtRef = useRef<number | null>(null);
   // Толчки за сутки — слой поверх мест (владелец 02.10).
   const { quakes, state: quakesState } = useMapQuakes();
   const [quakeHit, setQuakeHit] = useState<VedarMapQuake | null>(null);
@@ -611,9 +616,13 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   useEffect(() => {
     const geo = showMyLocation ? geolocationWatch() : null;
     if (!geo) return;
+    // Включили снова — прежнее место старое, пока не пришло новое.
+    setPosLostAt(lastFixAtRef.current);
 
     const watchId = geo.watchPosition(
       (pos) => {
+        lastFixAtRef.current = Date.now();
+        setPosLostAt(null);
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
         const prev = userPosRef.current;
@@ -623,7 +632,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
           setUserPos({ lat, lng });
         }
       },
-      () => { /* ошибка — молча */ },
+      () => setPosLostAt(lastFixAtRef.current),
       { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
     );
 
@@ -1172,6 +1181,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             height="100%"
             showUserLocation={showMyLocation}
             bottomInset={offlineBottomInset}
+            positionNoteOutside={userPos !== null}
             showZoomButtons={false}
             // Только сохранённые: за остальными без связи ходить некуда.
             packs={savedPacks ?? []}
@@ -1212,6 +1222,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             onMapClick={handleLandTap}
             // Плашка об отказе геолокации — над полосой фильтров.
             bottomInset={offlineBottomInset}
+            positionNoteOutside={userPos !== null}
           />
         )}
         </MapErrorBoundary>
@@ -1272,7 +1283,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
         {userPos && showMyLocation && (
           // Над нижней полосой: на ней координаты ложились на подпись и не читались.
           <div data-testid="offline-my-coords" style={{ bottom: offlineBottomInset + 8 }} className="absolute left-3 z-[500] bg-black/80 border border-white/20 rounded-lg px-3 py-1.5">
-            <p className="text-xs text-white">Вы здесь</p>
+            <p className="text-xs text-white">{posLostAt === null ? 'Вы здесь' : `Место на ${new Date(posLostAt).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}, сейчас не определено`}</p>
             <p className="text-xs text-white font-mono">{userPos.lat.toFixed(4)}, {userPos.lng.toFixed(4)}</p>
           </div>
         )}

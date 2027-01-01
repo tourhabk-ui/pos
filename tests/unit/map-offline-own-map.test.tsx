@@ -150,16 +150,37 @@ describe('/map без связи', () => {
       size('offsetParent', (el) => el.parentElement);
       size('offsetTop', () => 600);
       vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(760);
+      let gps = { ok: (_: unknown) => undefined as void, no: () => undefined as void };
       vi.stubGlobal('navigator', Object.assign(Object.create(navigator), {
-        geolocation: { watchPosition: (ok: (p: unknown) => void) => { ok({ coords: { latitude: 53.03, longitude: 158.66 } }); return 1; }, clearWatch: () => undefined },
+        geolocation: { watchPosition: (ok: (p: unknown) => void, no: () => void) => { gps = { ok, no }; return 1; }, clearWatch: () => undefined },
       }));
       phoneHas(AVACHA);
       await open();
       await waitFor(() => expect(h.own.length).toBeGreaterThan(0));
       await act(async () => { screen.getByText('GPS').closest('button')!.click(); });
-      expect(screen.getByTestId('offline-my-coords').textContent).toContain('53.0300, 158.6600');
-      expect(parseInt(screen.getByTestId('offline-my-coords').style.bottom, 10)).toBeGreaterThan(160);
+      // Места ещё не было ни разу: об отказе говорит сама карта, над полосой.
+      await act(async () => { gps.no(); });
+      expect(screen.queryByTestId('offline-my-coords')).toBeNull();
+      expect(h.own.at(-1)!.positionNoteOutside).toBe(false);
       expect(h.own.at(-1)!.bottomInset).toBeGreaterThanOrEqual(160);
+
+      const fix = { coords: { latitude: 53.03, longitude: 158.66 } };
+      await act(async () => { gps.ok(fix); });
+      const plate = () => screen.getByTestId('offline-my-coords');
+      expect(plate().textContent).toBe('Вы здесь53.0300, 158.6600');
+      expect(parseInt(plate().style.bottom, 10)).toBeGreaterThan(160);
+
+      // GPS пропал: координаты прежние, и это сказано; второй плашки от карты нет.
+      await act(async () => { gps.no(); });
+      expect(plate().textContent).toMatch(/^Место на .*\d{2}:\d{2}, сейчас не определено53\.0300, 158\.6600$/);
+      expect(h.own.at(-1)!.positionNoteOutside).toBe(true);
+      await act(async () => { gps.ok(fix); });
+      expect(plate().textContent).toContain('Вы здесь');
+
+      // Выключили и включили снова: до нового сигнала место — прежнее.
+      await act(async () => { screen.getByText('GPS ON').closest('button')!.click(); });
+      await act(async () => { screen.getByText('GPS').closest('button')!.click(); });
+      expect(plate().textContent).toContain('сейчас не определено');
     });
 
     it('и на запасной карте', async () => {

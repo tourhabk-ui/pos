@@ -83,6 +83,8 @@ interface LeafletMapProps {
    * снизу, и встаёт выше.
    */
   bottomInset?: number;
+  /** Положение словами называет сам экран — своя плашка «не определено» противоречила бы ему. */
+  positionNoteOutside?: boolean;
   /** Подложка не пришла ни с одного источника (true) или снова есть (false): экран, чьи панели закрывают карту, говорит об этом у себя. */
   onTilesMissing?: (missing: boolean) => void;
   /**
@@ -264,6 +266,7 @@ export default function LeafletMap({
   attributionPosition,
   topInset = 0,
   bottomInset = 0,
+  positionNoteOutside = false,
   onTilesMissing,
   fitClearOf,
   focus = null,
@@ -1515,7 +1518,7 @@ export default function LeafletMap({
     // поверх шапки сайта с кнопкой SOS (замер 22.10).
     <div style={{ height, position: 'relative', isolation: 'isolate' }} className={`overflow-hidden ${className}`}>
       <div ref={containerRef} style={{ height: '100%' }} />
-      {showUserLocation && geoDenied && !initFailed && (
+      {showUserLocation && geoDenied && !positionNoteOutside && !initFailed && (
         <div
           role="status"
           style={{

@@ -36,13 +36,16 @@ describe('своя карта: положение не определено', ()
     vi.stubGlobal('navigator', Object.assign(Object.create(navigator), {
       geolocation: { watchPosition: (_ok: unknown, no: () => void) => { no(); return 1; }, clearWatch: () => undefined },
     }));
-    const map = (bottomInset?: number) => (
-      <VedarMap center={[53, 158.6]} sources={{ terrainUrl: 'pmtiles://https://packs.example/t.pmtiles', contoursUrl: 'https://packs.example/c.json' }} showUserLocation bottomInset={bottomInset} />
+    const map = (bottomInset?: number, outside?: boolean) => (
+      <VedarMap center={[53, 158.6]} sources={{ terrainUrl: 'pmtiles://https://packs.example/t.pmtiles', contoursUrl: 'https://packs.example/c.json' }} showUserLocation bottomInset={bottomInset} positionNoteOutside={outside} />
     );
     const { rerender } = render(map(166));
     const note = await screen.findByText('Своё положение не определено');
     expect(note.style.bottom).toBe('178px');
     await act(async () => { rerender(map()); });
     expect(screen.getByText('Своё положение не определено').style.bottom).toBe('12px');
+    // Экран сам называет место — карта ему не противоречит.
+    await act(async () => { rerender(map(166, true)); });
+    expect(screen.queryByText('Своё положение не определено')).toBeNull();
   });
 });
