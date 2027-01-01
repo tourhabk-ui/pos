@@ -13,7 +13,6 @@
 import type { RegionId } from '@/lib/geo/regions';
 import { listFieldPackRecords, listRegions } from '@/lib/offline/db';
 import { evenSample } from '@/lib/offline/coverage';
-import { PACK_CACHE_NAME } from '@/lib/offline/pack-files';
 import { parseSavedMap, SAVED_MAP_PREFIX, type SavedMapRecord } from '@/lib/offline/saved-map';
 
 /** Пакет по адресу файла: `cell-53n158e`, `krai-overview`, `glyphs`; null — не наш файл. */
@@ -56,13 +55,4 @@ export async function otherPackHolders(leaving: { regionId?: RegionId; routeId?:
     ...packs.map((p) => (p.manifest as { tiles?: { sampleUrls?: string[] } | null } | null)?.tiles?.sampleUrls ?? []),
     ...savedRouteMaps().filter((m) => m.routeId !== leaving.routeId).map((m) => m.rec.sampleUrls),
   ];
-}
-
-/** Стереть файлы из кэша карты. Ответ — сколько стёрто на деле. */
-export async function deletePackUrls(urls: readonly string[], cachesApi: CacheStorage = caches): Promise<number> {
-  if (urls.length === 0) return 0;
-  const cache = await cachesApi.open(PACK_CACHE_NAME);
-  let n = 0;
-  for (const u of urls) if (await cache.delete(u)) n++;
-  return n;
 }

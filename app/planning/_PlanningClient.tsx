@@ -4581,14 +4581,15 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
       <div className={`relative z-10 flex flex-col ${showMap ? 'hidden' : ''}`}>
       {/* Единый слот статуса под шапкой (редизайн 29.08, Шаг 2) — приборная
           строка и строка состояния сидят в одной стеклянной плашке
-          (.fx-glass, контекстный слой §2 CLAUDE.md), а не двумя разными
-          цветными полосами на всю ширину. Это НЕ RecoveryCard: та карточка —
+          (контекстный слой §2 CLAUDE.md), а не двумя разными цветными полосами
+          на всю ширину. Стекло плотное (01.01.2027): на тонком над светлой
+          картой «GPS не получен» был 1,5:1, белый текст — 3,3:1. Это НЕ RecoveryCard: та карточка —
           предупреждение/действие, ей по контракту положена непрозрачность
           («критичные приборы и действия... offline/предупреждения...
           всегда непрозрачные») и своё место НИЖЕ компаса и дистанции
           (recovery.ts, правило 3) — не трогаем её позицию и фон. */}
       {(hasRoute || coords !== null || (status && status.tone !== 'warn')) && (
-        <div className="fx-glass mx-3 mt-3 rounded-2xl overflow-hidden">
+        <div className="fx-glass-dense mx-3 mt-3 rounded-2xl overflow-hidden">
           {(hasRoute || coords !== null) && (
             <FieldStatusStrip
               // Коротко: полная фраза о потере сигнала — строкой ниже, в

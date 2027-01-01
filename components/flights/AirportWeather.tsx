@@ -89,6 +89,18 @@ function OkWeather({ read }: { read: Extract<MetarRead, { kind: 'ok' }> }) {
   );
 }
 
+/** Место блока, пока сводка в пути: высота та же, табло под ним не прыгает. */
+export function AirportWeatherLoading() {
+  return (
+    <section className="wx wx-loading" aria-label="Погода в аэропорту" aria-busy="true">
+      <div className="wx-top">
+        <h2>Погода в аэропорту</h2>
+      </div>
+      <p className="wx-when">Загружаем сводку погоды…</p>
+    </section>
+  );
+}
+
 export function AirportWeather({ read }: { read: MetarRead }) {
   return (
     <section className="wx" aria-label="Погода в аэропорту">

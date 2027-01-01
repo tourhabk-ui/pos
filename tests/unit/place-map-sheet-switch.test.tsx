@@ -70,6 +70,47 @@ describe('лист места: выбрали другое место', () => {
   });
 });
 
+describe('лист места: чего не узнали, о том не говорим «нет»', () => {
+  const status = () => screen.getByTestId('sheet-safety-status').textContent ?? '';
+  const open = (alerts: number | null, isOffline = false) => render(
+    <PlaceMapSheet
+      initialData={{ id: 'p1', title: 'Горелый', locationType: 'volcano', lat: 52.5, lng: 158, description: '' }}
+      userPos={null} isOffline={isOffline} regionalAlertCount={alerts} onClose={() => {}} distLabel={null}
+    />,
+  );
+
+  it('без связи — «не проверены», даже если число осталось с прошлого раза', () => {
+    for (const alerts of [null, 0, 7]) {
+      open(alerts, true);
+      expect(status()).toMatch(/Нет связи: .*не проверены/);
+      expect(status()).not.toMatch(/сейчас|не зафиксированы/);
+      cleanup();
+    }
+  });
+
+  it('число по краю неизвестно — «не проверены», ноль — «сейчас нет»', async () => {
+    const answer = heldFetch();
+    open(null);
+    expect(status()).toContain('Проверяем ограничения');
+    await act(async () => answer('p1').ok(body('gorelyj', '', [])));
+    await waitFor(() => expect(status()).toContain('не зафиксированы'));
+    expect(status()).toContain('Предупреждения МЧС по краю не проверены');
+    cleanup();
+    open(0);
+    await act(async () => answer('p1').ok(body('gorelyj', '', [])));
+    await waitFor(() => expect(status()).toContain('предупреждений МЧС сейчас нет'));
+  });
+
+  it('карточка места не загрузилась — ограничения не «не зафиксированы»', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const answer = heldFetch();
+    open(0);
+    await act(async () => answer('p1').fail());
+    await waitFor(() => expect(status()).toContain('не загрузились'));
+    expect(status()).not.toContain('не зафиксированы');
+  });
+});
+
 describe('лист места: закрытое место и предупреждение', () => {
   const open = async (realtime: Record<string, unknown>) => {
     const answer = heldFetch();

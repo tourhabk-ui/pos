@@ -125,7 +125,7 @@ const PRODUCERS: Record<string, Producer> = {
     who: 'paginateTourText, единственная страница',
     produce: () => paginateTourText(catalog(1), 1),
   },
-  'Мест: …': {
+  'Есть места': {
     who: 'get_tours на MCP, строка тура с календарём',
     produce: async () => lineOf(await getToursMcp(), 1),
   },
@@ -224,9 +224,10 @@ describe('правило 2: страницы get_tours и имена прода�
 describe('правило 3: «Мест» — только у тура с календарём', () => {
   it('строка тура без календаря не говорит «Мест:», с календарём — не говорит «Расписания в системе нет»', async () => {
     const out = await getToursMcp();
-    expect(lineOf(out, 1)).toContain('Мест: 4');
+    expect(lineOf(out, 1)).toContain(' | Есть места');
     expect(lineOf(out, 1)).not.toContain('Расписания в системе нет');
     expect(lineOf(out, 2)).not.toContain('Мест:');
+    expect(lineOf(out, 2)).not.toContain(' | Есть места');
   });
 
   it('число мест на дате назвал Ведар (1543): «Мест: не подтверждены оператором», числа в строке нет', async () => {

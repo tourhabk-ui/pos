@@ -207,6 +207,17 @@ describe('экран «На маршруте» по ссылке с карточ
     expect(screen.queryByText('Определяем вашу позицию…')).toBeNull();
   });
 
+  it('строка GPS — на плотном стекле: на тонком над светлой картой её не прочесть (01.01.2027)', { timeout: 30_000 }, async () => {
+    coarseGeolocation(10);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ routes: [] }))));
+    window.history.replaceState(null, '', '/planning?mode=trail');
+    const { PlanningClient } = await import('@/app/planning/_PlanningClient');
+    render(<PlanningClient />);
+    const gps = await screen.findByText('GPS ±10 м', undefined, { timeout: 10_000 });
+    expect(gps.closest('.fx-glass-dense')).toBeTruthy();
+    expect(gps.closest('.fx-glass')).toBeNull();
+  });
+
   it('место с карточки не прочиталось — так и сказано, а не «ничего не нашлось»', { timeout: 30_000 }, async () => {
     coarseGeolocation(64_000);
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {

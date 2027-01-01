@@ -45,6 +45,7 @@ function compactWith(full: string, base: string, placesPerType: number, toursSho
     if (heading.startsWith('Актуальные туры операторов')) {
       return keepItems(section, toursShown, `Весь живой каталог туров: ${fullUrl} и ${base}/catalog`);
     }
+    if (heading === 'Markdown-версии статей') return '';
     if (heading.startsWith('Летопись')) return keepItems(section, 3, `Все статьи: ${fullUrl}`);
     if (heading.startsWith('中文说明')) return `## 中文说明\n\n- 中文版：${base}/llms-zh.txt\n`;
     if (heading.startsWith('For AI agents (English')) {

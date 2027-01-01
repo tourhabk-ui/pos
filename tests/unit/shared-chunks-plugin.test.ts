@@ -69,7 +69,7 @@ describe('общие части сайта берутся из макета', ()
 
   it('правило стоит в сборке сайта — в браузерной части и не в режиме разработки', () => {
     const run = (isServer: boolean, dev: boolean) => {
-      const config = { resolve: {}, plugins: [] as unknown[], externals: [] };
+      const config = { resolve: {}, module: { rules: [] as unknown[] }, plugins: [] as unknown[], externals: [] };
       (nextConfig as unknown as { webpack: (c: unknown, o: unknown) => unknown }).webpack(config, { isServer, dev });
       return config.plugins.some((p) => (p as object).constructor.name === SharedChunksPlugin.name);
     };

@@ -7,7 +7,7 @@
  * записывается ДО первого файла: прерванная закачка остаётся неполной картой,
  * а не файлами без хозяина.
  */
-import { missingFromCache } from '@/lib/offline/map-freshness';
+import { filesToFetch, missingFromCache } from '@/lib/offline/pack-cache';
 import { downloadPackFiles, totalMb } from '@/lib/offline/pack-download';
 import type { PackFile } from '@/lib/offline/pack-files';
 import { preparePackStorage, type RouteMapProgress } from '@/lib/offline/route-map-save';
@@ -25,10 +25,7 @@ export async function topUpPacks(
   onProgress: (p: RouteMapProgress) => void = () => undefined,
   signal?: AbortSignal,
 ): Promise<TopUpResult> {
-  const probe = await missingFromCache(files);
-  // Кэш не ответил по части файлов — качаем всё: «не знаю» не равно «лежит».
-  const gone = new Set((!probe || probe.unchecked > 0 ? files : probe.missing).map((f) => f.url));
-  const todo = files.filter((f) => gone.has(f.url));
+  const todo = await filesToFetch(files);
   const { mb } = totalMb(todo.map((f) => ({ ...f, status: null })));
   const room = await preparePackStorage(mb);
   if (!room.ok) return room;
