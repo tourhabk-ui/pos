@@ -9,6 +9,7 @@
  */
 
 import { publicExternalHref } from '@/lib/seo/public-external-href';
+import { redirectedArticleHref } from '@/lib/articles/article-redirects';
 
 export type Inline =
   | { t: 'text'; v: string }
@@ -31,9 +32,9 @@ const SITE_RE = /^https?:\/\/(?:www\.)?vedarai\.ru(?=\/|$)/i;
 /** Адрес ссылки — допустимый или null (тогда ссылка остаётся текстом). */
 export function safeHref(raw: string): string | null {
   const href = raw.trim();
-  if (SITE_RE.test(href)) return href.replace(SITE_RE, '') || '/';
+  if (SITE_RE.test(href)) return redirectedArticleHref(href.replace(SITE_RE, '') || '/');
   if (/^https?:\/\/[^\s]+$/i.test(href)) return publicExternalHref(href) ?? null;
-  if (/^\/(?!\/)[^\s]*$/.test(href)) return href;
+  if (/^\/(?!\/)[^\s]*$/.test(href)) return redirectedArticleHref(href);
   if (/^tel:\+?[0-9-]{5,20}$/i.test(href)) return href;
   // К разделу этой же страницы: id заголовка из оглавления.
   if (/^#[a-z0-9-]+$/i.test(href)) return href;

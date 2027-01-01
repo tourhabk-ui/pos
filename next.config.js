@@ -402,6 +402,9 @@ const nextConfig = {
       // 1547) отдавала 404 без редиректа с 12.12. Живая страница восхождения —
       // /routes/voshozhdenie-na-avachinskij-vulkan. 301, как просил Сыщик.
       { source: '/routes/vulkan-avachinskiy-a6d00a8e', destination: '/routes/voshozhdenie-na-avachinskij-vulkan', statusCode: 301 },
+      // Сыщик 01.01.2027: статья и посадочная отвечают на один вопрос о сезоне.
+      // Google не принял canonical от статьи, поэтому постоянный редирект.
+      { source: '/articles/kogda-luchshe-ehat-na-kamchatku', destination: '/kogda-ehat-na-kamchatku', statusCode: 301 },
       // Журнал просмотров 19–21.11.2026: /vulkan-mutnovskij-zakryt отдавал 404.
       // Текст «Мутновский закрыт» — апгрейд карточки /places/vulkan-mutnovskij
       // (slug посадочной не является публичным адресом).
