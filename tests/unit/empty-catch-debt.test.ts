@@ -188,7 +188,6 @@ const KNOWN_EMPTY_CATCHES: Record<string, number> = {
   'lib/eco/ledger.ts': 1,
   'lib/events/emit.ts': 1,
   'lib/field/track-import.ts': 1,
-  'lib/funnel/beacon.ts': 2,
   'lib/mcp/dev-tools/server.ts': 1,
   'lib/mcp/read-body.ts': 1,
   'lib/mcp/write-guard.ts': 1,

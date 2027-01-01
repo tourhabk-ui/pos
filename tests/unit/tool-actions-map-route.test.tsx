@@ -35,6 +35,9 @@ vi.mock('@/components/layout/Header', () => ({ Header: () => null, HEADER_NAV: [
 vi.mock('@/components/shared/BottomNav', () => ({ default: () => null }));
 vi.mock('@/components/shared/EmergencyAction', () => ({ default: () => null, EmergencyAction: () => null }));
 vi.mock('@/components/shared/AssistantButton', () => ({ AssistantButton: () => null }));
+vi.mock('@/components/safety/SafetyWarnings', async () => ({
+  ...(await vi.importActual<object>('@/components/safety/SafetyWarnings')), default: () => null,
+}));
 vi.mock('@/components/shared/Logo', () => ({ default: () => null }));
 vi.mock('@/hooks/useSourceTracker', () => ({ useSourceTracker: () => undefined }));
 vi.mock('@/hooks/use-catalog-return', () => ({ useCatalogReturnHref: () => '/routes' }));
@@ -55,7 +58,7 @@ beforeEach(() => {
     if (u.startsWith('/api/routes/search')) return json({ routes: [] });
     if (u.startsWith(`/api/routes/${ROUTE}`)) {
       return json({ success: true, data: {
-        title: 'Спокойный водопад', track: [[52.5, 158.1], [52.51, 158.12], [52.53, 158.19]], geometrySource: 'visitkamchatka',
+        id: ROUTE, title: 'Спокойный водопад', offers: [], photos: [], track: [[52.5, 158.1], [52.51, 158.12], [52.53, 158.19]], geometrySource: 'visitkamchatka',
         passport: { grade: 'surveyed' }, navigability: { verdict: 'orientation_only', canLead: false, reasons: [] }, waypoints: [],
       } });
     }

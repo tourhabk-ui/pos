@@ -27,7 +27,6 @@ vi.mock('next/navigation', () => ({
 import ToolActionTracker from '@/components/shared/ToolActionTracker';
 import { EMERGENCY_NUMBERS } from '@/lib/safety/emergency-numbers';
 import { sosSmsHref } from '@/lib/safety/sos-sms';
-import { FlightPinButton } from '@/components/flights/FlightPin';
 import { FlightBoardSearch } from '@/components/flights/FlightBoardSearch';
 import { useWishlist } from '@/hooks/use-wishlist';
 import { EXECUTION_STEPS, FUNNEL_STEPS, TOOL_STEPS, TOOL_STEP_RU } from '@/lib/funnel/steps';
@@ -81,6 +80,20 @@ describe('112: счёт не мешает звонку', () => {
     page('tel:+74152112112');
     cleanup();
     page('tel:1121');
+    expect(calls()).toEqual([]);
+  });
+});
+
+describe('окно виджета на чужом сайте', () => {
+  it('нажатия, экран SOS и офлайн не считаются, звонок работает', () => {
+    nav.path = '/widget/primer';
+    render(<><ToolActionTracker /><a href="tel:112">кнопка</a></>);
+    expect(fireEvent.click(screen.getByText('кнопка'))).toBe(true);
+    online = false;
+    cleanup();
+    render(<ToolActionTracker />);
+    online = true;
+    window.dispatchEvent(new Event('online'));
     expect(calls()).toEqual([]);
   });
 });
@@ -148,14 +161,6 @@ describe('экран SOS и страница без сети', () => {
 });
 
 describe('табло рейсов', () => {
-  it('закрепили рейс — шаг, открепили — нет', () => {
-    render(<FlightPinButton id="dep|SU-1731|2027-01-02T01:25:00.000Z" flight="SU-1731" city="Москва" time="13:25" />);
-    const star = screen.getByRole('button');
-    fireEvent.click(star);
-    fireEvent.click(star);
-    expect(calls()).toEqual([['tool_flights', 'pin']]);
-  });
-
   it('поиск — один раз за открытие и без текста', () => {
     render(<FlightBoardSearch />);
     const q = screen.getByRole('searchbox');

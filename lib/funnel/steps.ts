@@ -53,7 +53,8 @@
  * воспользовался ей. Одно касание, entityId — только код:
  *
  *   tool_weather      — выбрано место в погоде (адрес места)
- *   tool_flights      — рейс закреплён (`pin`) или найден поиском (`search`)
+ *   tool_flights      — рейс найден поиском (`search`), без текста; закрепление
+ *                       рейса не шлётся: его кнопка обещает не ходить в сеть
  *   tool_map_place    — на карте открыта карточка места (id места)
  *   tool_route_start  — маршрут выбран для навигатора (id маршрута)
  *   tool_sos_open     — экран SOS открыт человеком, а не показан без сети
@@ -82,7 +83,7 @@ export type ToolStep = (typeof TOOL_STEPS)[number];
 /** Шаг словами — для воронки админки. */
 export const TOOL_STEP_RU: Record<ToolStep, string> = {
   tool_weather: 'выбрали место в погоде',
-  tool_flights: 'закрепили или нашли рейс',
+  tool_flights: 'искали рейс на табло',
   tool_map_place: 'открыли место на карте',
   tool_route_start: 'начали маршрут',
   tool_sos_open: 'открыли экран SOS',

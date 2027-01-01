@@ -10,6 +10,8 @@ import { canStopTurn, retryQuestion, TURN_STOPPED_TEXT, isAbortError } from '@/l
 
 vi.mock('next/image', () => ({ default: (p: { alt: string }) => <img alt={p.alt} /> }));
 
+// Маяк статистики в jsdom уходит через fetch — здесь считаются запросы чата.
+vi.mock('@/lib/funnel/beacon', () => ({ funnelBeacon: () => {} }));
 import KuzmichClient from '@/app/kuzmich/_KuzmichClient';
 
 describe('правила', () => {
