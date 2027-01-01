@@ -31,6 +31,8 @@ import { createHash } from 'node:crypto';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { TOUR_PICK_SKILL_NAME, tourPickFrontmatter, tourPickSkillBody } from '@/lib/mcp/skills/tour-pick';
 import { ROUTE_SAFETY_SKILL_NAME, routeSafetyFrontmatter, routeSafetySkillBody } from '@/lib/mcp/skills/route-safety';
+import { MCP_APP_MIME, MCP_APP_RESOURCES, MCP_APPS_EXTENSION_ID } from '@/lib/mcp/apps/tours-app';
+import { getPublicBaseUrl } from '@/lib/config';
 
 /** Выключатель навыков MCP. false — сервер как до них, байт в байт. */
 export const MCP_SKILLS_ENABLED = true;
@@ -110,7 +112,8 @@ function entryOf(def: SkillDef): SkillEntry {
 /** Возможности сервера для initialize и server/discover. */
 export function serverCapabilities(enabled: boolean = MCP_SKILLS_ENABLED): Record<string, unknown> {
   if (!enabled) return { tools: {} };
-  return { tools: {}, resources: {}, extensions: { [SKILLS_EXTENSION_ID]: {} } };
+  // MCP Apps (#5018): карточки ответов — ресурсы ui:// того же resources/*.
+  return { tools: {}, resources: {}, extensions: { [SKILLS_EXTENSION_ID]: {}, [MCP_APPS_EXTENSION_ID]: { mimeTypes: [MCP_APP_MIME] } } };
 }
 
 /** Карточки навыков для манифеста /.well-known/mcp.json — тот же состав, что skills/list. */
@@ -167,18 +170,27 @@ export function handleSkillMethod(
       return {
         ok: true,
         result: {
-          resources: SKILLS.flatMap((s) => s.files.map((f) => ({
-            uri: f.uri,
-            name: s.name,
-            description: s.description,
-            mimeType: f.mimeType,
-            size: digestOf(f.text).size,
-          }))),
+          resources: [
+            ...SKILLS.flatMap((s) => s.files.map((f) => ({
+              uri: f.uri,
+              name: s.name,
+              description: s.description,
+              mimeType: f.mimeType,
+              size: digestOf(f.text).size,
+            }))),
+            ...MCP_APP_RESOURCES.map((a) => ({
+              uri: a.uri, name: a.name, description: a.description, mimeType: a.mimeType, _meta: a.meta,
+            })),
+          ],
         },
       };
     case 'resources/templates/list':
       return { ok: true, result: { resourceTemplates: [] } };
     case 'resources/read': {
+      const app = MCP_APP_RESOURCES.find((a) => a.uri === uri);
+      if (app) {
+        return { ok: true, result: { contents: [{ uri: app.uri, mimeType: app.mimeType, text: app.html(getPublicBaseUrl()), _meta: app.meta }] } };
+      }
       const file = findFile(uri);
       if (!file) return { ok: false, code: INVALID_PARAMS, message: `Invalid params: ресурса ${uri.slice(0, 120) || '(пустой uri)'} нет` };
       return { ok: true, result: { contents: [{ uri: file.uri, mimeType: file.mimeType, text: file.text }] } };

@@ -19,6 +19,7 @@ import { NOTIFY_URL_PROPERTY, NOTIFY_TOOL_PHRASE } from '@/lib/mcp/request-notif
 import { IDEMPOTENCY_MIN_CHARS, IDEMPOTENCY_MAX_CHARS } from '@/lib/mcp/idempotency';
 import { WRITE_OUTPUT_SCHEMA, WRITE_NO_TOUR_OUTPUT_SCHEMA } from '@/lib/mcp/test-run';
 import { GUARDIAN_OUTPUT_SCHEMA } from '@/lib/mcp/place-status-schema';
+import { TOOL_APP_URIS } from '@/lib/mcp/apps/tours-app';
 import { TOURS_OUTPUT_SCHEMA } from '@/lib/mcp/tours-structured';
 import { compactOutputSchema } from '@/lib/mcp/compact-output-schema';
 
@@ -826,6 +827,8 @@ export interface PublicMcpTool {
   /** Схема результата (ревизия 2025-06-18) — у инструментов, отдающих structuredContent. */
   outputSchema?: unknown;
   annotations?: McpToolAnnotations;
+  /** MCP Apps (#5018): карточка ответа — `_meta.ui.resourceUri` на ресурс `ui://`. */
+  _meta?: { ui: { resourceUri: string } };
 }
 
 function withAnnotations(tool: { name: string; description: string; inputSchema: unknown; outputSchema?: unknown }): PublicMcpTool {
@@ -894,7 +897,13 @@ function withCompactOutput(tool: PublicMcpTool): PublicMcpTool {
   return tool.outputSchema === undefined ? tool : { ...tool, outputSchema: compactOutputSchema(tool.outputSchema) };
 }
 
-export const PUBLIC_MCP_TOOLS: PublicMcpTool[] = SOURCE_TOOLS.map(withAnnotations).map(withCompactOutput);
+/** Инструмент с карточкой MCP Apps объявляет её ресурс; остальные — как были. */
+function withAppMeta(tool: PublicMcpTool): PublicMcpTool {
+  const uri = TOOL_APP_URIS[tool.name];
+  return uri ? { ...tool, _meta: { ui: { resourceUri: uri } } } : tool;
+}
+
+export const PUBLIC_MCP_TOOLS: PublicMcpTool[] = SOURCE_TOOLS.map(withAnnotations).map(withCompactOutput).map(withAppMeta);
 
 /**
  * Русское описание каждого публичного инструмента — для страницы /mcp, которую
