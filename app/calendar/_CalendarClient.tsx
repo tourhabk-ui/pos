@@ -401,12 +401,12 @@ export default function CalendarClient() {
 
           {/* ── Фильтры + сводка ────────────────────────────────────────── */}
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-            <div className="flex items-center gap-2 flex-wrap">
-              <SlidersHorizontal className="w-4 h-4" style={{ color: 'var(--text-muted)' }} />
+            <div className="flex items-center gap-2 max-w-full overflow-x-auto scrollbar-hide sm:flex-wrap sm:overflow-visible">
+              <SlidersHorizontal className="w-4 h-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
               {[{ value: '', label: 'Все типы' }, ...chips].map(a => (
                 <button key={a.value}
                   onClick={() => setActivity(a.value)}
-                  className="text-sm min-h-[44px] px-4 rounded-full border transition-all"
+                  className="text-sm min-h-[44px] px-4 rounded-full border transition-all shrink-0 whitespace-nowrap"
                   style={{
                     borderColor: activity === a.value ? 'var(--accent)' : 'var(--border)',
                     background:  activity === a.value ? 'var(--accent)' : 'transparent',
@@ -509,7 +509,7 @@ export default function CalendarClient() {
                             color:      isSel ? 'var(--on-accent)' : count > 0 ? 'var(--text-primary)' : 'var(--text-muted)',
                           }}
                         >
-                          <span>{day}</span>
+                          <span className="leading-tight">{day}</span>
                           {count > 0 && (
                             <span className="text-xs font-semibold leading-none mt-0.5"
                               style={{ color: isSel ? 'var(--on-accent)' : count >= 4 ? 'var(--accent)' : 'var(--ocean)' }}>
