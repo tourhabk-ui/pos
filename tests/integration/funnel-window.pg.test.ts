@@ -25,6 +25,7 @@ import {
   resolveFunnelWindow, buildFunnelReport, funnelByDay,
 } from '@/lib/analytics/funnel-window';
 import { loadContactClicks } from '@/lib/analytics/contact-clicks';
+import { loadToolActions } from '@/lib/analytics/tool-actions';
 import { NextRequest } from 'next/server';
 import { createTestDatabase, dropTestDatabase } from '../helpers/pg-schema';
 
@@ -224,6 +225,25 @@ withPg('воронка за окно на настоящем PostgreSQL', () => 
         const d = await funnelByDay(NOW, 2, broken as never);
         expect(d.rows[0].visits).toBeNull();
         expect(d.failed.length).toBe(4);
+      });
+
+      it('полезные действия: человек с двумя шагами — один человеко-день, свой и прочие шаги не в счёт', async () => {
+        await pool.query(
+          `INSERT INTO funnel_events (step, visitor_hash, is_self, created_at) VALUES
+             ('tool_weather',  'b', FALSE, '2026-09-29T04:00:00Z'),
+             ('tool_sos_call', 'b', FALSE, '2026-09-29T04:01:00Z'),
+             ('tool_weather',  'c', FALSE, '2026-09-29T04:02:00Z'),
+             ('tool_weather',  'z', TRUE,  '2026-09-29T04:03:00Z'),
+             ('tool_weather',  'a', FALSE, '2026-09-28T04:03:00Z')`,
+        );
+        const w = resolveFunnelWindow({ range: 'today' }, NOW);
+        if (!w.ok) throw new Error(w.error);
+        const t = await loadToolActions(w.window, pool);
+        expect(t?.visitor_days).toBe(2);
+        expect(t?.by_step.filter((x) => x.events > 0)).toEqual([
+          { step: 'tool_weather', visitor_days: 2, events: 2 }, { step: 'tool_sos_call', visitor_days: 1, events: 1 },
+        ]);
+        await pool.query(`DELETE FROM funnel_events WHERE step LIKE 'tool\\_%'`);
       });
 
       it('нажатия на контакты: повтор того же канала за час — одна строка, другой канал — своя', async () => {

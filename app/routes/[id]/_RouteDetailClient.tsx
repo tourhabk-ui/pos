@@ -1,5 +1,6 @@
 'use client';
 
+import { funnelBeacon } from '@/lib/funnel/beacon';
 import { photoSrc } from '@/lib/images/variant';
 import type { RouteClosure } from '@/lib/routes/closures';
 import { ClosureNotice } from '@/components/routes/ClosureNotice';
@@ -728,6 +729,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   const handleStartNavigation = useCallback(() => {
     if (!route) return;
     try { localStorage.setItem('active_trail_route_id', route.id); } catch { /* ignore */ }
+    funnelBeacon('tool_route_start', route.id);
     router.push('/planning?mode=trail');
   }, [route, router]);
 

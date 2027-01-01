@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 
+// Маяк статистики в jsdom уходит через fetch — здесь считаются запросы чата.
+vi.mock('@/lib/funnel/beacon', () => ({ funnelBeacon: () => {} }));
 import AvailabilityCalendar from '@/components/routes/AvailabilityCalendar';
 import { AssistantButton } from '@/components/shared/AssistantButton';
 

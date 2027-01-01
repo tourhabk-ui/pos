@@ -1,7 +1,7 @@
 /**
  * Маяк воронки (Эволюция 3.0, п.5; шаги — стратегия 14.08). Шлёт
- * ВЗАИМОДЕЙСТВИЕ в POST /api/funnel и НИКОГДА не мешает странице: любая
- * ошибка глотается, ответ не ждётся. sendBeacon переживает уход со страницы;
+ * ВЗАИМОДЕЙСТВИЕ в POST /api/funnel и НИКОГДА не мешает странице: ошибка
+ * уходит в лог с именем шага, ответ не ждётся. sendBeacon переживает уход со страницы;
  * fallback — fetch с keepalive.
  *
  * Имена шагов — из единого словаря lib/funnel/steps.ts (там же их смысл).
@@ -11,6 +11,7 @@
  */
 
 import type { FunnelStep } from '@/lib/funnel/steps';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import type { ContactChannel } from '@/lib/funnel/contact-channel';
 
 export type { FunnelStep };
@@ -22,14 +23,17 @@ export function funnelBeacon(step: FunnelStep, entityId?: string, channel?: Cont
   try {
     const body = JSON.stringify({ step, entity_id: entityId ?? null, ...(channel ? { source: channel } : {}) });
     if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
-      navigator.sendBeacon('/api/funnel', new Blob([body], { type: 'application/json' }));
-      return;
+      // false — очередь браузера переполнена: событие он не взял, пробуем обычный запрос.
+      if (navigator.sendBeacon('/api/funnel', new Blob([body], { type: 'application/json' })) !== false) return;
     }
     void fetch('/api/funnel', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,
       keepalive: true,
-    }).catch(() => { /* маяк не должен ломать страницу */ });
-  } catch { /* маяк не должен ломать страницу */ }
+    }).catch((err: unknown) => { logSwallowedFailure('funnel', `маяк ${step}`, err); });
+  } catch (err) {
+    // Маяк не ломает страницу, но отказ называется именем шага (§4.0).
+    logSwallowedFailure('funnel', `маяк ${step}`, err);
+  }
 }

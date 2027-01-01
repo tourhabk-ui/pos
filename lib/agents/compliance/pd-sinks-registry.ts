@@ -147,6 +147,7 @@ export const DEVICE_STORAGE: readonly DeviceStorageEntry[] = [
   { file: 'app/hub/admin/traffic/_SelfVisitToggle.tsx', personal: 'none', holds: 'метка «свой визит» администратора' },
   { file: 'app/hub/operator/leads/_LeadsClient.tsx', personal: 'none', holds: 'вид списка заявок' },
   { file: 'app/kuzmich/_KuzmichClient.tsx', personal: 'none', holds: 'случайный номер разговора' },
+  { file: 'lib/funnel/offline-open.ts', personal: 'none', keys: ['vedar_offline_opened'], holds: 'отметка «страницу открывали без сети» и был ли это экран SOS — без адреса страницы и времени' },
   { file: 'app/places/[id]/_PlaceDetailClient.tsx', personal: 'none', holds: 'кэш карточки места' },
   { file: 'app/routes/[id]/_RouteDetailClient.tsx', personal: 'none', holds: 'кэш маршрута и текущий маршрут' },
   { file: 'app/sos/relay/page.tsx', personal: 'none', holds: 'случайный номер устройства' },

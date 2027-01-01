@@ -1,5 +1,6 @@
 'use client';
 
+import { funnelBeacon } from '@/lib/funnel/beacon';
 import { isImeKeyEvent } from '@/lib/ui/ime';
 import { reportClientError } from '@/lib/client-errors/report';
 import { ChatLoginNote } from '@/components/kuzmich/ChatLoginNote';
@@ -554,6 +555,7 @@ export default function KuzmichClient() {
     try {
       // Без сети запрос не уходит: ответ — памятка, записанная заранее.
       if (browserOffline()) throw new OfflineError();
+      funnelBeacon('tool_kuzmich_ask', 'page');
       const res = await fetch('/api/ai/chat', {
         method: 'POST',
         signal: controller.signal,
