@@ -76,6 +76,8 @@ import { routeFactLead } from '@/lib/routes/fact-lead';
 import { verdictInlineNote, verdictLook } from '@/lib/routes/verdict-presentation';
 import { routeCardVerdict, routePlaceAlerts, kmWords } from '@/lib/routes/route-card-status';
 import { routeFactCells } from '@/lib/routes/route-facts-grid';
+import { RouteDaylightNote } from '@/components/routes/RouteDaylightNote';
+import { roundTripHours } from '@/lib/weather/daylight';
 import { MCHS_DEADLINE_SHORT, MCHS_CHANNELS, MCHS_REQUIRED_DATA, MCHS_SOURCE } from '@/lib/safety/mchs-registration';
 // Типы мест — один список на платформу (lib/places/location-types).
 // Здесь лежала своя копия на 19 ключей из 24: `pass`, `plateau`,
@@ -978,6 +980,8 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   const primaryPlace = primaryPlaceWp?.placeSlug
     ? { slug: primaryPlaceWp.placeSlug, name: primaryPlaceWp.placeName }
     : null;
+  // Точка для расчёта солнца: координата маршрута, без неё — первая точка пути.
+  const daylightAt = [route, ...pathWaypoints].find((p) => p.lat != null && p.lng != null) ?? null;
   const placeAlerts = routePlaceAlerts(route.operationalAlerts ?? []);
   const descParagraphs = route.description?.split('\n').filter(p => p.trim()) ?? [];
   const factLead = descParagraphs.length === 0 ? routeFactLead({
@@ -1167,6 +1171,13 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
       {cardVerdict && (
         <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pt-3">
           <RouteVerdict routeId={route.id} data={cardVerdict} cardWording />
+        </div>
+      )}
+
+      {/* Светлое время и «начните до…» (#5036): считает устройство, без сети. */}
+      {daylightAt && (
+        <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pt-3">
+          <RouteDaylightNote lat={daylightAt.lat} lng={daylightAt.lng} hours={route.durationDays != null && route.durationDays > 1 ? null : roundTripHours(route)} />
         </div>
       )}
 

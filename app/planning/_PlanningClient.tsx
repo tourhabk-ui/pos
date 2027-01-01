@@ -106,6 +106,7 @@ import { alertGuidance, NO_GUIDANCE_TEXT } from '@/lib/safety/alert-guidance';
 import { FieldStatusStrip } from '@/components/field/FieldStatusStrip';
 import { plural } from '@/lib/home/data-freshness';
 import { FieldDistance } from '@/components/field/FieldDistance';
+import { fieldDaylight } from '@/lib/weather/daylight';
 import { PlacesLayerButton } from '@/components/field/PlacesLayerButton';
 import { LEAFLET_ATTRIBUTION } from '@/components/shared/leaflet-types';
 import { MapErrorBoundary } from '@/components/map/MapErrorBoundary';
@@ -2829,6 +2830,12 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
    */
   const etaShown = offRoute === null && eta.hours !== null ? `~${formatEta(eta.hours)}` : null;
 
+  // Светлое время по месту человека (#5036), без сети. «Не успеете» — только
+  // пешком и только рядом с показанной оценкой: сравнивать больше нечего.
+  const daylight = coords
+    ? fieldDaylight(nowTick, coords.lat, coords.lng, etaShown !== null && travelMode === 'foot' ? eta.hours : null)
+    : null;
+
   /** Подпись главной цифры: «до точки» верна только для того, кто на маршруте. */
   const distCaption = offRoute !== null
     ? 'до точки маршрута'
@@ -5085,6 +5092,11 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                     {offRouteShort ?? offRouteNote}
                   </p>
                 )}
+                {!calculatedPreview && distLabel !== null && daylight?.late && (
+                  <p className="text-xs leading-tight tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                    {daylight.text}. {daylight.late}
+                  </p>
+                )}
               </div>
               {/* Квадратной кнопки «развернуть» здесь больше нет (макет
                   24.09): у листа уже есть ручка, и две кнопки одного
@@ -5267,6 +5279,11 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                     бы объяснять число, которого на экране нет. */}
                 {distLabel !== null && etaShown !== null && etaNote && (
                   <p className="text-[11px] mt-1.5" style={{ color: 'var(--text-muted)' }}>{etaNote}</p>
+                )}
+                {daylight && (
+                  <p className="text-xs mt-1.5 tabular-nums" style={{ color: 'var(--text-secondary)' }} data-field-daylight>
+                    {daylight.text}{daylight.late ? `. ${daylight.late}` : ''}
+                  </p>
                 )}
 
                 {/* Режим движения: пеший ETA на 30-километровом плече-переезде

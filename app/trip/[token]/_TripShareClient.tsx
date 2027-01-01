@@ -24,6 +24,7 @@ import { dayCardWarning, runLabel, safetyBlock, shortWeatherLine, tourRuns } fro
 import { planHeaderStatus } from '@/lib/safety/place-zones';
 import { SafetyBlock } from '@/components/planner/SafetyBlock';
 import { TripToday } from '@/components/planner/TripToday';
+import { planDayDaylight } from '@/lib/planner/day-daylight';
 
 const LeafletMap = dynamic(() => import('@/components/shared/LeafletMap'), { ssr: false });
 
@@ -465,6 +466,11 @@ export function TripShareClient({ trip, token }: { trip: Trip; token: string }) 
                     <PlanKindOffers activityType={day.activityType} offers={tour.offers_of_kind} />
                   </div>
                 )}
+                {/* Светлое время дня (#5036): по точке дня, без сети. */}
+                {(() => {
+                  const light = planDayDaylight(day, trip.arrival_date);
+                  return light && <p className="mt-2 text-xs text-[var(--text-secondary)] tabular-nums" data-day-daylight>{light}</p>;
+                })()}
                 {/* Погода на дату дня (B-5): прогноз Open-Meteo по координатам
                     дня; плохая (ветер/осадки) подсвечивается warning-цветом. */}
                 {(() => {
