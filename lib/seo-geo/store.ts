@@ -11,7 +11,7 @@ import {
   aiItems, aiMissTasks, lowCtrTasks, priorityPages, recheckTask, searchItems, summarizeAi, TASKS_PER_RULE, type AiSummary, type TaskDraft,
 } from './measure';
 import type { MeasurementInput, TaskCreate, TaskPatch } from './schema';
-import type { TaskOwner, TaskReason, TaskStatus } from './words';
+import { isGithubOwner, type TaskOwner, type TaskReason, type TaskStatus } from './words';
 import type { TaskRow } from './types';
 
 /** Через сколько дней задачу пора проверить следующим замером. */
@@ -282,7 +282,8 @@ export async function patchTask(id: number, p: TaskPatch): Promise<PatchResult> 
   }
   const owner = p.owner ?? rows[0].owner;
   const status = nextStatus(rows[0], p);
-  const cancel = owner !== 'claude' && rows[0].owner === 'claude' && rows[0].github_issue_number === null;
+  // Смена исполнителя до создания issue отменяет начатую отправку: и Клоду, и Duet.
+  const cancel = owner !== rows[0].owner && isGithubOwner(rows[0].owner) && rows[0].github_issue_number === null;
   try {
     await pool.query(
       `UPDATE seo_geo_tasks SET
@@ -297,7 +298,7 @@ export async function patchTask(id: number, p: TaskPatch): Promise<PatchResult> 
         WHERE id = $1`,
       [id, status, p.status !== undefined, p.closed_by_measurement_id ?? null, owner,
         p.check_after !== undefined, p.check_after ?? null, p.notes !== undefined, p.notes ? cleanText(p.notes) : null,
-        cancel ? 1 : 0, p.owner === 'claude' || cancel],
+        cancel ? 1 : 0, (p.owner !== undefined && isGithubOwner(p.owner)) || cancel],
     );
   } catch (err) {
     const code = (err as { code?: string })?.code;

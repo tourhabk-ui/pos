@@ -10,6 +10,14 @@ export const ISSUE_TITLE_MAX = 256;
 export const ADMIN_TASK_URL = (id: number) => `https://vedarai.ru/hub/admin/seo-geo#task-${id}`;
 
 export const taskMarker = (id: number) => `<!-- vedar-seo-geo-task:${id} -->`;
+
+/**
+ * Задача для Claude Duet. Метка и маркер в теле: по маркеру claude.yml не
+ * запускает руку на открытии и назначении, по метке ночной разбор issue её
+ * не размечает. Упоминания руки в таком issue нет вовсе.
+ */
+export const DUET_LABEL = 'duet';
+export const DUET_MARKER = '<!-- vedar-duet -->';
 export const nudgeMarker = (taskId: number, skipCommentId: number) =>
   `<!-- vedar-seo-geo-nudge:${taskId}:${skipCommentId} -->`;
 
@@ -18,6 +26,7 @@ const CONTROL_RE = [
   /<!--\s*scout-proposal\s*-->/gi,
   /<!--\s*vedar-seo-geo-task:\d+\s*-->/gi,
   /<!--\s*vedar-seo-geo-nudge:\d+:\d+\s*-->/gi,
+  /<!--\s*vedar-duet\s*-->/gi,
 ];
 
 /** Снимает управляющие маркеры из текста человека. Серверную строку сюда не передают. */
@@ -58,6 +67,32 @@ export function issueBody(task: {
   return lines.filter((line, i, all) => line !== '' || all[i - 1] !== '').join('\n');
 }
 
+/** Тело issue для Duet: без упоминания руки, с маркером Duet и маркером задачи. */
+export function duetIssueBody(task: {
+  id: number;
+  notes: string | null;
+  target_url: string | null;
+  target_query: string | null;
+}): string {
+  const notes = task.notes ? stripDispatchControls(task.notes) : '';
+  const lines = [
+    'Задача из очереди Ведара для Claude Duet.',
+    '',
+    notes,
+    '',
+    task.target_url ? `Страница: ${stripDispatchControls(task.target_url)}` : '',
+    task.target_query ? `Запрос: ${stripDispatchControls(task.target_query)}` : '',
+    `Задача в админке: ${ADMIN_TASK_URL(task.id)}`,
+    '',
+    'В PR укажи Closes #<номер этой задачи GitHub>. Комментарии этого issue возвращаются в задачу очереди.',
+    '',
+    DUET_MARKER,
+    taskMarker(task.id),
+  ];
+  // Снимаем любое упоминание руки, даже если оно пришло из адреса страницы.
+  return lines.filter((line, i, all) => line !== '' || all[i - 1] !== '').join('\n').replace(/@claude\b/gi, 'Claude');
+}
+
 export function nudgeBody(taskId: number, skipCommentId: number): string {
   return [
     '@claude Лимит освободился — возьми, пожалуйста, эту задачу по описанию выше.',
@@ -80,6 +115,12 @@ export function mentionsClosingKeyword(body: string, issueNumber: number): boole
 export function isClaudeIssueBranch(ref: string, issueNumber: number): boolean {
   if (!Number.isInteger(issueNumber) || issueNumber < 1) return false;
   return new RegExp(`^claude/issue-${issueNumber}(?:$|[-/])`).test(ref);
+}
+
+/** Ветка Duet: duet/issue-<номер> и суффиксы. duet/issue-120 не подходит к 12. */
+export function isDuetIssueBranch(ref: string, issueNumber: number): boolean {
+  if (!Number.isInteger(issueNumber) || issueNumber < 1) return false;
+  return new RegExp(`^duet/issue-${issueNumber}(?:$|[-/])`).test(ref);
 }
 
 export function prUrl(number: number): string {

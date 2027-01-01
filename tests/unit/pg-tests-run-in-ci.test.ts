@@ -832,7 +832,16 @@ describe('pg-тесты доходят до CI', () => {
     // правила без подозрения краснит пять сцен из шести). Своя база
     // `live_tourist_rule_test`, шесть сцен; локальный прогон на PostgreSQL 16 —
     // 1,2 с вместе с подъёмом базы: размен честен.
-    const SEQUENTIAL_BUDGET = 90;
+    // Девяносто первый (01.01, #5053) — `seo-geo-claude-queue`: очередь Клода,
+    // пришёл без подъёма порога. Девяносто второй (02.01) — `seo-geo-duet-queue`:
+    // исполнитель Duet. Метка и тело issue, перенос комментариев issue в
+    // task_comments через ON CONFLICT по частичному уникальному индексу и отмена
+    // отправки сменой исполнителя — это SQL, мок ответил бы на любую форму. Своя
+    // база `seo_geo_duet_queue_test`, семь сцен. Замер, не память:
+    // scripts/ci/run-pg-tests.sh локально на PostgreSQL 16 — 92 файла,
+    // 1928 тестов, 4 мин 57 с вместе с выборкой файлов. При таймауте job в
+    // 15 минут размен честен.
+    const SEQUENTIAL_BUDGET = 92;
     const count = readdirSync(INTEGRATION).filter((f) => f.endsWith('.pg.test.ts')).length;
     expect(
       count,

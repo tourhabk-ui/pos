@@ -21,7 +21,7 @@ function why(t: TaskRow): string | null {
   return null;
 }
 
-interface CommentRow { id: number; author: string; body: string; created_at: string }
+interface CommentRow { id: number; author: string; body: string; created_at: string; github_login?: string | null }
 
 function Comments({ taskId }: { taskId: number }) {
   const [open, setOpen] = useState(false);
@@ -76,6 +76,7 @@ function Comments({ taskId }: { taskId: number }) {
             {rows?.map((c) => (
               <li key={c.id} className="text-sm">
                 <span className="font-semibold">{OWNER_LABEL[c.author as keyof typeof OWNER_LABEL] ?? c.author}</span>
+                {c.github_login && <span className="text-[var(--text-muted)]"> · GitHub {c.github_login}</span>}
                 <span className="text-[var(--text-muted)]"> {dayRu(c.created_at.slice(0, 10))}</span>
                 <p className="whitespace-pre-wrap">{c.body}</p>
               </li>
@@ -133,6 +134,9 @@ function Task({ t, onChanged }: { t: TaskRow; onChanged: () => Promise<void> }) 
         <p className="text-sm">{REASON_LABEL[t.reason]}</p>
         {t.status === 'queued_for_claude' && (
           <p className="text-sm">Ждёт запуска Клода{t.github_dispatch_error ? `. ${t.github_dispatch_error}` : ''}</p>
+        )}
+        {t.owner === 'duet' && !t.github_issue_number && t.status === 'open' && (
+          <p className="text-sm">Ждёт отправки в GitHub для Duet{t.github_dispatch_error ? `. ${t.github_dispatch_error}` : ''}</p>
         )}
         {issueHref && <p className="text-sm"><a href={issueHref} className="text-[var(--ocean)] underline">Задача на GitHub №{t.github_issue_number}</a></p>}
         {reason && <p className="text-sm text-[var(--text-secondary)]">{reason}</p>}

@@ -15,6 +15,8 @@ export interface TaskComment {
   author: TaskOwner;
   body: string;
   created_at: string;
+  /** Логин GitHub, если комментарий перенесён из issue Duet. */
+  github_login: string | null;
 }
 
 export type CommentResult =
@@ -25,7 +27,7 @@ export async function listComments(taskId: number, limit: number, afterId?: numb
   const exists = await pool.query(`SELECT 1 FROM seo_geo_tasks WHERE id = $1`, [taskId]);
   if (!exists.rows[0]) return null;
   const { rows } = await pool.query<TaskComment>(
-    `SELECT id, task_id, author, body, created_at::text
+    `SELECT id, task_id, author, body, created_at::text, github_login
        FROM task_comments
       WHERE task_id = $1 AND ($2::int IS NULL OR id > $2)
       ORDER BY created_at, id
@@ -77,7 +79,7 @@ export async function addComment(taskId: number, author: TaskOwner, body: string
 async function insertComment(client: PoolClient, taskId: number, author: TaskOwner, body: string): Promise<TaskComment> {
   const { rows } = await client.query<TaskComment>(
     `INSERT INTO task_comments (task_id, author, body) VALUES ($1, $2, $3)
-     RETURNING id, task_id, author, body, created_at::text`,
+     RETURNING id, task_id, author, body, created_at::text, github_login`,
     [taskId, author, body],
   );
   return rows[0];

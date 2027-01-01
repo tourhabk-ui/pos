@@ -10,7 +10,7 @@ import { secretKind } from '@/lib/seo-geo/comment-guard';
 import { syncClaudeQueue } from '@/lib/seo-geo/github-queue';
 import { storedPage } from '@/lib/seo-geo/measure';
 import { TaskCreate } from '@/lib/seo-geo/schema';
-import { TASK_OWNERS, TASK_STATUSES } from '@/lib/seo-geo/words';
+import { isGithubOwner, TASK_OWNERS, TASK_STATUSES } from '@/lib/seo-geo/words';
 import { createTask, getTask, listTasks } from '@/lib/seo-geo/store';
 
 export const dynamic = 'force-dynamic';
@@ -49,12 +49,12 @@ export async function POST(req: NextRequest) {
   try {
     const row = await createTask({ ...parsed.data, target_url: url });
     if (!row) return fail('Такая же задача уже открыта', 409);
-    if (row.owner === 'claude') {
+    if (isGithubOwner(row.owner)) {
       await syncClaudeQueue().catch((err: unknown) => {
-        console.error('[seo-geo] очередь Клода не разобрана:', reason(err));
+        console.error('[seo-geo] очередь GitHub не разобрана:', reason(err));
       });
     }
-    const fresh = row.owner === 'claude' ? await getTask(row.id) : row;
+    const fresh = isGithubOwner(row.owner) ? await getTask(row.id) : row;
     return NextResponse.json({ success: true, data: fresh ?? row }, { status: 201 });
   } catch (err) {
     console.error('[seo-geo] задача не заведена:', reason(err));
