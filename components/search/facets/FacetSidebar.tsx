@@ -46,7 +46,7 @@ export function FacetSidebar<T>({
             <button
               type="button"
               onClick={onReset}
-              className="text-xs font-medium text-[var(--accent)] hover:underline min-h-[32px] px-1"
+              className="text-xs font-medium text-[var(--accent)] hover:underline min-h-[44px] px-1"
             >
               Сбросить всё
             </button>
