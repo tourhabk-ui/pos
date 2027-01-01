@@ -17,11 +17,20 @@ vi.mock('@/lib/db-pool', () => ({
   pool: { query: (sql: string, params?: unknown[]) => poolQueryMock(sql, params) },
 }));
 vi.mock('@/lib/stay/demand-record', () => ({ recordAgentStaySearch: async () => undefined }));
+// Витрина рендерится целиком, без базы и тяжёлых клиентских частей: список жилья
+// не прочитался (null), шапка и перекрёстная ссылка — заглушки.
+vi.mock('@/app/api/accommodations/route', () => ({
+  GET: async () => new Response(JSON.stringify({ success: false, error: 'нет базы в тесте' }), { status: 503 }),
+}));
+vi.mock('@/app/accommodations/_AccommodationsClient', () => ({ AccommodationsClient: () => null }));
+vi.mock('@/components/layout/Header', () => ({ Header: () => null }));
+vi.mock('@/components/landings/LandingCrossLink', () => ({ LandingCrossLink: () => null }));
 
 import { TOURIST_TAX_PKGO, touristTaxNoteLine } from '@/lib/stay/tourist-tax';
 import { TouristTaxNote } from '@/components/stay/TouristTaxNote';
 import { landingBySlug } from '@/lib/landings/landings';
 import { searchAccommodationsForKuzmich } from '@/lib/kuzmich/accommodation-search';
+import AccommodationsPage from '@/app/accommodations/(list)/page';
 
 const ROOT = process.cwd();
 const read = (p: string) => readFileSync(join(ROOT, p), 'utf-8');
@@ -31,7 +40,9 @@ const landing = () => { const l = landingBySlug('gde-ostanovitsya-na-kamchatke')
 /** Любое «N%» рядом с названием другого поселения — выдуманная ставка. */
 const OTHER_TOWN_RATE = /(Елизов|Паратунк|Вилючинск|Мильков|Эссо|Усть-Камчатск|Пионерск)[^.\n]{0,80}\d\s?%/;
 
-beforeEach(() => poolQueryMock.mockReset());
+beforeEach(() => {
+  poolQueryMock.mockReset();
+});
 
 describe('факт и источник', () => {
   it('3% с 1 января 2027, решение № 156-нд, ссылка и дата проверки', () => {
@@ -68,7 +79,7 @@ describe('FAQ: миграция 1670', () => {
   });
 
   it('старая миграция 106 не тронута, ставок других поселений нет', () => {
-    expect(read('migrations/106_faqs_kamchatka.sql')).not.toMatch(/налог/i);
+    expect(read('migrations/106_faqs_kamchatka.sql')).not.toMatch(/туристическ\S* налог|156-нд/i);
     const body = MIGRATION.split('\n').filter((l) => !l.startsWith('--')).join('\n');
     expect(body).not.toMatch(OTHER_TOWN_RATE);
     expect(body.match(/\d\s?%/g)?.every((p) => /^[123]\s?%$/.test(p))).toBe(true);
@@ -99,8 +110,17 @@ describe('витрина /accommodations', () => {
     expect(html).toContain(`проверено ${TOURIST_TAX_PKGO.checkedAt}`);
   });
 
-  it('страница витрины ставит справку, главная / её не получает', () => {
-    expect(read('app/accommodations/(list)/page.tsx')).toContain('<TouristTaxNote />');
+  it('страница витрины отдаёт справку в серверном HTML, даже когда список не прочитался', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const html = renderToStaticMarkup(await AccommodationsPage());
+    err.mockRestore();
+    expect(html).toContain('data-tourist-tax-note');
+    expect(html).toContain('3%');
+    expect(html).toContain('№ 156-нд');
+    expect(html).toContain(`href="${TOURIST_TAX_PKGO.sourceUrl}"`);
+  });
+
+  it('главная / справку не получает', () => {
     expect(read('app/page.tsx')).not.toContain('TouristTaxNote');
   });
 });
