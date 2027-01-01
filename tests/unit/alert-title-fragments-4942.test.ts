@@ -17,10 +17,15 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('@/lib/database', () => ({ query: vi.fn() }));
+const dbQuery = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/database', () => ({ query: dbQuery }));
+vi.mock('@/lib/safety/ledger', () => ({
+  appendSafetyEvent: vi.fn(async () => ({ id: 'ledger-1' })),
+  hashPayload: () => 'hash',
+}));
 
 import {
-  classifyMchsItems, tidyAlertTitle, titleFingerprint, titleFromText, titleKeyFromText,
+  classifyMchsItem, classifyMchsItems, saveEvent, tidyAlertTitle, titleFingerprint, titleFromText, titleKeyFromText,
 } from '@/lib/services/safety/seismic-parser';
 import { fragmentTitleReplacement, pruneRejectedGenres, type QueryFn } from '@/lib/services/safety/alert-prune';
 import { roadAlertNamesRoute } from '@/lib/safety/road-route-alert';
@@ -160,5 +165,33 @@ describe('уже записанные обрывки правит следующ
     const places = calls.find((c) => /UPDATE location_real_time_status/i.test(c.sql));
     expect(places?.params[0]).toEqual([COMMA, EXTRA]);
     expect(r.places_cleaned).toBe(2);
+  });
+});
+
+describe('запись: заголовок любого пути приёма — тот же, что оставит чистка', () => {
+  // Пост со своим заголовком `titleFromText` не проходит: заголовок даёт лента.
+  const FEED_TITLE = 'Также закрыт проезд по автодороге Мильково — Ключи,';
+  const TIDY = 'Закрыт проезд по автодороге Мильково — Ключи';
+
+  it('событие с заголовком ленты сверяется и пишется с целым заголовком, id поста прежний', async () => {
+    const ev = classifyMchsItem('x', FEED_TITLE, 'Движение закрыто из-за снежных заносов.', PUB, 'https://41.mchs.gov.ru/x', 'mchs');
+    expect(ev?.title).toBe(FEED_TITLE);
+    expect(fragmentTitleReplacement(FEED_TITLE)).toBe(TIDY);
+
+    dbQuery.mockReset();
+    dbQuery.mockResolvedValue({ rows: [], rowCount: 0 });
+    await saveEvent(ev!);
+
+    const calls = dbQuery.mock.calls as Array<[string, unknown[]]>;
+    const insert = calls.find(([sql]) => /INSERT INTO external_alerts/i.test(sql));
+    expect(insert, 'до вставки запись дошла').toBeDefined();
+    expect(insert![1]).toContain(TIDY);
+    expect(insert![1]).not.toContain(FEED_TITLE);
+    expect(insert![1]).toContain(ev!.source_id);
+    // Сверка повтора идёт по тому же заголовку, что ляжет в запись.
+    const dedup = calls.find(([sql]) => /regexp_replace\(lower\(trim\(title\)\)/i.test(sql));
+    expect(dedup?.[1]).toContain(TIDY);
+    // Записанное чистка уже не правит: правило одно.
+    expect(fragmentTitleReplacement(TIDY)).toBeNull();
   });
 });

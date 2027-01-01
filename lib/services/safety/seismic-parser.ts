@@ -857,7 +857,14 @@ export function isVolcanoApproachBan(event: Pick<SeismicEvent, 'alert_type' | 'v
 
 export { APPROACH_TITLE_RE };
 
-export async function saveEvent(event: SeismicEvent): Promise<'inserted' | 'skipped'> {
+export async function saveEvent(incoming: SeismicEvent): Promise<'inserted' | 'skipped'> {
+  // Заголовок записывается в том виде, в каком его оставит чистка ленты
+  // (`fragmentTitleReplacement`, #4942), каким бы путём событие ни пришло: пост
+  // со своим заголовком, дорожное сообщение канала. Иначе чистка поправила бы
+  // строку после записи, а повтор того же текста новым постом не сошёлся бы с
+  // ней по заголовку и лёг бы второй строкой.
+  const tidyTitle = tidyAlertTitle(incoming.title);
+  const event: SeismicEvent = tidyTitle === incoming.title ? incoming : { ...incoming, title: tidyTitle };
   const payloadHash = hashPayload({
     alert_type: event.alert_type,
     title: event.title,
