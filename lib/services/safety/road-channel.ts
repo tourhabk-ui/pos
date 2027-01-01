@@ -192,8 +192,38 @@ export function closureUntil(text: string, publishedAt: Date): Date | null {
     }
     return new Date(candidate);
   }
+  // «До утра» без часа (пост 31.12: «Дорога закрыта до утра»): конец утра —
+  // ближайший полдень. Вверх, а не вниз: час открытия канал не назвал.
+  if (/до\s+(?:завтрашнего\s+)?утра(?![а-яё])/.test(t)) {
+    const local = new Date(publishedAt.getTime() + KAMCHATKA_OFFSET_MS);
+    const noon = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), 12) - KAMCHATKA_OFFSET_MS;
+    return new Date(noon + (/завтра/.test(t) || noon <= publishedAt.getTime() ? 24 * 3_600_000 : 0));
+  }
   if (/на\s+сутки/.test(t)) return new Date(publishedAt.getTime() + 24 * 3_600_000);
   return null;
+}
+
+/** Текст говорит об ограничении проезда — общее правило или оборот канала. */
+function roadRestrictionOf(text: string): ReturnType<typeof detectRoadRestriction> {
+  return detectRoadRestriction(text)
+    ?? (CHANNEL_ROAD_RE.test(withoutOpeningScheduleTerms(text)) ? { severity: 2 as const } : null);
+}
+
+/**
+ * Заголовок строки ленты. Канал начинает пост и шуткой: 31.12 первой строкой
+ * стояло «Надеемся, вам сегодня ночью не нужно в Усть-Камчатск», а «Дорога
+ * закрыта до утра» — второй, и в сводке дня закрытия не было видно вовсе.
+ * Первая строка об ограничении молчит — вперёд встаёт строка, которая его
+ * называет; первая остаётся следом: место часто названо только в ней. Слова
+ * канала, своих не добавляем. Закрытие видно лишь по всему тексту сразу —
+ * первая строка, как раньше.
+ */
+function roadPostTitle(clean: string): string {
+  const lines = clean.split('\n').map((l) => l.trim().replace(/[,;:\s]+$/, '')).filter((l) => l !== '');
+  const first = lines[0] ?? '';
+  const closure = roadRestrictionOf(first) ? first : lines.find((l) => roadRestrictionOf(l) !== null);
+  const title = !closure || closure === first ? first : `${closure.replace(/\.$/, '')}. ${first}`;
+  return clipAtWord(title, 199) || 'Ограничение проезда';
 }
 
 /** Пост канала → событие ленты, или null: не ограничение проезда, происшествие, городская улица, открытие. */
@@ -206,8 +236,7 @@ export function classifyRoadChannelPost(post: ChannelPost): SeismicEvent | null 
   // В посте с зачёркнутым пара остаётся: зачёркнутое «Перевал открыт» —
   // открытие, которое канал снял (находка проверки 10.12). Так же — в посте,
   // где край цитаты склеил строки (`keepsScheduleTerms`).
-  const road = keepingScheduleTerms(keepsScheduleTerms(post), () => detectRoadRestriction(text)
-    ?? (CHANNEL_ROAD_RE.test(withoutOpeningScheduleTerms(text)) ? { severity: 2 as const } : null));
+  const road = keepingScheduleTerms(keepsScheduleTerms(post), () => roadRestrictionOf(text));
   if (!road) return null;
   const publishedAt = new Date(post.datetime);
   if (Number.isNaN(publishedAt.getTime())) return null;
@@ -225,7 +254,7 @@ export function classifyRoadChannelPost(post: ChannelPost): SeismicEvent | null 
     severity: road.severity,
     // По границе слова с многоточием (10.12, скриншот владельца): срез на
     // 200-м знаке дал пуш «…шинами низкого давл.» — пуш дописал к обрывку точку.
-    title: clipAtWord(clean.split('\n')[0].replace(/[,;:\s]+$/, ''), 199) || 'Ограничение проезда',
+    title: keepingScheduleTerms(keepsScheduleTerms(post), () => roadPostTitle(clean)),
     description: clean.slice(0, 800),
     affected_zones: mchs_zones(clean),
     expires_hours: hours,
