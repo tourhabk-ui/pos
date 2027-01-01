@@ -1,4 +1,3 @@
-import { capacityWarningFor } from '@/lib/planner/capacity-warning';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const { query } = vi.hoisted(() => ({ query: vi.fn() }));
