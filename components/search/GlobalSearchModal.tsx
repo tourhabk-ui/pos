@@ -2,6 +2,7 @@
 
 import { isImeKeyEvent } from '@/lib/ui/ime';
 import { useModalDialog } from '@/hooks/use-modal-dialog';
+import { sectionsForQuery } from '@/lib/search/section-search';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
@@ -149,7 +150,12 @@ export function GlobalSearchModal() {
   }, [query]);
 
   // Keyboard navigation
-  const allItems = query.trim() ? results : QUICK_LINKS.map((q, i) => ({ ...q, id: String(i), subtitle: undefined }));
+  // Разделы сайта — первыми и сразу, без ожидания сервера (lib/search/section-search).
+  const sections: SearchResult[] = sectionsForQuery(query)
+    .map((s) => ({ id: `section:${s.href}`, type: 'page' as const, title: s.title, subtitle: s.subtitle, href: s.href }));
+  const allItems: SearchResult[] = query.trim()
+    ? [...sections, ...results.filter((r) => !sections.some((s) => s.href === r.href))]
+    : QUICK_LINKS.map((q, i) => ({ ...q, id: String(i), subtitle: undefined }));
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     // Набор иероглифа: Enter и стрелки выбирают подсказку IME, а не результат.
@@ -165,7 +171,8 @@ export function GlobalSearchModal() {
       // нажал «ввод», он не обязан сперва стрелкой выбирать единственный тур.
       // Пока ответ на новый запрос не пришёл, «первый» — это первый результат
       // ПРЕЖНЕГО запроса: в каталог по набранному, а не в чужой тур.
-      if (loading && activeIndex < 0 && query.trim()) {
+      // Раздел — ответ на текущий запрос, его ждать не нужно.
+      if (loading && activeIndex < 0 && query.trim() && sections.length === 0) {
         e.preventDefault();
         router.push(`/catalog?search=${encodeURIComponent(query.trim())}`);
         closeModal();
@@ -277,11 +284,18 @@ export function GlobalSearchModal() {
                 не нашлось среди того, что искалось, — о прочем сказано ниже. */}
             {query.trim() && !loading && status === 'ok' && allItems.length === 0 && partial.length === 0 && (
               <div className="px-4 py-8 text-center text-sm text-[var(--text-muted)]">
-                Ничего не найдено по &laquo;{query}&raquo;
+                <p>Ничего не найдено по &laquo;{query}&raquo;</p>
+                <Link
+                  href={`/ai-assistant?q=${encodeURIComponent(query.trim())}`}
+                  onClick={closeModal}
+                  className="mt-2 inline-flex items-center gap-1 min-h-[44px] font-semibold text-[var(--accent)]"
+                >
+                  Спросить Кузьмича <ArrowRight size={14} aria-hidden />
+                </Link>
               </div>
             )}
 
-            {query.trim() && !loading && status === 'ok' && readAs && (
+            {query.trim() && !loading && status === 'ok' && readAs && sections.length === 0 && (
               <p role="status" className="px-4 pt-3 text-xs text-[var(--text-secondary)]">По запросу «{query.trim()}» ничего нет. Ищу «{readAs}».</p>
             )}
 

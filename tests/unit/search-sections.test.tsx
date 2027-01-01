@@ -1,0 +1,97 @@
+// @vitest-environment jsdom
+/**
+ * Разделы сайта в поиске шапки (01.01). «Трансфер из аэропорта», «где жить» и
+ * «погода» отвечали «Ничего не найдено» при живых разделах. Проверяется то, что
+ * видит человек: раздел первым, сразу, и при сбое сервера; пустой ответ — с
+ * выходом к Кузьмичу.
+ */
+import { existsSync, readdirSync } from 'node:fs';
+import React from 'react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
+
+const push = vi.fn();
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
+
+import { GlobalSearchModal } from '@/components/search/GlobalSearchModal';
+import { SITE_SECTIONS, sectionsForQuery } from '@/lib/search/section-search';
+
+/** Страница раздела — в его каталоге или в группе маршрутов `(list)`. */
+const hasPage = (href: string) => existsSync(`app${href}`)
+  && ['.', ...readdirSync(`app${href}`).filter((d) => d.startsWith('('))].some((d) => existsSync(`app${href}/${d}/page.tsx`));
+
+const hrefs = (q: string) => sectionsForQuery(q).map((s) => s.href);
+
+async function type(q: string): Promise<HTMLElement> {
+  render(<GlobalSearchModal />);
+  act(() => { window.dispatchEvent(new Event('open-search')); });
+  const input = await screen.findByLabelText('Что ищем');
+  fireEvent.change(input, { target: { value: q } });
+  return input;
+}
+
+const answer = (data: unknown[]) => vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+  ok: true, status: 200, json: () => Promise.resolve({ success: true, data }),
+}));
+
+beforeEach(() => { push.mockReset(); vi.spyOn(console, 'error').mockImplementation(() => undefined); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+describe('раздел по запросу', () => {
+  it.each([
+    ['трансфер из аэропорта', '/transfers'],
+    ['такси', '/transfers'],
+    ['рейсы', '/flights'],
+    ['где жить', '/accommodations'],
+    ['жильё в Эссо', '/accommodations'],
+    ['аренда авто', '/car-rental'],
+    ['прокат палатки', '/gear'],
+    ['погода на Авачинском', '/weather'],
+    ['заблудились', '/sos'],
+    ['регистрация МЧС', '/register'],
+    ['сколько стоит', '/skolko-stoit-poezdka-na-kamchatku'],
+  ])('«%s» → %s', (q, href) => {
+    expect(hrefs(q)[0]).toBe(href);
+  });
+
+  it.each(['вулкан горелый', 'медведи', 'рыбалка зимой', 'гидротермальный', 'Халактырский пляж', 'Карымский', ''])(
+    '«%s» — о местах и турах: раздела нет', (q) => expect(hrefs(q)).toEqual([]),
+  );
+
+  it('не больше двух разделов, и у каждого есть страница', () => {
+    expect(hrefs('прокат аренда рейс погода гид карта').length).toBe(2);
+    for (const s of SITE_SECTIONS) expect(hasPage(s.href), s.href).toBe(true);
+  });
+});
+
+describe('поиск в шапке', () => {
+  it('раздел стоит раньше туров, Enter открывает его, не дожидаясь сервера', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => undefined)));
+    const input = await type('трансфер из аэропорта');
+    expect(screen.getByText('Трансфер')).toBeTruthy();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(push).toHaveBeenCalledWith('/transfers');
+  });
+
+  it('найденные туры остаются ниже раздела', async () => {
+    answer([{ id: 't1', type: 'tour', title: 'Тур с трансфером', href: '/catalog/tours/t1' }]);
+    await type('трансфер');
+    const tour = await screen.findByText('Тур с трансфером');
+    expect(screen.getByText('Трансфер').compareDocumentPosition(tour) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText(/Ничего не найдено/)).toBeNull();
+  });
+
+  it('сервер не ответил — раздел всё равно виден', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('сети нет')));
+    await type('погода');
+    expect(await screen.findByText('Поиск сейчас не работает')).toBeTruthy();
+    expect(screen.getByText('Погода на Камчатке')).toBeTruthy();
+  });
+
+  it('ничего нет — ссылка к Кузьмичу с тем же вопросом', async () => {
+    answer([]);
+    await type('абракадабра');
+    const link = await screen.findByRole('link', { name: /Спросить Кузьмича/ });
+    expect(link.getAttribute('href')).toBe(`/ai-assistant?q=${encodeURIComponent('абракадабра')}`);
+  });
+});
