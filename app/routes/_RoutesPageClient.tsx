@@ -323,6 +323,18 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
     withToursCount: initialMeta.withToursCount ?? 0,
     party: initialMeta.party,
   });
+  // Для каких фильтров посчитан итог в meta. Пока ответ не пришёл, под новым
+  // набором стоит «…», а не число прежнего. Цену и радиус сервер в первом
+  // рендере не считает: с ними в адресе итог ждёт запроса клиента.
+  const countKey = JSON.stringify([
+    kind, query.trim(), kind === 'route' ? activityType : locationType, difficulty,
+    kind === 'route' ? priceRange : '', nearRadius ? [nearRadius, nearAnchor.lat, nearAnchor.lng] : null,
+    hasTours, kind === 'route' ? [party.selfGuided, party.kids, party.access] : null,
+  ]);
+  const [countedKey, setCountedKey] = useState<string | null>(() => (initialError || (kind === 'route' && priceRange) || nearRadius ? null : countKey));
+  // Сбой тоже принадлежит своему набору: прежний отказ не ответ новому запросу.
+  const [failedKey, setFailedKey] = useState<string | null>(() => (initialError ? countKey : null));
+  const fetchSeqRef = useRef(0);
   const [loading,   setLoading]   = useState(false);
   const [dbError,   setDbError]   = useState(initialError);
   // Вкладка «Места» без мест по запросу — маршруты по тому же запросу
@@ -373,7 +385,11 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
     near?: { lat: number; lng: number; radiusKm: number },
     onlyWithTours?: boolean,
     partyFilter?: RoutePartyFilter,
+    key?: string,
   ) => {
+    // Отвечает только последний запрос: опоздавший ответ прежнего набора не
+    // ложится поверх нового — ни числом, ни списком.
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     const params = new URLSearchParams({ page: String(pg), limit: String(LIMIT), sort: srt, kind: k });
     if (q)                   params.set('q', q);
@@ -400,6 +416,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
     try {
       const res  = await fetch(`/api/routes?${params}`);
       const json: RoutesResponse = await res.json();
+      if (seq !== fetchSeqRef.current) return;
       if (json.success) {
         setMeta({
           total: json.meta.total,
@@ -407,6 +424,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
           withToursCount: json.meta.withToursCount ?? 0,
           party: json.meta.party,
         });
+        setCountedKey(key ?? null);
         setDbError(false);
         // Страницы с таким номером больше нет (фильтр сузил выдачу, пока
         // карточка была открыта) — показываем последнюю существующую, а не
@@ -418,9 +436,12 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
           setRoutes(json.data);
         }
       } else {
+        setFailedKey(key ?? null);
         setDbError(true);
       }
     } catch {
+      if (seq !== fetchSeqRef.current) return;
+      setFailedKey(key ?? null);
       setDbError(true);
     }
     setLoading(false);
@@ -507,9 +528,9 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
       : undefined;
     clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => {
-      fetchRoutes(query, activityType, locationType, page, sort, difficulty, kind, price_min, price_max, near, hasTours, party);
+      fetchRoutes(query, activityType, locationType, page, sort, difficulty, kind, price_min, price_max, near, hasTours, party, countKey);
     }, query ? 300 : 0);
-  }, [query, activityType, locationType, page, sort, difficulty, priceRange, kind, nearRadius, nearAnchor, hasTours, fetchRoutes, getPriceParams, party]);
+  }, [countKey, query, activityType, locationType, page, sort, difficulty, priceRange, kind, nearRadius, nearAnchor, hasTours, fetchRoutes, getPriceParams, party]);
 
   useEffect(() => {
     if (view === 'map') fetchMapRoutes();
@@ -570,11 +591,23 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
     rememberCatalogReturn(listUrl(page), window.scrollY);
   }, [listUrl, page]);
 
+  // Включённый тип виден сразу: лента подкручивается к его кнопке, страница
+  // стоит. На время поиска ленты нет, после очистки она рисуется заново.
+  const typeStripRef = useRef<HTMLDivElement>(null);
+  const stripShown = query.trim().length === 0;
+  useEffect(() => {
+    const strip = typeStripRef.current;
+    if (!strip || !(kind === 'place' ? locationType : activityType)) return;
+    const on = strip.querySelector<HTMLElement>('button[aria-pressed="true"]:not([data-testid="filter-has-tours"])');
+    if (on) strip.scrollLeft = Math.max(0, on.offsetLeft - (strip.clientWidth - on.offsetWidth) / 2);
+  }, [kind, locationType, activityType, stripShown]);
+
   const resetFilters = () => { setDifficulty(''); setPriceRange(''); setNearRadius(''); setHasTours(false); setParty({ selfGuided: false, kids: false, access: [] }); setPage(1); };
 
   const retryFetch = () => {
     const { price_min, price_max } = getPriceParams();
-    fetchRoutes(query, activityType, locationType, page, sort, difficulty, kind, price_min, price_max);
+    const near = nearRadius ? { lat: nearAnchor.lat, lng: nearAnchor.lng, radiusKm: Number(nearRadius) } : undefined;
+    fetchRoutes(query, activityType, locationType, page, sort, difficulty, kind, price_min, price_max, near, hasTours, party, countKey);
   };
 
   // Href страницы пагинации — зеркало URL-sync выше. Реальные ссылки нужны
@@ -625,6 +658,36 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
   const flat = clean || cleanRoutes;
   const ctlH = cleanRoutes ? 'h-11' : 'h-9';
 
+  // Число под заголовком — итог выборки. Пока включён тип, подпись «55 природных
+  // мест и достопримечательностей» читалась как весь каталог, а кнопка типа была
+  // за краем ленты (владелец 01.01: «а почему мест всего 55 и туры для 9?»).
+  // Названы все включённые фильтры, не только тип: «54 природных мест» при
+  // «С турами» — та же неправда. «Показать все» снимает всё, что сужает список.
+  const filterNames = [
+    kind === 'place'
+      ? (locationType ? PLACE_TYPES.find(t => t.value === locationType)?.label ?? 'тип места' : null)
+      : (activityType ? ACTIVITIES.find(a => a.value === activityType)?.label ?? 'занятие' : null),
+    hasTours ? 'С турами' : null,
+    difficulty ? DIFFICULTY_OPTIONS.find(d => d.value === difficulty)?.label ?? 'сложность' : null,
+    kind === 'route' && priceRange ? PRICE_RANGES.find(r => r.value === priceRange)?.label ?? 'цена' : null,
+    nearRadius ? NEAR_OPTIONS.find(o => o.value === nearRadius)?.label ?? 'рядом' : null,
+    partyActiveCount > 0 ? 'кто и как едет' : null,
+  ].filter((n): n is string => n !== null);
+  const filterName = filterNames.length > 0 ? filterNames.map(n => `«${n}»`).join(', ') : null;
+  const filterLead = filterNames.length > 1 ? 'Включены фильтры' : 'Включён фильтр';
+  const counted = countedKey === countKey;
+  const totalText = counted ? meta.total.toLocaleString('ru-RU') : dbError && failedKey === countKey ? '—' : '…';
+  const showAllButton = filterName ? (
+    <button
+      type="button"
+      onClick={() => { setQuery(''); setLocationType(''); setActivityType(''); resetFilters(); }}
+      className="mt-1 inline-flex h-11 items-center gap-1.5 text-sm font-semibold text-[var(--accent)]"
+    >
+      <X className="h-4 w-4" aria-hidden="true" />
+      {kind === 'place' ? 'Показать все места' : 'Показать все маршруты'}
+    </button>
+  ) : null;
+
   return (
     <>
       <Header flat={flat} />
@@ -648,9 +711,12 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
               {KIND_TABS.find(t => t.value === 'route')?.heading}
             </h1>
             <p className="mt-1.5 text-sm leading-[1.45] text-[var(--text-secondary)] tabular-nums">
-              {meta.total.toLocaleString('ru-RU')} {KIND_TABS.find(t => t.value === 'route')?.desc}
-              {meta.withToursCount > 0 && <> · для {meta.withToursCount.toLocaleString('ru-RU')} есть туры</>}
+              {filterName
+                ? <>{filterLead} {filterName}: {totalText}</>
+                : <>{totalText} {KIND_TABS.find(t => t.value === 'route')?.desc}</>}
+              {counted && meta.withToursCount > 0 && !hasTours && <> · для {meta.withToursCount.toLocaleString('ru-RU')} есть туры</>}
             </p>
+            {showAllButton}
           </div>
         </div>
       )}
@@ -661,8 +727,8 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
               {KIND_TABS.find(t => t.value === 'place')?.heading}
             </h1>
             <p className="mt-1.5 text-sm leading-[1.45] text-[var(--text-secondary)] tabular-nums">
-              {meta.total.toLocaleString('ru-RU')} мест: вулканы, озёра, источники и бухты.
-              {meta.withToursCount > 0 && <> · для {meta.withToursCount.toLocaleString('ru-RU')} есть туры</>}
+              {totalText} мест: вулканы, озёра, источники и бухты.
+              {counted && meta.withToursCount > 0 && <> · для {meta.withToursCount.toLocaleString('ru-RU')} есть туры</>}
             </p>
             {!searching && (
               <ScrollFade
@@ -755,9 +821,12 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
           {/* На телефоне заголовок в две строки, а не в четыре (22.11). */}
           <h1 className="ds-h1 mb-1 text-[1.75rem] leading-tight sm:text-[2.5rem]">{KIND_TABS.find(t => t.value === kind)?.heading ?? 'Маршруты и места Камчатки'}</h1>
           <p className="text-[var(--text-secondary)] text-sm md:text-base tabular-nums">
-            {meta.total.toLocaleString('ru-RU')} {KIND_TABS.find(t => t.value === kind)?.desc}
-            {meta.withToursCount > 0 && <> · для {meta.withToursCount.toLocaleString('ru-RU')} есть туры</>}
+            {filterName
+              ? <>{filterLead} {filterName}: {totalText}</>
+              : <>{totalText} {KIND_TABS.find(t => t.value === kind)?.desc}</>}
+            {counted && meta.withToursCount > 0 && !hasTours && <> · для {meta.withToursCount.toLocaleString('ru-RU')} есть туры</>}
           </p>
+          {showAllButton}
         </div>
         )}
         {flat && <div className="h-3" />}
@@ -938,7 +1007,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
 
         {/* ── Location type pills (места) ───────────────────── */}
         {kind === 'place' && !clean && !searching && (
-          <div className="flex gap-2 overflow-x-auto pb-2 mb-4 scrollbar-hide">
+          <div ref={typeStripRef} className="relative flex gap-2 overflow-x-auto pb-2 mb-4 scrollbar-hide">
             {PLACE_TYPES.map(({ value, label, Icon }, idx) => (
               <span key={value || 'all'} className="contents">
                 <button
@@ -981,7 +1050,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
         {/* ── Activity pills (маршруты) ─────────────────────── */}
         {kind === 'route' && !searching && (
           <div className="relative mb-4">
-          <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-hide" role="group" aria-label="Занятие">
+          <div ref={typeStripRef} className="relative flex gap-2 overflow-x-auto pb-2 scrollbar-hide" role="group" aria-label="Занятие">
             {ACTIVITIES.map((act, idx) => (
               <span key={act.value || 'all'} className="contents">
                 <button
