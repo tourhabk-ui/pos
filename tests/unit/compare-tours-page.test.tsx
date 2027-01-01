@@ -57,6 +57,26 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const open = async (q: Record<string, string>) => render(await CompareToursPage({ searchParams: Promise.resolve(q) }));
+describe('пустое сравнение и недавние просмотры', () => {
+  it('пустая страница показывает ранее просмотренный тур с устройства', async () => {
+    window.localStorage.setItem('vedar_recent_views', JSON.stringify([{
+      kind: 'tour', id: '61', tourId: 61, href: '/catalog/tours/mutnovskij', title: 'Мутновский на джипе',
+      photo: null, meta: null, at: '2027-01-01T00:00:00.000Z',
+    }]));
+    try {
+      await open({});
+      const feed = await screen.findByTestId('recent-views');
+      expect(within(feed).getByRole('heading', { name: 'Недавно смотрели' })).toBeTruthy();
+      expect(within(feed).getByRole('link', { name: /Мутновский на джипе/ }).getAttribute('href')).toBe('/catalog/tours/mutnovskij');
+      cleanup();
+      await open({ ids: '61,70' });
+      expect(screen.queryByTestId('recent-views')).toBeNull();
+    } finally {
+      window.localStorage.removeItem('vedar_recent_views');
+    }
+  });
+});
+
 const row = (key: string) => document.querySelector(`[data-row="${key}"]`) as HTMLElement;
 const cells = (key: string) => within(row(key)).getAllByRole('cell').map((c) => c.textContent ?? '');
 

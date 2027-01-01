@@ -82,7 +82,6 @@ describe('«Недавно смотрели»', () => {
     const places = readFileSync(join(ROOT, 'app/places/_PlacesPageClient.tsx'), 'utf-8');
     expect(places.indexOf('<RecentViews />')).toBeGreaterThan(places.indexOf('placeholder="Название или район"'));
     expect(places.indexOf('<RecentViews />')).toBeLessThan(places.indexOf('{/* Быстрые пресеты */}'));
-    expect(readFileSync(join(ROOT, 'app/catalog/compare/page.tsx'), 'utf-8')).toContain('<RecentViews />');
     expect(readFileSync(join(ROOT, 'app/page.tsx'), 'utf-8')).not.toContain('RecentViews');
   });
 });
