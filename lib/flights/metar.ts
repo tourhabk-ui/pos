@@ -479,13 +479,17 @@ export const METAR_COLD_PATIENCE_MS = 2_500;
  * Сводка для страницы и чата. Погода — приложение к табло: медленный сервис
  * рейсы не держит (01.01.2027: /flights отвечал 8 с). Есть прошлая сводка,
  * которая ещё не стара, — отдаётся она со своим временем, а новая дочитывается
- * следом и достаётся следующему. Показать нечего — «отвечает медленно».
+ * следом и достаётся следующему. Показать нечего — «отвечает медленно», а
+ * `untilAnswer` (страница: табло уже на экране, погода досылается) ждёт ответа.
  */
-export async function airportMetarInTime(now: Date = new Date(), fetchImpl: typeof fetch = fetch): Promise<MetarRead> {
+export async function airportMetarInTime(
+  now: Date = new Date(), fetchImpl: typeof fetch = fetch, { untilAnswer = false }: { untilAnswer?: boolean } = {},
+): Promise<MetarRead> {
   const observed = mem.lastOk?.observedAt;
   const recent: MetarRead | null = mem.lastOk && observed && now.getTime() - Date.parse(observed) <= METAR_STALE_MIN * 60_000
     ? { kind: 'ok', metar: mem.lastOk, stale: false }
     : null;
+  if (!recent && untilAnswer) return loadAirportMetar(now, fetchImpl);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<MetarRead>((resolve) => {
     timer = setTimeout(
