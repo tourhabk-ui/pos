@@ -152,6 +152,7 @@ export function applyRegenerateCandidate<T extends CompareDay>(
   next.activityMode = 'self';
   next.placeHref = p.href;
   next.coords = [p.lat, p.lng];
+  delete next.pointUnknown;
   next.priceFrom = 0;
   next.priceTo = 0;
   next.dayWarnings = [];

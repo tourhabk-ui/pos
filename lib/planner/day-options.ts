@@ -61,6 +61,8 @@ export interface CompareDay {
   activityType: string;
   zone: string;
   coords: [number, number];
+  /** Точка дня неизвестна: `coords` — не место этого дня. */
+  pointUnknown?: boolean;
   priceFrom: number;
   priceTo: number;
   realPrice?: number;
@@ -237,7 +239,8 @@ export function dayWithOption<T extends CompareDay>(day: T, o: DayOption, people
   next.description = o.shortDescription ?? '';
   next.activityType = normalizeActivity(o.activityType);
   next.activityMode = 'operator';
-  if (o.coords) next.coords = o.coords;
+  // Без своей точки у дня остались бы координаты прежнего тура.
+  if (o.coords) { next.coords = o.coords; delete next.pointUnknown; } else next.pointUnknown = true;
   next.priceFrom = o.basePrice ?? 0;
   next.priceTo = o.basePrice ?? 0;
   next.priceMissing = TOUR_PRICE_PENDING_TEXT;

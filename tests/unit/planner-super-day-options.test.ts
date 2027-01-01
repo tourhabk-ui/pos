@@ -109,6 +109,13 @@ describe('«Сравнить и заменить»: честные «за» и �
     expect(heli.realTour?.tourId).toBe('98');
   });
 
+  it('«Поставить»: точка дня известна ровно тогда, когда она есть у нового тура', () => {
+    const lost = { ...heli, pointUnknown: true };
+    expect(dayWithOption(lost, option(), PEOPLE)).toMatchObject({ coords: [54.4, 160.1] });
+    expect(dayWithOption(lost, option(), PEOPLE).pointUnknown).toBeUndefined();
+    expect(dayWithOption(heli, option({ coords: null }), PEOPLE).pointUnknown).toBe(true);
+  });
+
   it('«Поставить»: транспорт, сложность и возраст — нового тура, не прежнего (ревью #3708)', () => {
     const fishing = { ...OWNER[1], defaultTransport: 'jeep' as const, allowedTransports: ['jeep' as const], difficulty: 'hard' as const, childFriendly: false, minChildAge: 14 };
     const thermal = dayWithOption(fishing, option({ id: '701', title: 'Паратунка', activityType: 'thermal', minParticipants: 1, difficulty: null }), PEOPLE);
