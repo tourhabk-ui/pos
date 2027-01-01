@@ -29,7 +29,7 @@ const Schema = z.object({
   date:          z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Формат даты: ГГГГ-ММ-ДД'),
   participants:  z.coerce.number().int().min(1, 'Минимум 1 человек').max(100, 'Не больше 100 человек'),
   tourist_name:  z.string().overwrite(oneLine).min(2, 'Имя: минимум 2 символа').max(255),
-  tourist_phone: z.string().trim().min(10, 'Телефон слишком короткий').max(20, 'Телефон слишком длинный'),
+  tourist_phone: z.string().trim().min(10, 'Телефон слишком короткий').max(30, 'Телефон слишком длинный'),
   reply_channel: z.enum(REPLY_CHANNELS, { message: 'Выберите, где получить ответ' }),
   pd_consent:    z.literal(true, { message: 'Нужно согласие на обработку персональных данных' }),
   // Код агентской ссылки, пойманный ReferralCapture: плохой код бронь без

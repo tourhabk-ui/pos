@@ -23,6 +23,7 @@ import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadConta
 import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
 import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
 import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
+import { PhoneInput } from '@/components/shared/PhoneInput';
 
 interface Props {
   partnerSlug: string;
@@ -172,7 +173,7 @@ export function OperatorLeadForm({ partnerSlug, partnerName, recipientDat = 'о�
         </div>
         <div>
           <label htmlFor="operator-lead-phone" className="ds-label">Телефон</label>
-          <input
+          <PhoneInput
             id="operator-lead-phone"
             name="phone"
             type="tel"
