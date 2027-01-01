@@ -46,19 +46,19 @@ export function savedPageKind(path: string): SavedPageKind | null {
 }
 
 /**
- * Имя без приписок для поиска; null — заголовка нет. У тура берётся og:title:
- * в нём одно название, а <title> несёт ещё срок, цену на день сохранения и
- * оператора. У остальных — <title>: план-черновик своего og:title не пишет.
+ * Имя без приписок для поиска; null — заголовка нет. У тура и места берётся
+ * og:title: в нём одно название, а <title> несёт ещё срок, цену на день
+ * сохранения или «как добраться». У маршрута и плана — <title>:
+ * план-черновик своего og:title не пишет.
  */
 export function savedPageTitle(html: string, kind: SavedPageKind): string | null {
-  const raw = (kind === 'tour' ? /<meta property="og:title" content="([^"]*)"/i.exec(html)?.[1] : undefined)
+  const raw = (kind === 'tour' || kind === 'place' ? /<meta property="og:title" content="([^"]*)"/i.exec(html)?.[1] : undefined)
     ?? /<title[^>]*>([^<]*)<\/title>/i.exec(html)?.[1];
   if (!raw) return null;
   const text = raw
     .replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
   const name = text.split(' | ')[0]!
     .replace(/ — маршрут(?: (?:на Камчатке|по Камчатке))?$/, '')
-    .replace(/: туры$/, '')
     .trim();
   return name || null;
 }

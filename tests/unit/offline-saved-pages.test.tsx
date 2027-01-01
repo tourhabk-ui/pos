@@ -32,7 +32,7 @@ const D = (day: number) => `Fri, 0${day} Jan 2027 03:00:00 GMT`;
 const FULL = {
   main: [
     { url: '/routes/gorelyj', title: 'Вулкан Горелый — маршрут на Камчатке | Ведар', date: D(1) },
-    { url: '/places/vachkazhec', title: 'Вачкажец: туры | Ведар', date: D(3) },
+    { url: '/places/vachkazhec', title: 'Вачкажец | Ведар', date: D(3) },
     { url: '/routes/gorelyj?_rsc=1', title: 'данные', date: D(4) },
     { url: '/places/vachkazhec/review', title: 'форма', date: D(4) },
     { url: '/hub/operator', title: 'кабинет', date: D(4) },
@@ -57,6 +57,7 @@ describe('сохранённые карточки', () => {
       expect(savedPageTitle(`<title>Халактырский пляж${tail} | Ведар</title><meta property="og:title" content="Халактырский пляж"/>`, 'tour')).toBe('Халактырский пляж');
     }
     expect(savedPageTitle('<title>Малки &amp; Дачные — маршрут | Ведар</title>', 'route')).toBe('Малки & Дачные');
+    expect(savedPageTitle('<title>Вачкажец: туры, как добраться, опасности | Ведар</title><meta property="og:title" content="Вачкажец"/>', 'place')).toBe('Вачкажец');
     // План-черновик наследует og:title сайта — имя берётся из <title>.
     expect(savedPageTitle('<title>Неделя у моря — маршрут по Камчатке | Ведар</title><meta property="og:title" content="Ведар Камчатка — информационный портал"/>', 'trip')).toBe('Неделя у моря');
   });
