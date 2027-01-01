@@ -844,7 +844,6 @@ describe('pg-тесты доходят до CI', () => {
     // форму, а первый прогон этого файла на сервере поймал двойной счёт
     // спрашивающих. Своя база `asked_not_found_test`, весь job kernel-pg
     // остался зелёным в обычное время: размен ещё честен.
-    const SEQUENTIAL_BUDGET = 91;
     const count = readdirSync(INTEGRATION).filter((f) => f.endsWith('.pg.test.ts')).length;
     expect(
       count,

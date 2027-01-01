@@ -313,7 +313,7 @@ export async function POST(req: NextRequest) {
       });
   }
 
-  // Ярлык возврата — пометка той же строки (миграция 1662). Нет колонок —
+  // Ярлык возврата — пометка той же строки (миграция 1671). Нет колонок —
   // просмотр уже записан, ярлыка нет, и это пишется в лог.
   if (newId && parsed.data.returnBucket) {
     await pool.query(`UPDATE page_views SET return_bucket = $2, cohort_week = $3 WHERE id = $1`,
