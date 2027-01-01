@@ -76,6 +76,7 @@ const [MESTECHKO, VOLCANOESLAND] = CASES;
 const M1431 = readFileSync(join(process.cwd(), 'migrations/1431_place_gallery_partner_consent.sql'), 'utf-8');
 const M1436 = readFileSync(join(process.cwd(), 'migrations/1436_partner_tour_photos_on_bare_places.sql'), 'utf-8');
 const M1655 = readFileSync(join(process.cwd(), 'migrations/1655_partner_photos_picked_by_eye.sql'), 'utf-8');
+const M1659 = readFileSync(join(process.cwd(), 'migrations/1659_commons_photos_for_bare_places.sql'), 'utf-8');
 const M1513 = readFileSync(join(process.cwd(), 'migrations/1513_zelenovskie_ozerki_zaporozhets_photos.sql'), 'utf-8');
 const M1515 = readFileSync(join(process.cwd(), 'migrations/1515_zelenovskie_ozerki_winter_first_pools.sql'), 'utf-8');
 const SLUGS = { 'Местечко Камчатка': 'mestechko', 'Край Вулканов': 'volcanoesland' } as const;
@@ -592,6 +593,46 @@ withPg('снимки партнёров без согласия: спрятан�
       const c = await card(FALLS.id);
       expect(c.images.map((u) => u.split('?')[0])).toEqual([1, 2].map((n) => `/api/images/place-gallery/${FALLS.ark}/${n}`));
       expect(Object.values(c.photoCredits)).toEqual(['Андрей Запорожец', 'Лагуна Экспедиция']);
+    });
+
+    it('1659: снимок с Викисклада встаёт обложкой места без фото — с автором, лицензией и страницей файла; снимок владельца стоит раньше; повтор ничего не добавляет', async () => {
+      const ARCH = { id: 'b1260000-0000-4000-8000-000000000e01', ark: 'a1260000-0000-4000-8000-000000000e01' };
+      const KIZIMEN = { id: 'b1260000-0000-4000-8000-000000000e02', ark: 'a1260000-0000-4000-8000-000000000e02' };
+      await pool.query(`UPDATE places SET slug = slug || '-old' WHERE slug IN ('arka-stellera-komandorskie-ostrova', 'vulkan-kizimen-shchapinskaya-sopka')`);
+      for (const [p, name, slug] of [[ARCH, 'Арка (тест)', 'arka-stellera-komandorskie-ostrova'], [KIZIMEN, 'Кизимен (тест)', 'vulkan-kizimen-shchapinskaya-sopka']] as const) {
+        await pool.query(
+          `INSERT INTO places (id, name, slug, lat, lng, ark_id, location_type, zone, is_visible)
+           VALUES ($1, $2, $3, 54.94, 166.2, $4, 'rock', 'avachinsky', TRUE)`, [p.id, name, slug, p.ark]);
+      }
+      await pool.query(
+        `INSERT INTO place_gallery_photos (ark_id, position, mime_type, width, height, caption, author, s3_key)
+         VALUES ($1, 1, 'image/jpeg', 1600, 900, 'Кизимен', 'владелец платформы', 'photos/places/test-1659.jpg')`, [KIZIMEN.ark]);
+      expect((await card(ARCH.id)).images).toEqual([]);
+
+      const rows = async (ark: string) => (await pool.query<{ position: number; s3_key: string; author: string; license: string; license_url: string | null; source_url: string | null }>(
+        `SELECT position, s3_key, author, license, license_url, source_url FROM place_gallery_photos WHERE ark_id = $1 ORDER BY position`, [ark])).rows;
+      await pool.query(M1659);
+      const arch = await rows(ARCH.ark);
+      expect(arch.map((r) => [r.position, r.s3_key])).toEqual([
+        [1, 'photos/commons/arka-stellera/arka-stellera-2014.jpg'],
+        [2, 'photos/commons/arka-stellera/arka-stellera-s-berega.jpg'],
+      ]);
+      for (const r of arch) {
+        expect(r.license).toBe('CC BY-SA 4.0');
+        expect(r.license_url).toBe('https://creativecommons.org/licenses/by-sa/4.0');
+        expect(r.source_url).toMatch(/^https:\/\/commons\.wikimedia\.org\/wiki\/File:/);
+      }
+      // Общественное достояние: лицензия названа словами, ссылки у неё нет.
+      const kizimen = await rows(KIZIMEN.ark);
+      expect(kizimen.map((r) => r.s3_key)).toEqual(['photos/places/test-1659.jpg', 'photos/commons/kizimen/kizimen-so-sputnika-2011.jpg']);
+      expect(kizimen[1]).toMatchObject({ license: 'Общественное достояние', license_url: null });
+      await pool.query(M1659);
+      expect(await rows(ARCH.ark)).toEqual(arch);
+      expect(await rows(KIZIMEN.ark)).toEqual(kizimen);
+
+      const c = await card(ARCH.id);
+      expect(c.images.map((u) => u.split('?')[0])).toEqual([1, 2].map((n) => `/api/images/place-gallery/${ARCH.ark}/${n}`));
+      expect(Object.values(c.photoCredits)).toEqual(['Vladimir Yakovlev', 'Чуян Галина Николаевна']);
     });
 
     it('1513: два снимка озера Андрея Запорожца ложатся на карточку Зеленовских озерков следом за кадром тура; повтор ничего не добавляет', async () => {

@@ -64,6 +64,222 @@
     ]
   },
   {
+    "src": "/api/images/s3/photos/commons/arka-stellera/arka-stellera-2014.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/arka-stellera/arka-stellera-s-berega.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/bakening/bakening.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/bolshoj-semyachik/bolshoj-semyachik.jpg",
+    "widths": [
+      320,
+      640
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/ebeko/ebeko-krater-i-par.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/ebeko/ebeko-kratery-s-vozduha.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/fumarola-mutnovskogo/fumarolnoe-pole.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/fumarola-mutnovskogo/fumaroly-i-sneg.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/fumarola-mutnovskogo/par-nad-snegom.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/fumarola-mutnovskogo/zhelob-sery.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/hodutkinskie-istochniki/hodutkinskie-istochniki.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/kamen-ambon/kamen-ambon.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/kanon-studenoj/kanon-studenoj.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/kihpinych/kihpinych.jpg",
+    "widths": [
+      320,
+      640
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/kizimen/kizimen-so-sputnika-2011.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/kordon-avachinskij/lager-1993.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/ozero-kronotskoe/ozero-kronotskoe-ostrova.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/ozero-kronotskoe/ozero-kronotskoe-s-vozduha.jpg",
+    "widths": [
+      320,
+      640
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/ozero-kronotskoe/ozero-kronotskoe-zakat.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/ozero-zelenoe/ozero-zelenoe-bereg.jpg",
+    "widths": [
+      320,
+      640
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/ozero-zelenoe/ozero-zelenoe-pushitsa.jpg",
+    "widths": [
+      320,
+      640
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/pamyatnik-beringu/pamyatnik-beringu-letom.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/pamyatnik-beringu/pamyatnik-beringu-osenyu.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/skala-polennitsa/skala-polennitsa.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/sopka-goryachaya/sopka-goryachaya-zimoj.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/taunshits/taunshits.jpg",
+    "widths": [
+      320,
+      640
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/unana/unana.jpg",
+    "widths": [
+      320,
+      640
+    ]
+  },
+  {
+    "src": "/api/images/s3/photos/commons/vulkan-kronotskij/kronotskaya-sopka.jpg",
+    "widths": [
+      320,
+      640
+    ]
+  },
+  {
     "src": "/api/images/s3/photos/fishingkam/__.jpeg",
     "widths": [
       320,
