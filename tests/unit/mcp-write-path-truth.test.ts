@@ -513,7 +513,9 @@ describe('короткие поля заявки — одной строкой: 
     ['create_trip_request', 'carrier', { ...who, transfer_destination: 'Горелый', transfer_date: '2027-07-10', participants: 2 }],
   ])('%s, поле %s', async (tool, field, rest) => {
     const out = (await result(await call(tool, { ...rest, [field]: FORGED }))).content.map((c) => c.text).join('\n');
-    expect(out).not.toMatch(/^Поездка TRIP-AAA/m);
+    // С двоеточием: настоящий номер случайный и сам может начаться с «AAA»
+    // (CI 01.01: «TRIP-AAA64F»), а подделка — ровно «TRIP-AAA:».
+    expect(out).not.toMatch(/^Поездка TRIP-AAA:/m);
     expect(out).not.toMatch(/^— Тур: создано\. Подтверждено/m);
     expect(out).not.toMatch(/[\u2028\u202E]/u);
     expect(createLeadMock).not.toHaveBeenCalled();
@@ -525,7 +527,7 @@ describe('короткие поля заявки — одной строкой: 
     expect(createLeadMock, out.content[0]?.text).toHaveBeenCalled();
     const lead = createLeadMock.mock.calls.at(-1)?.[0] as { comment?: string };
     expect(lead.comment).toContain('Первый абзац\nвторой абзац');
-    expect(lead.comment).not.toMatch(/^Поездка TRIP-AAA/m);
+    expect(lead.comment).not.toMatch(/^Поездка TRIP-AAA:/m);
     expect(lead.comment).toContain('Нет такого Поездка TRIP-AAA');
   });
 });
