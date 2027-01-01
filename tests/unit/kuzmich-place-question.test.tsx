@@ -65,10 +65,11 @@ describe('страница /kuzmich с контекстом места', () => {
     const posts: string[] = [];
     vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
       if (String(url).startsWith('/api/places/')) return Promise.resolve(new Response(JSON.stringify(place)));
-      if (init?.method === 'POST') {
+      if (init?.method === 'POST' && String(url).startsWith('/api/ai/chat')) {
         posts.push(JSON.parse(String(init.body)).message);
         return Promise.resolve(new Response(JSON.stringify({ success: true, data: { answer: 'Да, нужен пропуск.' } })));
       }
+      // Прочие запросы страницы (история, маячки воронки) — пустой ответ.
       return Promise.resolve(new Response(JSON.stringify({ data: { messages: [] } })));
     }));
     return posts;
