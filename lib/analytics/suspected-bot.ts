@@ -219,10 +219,13 @@ function humanUtmSql(sourceExpr: string): string {
  * параметра или NOW() минус часы), порог повтора — номер параметра.
  * Колонки наружу: всё из page_views + suspected_bot + suspected_reason.
  * ip_hash наружу не отдаётся. Порог — SUSPECTED_MIN_REPEATS.
+ * Конец окна `untilExpr` — для закрытого окна (вчера, прошлая дата): без него
+ * признаки сессии считались бы и по поздним просмотрам, и прошедший день
+ * менял бы свои числа задним числом (Bugbot на PR 4956).
  * Метка ссылки берётся через to_jsonb: колонки может не быть (миграция 1565), и запрос
  * обязан выполниться без неё — тогда метки просто нет.
  */
-export function suspectedCte(fromExpr: string, thresholdParam: string): string {
+export function suspectedCte(fromExpr: string, thresholdParam: string, untilExpr?: string): string {
   if (!/^\$\d+$/.test(thresholdParam)) throw new Error('порог автоматики — номер параметра');
   return `
   WITH win AS (
@@ -238,7 +241,8 @@ export function suspectedCte(fromExpr: string, thresholdParam: string): string {
                           split_part(split_part(p.path, '?', 1), '#', 1)
            ) AS session_same_path
       FROM page_views p
-     WHERE p.created_at >= (${fromExpr}) - INTERVAL '24 hours'
+     WHERE p.created_at >= (${fromExpr}) - INTERVAL '24 hours'${untilExpr ? `
+       AND p.created_at < (${untilExpr})` : ''}
   ),
   marked AS (
     SELECT w.*,

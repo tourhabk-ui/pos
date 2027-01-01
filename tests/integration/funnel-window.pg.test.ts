@@ -174,6 +174,26 @@ withPg('воронка за окно на настоящем PostgreSQL', () => 
         expect(r.counts.leads).toBe(1);
       });
 
+      it('прошедший день не меняется задним числом: поздний заход той же сессии не в счёт', async () => {
+        // Bugbot на PR 4956: признаки сессии (SEO-источник, несколько страниц)
+        // считались и по просмотрам после конца окна. Сессия «s-late» 27.09 —
+        // живой человек; тот же session_id сегодня пришёл со ссылкой SEO-сервиса.
+        // Закрытое 27.09 обязано остаться прежним.
+        const before = await report({ date: '2026-09-27' });
+        await pool.query(
+          `INSERT INTO page_views (path, created_at, visitor_hash, is_bot, session_id, referrer) VALUES
+             ('/', '2026-09-27T07:00:00Z', 'e', false, 's-late', NULL),
+             ('/', '2026-09-29T04:20:00Z', 'e', false, 's-late', 'https://keys.so/ru/site/vedarai.ru')`,
+        );
+        try {
+          const after = await report({ date: '2026-09-27' });
+          expect(after.counts.visits).toBe(before.counts.visits + 1);
+          expect(after.bot_views).toBe(before.bot_views);
+        } finally {
+          await pool.query(`DELETE FROM page_views WHERE session_id = 's-late'`);
+        }
+      });
+
       it('7 суток: сумма вчерашнего, сегодняшнего и прошлого', async () => {
         const r = await report({ range: '7d' });
         expect(r.counts.visits).toBe(4);          // a, b, c, d
