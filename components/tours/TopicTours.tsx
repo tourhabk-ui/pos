@@ -23,9 +23,9 @@ const SUMMARY = 'flex min-h-11 cursor-pointer list-none items-center gap-1.5 tex
 function TourRow({ t, eager }: { t: TopicTour; eager: boolean }) {
   const facts = t.facts.filter((f): f is string => Boolean(f));
   return (
-    <li className="group relative flex items-start gap-3 p-3 transition-colors duration-200 hover:bg-[var(--bg-hover)] sm:gap-4 sm:p-4" data-tour-id={t.id}>
+    <li className="group relative flex items-start gap-3 p-3 max-[359px]:gap-1.5 max-[359px]:px-2 transition-colors duration-200 hover:bg-[var(--bg-hover)] sm:gap-4 sm:p-4" data-tour-id={t.id}>
+      {/* На 320 px снимок меньше, чтобы цена с единицей помещалась в одну строку (#4991). С 360 px — прежние 104×84, с sm — 132×96. */}
       {t.cover && (
-        // Копия 320: строке 104–132 px её хватает и на плотном экране телефона.
         <img
           src={photoSrc(t.cover, 320)}
           alt=""
@@ -33,7 +33,7 @@ function TourRow({ t, eager }: { t: TopicTour; eager: boolean }) {
           height={96}
           {...(eager ? { fetchPriority: 'high' as const } : { loading: 'lazy' as const })}
           decoding="async"
-          className="h-[84px] w-[104px] shrink-0 rounded-lg bg-[var(--bg-hover)] object-cover sm:h-24 sm:w-[132px]"
+          className="h-[58px] w-[72px] shrink-0 rounded-lg bg-[var(--bg-hover)] object-cover min-[360px]:h-[84px] min-[360px]:w-[104px] sm:h-24 sm:w-[132px]"
           style={{ objectPosition: tourPhotoPosition(t.cover) }}
         />
       )}
@@ -44,13 +44,13 @@ function TourRow({ t, eager }: { t: TopicTour; eager: boolean }) {
         </Link>
         {t.badge && <p className="mt-1 text-xs font-medium text-[var(--accent)]" data-tour-badge="">{t.badge}</p>}
         <p className="mt-1">
-          <OperatorNameLink name={t.operatorName} slug={t.operatorSlug} isPublic={t.operatorPublic} className="relative z-[1] -my-1 inline-block py-1" />
+          <OperatorNameLink name={t.operatorName} slug={t.operatorSlug} isPublic={t.operatorPublic} className="relative z-[1] -my-1 inline-block py-1 underline underline-offset-2" />
         </p>
-        {facts.length > 0 && <p className="mt-1">{facts.join(' · ')}</p>}
-        <p className="mt-1 font-semibold tabular-nums text-[var(--text-primary)]">{t.price}</p>
+        {facts.map((f, i) => <p key={`${f}-${i}`} className="mt-1" data-tour-fact="">{f}</p>)}
+        <p className="mt-1 font-semibold tabular-nums text-[var(--text-primary)]" data-tour-price="">{t.price}</p>
         {t.cover && <p className="mt-1 text-xs text-[var(--text-muted)]" data-tour-photo-by="">Фото: {t.photoBy ?? t.operatorName}</p>}
       </div>
-      <ChevronRight className="h-4 w-4 shrink-0 self-center text-[var(--text-muted)] transition-colors duration-200 group-hover:text-[var(--accent)]" aria-hidden="true" />
+      <ChevronRight className="h-4 w-4 shrink-0 self-center text-[var(--accent)]" aria-hidden="true" />
     </li>
   );
 }

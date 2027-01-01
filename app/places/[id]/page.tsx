@@ -9,6 +9,8 @@ import { loadToursFor } from '@/lib/landings/tours';
 import { PlaceNoTours } from '@/components/places/PlaceNoTours';
 import { loadNearbyPlaceTours } from '@/lib/places/nearby-tours';
 import { LandingContent } from '@/components/landings/LandingContent';
+import PlaceTripsterExcursions from '@/components/places/PlaceTripsterExcursions';
+import { tripsterFollowsArticleTours } from '@/lib/places/place-tripster-order';
 import { LandingCrossLink } from '@/components/landings/LandingCrossLink';
 import { pageContainer } from '@/lib/layout/page-width';
 import { historyJsonLd } from '@/lib/history/jsonld';
@@ -452,10 +454,17 @@ export default async function PlaceDetailPage({ params }: Props) {
       {/* Карточка v2 (макет Эскиза, слово владельца 12.12): текст посадочной и
           перекрёстная ссылка — внутри <main> карточки. Нижней полосы SOS нет:
           «SOS · 112» несёт шапка (владелец 12.12: «сос дублируеться»). */}
-      <PlaceDetailClient id={arkId} slug={canonicalId} initialPlace={initialPlace} ownHeading={placeSearchMeta(canonicalId)?.h1 ?? null} landingHeading={landing?.h1 ?? null} closure={placeClosure(canonicalId)} leadAnswer={leadAnswer} mapNote={mapNote} mapRef={canonicalId} tripster={tripster} sutochnoLodging={sutochnoLodging} video={video} noTours={noToursBlock}>
+      <PlaceDetailClient id={arkId} slug={canonicalId} initialPlace={initialPlace} ownHeading={placeSearchMeta(canonicalId)?.h1 ?? null} landingHeading={landing?.h1 ?? null} closure={placeClosure(canonicalId)} leadAnswer={leadAnswer} mapNote={mapNote} mapRef={canonicalId} tripster={tripsterFollowsArticleTours(landing ? landingTours?.length : 0) ? null : tripster} sutochnoLodging={sutochnoLodging} video={video} noTours={noToursBlock}>
         {landing && (
           <div className={`${pageContainer('reading')} pb-10`}>
-            <LandingContent landing={landing} tours={landingTours} showH1={false} />
+            <LandingContent
+              landing={landing}
+              tours={landingTours}
+              showH1={false}
+              afterTours={tripsterFollowsArticleTours(landingTours?.length) && tripster
+                ? <PlaceTripsterExcursions data={tripster} embedded />
+                : undefined}
+            />
           </div>
         )}
         {canonicalId === 'reka-kamchatka-rybalka' && (
