@@ -832,7 +832,12 @@ describe('pg-тесты доходят до CI', () => {
     // правила без подозрения краснит пять сцен из шести). Своя база
     // `live_tourist_rule_test`, шесть сцен; локальный прогон на PostgreSQL 16 —
     // 1,2 с вместе с подъёмом базы: размен честен.
-    const SEQUENTIAL_BUDGET = 90;
+    // Девяносто первый и девяносто второй (01.01, #4945 и #4948) — `returning`
+    // и `source-quality`: возврат людей по ярлыку визита и польза источников.
+    // Ярлык читается через to_jsonb, группы — по CTE «живой турист» с оконными
+    // функциями; мок ответил бы на любую форму. Свои базы `returning_test` и
+    // `source_quality_test`, по сцене; вместе меньше 2 с: размен честен.
+    const SEQUENTIAL_BUDGET = 92;
     const count = readdirSync(INTEGRATION).filter((f) => f.endsWith('.pg.test.ts')).length;
     expect(
       count,
