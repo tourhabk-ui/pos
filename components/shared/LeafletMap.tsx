@@ -171,6 +171,10 @@ export interface LeafletZoomHandle extends MapAreaSource {
   zoomOut(): void;
   getZoom(): number;
   onZoom(cb: (zoom: number) => void): () => void;
+  /** Центр, если карта уже поднялась. До этого — NaN: видимую область выдумывать нельзя. */
+  getCenter(): { lat: number; lng: number };
+  /** Конец сдвига или зума, в том числе программного. */
+  onMove(cb: (center: { lat: number; lng: number }) => void): () => void;
   /** Показать точку, не дальше `minZoom`. Карта ещё не готова — покажет, как поднимется. */
   centerOn(lat: number, lng: number, minZoom: number): void;
 }
@@ -295,6 +299,7 @@ export default function LeafletMap({
   // Подписчики зума живут дольше любого инстанса карты: ремонт пересоздаёт
   // L.map, и подписка на старый инстанс умерла бы вместе с ним.
   const zoomListenersRef = useRef(new Set<(zoom: number) => void>());
+  const moveListenersRef = useRef(new Set<(center: { lat: number; lng: number }) => void>());
   const zoomPropRef = useRef(zoom);
   zoomPropRef.current = zoom;
   const onZoomHandleRef = useRef(onZoomHandle);
@@ -313,6 +318,14 @@ export default function LeafletMap({
       onZoom: (cb) => {
         zoomListenersRef.current.add(cb);
         return () => { zoomListenersRef.current.delete(cb); };
+      },
+      getCenter: () => {
+        const c = mapRef.current?.getCenter();
+        return c ? { lat: c.lat, lng: c.lng } : { lat: Number.NaN, lng: Number.NaN };
+      },
+      onMove: (cb) => {
+        moveListenersRef.current.add(cb);
+        return () => { moveListenersRef.current.delete(cb); };
       },
       onHandMove: (cb) => {
         handMoveListenersRef.current.add(cb);
@@ -639,6 +652,9 @@ export default function LeafletMap({
       map.on('dragstart', hand.mark);
       map.on('movestart', hand.started);
       map.on('moveend', () => {
+        const c = map.getCenter();
+        const center = { lat: c.lat, lng: c.lng };
+        moveListenersRef.current.forEach(cb => cb(center));
         if (!hand.ended()) return;
         handMoveListenersRef.current.forEach(cb => cb());
       });

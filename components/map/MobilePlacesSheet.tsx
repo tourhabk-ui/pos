@@ -17,7 +17,7 @@
  */
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ChevronDown, ChevronUp, Navigation, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Navigation, Search, Share2, X } from 'lucide-react';
 import { PLACES_BEFORE_CATALOG, type MapCategoryOption, type MapPanelPlace, type MapSearchState } from '@/components/map/MapDesktopPanel';
 import { AREA_EMPTY, AREA_WORDS, MapAreaChips, type MapAreaState } from '@/components/map/MapAreaChips';
 import { MapSearchCatalog } from '@/components/map/MapSearchCatalog';
@@ -78,6 +78,8 @@ export interface MobilePlacesSheetProps {
   distanceTo: ((p: MapPanelPlace) => number) | null;
   onPick: (p: MapPanelPlace) => void;
   onClose: () => void;
+  /** Скопировать адрес карты с текущим запросом и фильтрами. Нет — кнопки нет. */
+  onShare?: () => void;
   size: SheetSize;
   onSize: (size: SheetSize) => void;
   /** Высота шторки: на неё карта поднимает кнопки и подпись источника. */
@@ -105,7 +107,7 @@ function chipClass(on: boolean): string {
 
 export function MobilePlacesSheet({
   places, allCount, onRouteCount, loading, search, start, onSearchFocus, routesKnown, anyWidth = false, searchQuery, onSearchChange, activeFilter, top16Active, withTours, onWithTours,
-  area, categoryOptions, onSelectPreset, onSelectCategory, distanceTo, onPick, onClose, size, onSize, onHeight,
+  area, categoryOptions, onSelectPreset, onSelectCategory, distanceTo, onPick, onClose, onShare, size, onSize, onHeight,
 }: MobilePlacesSheetProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   useOverlayEscape(true, onClose, rootRef);
@@ -279,6 +281,16 @@ export function MobilePlacesSheet({
               </button>
             )}
           </div>
+          {onShare && (
+            <button
+              type="button"
+              onClick={onShare}
+              aria-label="Поделиться картой"
+              className="shrink-0 w-11 h-11 flex items-center justify-center rounded-lg text-[var(--text-secondary)]"
+            >
+              <Share2 className="w-5 h-5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onSize(size === 'half' ? 'full' : 'half')}

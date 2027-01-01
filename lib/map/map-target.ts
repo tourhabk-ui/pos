@@ -75,8 +75,13 @@ export const MAP_START_PAYLOADS = {
   route: (id: string) => `map-route-${id}`,
 } as const;
 
+/** Ссылка на место: id, ark_id или slug — те же знаки, что читает `?place=`. */
+export function isMapPlaceRef(raw: string): boolean {
+  return PLACE_REF_RE.test(raw);
+}
+
 function placeRef(raw: string): string | null {
-  return PLACE_REF_RE.test(raw) ? raw : null;
+  return isMapPlaceRef(raw) ? raw : null;
 }
 
 /** Цель по payload мини-приложения. Незнакомое или битое — null. */
