@@ -22,6 +22,7 @@ import { PULSE_AGENT_ID } from '@/lib/agents/pulse/pulse-memory';
 import { readPulseGitHub } from '@/lib/agents/pulse/pulse-github';
 import { readPulseEdits } from '@/lib/agents/pulse/pulse-edits-read';
 import { EDIT_LOOKBACK_DAYS, selfImprovementsOf } from '@/lib/agents/pulse/pulse-edits';
+import { readStepReason, reasonWords } from '@/lib/agents/pulse/pulse-loop-reason';
 import { judgeLoop, type LoopInput, type LoopSelf, type PulseLoop } from '@/lib/agents/pulse/pulse-loop';
 
 /** День последнего снимка «Пульса». Без снимков — одна строка с NULL. $1 — agent_id. */
@@ -68,6 +69,10 @@ export async function readPulseLoopFull(nowMs: number = Date.now()): Promise<Pul
   const self: LoopSelf = edits.state === 'read'
     ? { window_days: EDIT_LOOKBACK_DAYS, ...selfImprovementsOf(edits.edits) }
     : { code: edits.code };
+  const [triageReason, handReason] = await Promise.all([
+    readStepReason('issue-triage.yml', 'Run Claude triage').catch(() => null),
+    readStepReason('claude.yml', 'Run Claude').catch(() => null),
+  ]);
   const loop = judgeLoop({
     today: kamchatkaToday(nowMs),
     last_snapshot,
@@ -76,6 +81,8 @@ export async function readPulseLoopFull(nowMs: number = Date.now()): Promise<Pul
     hand_failed: github.loop.hand_failed,
     gate: github.loop.gate,
     edits: edits.state === 'read' ? { claimed: edits.edits.length } : { code: edits.code },
+    triage_reason: triageReason ? reasonWords(triageReason) : null,
+    hand_reason: handReason ? reasonWords(handReason) : null,
   });
   return { measured_at: new Date(nowMs).toISOString(), loop, self };
 }

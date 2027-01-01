@@ -33,6 +33,7 @@
  * ноль. Выключатель — `VEDAR_PULSE_GITHUB=off`: ни одного запроса.
  */
 import { githubFetch } from '@/lib/agents/evo/github-fetch';
+import { providerCreditsMarked, sharePulseGitHubRead, clearSharedPulseGitHubReads } from '@/lib/agents/pulse/pulse-loop-reason';
 import type { PulseValue } from '@/lib/agents/pulse/pulse';
 import { HAND_RUNS_EMPTY_CODE, type Counted, type GateRead } from '@/lib/agents/pulse/pulse-loop';
 
@@ -91,7 +92,9 @@ async function getJson(path: string): Promise<Fetched> {
   }
   if (!res.ok) return { code: `github_http_${res.status}` };
   try {
-    return { body: await res.json() };
+    const body: unknown = await res.json();
+    sharePulseGitHubRead(path, body);
+    return { body };
   } catch {
     return { code: 'github_bad_json' };
   }
@@ -244,9 +247,10 @@ async function fetchIssuePages(): Promise<Fetched> {
 export function handStepRan(body: unknown): boolean {
   const jobs = list(record(body).jobs).map(record);
   if (jobs.length === 0) fail('github_bad_json');
-  return jobs
-    .flatMap((j) => (Array.isArray(j.steps) ? j.steps.map(record) : []))
-    .some((s) => s.name === HAND_STEP && s.conclusion === 'success');
+  const steps = jobs.flatMap((j) => (Array.isArray(j.steps) ? j.steps.map(record) : []));
+  // Пропуск из-за нехватки кредитов завершается зелёным, но успехом агента не считается.
+  if (providerCreditsMarked(steps as Array<{ name: string; conclusion: string | null }>)) return false;
+  return steps.some((s) => s.name === HAND_STEP && s.conclusion === 'success');
 }
 
 /**
@@ -350,6 +354,7 @@ let inflight: Promise<PulseGitHubRead> | null = null;
 
 /** Сброс кэша — только для тестов. */
 export function resetPulseGitHubCache(): void {
+  clearSharedPulseGitHubReads();
   cache = null;
   inflight = null;
 }
