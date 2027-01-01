@@ -73,7 +73,7 @@ describe('guardian: места нет, вулкан есть в сводках',
     expect(intro).toBeGreaterThan(volcano);
     expect(block).toBeGreaterThan(intro);
     expect(out).toContain('Оценка маршрута на сегодня — «Осторожно»: Чикурачки: оранжевый код KVERT.');
-    expect(out).toContain('Вулканы на маршруте: Чикурачки — оранжевый.');
+    expect(out).toContain('Вулканы на маршруте: Чикурачки: авиационный код KVERT оранжевый.');
   });
 
   it('сводки не прочитались — в лог, ответ без них, а не падение', async () => {

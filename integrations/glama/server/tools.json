@@ -92,18 +92,11 @@
                         "per_day_per_person",
                         null
                       ]
-                    },
-                    "per_person_estimate": {
-                      "type": [
-                        "number",
-                        "null"
-                      ]
                     }
                   },
                   "required": [
                     "amount",
-                    "unit",
-                    "per_person_estimate"
+                    "unit"
                   ]
                 },
                 "duration": {
@@ -121,12 +114,6 @@
                 "any_day_open": {
                   "type": [
                     "boolean",
-                    "null"
-                  ]
-                },
-                "seats": {
-                  "type": [
-                    "integer",
                     "null"
                   ]
                 },
@@ -171,7 +158,6 @@
                 "duration",
                 "nearest_free_date",
                 "any_day_open",
-                "seats",
                 "seats_note",
                 "season"
               ]
