@@ -26,6 +26,7 @@ import SpeakButton from '@/components/kuzmich/SpeakButton';
 import { tourPath } from '@/lib/tours/tour-url';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { ASK_PARAM, sanitizeAsk } from '@/lib/kuzmich/ask-link';
+import { parsePlaceContext, placeCardFromResponse, placeQuestionChips, placeQuestionMessage } from '@/lib/kuzmich/place-question';
 import { TURN_STOPPED_TEXT, isAbortError } from '@/lib/kuzmich/turn-control';
 import { StopTurnButton, RetryTurnButton, TurnSteps } from '@/components/kuzmich/TurnControls';
 import { readChatAnswer } from '@/lib/kuzmich/turn-steps';
@@ -485,6 +486,24 @@ export default function KuzmichClient() {
   // Deep link /kuzmich?ask=… (и /?ask=… через редирект): вопрос уходит сам,
   // один раз; параметр убираем из адреса, чтобы обновление страницы не
   // отправило его повторно. Путь туриста без MCP (31.10).
+  // Вопрос о месте с карточки (#5035): /kuzmich?context=place&id=…. Имя и
+  // готовые вопросы — с сервера по id; не нашлось место — обычный чат.
+  const [placeCtx, setPlaceCtx] = useState<{ name: string; chips: string[] } | null>(null);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const id = parsePlaceContext(new URL(window.location.href).searchParams);
+    if (!id) return;
+    let cancelled = false;
+    fetch(`/api/places/${encodeURIComponent(id)}?view=0`)
+      .then((r) => r.json())
+      .then((body: unknown) => {
+        const card = placeCardFromResponse(body);
+        if (!cancelled && card) setPlaceCtx({ name: card.name, chips: placeQuestionChips(card) });
+      })
+      .catch((err: unknown) => reportClientError('error', err));
+    return () => { cancelled = true; };
+  }, []);
+
   const askSentRef = useRef(false);
   useEffect(() => {
     if (!sessionId || askSentRef.current || typeof window === 'undefined') return;
@@ -637,6 +656,17 @@ export default function KuzmichClient() {
   }
 
   const hasMessages = messages.length > 0;
+  // Первый вопрос из контекста места уходит с именем места; дальше имя уже
+  // в истории разговора, и строка «Вопрос о месте» убирается.
+  const sendTyped = (text: string) => {
+    if (placeCtx && !hasMessages && text.trim()) {
+      const msg = placeQuestionMessage(placeCtx.name, text);
+      setPlaceCtx(null);
+      void send(msg);
+      return;
+    }
+    void send(text);
+  };
 
   return (
     <section aria-label="Чат с Кузьмичем" className="flex-1 flex flex-col">
@@ -765,7 +795,25 @@ export default function KuzmichClient() {
 
         {/* Чипы — до первого сообщения, под полем ввода. На телефоне — первые
             четыре, с sm: — все восемь. */}
-        {!hasMessages && (
+        {!hasMessages && placeCtx && (
+          <div className="order-4 p-5 flex-1 flex flex-col" data-kuzmich-place>
+            <h2 className="text-sm font-semibold text-[var(--text-primary)] text-center text-balance">Вопрос о месте: {placeCtx.name}</h2>
+            {placeCtx.chips.length > 0 && (
+              <div className="mt-3 flex flex-wrap justify-center gap-2">
+                {placeCtx.chips.map((q) => (
+                  <button key={q} type="button" onClick={() => sendTyped(q)}
+                    className="flex items-center text-xs text-[var(--text-secondary)] border border-[var(--border)] rounded-full min-h-[44px] px-4 py-2 hover:border-[var(--accent)] hover:text-[var(--accent)] transition-all">
+                    {q}
+                  </button>
+                ))}
+              </div>
+            )}
+            <p className="mt-3 text-xs text-[var(--text-muted)] text-center">Или напишите свой вопрос ниже.{' '}
+              <button type="button" onClick={() => setPlaceCtx(null)} className="min-h-[44px] text-[var(--ocean)] hover:underline">Спросить о другом</button>
+            </p>
+          </div>
+        )}
+        {!hasMessages && !placeCtx && (
           <div className="order-4 p-5 flex-1 flex flex-col">
             <p className="text-xs text-[var(--text-muted)] mb-3 text-center">Быстрые запросы:</p>
             <div className="flex flex-wrap justify-center gap-2">
@@ -826,11 +874,11 @@ export default function KuzmichClient() {
             type="text"
             value={input}
             onChange={e => setInput(e.target.value)}
-            onKeyDown={e => !isImeKeyEvent(e.nativeEvent) && e.key === 'Enter' && !e.shiftKey && send(input)}
+            onKeyDown={e => { if (!isImeKeyEvent(e.nativeEvent) && e.key === 'Enter' && !e.shiftKey) sendTyped(input); }}
             placeholder={imagePreview ? 'Добавьте вопрос или просто отправьте фото...' : 'Спросите про тур, место или погоду…'}
             className="flex-1 min-w-0 bg-transparent text-[var(--text-primary)] placeholder:text-[var(--text-muted)] text-base sm:text-sm outline-none"
           />
-          <button type="button" onClick={() => send(input)} disabled={!input.trim() && !imageFile}
+          <button type="button" onClick={() => sendTyped(input)} disabled={!input.trim() && !imageFile}
             aria-label="Отправить"
             className="w-11 h-11 shrink-0 flex items-center justify-center rounded-lg bg-[var(--accent)] text-white disabled:opacity-40 transition-opacity hover:opacity-90">
             <Send size={16} aria-hidden="true" />
