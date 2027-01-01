@@ -512,6 +512,10 @@ export default function KuzmichClient() {
       .finally(() => { if (!cancelled) setPlacePending(false); });
     return () => { cancelled = true; };
   }, []);
+  // Строка места пришла после истории — показать и её.
+  useEffect(() => {
+    if (placeCtx) scrollToChatEnd(messagesEndRef.current);
+  }, [placeCtx]);
 
   // Отправка сообщения. Enter во время ответа не пропадает: текст встаёт
   // в очередь (видно, что ждёт) и уходит, когда текущий ответ дописан.
@@ -677,11 +681,39 @@ export default function KuzmichClient() {
   const voiceNote = voice.listening || input.trim() ? null : voice.problem;
   // Первый вопрос после прихода с карточки места уходит с именем места; дальше
   // имя уже в истории разговора, и строка «Вопрос о месте» убирается.
+  // Вопрос о месте использован или отложен — убрать его из адреса, чтобы
+  // обновление страницы не вернуло строку места (ревью #5047).
+  const dropPlaceContext = () => {
+    setPlaceCtx(null);
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('context')) return;
+    ['context', 'id', 'name'].forEach((k) => url.searchParams.delete(k));
+    window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+  };
+  const placeBanner = placeCtx ? (
+    <div className="flex flex-col" data-kuzmich-place>
+      <h2 className="text-sm font-semibold text-[var(--text-primary)] text-center text-balance">Вопрос о месте: {placeCtx.name}</h2>
+      {placeCtx.chips.length > 0 && (
+        <div className="mt-3 flex flex-wrap justify-center gap-2">
+          {placeCtx.chips.map((q) => (
+            <button key={q} type="button" onClick={() => sendTyped(q)}
+              className="flex items-center text-xs text-[var(--text-secondary)] border border-[var(--border)] rounded-full min-h-[44px] px-4 py-2 hover:border-[var(--accent)] hover:text-[var(--accent)] transition-all">
+              {q}
+            </button>
+          ))}
+        </div>
+      )}
+      <p className="mt-3 text-xs text-[var(--text-muted)] text-center">Или напишите свой вопрос ниже.{' '}
+        <button type="button" onClick={dropPlaceContext} className="min-h-[44px] text-[var(--ocean)] hover:underline">Спросить о другом</button>
+      </p>
+    </div>
+  ) : null;
   const sendTyped = (text: string) => {
     // Фото без подписи тоже вопрос о месте: send подставил бы «Что на этом фото?» без имени.
     if (placeCtx && (text.trim() || imageFileRef.current)) {
       const msg = placeQuestionMessage(placeCtx.name, text.trim() || 'Что на этом фото?');
-      setPlaceCtx(null);
+      dropPlaceContext();
       void send(msg);
       return;
     }
@@ -809,29 +841,18 @@ export default function KuzmichClient() {
                 <RetryTurnButton messages={messages} onRetry={(q) => void send(q)} />
               </div>
             )}
+            {/* С историей разговора — в конце ленты, над полем ввода: прокрутка к
+                концу показывает и его (ревью #5047). */}
+            {placeBanner && <div className="pt-2">{placeBanner}</div>}
             <div ref={messagesEndRef} data-kuzmich-end />
           </div>
         )}
 
         {/* Чипы — до первого сообщения, под полем ввода. На телефоне — первые
             четыре, с sm: — все восемь. */}
-        {placeCtx && (
-          <div className={`order-4 p-5 flex flex-col${hasMessages ? '' : ' flex-1'}`} data-kuzmich-place>
-            <h2 className="text-sm font-semibold text-[var(--text-primary)] text-center text-balance">Вопрос о месте: {placeCtx.name}</h2>
-            {placeCtx.chips.length > 0 && (
-              <div className="mt-3 flex flex-wrap justify-center gap-2">
-                {placeCtx.chips.map((q) => (
-                  <button key={q} type="button" onClick={() => sendTyped(q)}
-                    className="flex items-center text-xs text-[var(--text-secondary)] border border-[var(--border)] rounded-full min-h-[44px] px-4 py-2 hover:border-[var(--accent)] hover:text-[var(--accent)] transition-all">
-                    {q}
-                  </button>
-                ))}
-              </div>
-            )}
-            <p className="mt-3 text-xs text-[var(--text-muted)] text-center">Или напишите свой вопрос ниже.{' '}
-              <button type="button" onClick={() => setPlaceCtx(null)} className="min-h-[44px] text-[var(--ocean)] hover:underline">Спросить о другом</button>
-            </p>
-          </div>
+        {/* Вопрос о месте до первого сообщения — на месте быстрых запросов. */}
+        {!hasMessages && placeBanner && (
+          <div className="order-4 p-5 flex-1 flex flex-col">{placeBanner}</div>
         )}
         {!hasMessages && !placeCtx && !placePending && (
           <div className="order-4 p-5 flex-1 flex flex-col">

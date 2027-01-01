@@ -88,6 +88,18 @@ describe('страница /kuzmich с контекстом места', () => {
     await waitFor(() => expect(posts).toEqual([`О месте «Узон»: ${Q_PERMIT}`]));
     expect(await screen.findByText('Да, нужен пропуск.')).toBeTruthy();
     expect(screen.queryByText('Вопрос о месте: Узон')).toBeNull();
+    // Обновление страницы не вернёт строку места: адрес очищен.
+    expect(window.location.search).not.toMatch(/context=place/);
+  });
+
+  it('«Спросить о другом» снимает место и чистит адрес', async () => {
+    window.history.replaceState(null, '', `/kuzmich?context=place&id=${ID}`);
+    stubFetch({ success: true, data: { name: 'Узон', lat: 54.5, lng: 160 } });
+    render(<KuzmichClient />);
+    fireEvent.click(await screen.findByText('Спросить о другом'));
+    expect(screen.queryByText('Вопрос о месте: Узон')).toBeNull();
+    expect(window.location.search).not.toMatch(/context=place/);
+    expect(await screen.findByText('Быстрые запросы:')).toBeTruthy();
   });
 
   it('сохранённая история разговора не прячет место: свой вопрос уходит с именем', async () => {
