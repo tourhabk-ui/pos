@@ -55,12 +55,10 @@ describe('заголовки под запросы GSC 18–19.11 (Сыщик 21
 });
 
 describe('/fish: первый абзац отвечает на вопрос', () => {
-  it('сразу перечисляет виды рыбы Камчатки и называет путёвку, без цен', () => {
-    expect(FISH_LEAD).toMatch(/^На Камчатке водятся тихоокеанские лососи/);
-    expect(FISH_LEAD).toMatch(/лосос/);
+  it('сразу называет три формата рыбалки и путёвку, без цен', () => {
+    expect(FISH_LEAD).toMatch(/^Рыбалка на Камчатке бывает речной, морской и зимней подлёдной/);
+    expect(FISH_LEAD).toMatch(/лосос/i);
     expect(FISH_LEAD).toMatch(/путёвк/);
-    expect(FISH_LEAD).toMatch(/палтус/);
-    expect(FISH_LEAD).toMatch(/навагу/);
     expect(FISH_LEAD).not.toMatch(/₽|руб/);
     const src = code('app/fish/page.tsx');
     const body = src.slice(src.indexOf('export default async function'));
