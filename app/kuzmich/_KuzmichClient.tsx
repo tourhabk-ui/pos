@@ -820,7 +820,7 @@ export default function KuzmichClient() {
             {preparingImage ? <Loader2 size={18} className="animate-spin" aria-hidden="true" /> : <Camera size={18} aria-hidden="true" />}
           </button>
 
-          <Sparkles className="w-5 h-5 text-[var(--accent)] shrink-0" />
+          <Sparkles className="hidden sm:block w-5 h-5 text-[var(--accent)] shrink-0" aria-hidden="true" />
           <input
             ref={inputRef}
             type="text"
