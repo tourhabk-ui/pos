@@ -4603,6 +4603,26 @@
     "tall": true
   },
   {
+    "src": "/images/hero/vulkan-kronotskij-portret.jpg",
+    "widths": [
+      320,
+      640,
+      768,
+      1280
+    ],
+    "tall": true
+  },
+  {
+    "src": "/images/hero/vulkan-kronotskij.jpg",
+    "widths": [
+      320,
+      640,
+      768,
+      1280,
+      1920
+    ]
+  },
+  {
     "src": "/images/hero/vulkan-osenyu.jpg",
     "widths": [
       320,
