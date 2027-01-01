@@ -16,14 +16,12 @@ export interface MapAreaSource {
   placesInView?(places: readonly ViewPlace[], cover: ScreenRect | null): ReadonlySet<string>;
 }
 
-/** Видимая часть карты в её собственных координатах; null — на экране от карты ничего нет. */
-export function visiblePart(map: ScreenRect, screen: { width: number; height: number }, cover: ScreenRect | null): ScreenRect | null {
-  // На широком экране список — колонка слева: она закрывает карту сбоку, а не снизу.
-  const aside = cover !== null && cover.right < screen.width * 0.75;
-  const left = Math.max(map.left, 0, aside ? cover.right : 0);
+/** Часть карты, которая помещается на экран, в координатах самой карты; null — от карты на экране ничего нет. */
+export function visiblePart(map: ScreenRect, screen: { width: number; height: number }): ScreenRect | null {
+  const left = Math.max(map.left, 0);
   const top = Math.max(map.top, 0);
   const right = Math.min(map.right, screen.width);
-  const bottom = Math.min(map.bottom, screen.height, cover && !aside ? cover.top : Infinity);
+  const bottom = Math.min(map.bottom, screen.height);
   if (right <= left || bottom <= top) return null;
   return { left: left - map.left, top: top - map.top, right: right - map.left, bottom: bottom - map.top };
 }
@@ -32,11 +30,13 @@ export function placesInPart(
   places: readonly ViewPlace[],
   project: (lat: number, lng: number) => { x: number; y: number },
   part: ScreenRect | null,
+  cover: ScreenRect | null = null,
 ): ReadonlySet<string> {
   if (!part) return new Set();
+  const inside = (r: ScreenRect, x: number, y: number) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
   return new Set(places.filter((p) => {
     const { x, y } = project(p.lat, p.lng);
-    return x >= part.left && x <= part.right && y >= part.top && y <= part.bottom;
+    return inside(part, x, y) && !(cover && inside(cover, x, y));
   }).map((p) => p.id));
 }
 
@@ -47,9 +47,12 @@ export function placesOnScreen(
   container: HTMLElement,
   cover: ScreenRect | null,
 ): ReadonlySet<string> {
-  return placesInPart(places, project, visiblePart(
-    container.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }, cover,
-  ));
+  const map = container.getBoundingClientRect();
+  return placesInPart(
+    places, project, visiblePart(map, { width: window.innerWidth, height: window.innerHeight }),
+    // Список — прямоугольник: на широком экране над низкой колонкой карта видна.
+    cover && { left: cover.left - map.left, top: cover.top - map.top, right: cover.right - map.left, bottom: cover.bottom - map.top },
+  );
 }
 
 /**
@@ -86,10 +89,7 @@ export function handMark(now: () => number = () => performance.now()): { mark: (
     mark: () => { gestureAt = now(); },
     drop: () => { gestureAt = -Infinity; },
     started: () => { startedAt = now(); },
-    ended: () => {
-      const byHand = gestureAt >= startedAt - GESTURE_TO_MOVE_MS;
-      gestureAt = -Infinity;
-      return byHand;
-    },
+    // Отметка не гасится: приближение колесом может кончиться в два приёма. Старую отсекает срок.
+    ended: () => gestureAt > -Infinity && gestureAt >= startedAt - GESTURE_TO_MOVE_MS,
   };
 }

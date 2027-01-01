@@ -7,7 +7,7 @@
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
-import { handMark, onHandGesture, placesInPart, visiblePart, type MapAreaSource } from '@/lib/map/places-in-view';
+import { handMark, onHandGesture, placesInPart, placesOnScreen, visiblePart, type MapAreaSource } from '@/lib/map/places-in-view';
 
 const seen = vi.hoisted(() => ({ report: null as ((h: unknown) => void) | null, markers: 0, builtInZoom: false }));
 vi.mock('next/dynamic', () => ({
@@ -197,7 +197,11 @@ describe('карту двинул человек', () => {
     h.mark();
     expect(move(40, 300)).toBe(true);
     expect(move(1000, 1300)).toBe(false);
-    t = 2000; h.mark();
+    expect(handMark(() => 0).ended(), 'руки не было вовсе').toBe(false);
+    t = 1900; h.mark();
+    expect(move(1950, 1960), 'первая остановка колеса').toBe(true);
+    expect(move(1990, 2200), 'и его продолжение').toBe(true);
+    t = 2300; h.mark();
     expect(move(3000, 3300)).toBe(false);
     t = 4000; h.started(); t = 4100; h.mark(); t = 5000;
     expect(h.ended()).toBe(true);
@@ -209,22 +213,23 @@ describe('карту двинул человек', () => {
 describe('что на экране', () => {
   const screenBox = { width: 390, height: 844 };
   const map = { left: 0, top: 100, right: 390, bottom: 900 };
-  const sheet = (top: number) => ({ left: 0, top, right: 390, bottom: 844 });
-  it('на широком экране список слева закрывает карту сбоку, а не снизу', () => {
-    const wide = { left: 0, top: 0, right: 1440, bottom: 900 };
-    expect(visiblePart(wide, { width: 1440, height: 900 }, { left: 16, top: 300, right: 436, bottom: 900 }))
-      .toEqual({ left: 436, top: 0, right: 1440, bottom: 900 });
+  it('на широком экране закрыто только то, что под колонкой: над ней и справа видно', () => {
+    const box = document.createElement('div');
+    box.getBoundingClientRect = () => ({ left: 0, top: 50, right: 1000, bottom: 700 }) as DOMRect;
+    const spots = { над: [100, 100], под: [100, 400], справа: [600, 400], 'за экраном': [100, 5000] } as const;
+    const places = Object.entries(spots).map(([id, [x, y]]) => ({ id, lng: x, lat: y }));
+    const on = placesOnScreen(places, (lat, lng) => ({ x: lng, y: lat }), box, { left: 16, top: 350, right: 436, bottom: 700 });
+    expect([...on]).toEqual(['над', 'справа']);
   });
-  it('низ под списком и то, что ниже экрана, — не видно', () => {
-    expect(visiblePart(map, screenBox, null)).toEqual({ left: 0, top: 0, right: 390, bottom: 744 });
-    expect(visiblePart(map, screenBox, sheet(400))).toEqual({ left: 0, top: 0, right: 390, bottom: 300 });
-    expect(visiblePart(map, screenBox, sheet(90))).toBeNull();
+  it('то, что ниже экрана, — не видно', () => {
+    expect(visiblePart(map, screenBox)).toEqual({ left: 0, top: 0, right: 390, bottom: 744 });
+    expect(visiblePart({ ...map, top: 900, bottom: 1700 }, screenBox)).toBeNull();
   });
   it('место под списком и за краем в список не входит', () => {
     const at = (id: string, x: number, y: number) => ({ id, lng: x, lat: y });
     const project = (lat: number, lng: number) => ({ x: lng, y: lat });
     const places = [at('виден', 100, 100), at('под списком', 100, 350), at('за краем', -5, 100)];
-    expect([...placesInPart(places, project, visiblePart(map, screenBox, sheet(400)))]).toEqual(['виден']);
+    expect([...placesInPart(places, project, visiblePart(map, screenBox), { left: 0, top: 300, right: 390, bottom: 744 })]).toEqual(['виден']);
     expect(placesInPart(places, project, null).size).toBe(0);
   });
 });

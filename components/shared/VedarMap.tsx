@@ -380,7 +380,6 @@ function handleFor(map: MLMap): VedarMapHandle {
       const hand = handMark();
       const stopGestures = onHandGesture(map.getContainer(), hand.mark);
       const tick = (e: { originalEvent?: unknown; byHand?: boolean }) => {
-        // ended() — первым: он же гасит отметку.
         if (hand.ended() || Boolean(e.originalEvent) || e.byHand === true) cb();
       };
       map.on('movestart', hand.started);
