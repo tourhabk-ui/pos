@@ -343,7 +343,7 @@ describe('слова оценки — одни на карточку и на о�
   it('сезон назван, только когда он записан; код вулкана — словом', () => {
     expect(verdictFactLines(signals({})).map((f) => f.label)).not.toContain('Сезон');
     expect(verdictFactLines(signals({ inSeason: false })).at(-1)).toMatchObject({ label: 'Сезон', value: 'маршрут вне сезона' });
-    expect(verdictFactLines(signals({ volcanoes: [{ name: 'Мутновский', acc: 'orange' }] }))[1]?.value).toBe('Мутновский — оранжевый');
+    expect(verdictFactLines(signals({ volcanoes: [{ name: 'Мутновский', acc: 'orange' }] }))[1]?.value).toBe('Мутновский: авиационный код KVERT оранжевый');
   });
 
   it('причина со своим знаком в конце второй точки не получает', () => {
