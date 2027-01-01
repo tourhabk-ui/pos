@@ -301,7 +301,7 @@ const MULTI_QUERY_KEYS = [
   'operator',
 ] as const;
 
-const SINGLE_QUERY_KEYS = ['month', 'party'] as const;
+const SINGLE_QUERY_KEYS = ['month', 'party', 'trip'] as const;
 const BOOLEAN_QUERY_KEYS = ['has_availability', 'kids'] as const;
 const VALID_PARTY_VALUES = new Set(['1', '2', '3-4', '5+']);
 
