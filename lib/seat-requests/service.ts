@@ -44,7 +44,7 @@ import { confirmBooking } from '@/lib/bookings/booking.service';
 import { notifyOperatorOfNewBooking } from '@/lib/bookings/notify-operator';
 import { encrypt, decrypt } from '@/lib/encryption';
 import { telegramBot, maxBot } from '@/lib/partners/channel-link';
-import { normalizePhone } from '@/lib/mcp/normalize-phone';
+import { implausiblePhone, normalizePhone } from '@/lib/mcp/normalize-phone';
 import { escapeLine } from '@/lib/text/escape-html';
 import type { PdConsentRecord } from '@/lib/legal/pd-consent';
 import {
@@ -211,7 +211,7 @@ export async function createSeatRequest(input: CreateSeatRequestInput): Promise<
   const phone = normalizePhone(
     !input.touristPhone.trim().startsWith('+') && rawDigits.length === 10 ? `7${rawDigits}` : input.touristPhone,
   );
-  if (phone === null) return { ok: false, reason: 'bad_phone' };
+  if (phone === null || implausiblePhone(phone)) return { ok: false, reason: 'bad_phone' };
 
   type TourRow = {
     operator_id: string; title: string; price_unit: string | null; max_participants?: number | null;
