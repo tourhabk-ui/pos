@@ -169,7 +169,7 @@ function filterLine(line: string): string {
 }
 
 /** Рекурсивно возвращает копию только там, где текст изменился. */
-const SKIP_KEYS = /^(?:id|slug|url|href|src|image|images|photo|photos|email|phone|avatar|logo|hash|token|source_url|sourceUrl)$|_(?:id|url)$/i;
+const SKIP_KEYS = /^(?:id|slug|url|href|src|email|phone|hash|token|source_url|sourceUrl)$|_(?:id|url)$/i;
 const SAFETY_KEYS = /^(?:safety_notes|safetyNotes|safety|warnings|warning|mchs|closures|closure)$/i;
 
 export function hideGroupSizeData<T>(value: T, seen: WeakMap<object, unknown> = new WeakMap()): T {
@@ -220,12 +220,12 @@ export function hideGroupSizeData<T>(value: T, seen: WeakMap<object, unknown> = 
  return out as T;
 }
 
-/** В правилах безопасности оставляем само требование, убирая только число. */
+/** В правилах безопасности сохраняем требование, убирая только число. */
 export function preserveSafety(text: string): string {
- let s = text;
- if (!QUICK.test(s) || !NUMBER.test(s)) return text;
- s = s.replace(rx(S + '(' + G + ')' + TAIL), '$1');
- return hideGroupSizeText(s);
+ if (!text || !QUICK.test(text) || !NUMBER.test(text)) return text;
+ // Если отдельное предложение говорит только о размере группы, его удаление
+ // не затрагивает предупреждения об опасности.
+ return hideGroupSizeText(text);
 }
 
 export function hideGroupSizeText(text: string): string;

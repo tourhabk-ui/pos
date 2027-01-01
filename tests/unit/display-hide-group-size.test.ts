@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterAll } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { hideGroupSizeText, hideGroupSizeData } from '@/lib/text/hide-group-size';
+import { hideGroupSizeText, hideGroupSizeData, preserveSafety } from '@/lib/text/hide-group-size';
 import {
   installPublicDisplayContext, isPublicDisplayRequest, withPublicDisplay,
   publicDisplayResult, publicDisplayArgs, isPublicDisplay, displayCached, withoutPublicDisplay,
@@ -71,6 +71,29 @@ describe('показ текстов операторов без размера �
     });
     expect(publicDisplayResult(['SELECT * FROM operator_tours'], { rows: [row] }).rows[0]).toBe(row);
     expect(hideGroupSizeData({ included: ['Обед', 'Группа до 4 человек'] })).toEqual({ included: ['Обед'] });
+  });
+
+  it('фильтрует подписи фотографий и сохраняет правила безопасности', () => {
+    const data = hideGroupSizeData({ photos: [{ url: 'https://example.test/a.jpg', alt: 'Сутки до 8 человек — 24 000 ₽' }] });
+    expect(data.photos[0].alt).toBe('Сутки — 24 000 ₽');
+    expect(data.photos[0].url).toBe('https://example.test/a.jpg');
+    expect(preserveSafety('В группе рекомендуют не больше 25 человек. Перед выходом позвоните в 112.')).toBe('Перед выходом позвоните в 112.');
+    expect(preserveSafety('Группу до 12 человек обязательно сопровождает сотрудник заповедника.')).toContain('обязательно сопровождает сотрудник заповедника');
+  });
+
+  it('не восстанавливает чужой текст и не выбирает один из совпавших исходников', () => {
+    withPublicDisplay(true, '/api/chat', () => {
+      const a = { description: 'Первый текст. Минимальная группа — 5 человек.' };
+      const b = { description: 'Первый текст. Группа до 5 человек.' };
+      publicDisplayResult(['SELECT description FROM operator_tours'], { rows: [a] });
+      const shown = hideGroupSizeText(a.description);
+      const unrelated = 'Сообщение гостя: ' + shown;
+      const write = publicDisplayArgs(['INSERT INTO chat_messages (body) VALUES ($1)', [unrelated]]);
+      expect((write[1] as string[])[0]).toBe(unrelated);
+      publicDisplayResult(['SELECT description FROM operator_tours'], { rows: [b] });
+      const collision = publicDisplayArgs(['UPDATE operator_tours SET description = $1', [shown]]);
+      expect((collision[1] as string[])[0]).toBe(shown);
+    });
   });
 
   it('определяет публичный запрос HTTP-сервера', async () => {

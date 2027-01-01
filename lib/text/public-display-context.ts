@@ -5,7 +5,7 @@ import { hideGroupSizeData, hideGroupSizeText as hideOne } from '@/lib/text/hide
 interface DisplayContext {
   enabled: boolean;
   route: string;
-  originals: Map<string, string>;
+  originals: Map<string, string | null>;
 }
 const KEY = Symbol.for('vedar.public-display-context.v1');
 type Global = typeof globalThis & { [KEY]?: { storage: AsyncLocalStorage<DisplayContext>; installed: boolean } };
@@ -72,8 +72,8 @@ export function installPublicDisplayContext(): void {
       if (req && typeof req.url === 'string') {
         const forwarded = req.headers['x-forwarded-host'];
         const host = String((Array.isArray(forwarded) ? forwarded[0] : forwarded) || req.headers.host || '');
-        const action = Boolean(req.headers['next-action']);
-        const enabled = !action && isPublicDisplayRequest(req.url, req.method || 'GET', host);
+        // Заголовок next-action приходит от клиента и не отключает фильтр.
+        const enabled = isPublicDisplayRequest(req.url, req.method || 'GET', host);
         return withPublicDisplay(enabled, req.url.split('?')[0], () => original.call(this, event, ...args));
       }
     }
@@ -107,10 +107,19 @@ function isWrite(sql: string): boolean {
   return /^(?:INSERT|UPDATE|DELETE|MERGE|WITH)\b/i.test(stripComments(sql)) && !isRead(sql);
 }
 
-function record(original: unknown, filtered: unknown, map: Map<string, string>): void {
+function remember(map: Map<string, string | null>, filtered: string, original: string): void {
+  if (!map.has(filtered)) {
+    map.set(filtered, original);
+    return;
+  }
+  if (map.get(filtered) !== original) map.set(filtered, null);
+}
+
+function record(original: unknown, filtered: unknown, map: Map<string, string | null>): void {
   if (original === filtered) return;
   if (typeof original === 'string' && typeof filtered === 'string') {
-    if (filtered) map.set(filtered, original);
+    // Пустое значение восстанавливается только для того же столбца.
+    if (filtered) remember(map, filtered, original);
     return;
   }
   if (!original || !filtered || typeof original !== 'object' || typeof filtered !== 'object') return;
@@ -118,7 +127,7 @@ function record(original: unknown, filtered: unknown, map: Map<string, string>):
     if (original.length === filtered.length) {
       original.forEach((v, i) => record(v, filtered[i], map));
     } else {
-      const kept = original.filter((v) => typeof v !== 'string' || (hideOne(v) !== '' || v === ''));
+      const kept = original.filter((v) => typeof v !== 'string' || hideOne(v) !== '' || v === '');
       kept.forEach((v, i) => record(v, filtered[i], map));
     }
     return;
@@ -128,21 +137,24 @@ function record(original: unknown, filtered: unknown, map: Map<string, string>):
   }
 }
 
-
-
-function restore(value: unknown, map: Map<string, string>, seen = new WeakSet<object>()): unknown {
+function restore(value: unknown, map: Map<string, string | null>, seen = new WeakSet<object>()): unknown {
   if (typeof value === 'string') {
-    const exact = map.get(value);
-    if (exact !== undefined) return exact;
-    let out = value;
-    for (const [filtered, original] of map) {
-      if (filtered.length >= 15 && out.includes(filtered)) out = out.split(filtered).join(original);
-      const ef = JSON.stringify(filtered).slice(1, -1);
-      if (ef !== filtered && ef.length >= 15 && out.includes(ef)) {
-        out = out.split(ef).join(JSON.stringify(original).slice(1, -1));
+    // Только точное совпадение: чужой текст, который лишь содержит показанную фразу, не переписывается.
+    if (map.has(value)) {
+      const original = map.get(value);
+      return original == null ? value : original;
+    }
+    const trimmed = value.trim();
+    if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+      try {
+        const parsed: unknown = JSON.parse(value);
+        const next = restore(parsed, map, seen);
+        return next === parsed ? value : JSON.stringify(next);
+      } catch {
+        return value;
       }
     }
-    return out;
+    return value;
   }
   if (!value || typeof value !== 'object') return value;
   const proto = Object.getPrototypeOf(value);
@@ -169,6 +181,11 @@ export function publicDisplayArgs(args: unknown[]): unknown[] {
   if (!ctx || !ctx.originals.size) return args;
   const sql = sqlOf(args[0]);
   if (!isWrite(sql)) return args;
+
+  // Восстанавливаем тексты только при записи в таблицы контента.
+  const targets = [...sql.matchAll(/\b(?:UPDATE|INSERT\s+INTO)\s+(?:ONLY\s+)?(?:public\.)?"?([a-z_][a-z0-9_]*)"?/gi)].map((m) => m[1]);
+  if (!targets.some((t) => CONTENT.test(t))) return args;
+
   const next = args.slice();
   if (typeof args[0] !== 'string') {
     const cfg = { ...(args[0] as Record<string, unknown>) };
