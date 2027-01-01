@@ -46,18 +46,18 @@ export function savedPageKind(path: string): SavedPageKind | null {
 }
 
 /**
- * Имя без приписок для поиска; null — заголовка нет. Берётся og:title: у тура
+ * Имя без приписок для поиска; null — заголовка нет. У тура берётся og:title:
  * в нём одно название, а <title> несёт ещё срок, цену на день сохранения и
- * оператора.
+ * оператора. У остальных — <title>: план-черновик своего og:title не пишет.
  */
-export function savedPageTitle(html: string): string | null {
-  const raw = /<meta property="og:title" content="([^"]*)"/i.exec(html)?.[1]
+export function savedPageTitle(html: string, kind: SavedPageKind): string | null {
+  const raw = (kind === 'tour' ? /<meta property="og:title" content="([^"]*)"/i.exec(html)?.[1] : undefined)
     ?? /<title[^>]*>([^<]*)<\/title>/i.exec(html)?.[1];
   if (!raw) return null;
   const text = raw
     .replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
   const name = text.split(' | ')[0]!
-    .replace(/ — маршрут(?: на Камчатке)?$/, '')
+    .replace(/ — маршрут(?: (?:на Камчатке|по Камчатке))?$/, '')
     .replace(/: туры$/, '')
     .trim();
   return name || null;
@@ -88,7 +88,7 @@ export async function loadSavedPages(
     const newest = [...found].sort((a, b) => b[1].at - a[1].at).slice(0, limit);
     return await Promise.all(newest.map(async ([path, p]) => ({
       path, kind: p.kind,
-      title: savedPageTitle(await p.response.text()) ?? SAVED_PAGE_KIND_LABEL[p.kind],
+      title: savedPageTitle(await p.response.text(), p.kind) ?? SAVED_PAGE_KIND_LABEL[p.kind],
       savedAt: p.at > 0 ? new Date(p.at) : null,
     })));
   } catch (err) {

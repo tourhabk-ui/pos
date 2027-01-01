@@ -54,9 +54,11 @@ describe('сохранённые карточки', () => {
 
   it('имя тура — без срока и цены: она на день сохранения', () => {
     for (const tail of [': тур 4,5 ч, 7 000 ₽ за человека', ': тур 1 день, 9 000 ₽', ': тур Полдня', ' — 9 000 ₽ за человека']) {
-      expect(savedPageTitle(`<title>Халактырский пляж${tail} | Ведар</title><meta property="og:title" content="Халактырский пляж"/>`)).toBe('Халактырский пляж');
+      expect(savedPageTitle(`<title>Халактырский пляж${tail} | Ведар</title><meta property="og:title" content="Халактырский пляж"/>`, 'tour')).toBe('Халактырский пляж');
     }
-    expect(savedPageTitle('<title>Малки &amp; Дачные — маршрут | Ведар</title>')).toBe('Малки & Дачные');
+    expect(savedPageTitle('<title>Малки &amp; Дачные — маршрут | Ведар</title>', 'route')).toBe('Малки & Дачные');
+    // План-черновик наследует og:title сайта — имя берётся из <title>.
+    expect(savedPageTitle('<title>Неделя у моря — маршрут по Камчатке | Ведар</title><meta property="og:title" content="Ведар Камчатка — информационный портал"/>', 'trip')).toBe('Неделя у моря');
   });
 
   it('раздел каталога — не маршрут, и список разделов совпадает с каталогом', async () => {
