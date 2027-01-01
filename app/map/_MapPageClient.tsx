@@ -30,6 +30,7 @@ import { useProtectedAreas } from '@/hooks/use-protected-areas';
 import { AREAS_GAPS_RU, protectedAreaAt, type ProtectedAreaInfo } from '@/lib/map/protected-areas';
 import { trackLine } from '@/lib/map/line-standard';
 import { builtRegionPacks } from '@/lib/map/field-base-map';
+import { useSavedRegionPacks } from '@/lib/offline/saved-region-packs';
 import { resolvePackSource, BUILT_PACK_REGIONS, OVERVIEW_MIN_ZOOM } from '@/lib/map/pack-source';
 import { VEDAR_ATTRIBUTION } from '@/lib/map/attribution';
 import { MapLayersPopover } from '@/components/map/MapLayersPopover';
@@ -594,6 +595,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   // Прежняя ветка «нет типа → это маршрут» открывала панель «Маршрут» со
   // ссылкой на /routes/[id] для id МЕСТА — тот же id, только не туда.
   const handleMarkerClick = useCallback((id: string) => {
+    // Связь пропала или вернулась — карта сменилась, а карточка места одна.
+    setVedarPlaceHit(null);
     setSelectedPlaceId(id);
   }, []);
 
@@ -766,7 +769,10 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   // точку открывалась без описания и без закрытия из списка.
   const layerIdOf = useCallback((id: string) => allRoutes.find((p) => p.id === id)?.placeId ?? id, [allRoutes]);
   const listIdOf = useCallback((id: string) => allRoutes.find((p) => p.placeId === id)?.id ?? id, [allRoutes]);
-  const handleLayerPlaceClick = useCallback((hit: VedarMapPlaceHit) => setVedarPlaceHit({ ...hit, id: listIdOf(hit.id) }), [listIdOf]);
+  const handleLayerPlaceClick = useCallback((hit: VedarMapPlaceHit) => {
+    setSelectedPlaceId(null);
+    setVedarPlaceHit({ ...hit, id: listIdOf(hit.id) });
+  }, [listIdOf]);
   const handleLayerPlaceHover = useCallback((id: string | null) => setHoveredPlaceId(id === null ? null : listIdOf(id)), [listIdOf]);
 
   const countFor = useCallback((id: string) => {
@@ -847,11 +853,28 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     setActiveFilter(catId);
   }, []);
 
+  // Без связи — своя карта, если она скачана (01.01): до этого дня экран
+  // всегда просил чужие тайлы, и скачанный регион на нём не показывался.
+  // Участников группы своя карта не рисует — с ними остаётся запасная.
+  const savedPacks = useSavedRegionPacks(isOffline, regionPacks);
+  const savedOverview = savedPacks?.some((p) => p.region === OVERVIEW_ID) ?? false;
+  const ownMapOn = vedarReady && (!isOffline || (savedOverview && meshPeers.size === 0));
+  // Открывается там, где скачано подробно; обзор края — когда подробного нет.
+  const savedView = useMemo(() => {
+    const near = (savedPacks ?? []).filter((p) => p.region !== OVERVIEW_ID);
+    const [lat, lng] = MAP_CENTER;
+    const at = near.find(({ bbox: b }) => lat >= b.south && lat <= b.north && lng >= b.west && lng <= b.east);
+    if (at) return { center: MAP_CENTER, zoom: MAP_ZOOM_ONLINE };
+    if (near.length === 0) return { center: OVERVIEW_CENTER, zoom: OVERVIEW_ZOOM };
+    const b = near[0].bbox;
+    return { center: [(b.south + b.north) / 2, (b.west + b.east) / 2] as [number, number], zoom: MAP_ZOOM_ONLINE };
+  }, [savedPacks]);
+
   const handleFocusPanelPlace = useCallback((pt: MapPanelPlace) => {
     setMobileListOpen(false);
     // Ждать карту остаётся последнему выбору, а не прежнему.
     pendingCenterRef.current = null;
-    if (vedarReady && !isOffline) {
+    if (ownMapOn) {
       setSelectedPlaceId(null);
       setVedarPlaceHit({ id: pt.id, name: pt.title, kind: pt.locationType, lat: pt.lat, lng: pt.lng });
       const h = mapHandleRef.current;
@@ -865,7 +888,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       else if (leafletZoomRef.current) leafletZoomRef.current.centerOn(pt.lat, pt.lng, PLACE_FOCUS_ZOOM_LEAFLET);
       else pendingCenterRef.current = { lat: pt.lat, lng: pt.lng };
     }
-  }, [vedarReady, isOffline]);
+  }, [ownMapOn, isOffline]);
 
   // Находку фильтр прятать не должен: он снимается, если места в нём нет.
   const handlePickFound = useCallback((pt: MapPanelPlace) => {
@@ -1029,6 +1052,38 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     />
   );
 
+  // Карточка места с нашей карты — одна на экран со связью и без неё.
+  const vedarMatchedRoute = vedarPlaceHit
+    ? allRoutes.find((r) => r.id === vedarPlaceHit.id) ?? null
+    : null;
+  const vedarPlaceSheet = vedarPlaceHit && (
+    <PlaceMapSheet
+      initialData={{
+        id: vedarPlaceHit.id,
+        title: vedarPlaceHit.name ?? 'Место',
+        locationType: vedarPlaceHit.kind,
+        lat: vedarPlaceHit.lat,
+        lng: vedarPlaceHit.lng,
+        description: vedarMatchedRoute?.description ?? '',
+        urlSlug: vedarMatchedRoute?.urlSlug ?? null,
+        restrictions: vedarMatchedRoute?.restrictions,
+        restrictionsAt: vedarMatchedRoute?.restrictionsAt,
+        parkClosure: vedarMatchedRoute?.parkClosure,
+      }}
+      userPos={userPos}
+      isOffline={isOffline}
+      regionalAlertCount={regionalAlertCount}
+      onClose={() => setVedarPlaceHit(null)}
+      distLabel={userPos
+        ? (() => {
+            const d = haversineDistance(userPos.lat, userPos.lng, vedarPlaceHit.lat, vedarPlaceHit.lng);
+            return d < 1 ? `${Math.round(d * 1000)} м` : `${d.toFixed(1)} км`;
+          })()
+        : null
+      }
+    />
+  );
+
   // ── ОФЛАЙН-РЕЖИМ ──────────────────────────────────────────────────
   if (isOffline) {
     // Между полосой «Офлайн» и нижним меню: экран во весь телефон прятал
@@ -1045,7 +1100,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             <span className="font-medium">Офлайн</span>
             <span className="text-amber-300/60">·</span>
             {/* Ноль — это «не скачано», а не «мест в крае нет» (§4.0). */}
-            <span>{loading ? '…' : allRoutes.length > 0 ? `Точек: ${allRoutes.length}` : 'не скачано'}</span>
+            <span>{loading ? '…' : allRoutes.length > 0 ? `Точек: ${allRoutes.length}` : savedOverview ? 'карта сохранена' : 'не скачано'}</span>
             {/* Кнопка GPS-позиции — не в узком входе: там геолокации нет. */}
             {!compact && <button
               onClick={() => setShowMyLocation(!showMyLocation)}
@@ -1075,33 +1130,84 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             <AlertTriangle className="w-3.5 h-3.5" />
             Скачать
           </a>}
+          {ownMapOn && !mobileListOpen && (
+            <div className="flex flex-col overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-primary)]">
+              <button type="button" onClick={handleZoomIn} aria-label="Приблизить" className="flex h-11 w-11 items-center justify-center border-b border-[var(--border)]">
+                <Plus className="w-5 h-5" aria-hidden="true" />
+              </button>
+              <button type="button" onClick={handleZoomOut} aria-label="Отдалить" className="flex h-11 w-11 items-center justify-center">
+                <Minus className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Карта на весь экран */}
         <MapErrorBoundary>
-        <LeafletMap
-          center={offlineFocus ?? focusCenter ?? MAP_CENTER}
-          zoom={offlineFocus || focusCenter ? PLACE_FOCUS_ZOOM_LEAFLET : MAP_ZOOM_ONLINE}
-          keepView={(offlineFocus ?? focusCenter) !== null}
-          markers={allMarkers}
-          height="100%"
-          onMarkerClick={handleMarkerClick}
-          onZoomHandle={watchArea}
-          builtInZoom
-          showUserLocation={showMyLocation}
-          locationPriority="highAccuracy"
-          className="bg-black"
-          // Верх занят баннером и «Скачать», низ — полосой фильтров во всю
-          // ширину: «+/−» — ниже баннера, подпись OpenStreetMap — в верхний
-          // левый угол под ним (ODbL требует, чтобы её было видно).
-          topInset={offlineTopInset}
-          attributionPosition="topleft"
-          // Границы заповедников: файл в прекэше, связь им не нужна (#5038).
-          protectedAreas={areasShown}
-          onMapClick={handleLandTap}
-          // Плашка об отказе геолокации — над полосой фильтров.
-          bottomInset={offlineBottomInset}
-        />
+        {savedPacks === null && vedarReady ? (
+          <div className="h-full w-full bg-[var(--bg-hover)]" />
+        ) : ownMapOn && overviewSource.state === 'ready' ? (
+          <VedarMap
+            overviewEdges={!compact}
+            theme={isDark ? 'dark' : 'light'}
+            sources={{
+              terrainUrl: overviewSource.terrainUrl,
+              contoursUrl: overviewSource.contoursUrl,
+              terrainMaxZoom: overviewSource.terrainMaxZoom,
+              glyphsUrl: overviewSource.glyphsUrl,
+              glyphsFont: overviewSource.glyphsFont,
+              osmUrls: overviewSource.osmUrls,
+              vectorUrl: overviewSource.vectorUrl,
+              placesUrl: overviewSource.placesUrl,
+              oceanUrl: overviewSource.oceanUrl,
+              attribution: '© Copernicus DEM (ESA)',
+            }}
+            center={offlineFocus ?? focusCenter ?? savedView.center}
+            zoom={offlineFocus || focusCenter ? PLACE_FOCUS_ZOOM : savedView.zoom}
+            height="100%"
+            showUserLocation={showMyLocation}
+            showZoomButtons={false}
+            // Только сохранённые: за остальными без связи ходить некуда.
+            packs={savedPacks ?? []}
+            baseRegion={OVERVIEW_ID}
+            onPlaceClick={handleLayerPlaceClick}
+            onControls={handleMapControls}
+            clusterPlaces
+            protectedAreas={areasShown}
+            onMapClick={handleVedarLandTap}
+            placesFilter={layerKind}
+            placesOnly={layerOnly}
+            placesVisible={!quakesMode}
+            onDiagnostic={setMapDiag}
+            onUnavailable={setVedarFailure}
+            diagnosticOutside
+            attributionOutside
+          />
+        ) : (
+          <LeafletMap
+            center={offlineFocus ?? focusCenter ?? MAP_CENTER}
+            zoom={offlineFocus || focusCenter ? PLACE_FOCUS_ZOOM_LEAFLET : MAP_ZOOM_ONLINE}
+            keepView={(offlineFocus ?? focusCenter) !== null}
+            markers={allMarkers}
+            height="100%"
+            onMarkerClick={handleMarkerClick}
+            onZoomHandle={watchArea}
+            builtInZoom
+            showUserLocation={showMyLocation}
+            locationPriority="highAccuracy"
+            className="bg-black"
+            // Верх занят баннером и «Скачать», низ — полосой фильтров во всю
+            // ширину: «+/−» — ниже баннера, подпись OpenStreetMap — в верхний
+            // левый угол под ним (ODbL требует, чтобы её было видно).
+            topInset={offlineTopInset}
+            attributionPosition="topleft"
+            // Границы заповедников: файл в прекэше, связь им не нужна (#5038).
+            protectedAreas={areasShown}
+            onMapClick={handleLandTap}
+            // Плашка об отказе геолокации — над полосой фильтров.
+            bottomInset={offlineBottomInset}
+          />
+        )}
         </MapErrorBoundary>
 
         {/* Раскрыта панель 112 — правило входа ей не мешает. */}
@@ -1114,6 +1220,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
           <div className="bg-black/60  border-t border-white/10 px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             {/* Меню «Слои» без связи нет, а чего на слое не хватает, сказать надо. */}
             {areasShown && <p className="text-xs leading-snug text-white mb-2">Пунктир — заповедники и парки. {AREAS_GAPS_RU}</p>}
+            {ownMapOn && mapDiag && <div role="status" className="text-xs leading-snug text-white mb-2"><MapStatusNote diag={mapDiag} isOffline /></div>}
+            {ownMapOn && <p className="text-xs leading-tight text-white/70 mb-2">{VEDAR_ATTRIBUTION}</p>}
             <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-1">
               {!compact && allRoutes.length > 0 && (
                 <button
@@ -1127,7 +1235,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               )}
               {OFFLINE_FILTERS.map(f => {
                 const cnt = countFor(f.id);
-                if (f.id !== 'all' && cnt === 0) return null;
+                // Списка мест в телефоне нет, а на своей карте они есть — «Все 0» врало бы.
+                if (cnt === 0 && (f.id !== 'all' || ownMapOn)) return null;
                 const Icon = f.icon;
                 return (
                   <button
@@ -1283,6 +1392,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
           />
         )}
 
+        {vedarPlaceSheet}
+
         {/* Геофенс и отчёт у точки — вне узкого входа: там геолокации нет. */}
         {!compact && <MapGeofenceAlerts nearbyPlace={nearbyPlace} userPos={userPos} onDismiss={dismissProximity} />}
 
@@ -1292,10 +1403,6 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   }
 
   // ── ОНЛАЙН-РЕЖИМ ──────────────────────────────────────────────────
-  const vedarMatchedRoute = vedarPlaceHit
-    ? allRoutes.find((r) => r.id === vedarPlaceHit.id) ?? null
-    : null;
-
   return (
     <div className="min-h-screen">
       {/* Шапка с «SOS · 112» и полоса безопасности закреплены вместе — видны и
@@ -1944,34 +2051,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
           />
         )}
 
-        {/* ── PlaceMapSheet (VedarMap) ─────────────────────── */}
-        {vedarPlaceHit && (
-          <PlaceMapSheet
-            initialData={{
-              id: vedarPlaceHit.id,
-              title: vedarPlaceHit.name ?? 'Место',
-              locationType: vedarPlaceHit.kind,
-              lat: vedarPlaceHit.lat,
-              lng: vedarPlaceHit.lng,
-              description: vedarMatchedRoute?.description ?? '',
-              urlSlug: vedarMatchedRoute?.urlSlug ?? null,
-              restrictions: vedarMatchedRoute?.restrictions,
-              restrictionsAt: vedarMatchedRoute?.restrictionsAt,
-              parkClosure: vedarMatchedRoute?.parkClosure,
-            }}
-            userPos={userPos}
-            isOffline={false}
-            regionalAlertCount={regionalAlertCount}
-            onClose={() => setVedarPlaceHit(null)}
-            distLabel={userPos
-              ? (() => {
-                  const d = haversineDistance(userPos.lat, userPos.lng, vedarPlaceHit.lat, vedarPlaceHit.lng);
-                  return d < 1 ? `${Math.round(d * 1000)} м` : `${d.toFixed(1)} км`;
-                })()
-              : null
-            }
-          />
-        )}
+        {vedarPlaceSheet}
 
         {/* Геофенс и отчёт у точки — вне узкого входа */}
         {!compact && <MapGeofenceAlerts nearbyPlace={nearbyPlace} userPos={userPos} onDismiss={dismissProximity} />}

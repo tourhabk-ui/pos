@@ -48,8 +48,10 @@ export interface PlaceSheetStatusInput {
   source?: string | null;
   /** ISO-дата или timestamp проверки/обновления. */
   updatedAt?: string | number | null;
-  /** Текущее число предупреждений МЧС по краю (из ленты сводки). */
+  /** Предупреждений МЧС по краю (из ленты сводки); null — не знаем, а не «нет». */
   regionalAlertCount?: number | null;
+  /** Прочитали ли ограничения самого места. */
+  checked: 'ok' | 'loading' | 'failed' | 'offline';
 }
 
 function formatRuDate(value: string | number | null | undefined): string | null {
@@ -67,7 +69,9 @@ function formatRuDate(value: string | number | null | undefined): string | null 
  * - при наличии данных/ограничений по точке: статус + источник + дата;
  * - без отдельных ограничений:
  *   «По этому месту отдельные ограничения не зафиксированы. По краю сейчас N предупреждений МЧС — подробности в сводке сверху.»
- *   (при N === 0 — спокойная формулировка без тревог).
+ *   (при N === 0 — спокойная формулировка без тревог);
+ * - чего не узнали, о том так и говорим (§4.0). До 01.01.2027 незнание читалось как
+ *   «действующих предупреждений МЧС сейчас нет» — в том числе без связи.
  */
 export function formatPlaceSheetStatus(input: PlaceSheetStatusInput): string {
   const status = input.placeStatus?.trim();
@@ -79,16 +83,20 @@ export function formatPlaceSheetStatus(input: PlaceSheetStatusInput): string {
     return meta.length > 0 ? `${status} (${meta.join(', ')})` : status;
   }
 
-  const n = typeof input.regionalAlertCount === 'number' && input.regionalAlertCount > 0
-    ? input.regionalAlertCount
-    : 0;
-
-  if (n === 0) {
-    return 'По этому месту отдельные ограничения не зафиксированы. По краю действующих предупреждений МЧС сейчас нет.';
+  if (input.checked === 'offline') {
+    return 'Нет связи: ограничения по этому месту и предупреждения МЧС по краю не проверены.';
   }
+  const place = {
+    ok: 'По этому месту отдельные ограничения не зафиксированы.',
+    loading: 'Проверяем ограничения по этому месту…',
+    failed: 'Ограничения по этому месту не загрузились.',
+  }[input.checked];
 
+  const n = input.regionalAlertCount;
+  if (typeof n !== 'number') return `${place} Предупреждения МЧС по краю не проверены.`;
+  if (n <= 0) return `${place} По краю действующих предупреждений МЧС сейчас нет.`;
   const word = plural(n, 'предупреждение', 'предупреждения', 'предупреждений');
-  return `По этому месту отдельные ограничения не зафиксированы. По краю сейчас ${n} ${word} МЧС — подробности в сводке сверху.`;
+  return `${place} По краю сейчас ${n} ${word} МЧС — подробности в сводке сверху.`;
 }
 
 /** Ссылка «Спросить Кузьмича про это место» (без изменения canonical /map). */
