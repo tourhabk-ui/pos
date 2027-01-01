@@ -55,6 +55,32 @@ describe('каталог называет включённый тип', () => {
     expect(lead()).toContain('Включён фильтр «тип места»');
   });
 
+  it('«С турами» вместе с типом: названы оба, «Показать все места» снимает оба', async () => {
+    await open('kind=place&location_type=hot_spring&has_tours=1', 9, 9);
+    expect(lead()).toContain('Включены фильтры «Термальные», «С турами»');
+    expect(lead()).not.toContain('есть туры');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Показать все места' })); });
+    // Запрос уходит с задержкой: ждём именно его, а не подпись.
+    await vi.waitFor(() => {
+      const urls = vi.mocked(fetch).mock.calls.map((c) => String(c[0]));
+      expect(urls.at(-1)).not.toMatch(/has_tours|location_type/);
+    });
+    expect(lead()).toContain('364 природных мест');
+  });
+
+  it('лента подкручена к включённой кнопке и после очистки поиска', async () => {
+    const left = vi.spyOn(HTMLElement.prototype, 'offsetLeft', 'get').mockReturnValue(400);
+    await open('kind=place&location_type=hot_spring', 55, 9);
+    const strip = () => screen.getByRole('button', { name: 'Термальные' }).closest('.overflow-x-auto')!;
+    expect(strip().scrollLeft).toBe(400);
+    const input = screen.getByPlaceholderText(/Поиск/);
+    await act(async () => { fireEvent.change(input, { target: { value: 'налычево' } }); });
+    expect(screen.queryByRole('button', { name: 'Термальные' })).toBeNull();
+    await act(async () => { fireEvent.change(input, { target: { value: '' } }); });
+    expect(strip().scrollLeft).toBe(400);
+    left.mockRestore();
+  });
+
   it('без фильтра подпись прежняя, кнопки «Показать все» нет', async () => {
     await open('kind=place', 364, 54);
     expect(lead()).toContain('природных мест и достопримечательностей');

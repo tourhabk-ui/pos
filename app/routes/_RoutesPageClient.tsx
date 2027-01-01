@@ -570,14 +570,16 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
     rememberCatalogReturn(listUrl(page), window.scrollY);
   }, [listUrl, page]);
 
-  // Включённый тип виден сразу: лента подкручивается к его кнопке, страница стоит.
+  // Включённый тип виден сразу: лента подкручивается к его кнопке, страница
+  // стоит. На время поиска ленты нет, после очистки она рисуется заново.
   const typeStripRef = useRef<HTMLDivElement>(null);
+  const stripShown = query.trim().length === 0;
   useEffect(() => {
     const strip = typeStripRef.current;
     if (!strip || !(kind === 'place' ? locationType : activityType)) return;
     const on = strip.querySelector<HTMLElement>('button[aria-pressed="true"]:not([data-testid="filter-has-tours"])');
     if (on) strip.scrollLeft = Math.max(0, on.offsetLeft - (strip.clientWidth - on.offsetWidth) / 2);
-  }, [kind, locationType, activityType]);
+  }, [kind, locationType, activityType, stripShown]);
 
   const resetFilters = () => { setDifficulty(''); setPriceRange(''); setNearRadius(''); setHasTours(false); setParty({ selfGuided: false, kids: false, access: [] }); setPage(1); };
 
@@ -637,13 +639,24 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
   // Число под заголовком — итог выборки. Пока включён тип, подпись «55 природных
   // мест и достопримечательностей» читалась как весь каталог, а кнопка типа была
   // за краем ленты (владелец 01.01: «а почему мест всего 55 и туры для 9?»).
-  const filterName = kind === 'place'
-    ? (locationType ? PLACE_TYPES.find(t => t.value === locationType)?.label ?? 'тип места' : null)
-    : (activityType ? ACTIVITIES.find(a => a.value === activityType)?.label ?? 'занятие' : null);
+  // Названы все включённые фильтры, не только тип: «54 природных мест» при
+  // «С турами» — та же неправда. «Показать все» снимает всё, что сужает список.
+  const filterNames = [
+    kind === 'place'
+      ? (locationType ? PLACE_TYPES.find(t => t.value === locationType)?.label ?? 'тип места' : null)
+      : (activityType ? ACTIVITIES.find(a => a.value === activityType)?.label ?? 'занятие' : null),
+    hasTours ? 'С турами' : null,
+    difficulty ? DIFFICULTY_OPTIONS.find(d => d.value === difficulty)?.label ?? 'сложность' : null,
+    kind === 'route' && priceRange ? PRICE_RANGES.find(r => r.value === priceRange)?.label ?? 'цена' : null,
+    nearRadius ? NEAR_OPTIONS.find(o => o.value === nearRadius)?.label ?? 'рядом' : null,
+    partyActiveCount > 0 ? 'кто и как едет' : null,
+  ].filter((n): n is string => n !== null);
+  const filterName = filterNames.length > 0 ? filterNames.map(n => `«${n}»`).join(', ') : null;
+  const filterLead = filterNames.length > 1 ? 'Включены фильтры' : 'Включён фильтр';
   const showAllButton = filterName ? (
     <button
       type="button"
-      onClick={() => { setLocationType(''); setActivityType(''); setPage(1); }}
+      onClick={() => { setQuery(''); setLocationType(''); setActivityType(''); resetFilters(); }}
       className="mt-1 inline-flex h-11 items-center gap-1.5 text-sm font-semibold text-[var(--accent)]"
     >
       <X className="h-4 w-4" aria-hidden="true" />
@@ -675,9 +688,9 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
             </h1>
             <p className="mt-1.5 text-sm leading-[1.45] text-[var(--text-secondary)] tabular-nums">
               {filterName
-                ? <>Включён фильтр «{filterName}»: {meta.total.toLocaleString('ru-RU')}</>
+                ? <>{filterLead} {filterName}: {meta.total.toLocaleString('ru-RU')}</>
                 : <>{meta.total.toLocaleString('ru-RU')} {KIND_TABS.find(t => t.value === 'route')?.desc}</>}
-              {meta.withToursCount > 0 && <> · для {meta.withToursCount.toLocaleString('ru-RU')} есть туры</>}
+              {meta.withToursCount > 0 && !hasTours && <> · для {meta.withToursCount.toLocaleString('ru-RU')} есть туры</>}
             </p>
             {showAllButton}
           </div>
@@ -785,9 +798,9 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
           <h1 className="ds-h1 mb-1 text-[1.75rem] leading-tight sm:text-[2.5rem]">{KIND_TABS.find(t => t.value === kind)?.heading ?? 'Маршруты и места Камчатки'}</h1>
           <p className="text-[var(--text-secondary)] text-sm md:text-base tabular-nums">
             {filterName
-              ? <>Включён фильтр «{filterName}»: {meta.total.toLocaleString('ru-RU')}</>
+              ? <>{filterLead} {filterName}: {meta.total.toLocaleString('ru-RU')}</>
               : <>{meta.total.toLocaleString('ru-RU')} {KIND_TABS.find(t => t.value === kind)?.desc}</>}
-            {meta.withToursCount > 0 && <> · для {meta.withToursCount.toLocaleString('ru-RU')} есть туры</>}
+            {meta.withToursCount > 0 && !hasTours && <> · для {meta.withToursCount.toLocaleString('ru-RU')} есть туры</>}
           </p>
           {showAllButton}
         </div>
