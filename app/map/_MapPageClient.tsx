@@ -539,6 +539,13 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   }, [vedarReady]);
   const [userPos, setUserPos] = useState<{ lat: number; lng: number } | null>(null);
   const [showMyLocation, setShowMyLocation] = useState(false);
+  // Когда место было определено в последний раз, если сейчас GPS его не даёт;
+  // null — место свежее. Старые координаты под «Вы здесь» человек продиктовал
+  // бы спасателям как нынешние.
+  const [posLostAt, setPosLostAt] = useState<number | null>(null);
+  const lastFixAtRef = useRef<number | null>(null);
+  // Отсюда меряются расстояния «от вас»: только свежее место.
+  const herePos = showMyLocation && posLostAt === null ? userPos : null;
   // Толчки за сутки — слой поверх мест (владелец 02.10).
   const { quakes, state: quakesState } = useMapQuakes();
   const [quakeHit, setQuakeHit] = useState<VedarMapQuake | null>(null);
@@ -611,9 +618,13 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   useEffect(() => {
     const geo = showMyLocation ? geolocationWatch() : null;
     if (!geo) return;
+    // Включили снова — прежнее место старое, пока не пришло новое.
+    setPosLostAt(lastFixAtRef.current);
 
     const watchId = geo.watchPosition(
       (pos) => {
+        lastFixAtRef.current = Date.now();
+        setPosLostAt(null);
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
         const prev = userPosRef.current;
@@ -623,7 +634,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
           setUserPos({ lat, lng });
         }
       },
-      () => { /* ошибка — молча */ },
+      () => setPosLostAt(lastFixAtRef.current),
       { enableHighAccuracy: true, maximumAge: 10000, timeout: 15000 }
     );
 
@@ -835,7 +846,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     () => (found ? visibleListPlaces : inArea(beforeTours)).map((p) => ({ ...p, notice: p.restrictions?.[0] ?? p.parkClosure ?? null })),
     [found, visibleListPlaces, beforeTours, inArea],
   );
-  const reach = useMemo(() => placeReach(showMyLocation ? userPos : null), [showMyLocation, userPos]);
+  const reach = useMemo(() => placeReach(herePos), [herePos]);
 
   const categoryOptions = useMemo<MapCategoryOption[]>(() => {
     return LOCATION_FILTERS
@@ -966,7 +977,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       : baseColor;
 
     // Расстояние от пользователя (если известно)
-    const dist = userPos ? haversineDistance(userPos.lat, userPos.lng, r.lat, r.lng) : null;
+    const dist = herePos ? haversineDistance(herePos.lat, herePos.lng, r.lat, r.lng) : null;
     // Обрезка по слову и с многоточием: `slice` рвал слово («дно илис»), и
     // обрывок читался как полный текст — см. lib/text/clip-at-word.
     const firstLine = r.description.split('\n')[0];
@@ -991,7 +1002,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       // В офлайне: показываем балун (без suppressBalloon) — человек должен видеть описание точки без клика на маршрут-страницу (нет интернета)
       suppressBalloon: false,
     };
-  }), [filtered, filterNow, userPos]);
+  }), [filtered, filterNow, herePos]);
 
   // Stable merged marker array — memoized so LeafletMap's useEffect doesn't
   // fire (and destroy+recreate the map) when _MapPageClient re-renders for
@@ -1085,7 +1096,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       isOffline={isOffline}
       regionalAlertCount={regionalAlertCount}
       onClose={() => setVedarPlaceHit(null)}
-      distLabel={userPos ? formatDistanceLabel(haversineDistance(userPos.lat, userPos.lng, vedarPlaceHit.lat, vedarPlaceHit.lng)) : null}
+      distLabel={herePos ? formatDistanceLabel(haversineDistance(herePos.lat, herePos.lng, vedarPlaceHit.lat, vedarPlaceHit.lng)) : null}
     />
   );
 
@@ -1171,6 +1182,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             zoom={offlineFocus || focusCenter ? PLACE_FOCUS_ZOOM : savedView.zoom}
             height="100%"
             showUserLocation={showMyLocation}
+            bottomInset={offlineBottomInset}
+            positionNoteOutside={userPos !== null}
             showZoomButtons={false}
             // Только сохранённые: за остальными без связи ходить некуда.
             packs={savedPacks ?? []}
@@ -1211,6 +1224,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             onMapClick={handleLandTap}
             // Плашка об отказе геолокации — над полосой фильтров.
             bottomInset={offlineBottomInset}
+            positionNoteOutside={userPos !== null}
           />
         )}
         </MapErrorBoundary>
@@ -1269,8 +1283,9 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
 
         {/* GPS-координаты пользователя */}
         {userPos && showMyLocation && (
-          <div className="absolute bottom-20 left-3 z-[500] bg-black/60  border border-white/20 rounded-lg px-3 py-1.5">
-            <p className="text-[10px] text-white/50 uppercase tracking-wider font-mono">Вы здесь</p>
+          // Над нижней полосой: на ней координаты ложились на подпись и не читались.
+          <div data-testid="offline-my-coords" style={{ bottom: offlineBottomInset + 8 }} className="absolute left-3 z-[500] bg-black/80 border border-white/20 rounded-lg px-3 py-1.5">
+            <p className="text-xs text-white">{posLostAt === null ? 'Вы здесь' : `Место на ${new Date(posLostAt).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}, сейчас не определено`}</p>
             <p className="text-xs text-white font-mono">{userPos.lat.toFixed(4)}, {userPos.lng.toFixed(4)}</p>
           </div>
         )}
@@ -1392,7 +1407,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             userPos={userPos}
             isOffline={true}
             onClose={() => setSelectedPlaceId(null)}
-            distLabel={userPos ? formatDistanceLabel(haversineDistance(userPos.lat, userPos.lng, selectedPlaceData.lat, selectedPlaceData.lng)) : null}
+            distLabel={herePos ? formatDistanceLabel(haversineDistance(herePos.lat, herePos.lng, selectedPlaceData.lat, selectedPlaceData.lng)) : null}
           />
         )}
 
@@ -2045,7 +2060,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             isOffline={false}
             regionalAlertCount={regionalAlertCount}
             onClose={() => setSelectedPlaceId(null)}
-            distLabel={userPos ? formatDistanceLabel(haversineDistance(userPos.lat, userPos.lng, selectedPlaceData.lat, selectedPlaceData.lng)) : null}
+            distLabel={herePos ? formatDistanceLabel(haversineDistance(herePos.lat, herePos.lng, selectedPlaceData.lat, selectedPlaceData.lng)) : null}
           />
         )}
 
