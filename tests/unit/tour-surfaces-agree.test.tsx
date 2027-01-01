@@ -294,15 +294,14 @@ describe('группа: из min/max_participants, без умолчания 20'
   for (const f of FIXTURES) {
     it(`${f.title}`, async () => {
       const max = Number(f.max_participants);
-      const min = f.min_participants == null ? null : Number(f.min_participants);
 
       const api = await apiTour(f);
-      expect(api.maxGroupSize).toBe(max);
-      expect(api.minGroupSize).toBe(min);
-      expect((await apiAvailability(f, '2027-07-01', '2027-07-02')).maxGroupSize).toBe(max);
+      expect(api).not.toHaveProperty('maxGroupSize');
+      expect(api).not.toHaveProperty('minGroupSize');
+      expect(await apiAvailability(f, '2027-07-01', '2027-07-02')).not.toHaveProperty('maxGroupSize');
 
       // Страница тура группу не называет вовсе (слово владельца 04.12): ни в
-      // шапке, ни в условиях — число живёт в API и у агентов, не на карточке.
+      // шапке, ни в условиях — число живёт на сервере и у агентов, не на карточке.
       const card = flat(renderCard(f).textContent);
       expect(card).not.toMatch(/Группа: |Группа\s*(до|\d)|чел\.\s*Группа/);
       expect(card).not.toContain(`до ${max} чел.`);
@@ -423,7 +422,7 @@ describe('отмена: текст оператора как есть, без п
     const card = renderCard(UZON);
     expect(card.querySelector('[data-tour-cancellation]')).toBeNull();
     const form = card.querySelector('[data-cancellation-terms]');
-    expect(form?.textContent).toBe(CANCELLATION_ASK_OPERATOR);
+    expect(form?.textContent).toBe('Условия отмены уточнит оператор.');
     expect(flat(card.textContent)).not.toMatch(/вернём всю сумму|позже возвращается/);
     cleanup();
 
@@ -441,7 +440,7 @@ describe('отмена: текст оператора как есть, без п
     const t: Fixture = { ...UZON, id: 9124, safety_notes: [tsunami] };
     const card = renderCard(t);
     expect(card.querySelector('[data-tour-cancellation]')).toBeNull();
-    expect(card.querySelector('[data-cancellation-terms]')?.textContent).toBe(CANCELLATION_ASK_OPERATOR);
+    expect(card.querySelector('[data-cancellation-terms]')?.textContent).toBe('Условия отмены уточнит оператор.');
     cleanup();
     expect((await apiTour(t)).cancellationText).toBe(CANCELLATION_ASK_OPERATOR);
     expect(((await apiTour(t)).cancellationText as string)).not.toContain('возвращайтесь');
@@ -468,7 +467,7 @@ describe('отмена: текст оператора как есть, без п
   it('ничего не записано — блока на карточке нет, форма и API — «уточнит оператор», обещания вернуть всё нет', async () => {
     const card = renderCard(NOSEASON);
     expect(card.querySelector('[data-tour-cancellation]')).toBeNull();
-    expect(card.querySelector('[data-cancellation-terms]')?.textContent).toBe(CANCELLATION_ASK_OPERATOR);
+    expect(card.querySelector('[data-cancellation-terms]')?.textContent).toBe('Условия отмены уточнит оператор.');
     expect(flat(card.textContent)).not.toMatch(/вернём всю сумму/);
     cleanup();
     expect((await apiTour(NOSEASON)).cancellationText).toBe(CANCELLATION_ASK_OPERATOR);

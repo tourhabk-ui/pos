@@ -11,6 +11,8 @@ import { ACCESS_ANSWER_NO, BANS_START, PARKS_CLOSED_START } from '@/lib/safety/a
 import { CALLOUT_KICKER, type LandingCallout, type LandingFigure } from '@/lib/landings/design';
 import { renderLandingInline as ri } from '@/components/landings/LandingInline';
 import { LandingFigureView } from '@/components/landings/LandingMedia';
+import { AvachinskyBeforeLeaving, AvachinskyWaysTable } from '@/components/landings/AvachinskyQueueBlocks';
+import { LandingTableCards, WHEN_TO_GO_CARD_TABLES } from '@/components/landings/LandingTableCards';
 
 export const SOURCES_RE = /^источники$/i;
 
@@ -48,11 +50,14 @@ export interface LandingBodyProps {
   openQa?: Block | null;
   /** Блоки уже внутри раздела «Источники» (компактная вёрстка кладёт H2 в summary). */
   startInSources?: boolean;
+  /** Slug посадочной: блоки очереди SEO-GEO №70 и №75. */
+  slug?: string;
 }
 
-export function LandingBody({ blocks, ids, callouts, figures, afterLead, beforeSources, openQa, startInSources = false }: LandingBodyProps) {
+export function LandingBody({ blocks, ids, callouts, figures, afterLead, beforeSources, openQa, startInSources = false, slug }: LandingBodyProps) {
   let inSources = startInSources;
   let leadDone = false;
+  let sectionH2 = '';
   const out: ReactNode[] = [];
   if (afterLead && !blocks.some(isLeadBlock)) out.push(<div key="afterlead">{afterLead}</div>);
   blocks.forEach((b, i) => {
@@ -60,6 +65,13 @@ export function LandingBody({ blocks, ids, callouts, figures, afterLead, beforeS
     switch (b.t) {
       case 'h2': {
         inSources = SOURCES_RE.test(b.text);
+        sectionH2 = b.text;
+        if (slug === 'voshozhdenie-na-avachinskij-vulkan' && b.text === 'Насколько сложно подняться?') {
+          out.push(<AvachinskyWaysTable key={`${k}ways`} />);
+        }
+        if (slug === 'voshozhdenie-na-avachinskij-vulkan' && b.text === 'Что взять с собой: снаряжение') {
+          out.push(<AvachinskyBeforeLeaving key={`${k}before`} />);
+        }
         const fig = figures.find((f) => f.beforeH2 === b.text);
         if (fig) out.push(<LandingFigureView key={`${k}f`} figure={fig} />);
         if (inSources && beforeSources) out.push(<div key={`${k}k`}>{beforeSources}</div>);
@@ -109,9 +121,10 @@ export function LandingBody({ blocks, ids, callouts, figures, afterLead, beforeS
           </ol>,
         );
         return;
-      case 'table':
+      case 'table': {
+        const asCards = slug === 'kogda-ehat-na-kamchatku' && WHEN_TO_GO_CARD_TABLES.has(sectionH2);
         out.push(
-          <div key={k} className="relative" data-table-scroll="">
+          <div key={k} className={asCards ? 'relative esk-as-cards' : 'relative'} data-table-scroll="">
             <p className="sm:hidden text-xs mb-1" style={{ color: 'var(--text-muted)' }}>Таблица прокручивается вправо</p>
             <div className="landing-table-wrap overflow-x-auto">
               <table className="landing-table w-max min-w-full text-sm border-collapse">
@@ -127,9 +140,11 @@ export function LandingBody({ blocks, ids, callouts, figures, afterLead, beforeS
                 </tbody>
               </table>
             </div>
+            {asCards && <LandingTableCards head={b.head} rows={b.rows} keyBase={k} />}
           </div>,
         );
         return;
+      }
       case 'qa':
         out.push(
           <details key={k} className="landing-faq" open={b === openQa} data-landing-faq="">

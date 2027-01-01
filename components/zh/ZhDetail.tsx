@@ -33,7 +33,7 @@ import { asProfileSource, mayStateAsFact } from '@/lib/safety/profile-source';
 import { ZH_PAGE } from '@/lib/mcp/zh-layer';
 import { ZH_DETAIL } from '@/lib/zh/detail-text';
 import { ruPlacePath } from '@/lib/zh/pages';
-import { priceZh, durationZh, seasonZh, groupZh, zhFactHeading } from '@/lib/zh/entry';
+import { priceZh, durationZh, seasonZh, zhFactHeading } from '@/lib/zh/entry';
 import type { CbrRate } from '@/lib/currency/cbr-rate';
 import {
   ZH_PLACE_FIELDS, ZH_TOUR_FIELDS, readField,
@@ -218,7 +218,6 @@ export function ZhTourSummary({ tour, translations, cny = null }: { tour: ZhTour
             items={[
               [ZH_DETAIL.facts.price, priceZh(tour, cny)],
               [ZH_DETAIL.facts.duration, durationZh(tour)],
-              [ZH_DETAIL.facts.group, groupZh(tour.max_participants, tour.group_size_unlimited, tour.min_participants)],
               [ZH_DETAIL.facts.season, seasonZh(tour.season_start, tour.season_end)],
               [ZH_DETAIL.facts.operator, operator],
             ]}

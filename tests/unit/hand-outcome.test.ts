@@ -81,7 +81,8 @@ describe('проводка в claude.yml', () => {
   it('отказ руки не теряется: его судит отдельная работа, и она вправе красить', () => {
     const hand = claude.steps.find((s) => s.name === HAND_STEP)!;
     expect(hand['continue-on-error']).toBe(true);
-    expect(claude.outputs?.hand_outcome).toBe(`\${{ steps.${hand.id}.outcome }}`);
+    // Итог — запасного шага xAI, если он запускался после лимита подписки (02.01).
+    expect(claude.outputs?.hand_outcome).toBe(`\${{ (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outcome || steps.${hand.id}.outcome) }}`);
     expect(claude['continue-on-error']).toBeUndefined();
     expect(verdict.needs).toBe('claude');
     expect(verdict.if).toBe("always() && needs.claude.outputs.hand_outcome == 'failure'");

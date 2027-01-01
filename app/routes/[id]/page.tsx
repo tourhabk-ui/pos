@@ -6,8 +6,9 @@ import { notFound, permanentRedirect } from 'next/navigation';
 import { routeDurationDays } from '@/lib/routes/route-days';
 import RouteDetailClient, { type RouteDetail } from './_RouteDetailClient';
 import { loadRouteDetail, logQueryFailure } from '@/lib/routes/route-detail';
+import { publicRouteDetail } from '@/lib/routes/public-route-detail';
 import { relatedRoutesFor, type RelatedRoute } from '@/lib/routes/related';
-import { MAP_PACK_BASE_URL_ENV } from '@/lib/map/pack-source';
+import { savedMapPackBase } from '@/lib/map/saved-pack-base';
 import { CATEGORY_PAGES } from '@/lib/routes/category-meta';
 import CategoryPage from '@/components/routes/CategoryPage';
 import { query } from '@/lib/database';
@@ -561,7 +562,7 @@ export default async function RouteOrCategoryPage({ params }: Props) {
     const detail = await loadRouteDetail(route.id, { explain: false, countView: false });
     // Через JSON — ровно та форма, что отдаёт API клиенту (даты строками).
     // Тип карточки клиент берёт из ответа API тем же доверием.
-    if (detail.kind === 'found') initialRoute = JSON.parse(JSON.stringify(detail.data)) as RouteDetail;
+    if (detail.kind === 'found') initialRoute = JSON.parse(JSON.stringify(publicRouteDetail(detail.data))) as RouteDetail;
   } catch (err) {
     logQueryFailure('route_detail_ssr', err, route.id);
   }
@@ -603,7 +604,7 @@ export default async function RouteOrCategoryPage({ params }: Props) {
         id={route.id}
         initialRoute={initialRoute}
         initialRelated={initialRelated}
-        mapPackBaseUrl={process.env[MAP_PACK_BASE_URL_ENV] || null}
+        mapPackBaseUrl={savedMapPackBase()}
         closure={await closureWithNow(routeClosure(route.slug))}
         summary={{
           title: route.title,

@@ -3,10 +3,7 @@
  *
  * Публичный. Возвращает посуточную картину доступности туров на месяц:
  *   - кол-во туров с открытыми слотами
- *   - суммарное кол-во свободных мест — кроме дня, где у тура дату открыл
- *     Ведар (метка 1543): там `freeSlots` — null. Сумма без такого тура была
- *     бы неправдой о дне, а с ним — числом, которого оператор не называл
- *     (пункт 0.8 плана броней, lib/tours/seats-origin)
+ *   - числа мест в публичный ответ не входят
  *   - минимальная цена дня
  *   - типы активностей
  *
@@ -144,7 +141,6 @@ export async function GET(request: NextRequest) {
     const days = rows.map(r => ({
       date:       r.date,
       tourCount:  Number(r.tour_count),
-      freeSlots:  r.vedar_seats === true ? null : Number(r.free_slots),
       priceFrom:  r.price_from !== null ? Number(r.price_from) : null,
       activities: (r.activities ?? []).filter(Boolean) as string[],
       operators:  Number(r.operators),

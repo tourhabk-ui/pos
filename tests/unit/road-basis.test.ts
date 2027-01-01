@@ -235,7 +235,7 @@ describe('канал «Право на Руль»: посты по блоку, �
     expect(ev.title).not.toMatch(/давл…$/);
     expect(POST.startsWith(ev.title.slice(0, -1))).toBe(true);
     // Первая строка без пробела в пределе — срез с многоточием, всё равно не длиннее 200.
-    const long = channel.classifyRoadChannelPost(p(19003, `${'Х'.repeat(250)}\nЗакрыт проезд к Мутновскому`))!;
+    const long = channel.classifyRoadChannelPost(p(19003, `${'Х'.repeat(250)} Закрыт проезд к Мутновскому`))!;
     expect(long.title.length).toBe(200);
     expect(long.title.endsWith('…')).toBe(true);
     // Короткая первая строка — как есть, без многоточия.

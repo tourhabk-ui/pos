@@ -9,15 +9,24 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
 import { MAP_PACK_BASE_URL_ENV, MAP_PACK_PROXY_BASE, resolvePackSource, BUILT_PACK_REGIONS } from '@/lib/map/pack-source';
+import { savedMapPackBase } from '@/lib/map/saved-pack-base';
 
 const ROOT = process.cwd();
 const read = (p: string) => readFileSync(join(ROOT, p), 'utf-8');
 
 describe('пакеты карты через свой домен (20.12)', () => {
-  it('страница навигатора отдаёт клиенту базу /api, пока хранилище настроено', () => {
-    const page = read('app/planning/page.tsx');
-    expect(page).toContain('process.env[MAP_PACK_BASE_URL_ENV] ? MAP_PACK_PROXY_BASE : null');
-    expect(MAP_PACK_PROXY_BASE).toBe('/');
+  it('экраны, которые сохраняют карту, берут её со своего домена; хранилище не настроено — null', () => {
+    vi.stubEnv(MAP_PACK_BASE_URL_ENV, 'https://s3.example/bucket');
+    expect(savedMapPackBase()).toBe('/');
+    vi.stubEnv(MAP_PACK_BASE_URL_ENV, '');
+    expect(savedMapPackBase()).toBeNull();
+    vi.unstubAllEnvs();
+  });
+
+  it('ни «На маршруте», ни карточка маршрута не отдают странице адрес хранилища', () => {
+    for (const p of ['app/planning/page.tsx', 'app/routes/[id]/page.tsx']) {
+      expect(read(p), p).not.toMatch(/process\.env\[MAP_PACK_BASE_URL_ENV\]/);
+    }
   });
 
   it('адреса пакета с базой /api ведут на /map-packs/<файл>', () => {

@@ -43,6 +43,7 @@ export interface SavedTripDay {
   activityType?: string;
   coords?: readonly [number, number] | readonly number[];
   realTour?: { tourId: string } | null;
+  routeId?: string;
   availableDate?: string;
   dayWarnings?: readonly string[];
 }
@@ -112,6 +113,9 @@ export async function checkTripNow(trip: SavedTripForNow, deps: TripNowDeps = de
     zone: d.zone,
     title: d.title,
     dayWarnings: [...(d.dayWarnings ?? [])],
+    // По ним правило узнаёт парк самостоятельного дня и день на воде (паводок).
+    ...(d.routeId ? { routeId: d.routeId } : {}),
+    ...(d.activityType ? { activityType: d.activityType } : {}),
     ...(d.realTour?.tourId ? { realTour: { tourId: d.realTour.tourId } } : {}),
   }));
   const safety = await refreshDatedSafety(

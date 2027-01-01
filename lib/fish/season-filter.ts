@@ -1,6 +1,6 @@
 /**
  * Отбор рыболовных туров под сезон конкретного вида рыб (/fish/[id]).
- * Не даёт зимним турам вываливаться на страницах летних видов (например, /fish/forel).
+ * Не даёт зимним турам вываливаться на страницах летних видов (например, /fish/chavycha).
  */
 import { seasonMonths } from '@/lib/tours/season-month';
 import type { FishingTour } from '@/lib/fish/fishing-tours';

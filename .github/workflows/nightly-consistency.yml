@@ -45,7 +45,7 @@ concurrency:
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       BASE: https://vedarai.ru
       ALT_DOMAIN: https://tourhab.ru
@@ -58,6 +58,8 @@ jobs:
         with: { node-version: '22' }
 
       - name: Снять три канала
+        # Меньше срока задания: срок шага — отказ и тревога, срок задания — отмена и тишина.
+        timeout-minutes: 11
         run: |
           set -uo pipefail
           curl -s --max-time 60 "$BASE/llms.txt"    -o llms.txt    || true
@@ -83,13 +85,30 @@ jobs:
               -d "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_tours\",\"arguments\":{\"page\":\"$1\"}}}" \
               -o "$2" -w '%{http_code}' || true
           }
-          MCP_CODE=$(mcp_page 1 mcp.json)
+          # #5087: одна страница из 11 не ответила за минуту — и ночь кончилась
+          # ложной тревогой. Страницу спрашиваем до трёх раз; молчит и тогда —
+          # это уже отказ, а не заминка.
+          mcp_try() {
+            for TRY in 1 2 3; do
+              CODE=$(mcp_page "$1" "$2")
+              if [ "$CODE" = "200" ] && jq -e '.result.isError == true' "$2" >/dev/null 2>&1; then
+                # Отказ инструмента приходит с кодом 200 и текстом в content — это не страница туров.
+                CODE="200, отказ инструмента"
+              elif [ "$CODE" = "200" ] && jq -e '.result.content | length > 0' "$2" >/dev/null 2>&1; then
+                return 0
+              fi
+              echo "MCP: страница $1, попытка $TRY из 3 — HTTP $CODE"
+              if [ "$TRY" -lt 3 ]; then sleep 10; fi
+            done
+            return 1
+          }
+          mcp_try 1 mcp.json || true
+          MCP_CODE=$CODE
           echo "MCP HTTP: $MCP_CODE"
           PAGES=$(grep -oE 'Страница 1 из [0-9]+' mcp.json | head -1 | grep -oE '[0-9]+$' || true)
           if [ -n "$PAGES" ] && [ "$PAGES" -gt 1 ]; then
             for P in $(seq 2 "$PAGES"); do
-              CODE=$(mcp_page "$P" "mcp-page-$P.json")
-              if [ "$CODE" != "200" ] || ! jq -e '.result.content | length > 0' "mcp-page-$P.json" >/dev/null 2>&1; then
+              if ! mcp_try "$P" "mcp-page-$P.json"; then
                 echo "страница $P из $PAGES не получена (HTTP $CODE)" > mcp-pages.problem
                 echo "::error::get_tours: $(cat mcp-pages.problem) — канал mcp снят не целиком."
                 break

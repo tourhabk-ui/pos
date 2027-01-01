@@ -1,6 +1,7 @@
 'use client';
 
 import { MessageCircle } from 'lucide-react';
+import { placeQuestionHref } from '@/lib/kuzmich/place-question';
 import type { PlaceAdvisory, AdvisoryTone } from '@/lib/kuzmich/place-advisory';
 
 interface Props {
@@ -19,9 +20,9 @@ const TONE_COLOR: Record<AdvisoryTone, string> = {
 
 export default function PlaceKuzmich({ placeId, placeName, kuzmichReview, advisory }: Props) {
   // Страница Кузьмича — /kuzmich; /chat не существовало никогда (#1777: 404
-  // с карточки места). Контекст передаём тем же query — экран его пока не
-  // читает, но адрес хотя бы ведёт к живому Кузьмичу.
-  const chatUrl = `/kuzmich?context=place&id=${placeId}&name=${encodeURIComponent(placeName)}`;
+  // с карточки места). Чат читает контекст и берёт имя места с сервера по id
+  // (#5035, lib/kuzmich/place-question).
+  const chatUrl = placeQuestionHref(placeId);
 
   return (
     <section>

@@ -24,6 +24,7 @@
 
 import { getCurrentSafetyStatus, type CurrentSafetyStatus } from '@/lib/safety/current-status';
 import { emptyPlanNote, svodkaPlanLines } from '@/lib/svodka/plan-lines';
+import { REOPENED_LATER_NOTE } from '@/lib/safety/reopened-later';
 import { elevatedVolcanoes, loadVolcanoInput, type MergedVolcano } from '@/lib/kuzmich/volcano-tool';
 import { DEFAULT_WEATHER_PLACE, resolvePlaceCoords } from '@/lib/kuzmich/weather-tool';
 import { fetchForecastDays, type ForecastDay } from '@/lib/planner/intelligence';
@@ -219,6 +220,7 @@ export function svodkaText(s: Svodka, siteUrl = 'https://vedarai.ru'): string {
     }
     planTitles.forEach((t, i) => {
       out.push(`— ${t}`);
+      if (plan.reopened[i]) out.push(`  ${REOPENED_LATER_NOTE.charAt(0).toLowerCase()}${REOPENED_LATER_NOTE.slice(1)}`);
       const basis = plan.basis?.[i];
       // Основание — документом и со степенью доверия (10.10, lib/safety/alert-basis).
       if (basis) out.push(`  основание: ${basis.title}${basis.recognized ? ' (распознано со снимка)' : ''}${basis.url ? ` ${basis.url}` : ''}`);

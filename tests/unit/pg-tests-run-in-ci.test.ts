@@ -837,7 +837,14 @@ describe('pg-тесты доходят до CI', () => {
     // Ярлык читается через to_jsonb, группы — по CTE «живой турист» с оконными
     // функциями; мок ответил бы на любую форму. Свои базы `returning_test` и
     // `source_quality_test`, по сцене; вместе меньше 2 с: размен честен.
-    const SEQUENTIAL_BUDGET = 92;
+    const SEQUENTIAL_BUDGET = 93;
+    // Девяносто первый (01.01, #5019) — `asked-not-found`: сводка «Спрашивали —
+    // не нашли» в дайджесте. Склейка написаний и подсчёт разных спрашивающих
+    // по дням идут от SQL журнала MCP с фильтром проб — мок ответил бы на любую
+    // форму, а первый прогон этого файла на сервере поймал двойной счёт
+    // спрашивающих. Своя база `asked_not_found_test`, весь job kernel-pg
+    // остался зелёным в обычное время: размен ещё честен.
+    const SEQUENTIAL_BUDGET = 91;
     const count = readdirSync(INTEGRATION).filter((f) => f.endsWith('.pg.test.ts')).length;
     expect(
       count,

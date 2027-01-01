@@ -74,7 +74,13 @@ export function ruDateToIso(s: string): string | null {
  * числа не показывает. Обе стороны сверяются этим значением, а не числом.
  */
 export const SEATS_BY_VEDAR = 'назвал Ведар' as const;
-export type SeatsFact = number | typeof SEATS_BY_VEDAR;
+export const SEATS_AVAILABLE = 'есть места' as const;
+export type SeatsFact = number | typeof SEATS_BY_VEDAR | typeof SEATS_AVAILABLE;
+
+/** Публичный MCP сообщает только наличие мест: сверяем наличие, а не скрытое число. */
+export function sameSeats(a: unknown, b: unknown): boolean {
+  return a === SEATS_AVAILABLE ? ((typeof b === 'number' && b > 0) || b === SEATS_AVAILABLE) : a === b;
+}
 
 export interface TourFacts {
   id: number;
@@ -161,6 +167,8 @@ export function parseToursText(text: string, today: string): Map<number, TourFac
       const op = /^Оп:\s*(.+)$/.exec(seg);
       if (op) { t.operator = op[1].trim(); continue; }
       if (seg.trim() === `Мест: ${VEDAR_SEATS_CATALOG_WORDS}`) { t.seats_free = SEATS_BY_VEDAR; continue; }
+      if (seg.trim() === 'Есть места') { t.seats_free = SEATS_AVAILABLE; continue; }
+      if (seg === 'Нет мест' || seg.startsWith('Нет мест — ')) { t.seats_free = 0; continue; }
       const seats = /^Мест:\s*(\d+|нет свободных)/.exec(seg);
       if (seats) { t.seats_free = seats[1] === 'нет свободных' ? 0 : Number(seats[1]); continue; }
       const next = /^Ближайшая дата:\s*(\d{1,2})\s+([а-яё]+)/i.exec(seg);
@@ -186,7 +194,7 @@ export interface AvailabilityFacts {
 
 /** Строка даты: «свободно N» или пометка даты, где число мест назвал Ведар. */
 const SLOT_LINE_RE = new RegExp(
-  String.raw`^-\s+\d{2}\.\d{2}\s+\((\d{4}-\d{2}-\d{2})\):\s+(?:свободно\s+(\d+)|${VEDAR_SEATS_TAG})(?:,\s*(.+))?$`,
+  String.raw`^-\s+\d{2}\.\d{2}\s+\((\d{4}-\d{2}-\d{2})\):\s+(?:свободно\s+(\d+)|${VEDAR_SEATS_TAG}|(есть места)|(нет мест))(?:,\s*(.+))?$`,
 );
 
 export function parseAvailabilityText(text: string): AvailabilityFacts | null {
@@ -195,11 +203,11 @@ export function parseAvailabilityText(text: string): AvailabilityFacts | null {
   for (const line of text.split('\n')) {
     const m = SLOT_LINE_RE.exec(line.trim());
     if (!m) continue;
-    const p = m[3] ? PRICE_RE.exec(m[3]) : null;
+    const p = m[5] ? PRICE_RE.exec(m[5]) : null;
     const amount = p ? Number(p[1].replace(/[\s  ]/g, '')) : NaN;
     dates.push({
       date: m[1],
-      free: m[2] === undefined ? SEATS_BY_VEDAR : Number(m[2]),
+      free: m[3] !== undefined ? SEATS_AVAILABLE : m[4] !== undefined ? 0 : m[2] === undefined ? SEATS_BY_VEDAR : Number(m[2]),
       price_amount: Number.isFinite(amount) && amount > 0 ? amount : null,
       price_unit: p && p[2] ? unitFromShort(p[2]) : null,
     });
@@ -447,7 +455,7 @@ export function diffFields(
       if (a === null) silent.push('mcp');
       if (b === null) silent.push('ui');
       not_compared.push({ scope, field: f, silent });
-    } else if (!same(a, b)) {
+    } else if (!(f === 'seats_free' && a === SEATS_AVAILABLE ? sameSeats(a, b) : same(a, b))) {
       diffs.push({ scope, field: f, mcp: a, ui: b });
     }
   }

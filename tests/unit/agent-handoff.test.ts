@@ -168,14 +168,14 @@ describe('заметка продолжения руки', () => {
 });
 
 describe('workflow заметки продолжения', () => {
-  it('потолки ходов не изменены, свипер не получает contents: write, шаги заметки не красят прогон', () => {
+  it('потолки ходов закреплены, свипер не получает contents: write, шаги заметки не красят прогон', () => {
     const sweeper = loadWorkflow('.github/workflows/ci-sweeper.yml');
     const hand = loadWorkflow('.github/workflows/claude.yml');
     const sweepJob = sweeper.jobs.sweep;
     const claudeJob = hand.jobs.claude;
     const sweepAgent = stepByName(sweepJob, 'Run Claude sweeper');
     const handAgent = stepByName(claudeJob, 'Run Claude');
-    expect(String(sweepAgent.with?.claude_args)).toContain('--max-turns 50');
+    expect(String(sweepAgent.with?.claude_args)).toContain('--max-turns 40');
     expect(String(handAgent.with?.claude_args)).toContain('--max-turns 120');
     expect(sweepJob.permissions?.contents).toBe('read');
     expect(String(sweepAgent.with?.prompt)).toContain('steps.handoff.outputs.block');

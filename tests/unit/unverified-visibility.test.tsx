@@ -67,6 +67,17 @@ describe('AccommodationCard — бейджи статуса проверки', (
     rating: 4.5, reviewCount: 2, amenities: [], images: [],
   };
 
+  it('подписи на снимке белые, удобства — словами хозяина, звёзды видны числом', () => {
+    render(<AccommodationCard {...BASE_PROPS} isVerified={false} datesByOwner starRating={4} amenities={['Крытый бассейн с подогревом']} />);
+    for (const label of ['Гостевой дом', 'Новый объект', 'Даты уточняет хозяин']) {
+      expect(screen.getByText(label).className).toContain('text-white');
+    }
+    expect(screen.getByRole('img', { name: 'Звёзд у отеля: 4' }).textContent).toContain('4');
+    expect(screen.getByText('Крытый бассейн с подогревом').className).not.toContain('capitalize');
+    expect(screen.queryByText('Забронировать')).toBeNull();
+    expect(screen.getByText('Подробнее')).toBeTruthy();
+  });
+
   it('isVerified=false → «Новый объект»', () => {
     render(<AccommodationCard {...BASE_PROPS} isVerified={false} />);
     expect(screen.getByText('Новый объект')).toBeInTheDocument();

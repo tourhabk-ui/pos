@@ -13,7 +13,7 @@
  */
 
 import { searchTerms } from '@/lib/search/query-words';
-import { fuzzyMatchSql, normRu } from '@/lib/search/fuzzy';
+import { everyWordSql, normRu } from '@/lib/search/fuzzy';
 import { unstable_cache } from 'next/cache';
 import { z } from 'zod';
 import { query } from '@/lib/database';
@@ -452,8 +452,9 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
     // Строка целиком — в названии или описании, как раньше; плюс нечётко по
     // словам в названии (lib/search/fuzzy, 21.11): «дигерен» находит
     // «Дыгерен-Оленгендэ». Нечёткая ветка требует ВСЕ слова запроса.
-    const norms = searchTerms(q).map(normRu);
-    const fuzzy = norms.map((_, i) => fuzzyMatchSql('ark.title', `$${idx + 2 + i}`)).join(' AND ');
+    const terms = searchTerms(q);
+    const norms = terms.map(normRu);
+    const fuzzy = everyWordSql('ark.title', terms, idx + 2, "ark.location_type = 'volcano'");
     conditions.push(`(ark.title ILIKE $${idx} OR ark.description ILIKE $${idx + 1}${norms.length ? ` OR (${fuzzy})` : ''})`);
     params.push(`%${q}%`, `%${q}%`, ...norms);
     idx += 2 + norms.length;

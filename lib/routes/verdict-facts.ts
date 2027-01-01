@@ -16,12 +16,28 @@
  */
 import { parkRouteColor, type RouteSignals } from '@/lib/routes/go-verdict';
 import { CORRIDOR_VOLCANO_KM } from '@/lib/safety/corridor';
+import { scaleColorWord } from '@/lib/services/safety/volcano-scales';
 
 /** Код KVERT словом. Неизвестный код печатается как есть, а не «зелёный». */
 export const ACC_RU: Record<string, string> = {
   green: 'зелёный', yellow: 'жёлтый', orange: 'оранжевый',
   red: 'красный', unassigned: 'код не присвоен',
 };
+
+/**
+ * Вулкан словами — каждая шкала под своим именем (#5107). До 01.01 строка
+ * писала «Вулкан Мутновский — зелёный» рядом с «Не сегодня: не приближаться»:
+ * зелёным был авиационный код, а по шкале КФ ЕГС в тот же день стоял жёлтый.
+ */
+function volcanoFact(v: NonNullable<RouteSignals['volcanoes']>[number]): string {
+  const code = v.acc === 'unassigned'
+    ? 'авиационный код KVERT не присвоен'
+    : `авиационный код KVERT ${ACC_RU[v.acc] ?? v.acc}${v.accStale ? ' (наблюдение устарело)' : ''}`;
+  const kfegs = scaleColorWord(v.kfegs?.color);
+  if (!v.kfegs || !kfegs) return `${v.name}: ${code}`;
+  const [, m, d] = v.kfegs.date.split('-');
+  return `${v.name}: по шкале КФ ЕГС ${kfegs} (за ${d}.${m}), ${code}`;
+}
 
 /** Оговорка под вердиктом: чем он является и чем нет. */
 export const VERDICT_DISCLAIMER_RU =
@@ -88,7 +104,7 @@ export function verdictFactLines(s: RouteSignals, opts: VerdictFactsOptions = {}
       ? { label: 'Вулканы на маршруте', value: `в ${CORRIDOR_VOLCANO_KM} км нет`, dim: false }
       : {
           label: 'Вулканы на маршруте',
-          value: s.volcanoes.map((v) => `${v.name} — ${ACC_RU[v.acc] ?? v.acc}`).join(' · '),
+          value: s.volcanoes.map(volcanoFact).join(' · '),
           dim: false,
         });
 

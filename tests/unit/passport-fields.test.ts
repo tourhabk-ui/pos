@@ -137,6 +137,14 @@ describe('buildRouteUpdate — длина из сверенного паспор
     expect(upd.sets.map((s) => s.split(' = ')[0])).not.toContain('distance_km');
   });
 
+  it('сверенный маршрут часов из PDF не получает: «1-2 (снегоход)» приходит голой единицей', () => {
+    const f = parsePassportFields(JSON.stringify({ duration_hours: 1, season: 'winter' }))!;
+    const cols = (e: ExistingRouteFields) => buildRouteUpdate(f, e)!.sets.map((s) => s.split(' = ')[0]);
+    expect(cols({ ...EMPTY_EXISTING, distance_note: 'в одну сторону' })).toEqual(['season']);
+    expect(cols({ ...EMPTY_EXISTING, passport_verified_at: '2026-11-21T00:00:00Z' })).toEqual(['season']);
+    expect(cols(EMPTY_EXISTING)).toContain('duration_hours');
+  });
+
   it('пустой distance_note без сверки не запирает длину', () => {
     const existing: ExistingRouteFields = { ...EMPTY_EXISTING, distance_note: '  ' };
     const upd = buildRouteUpdate(extracted, existing)!;
@@ -154,6 +162,7 @@ describe('импорт паспортов — SQL не перетирает св
     const sql = src(path);
     expect(sql).toMatch(/distance_note IS NOT NULL OR passport_verified_at IS NOT NULL/);
     expect(sql).toMatch(/THEN distance_km ELSE COALESCE\(\$3::numeric, distance_km\) END/);
+    expect(sql).toMatch(/THEN duration_hours ELSE COALESCE\(\$5::numeric, duration_hours\) END/);
   });
 
   it('раннер обогащения читает distance_note и passport_verified_at', () => {

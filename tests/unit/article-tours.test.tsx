@@ -154,9 +154,9 @@ describe('строка тура', () => {
 describe('слова строки из базы', () => {
   it('сезон, нет сезона — ближайшая дата, нет и её — «даты по запросу»; без цены — «цена по запросу»', () => {
     const bare = { season_start: null, season_end: null };
-    expect(landingTopicTour(tour('1', 'Тур'))).toMatchObject({ price: '15\u00a0000 ₽ за человека', facts: ['≈ 10 ч', 'сезон: июл–сен'] });
-    expect(landingTopicTour(tour('1', 'Тур', { ...bare, next_open_date: '2027-01-05' })).facts[1]).toBe('ближайшая дата 05.01.2027');
-    expect(landingTopicTour(tour('1', 'Тур', { ...bare, base_price: null as never }))).toMatchObject({ price: 'цена по запросу', facts: ['≈ 10 ч', 'даты по запросу'] });
+    expect(landingTopicTour(tour('1', 'Тур'))).toMatchObject({ price: '15\u00a0000 ₽ за человека', facts: ['10 ч', 'Сезон: 1 июл — 30 сен'] });
+    expect(landingTopicTour(tour('1', 'Тур', { ...bare, next_open_date: '2027-01-05' })).facts[1]).toBe('Ближайшая дата: 5 янв 2027');
+    expect(landingTopicTour(tour('1', 'Тур', { ...bare, base_price: null as never }))).toMatchObject({ price: 'цена по запросу', facts: ['10 ч', 'Даты по запросу'] });
   });
 });
 

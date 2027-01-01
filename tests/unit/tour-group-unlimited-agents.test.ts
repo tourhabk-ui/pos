@@ -120,11 +120,12 @@ const FETCH_ROW = {
 };
 
 describe('MCP fetch tour:', () => {
-  it('TRUE — «Группа не ограничена (одна заявка на сайте — до 10 человек).»', async () => {
+  it('TRUE — публичный fetch не называет размер группы', async () => {
     query.mockResolvedValueOnce({ rows: [{ ...FETCH_ROW, group_size_unlimited: true }] });
     const doc = await fetchDocument('tour:78', 'https://vedarai.ru');
     expect(query.mock.calls[0][0]).toContain('ot.group_size_unlimited');
-    expect(doc.text).toContain('Группа не ограничена (одна заявка на сайте — до 10 человек).');
+    expect(doc.text).not.toContain('Группа не ограничена');
+    expect(doc.text).not.toContain('одна заявка на сайте — до 10 человек');
   });
   it('FALSE — о группе молчит, как до 1342 (число не выдаётся агенту фактом)', async () => {
     query.mockResolvedValueOnce({ rows: [{ ...FETCH_ROW, max_participants: 15, group_size_unlimited: false }] });
@@ -210,7 +211,7 @@ describe('плашка группы в блоке «Туры по маршрут
 });
 
 describe('/api/availability/day — модалка брони /calendar получает признак', () => {
-  it('t.group_size_unlimited в выборке и groupSizeUnlimited в ответе; NULL — FALSE', async () => {
+  it('t.group_size_unlimited читается на сервере и не уходит в публичный ответ', async () => {
     const row = {
       tour_id: '77', title: 'Курильское озеро, 3 дня', description: null, activity_type: 'jeep', location_name: null,
       base_price: '95000', price_override: null, price_unit: 'per_person', duration_hours: '72', duration_type: 'multi_day',
@@ -224,7 +225,7 @@ describe('/api/availability/day — модалка брони /calendar полу
     expect(String(query.mock.calls[0][0])).toContain('t.group_size_unlimited');
     // Порядок туров дня — жребий дня (правило 1в, 16.11), поэтому по id, а не по месту.
     const byId = new Map(body.tours.map((t) => [t.tourId, t.groupSizeUnlimited]));
-    expect(byId.get(77)).toBe(true);
-    expect(byId.get(79)).toBe(false);
+    expect([...byId.keys()].sort()).toEqual([77, 79]);
+    for (const t of body.tours) expect(t).not.toHaveProperty('groupSizeUnlimited');
   });
 });

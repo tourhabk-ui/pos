@@ -117,6 +117,10 @@ export interface CompareRenderInput {
   notes: readonly string[];
   unknown: readonly UnknownCriterion[];
   defaulted: boolean;
+  /** Адрес этой же таблицы для человека; нет — строки о ней нет (MCP). */
+  pageUrl?: string;
+  /** Публичный ответ MCP: без размера группы и числа мест. */
+  hideGroupSize?: boolean;
 }
 
 /** Клетка: текст и ключ сравнения; null — значения нет, `gap` говорит, чего. */
@@ -124,6 +128,10 @@ export interface Cell {
   text: string;
   key: string | null;
   gap?: string;
+  /** Те же слова для страницы сравнения — там, где `text` обращён к агенту. */
+  page?: string;
+  /** Клетка-список (программа, что входит): пункты по одному. */
+  items?: string[];
 }
 
 type MarkKind = 'value' | 'record' | 'operator';
@@ -139,6 +147,8 @@ export function markOf(cells: ReadonlyArray<{ id: number; cell: Cell }>, kind: M
 }
 
 const NOT_RECORDED_ASK = 'уточняется у оператора';
+/** Цены нет — слова страницы сравнения. */
+const PAGE_NO_PRICE = 'цена не указана — назовёт оператор';
 
 function cleanList(items: readonly unknown[] | null | undefined): string[] {
   return Array.isArray(items) ? items.map((i) => String(i).trim()).filter(Boolean) : [];
@@ -151,7 +161,7 @@ function cleanList(items: readonly unknown[] | null | undefined): string[] {
  */
 function basePriceCell(f: CompareTourFacts): Cell {
   const text = priceWithUnitWords(f.base_price, f.price_unit);
-  if (!text) return { text: 'цена не указана — называет оператор, не называй числа', key: null, gap: 'цена не указана' };
+  if (!text) return { text: 'цена не указана — называет оператор, не называй числа', key: null, gap: 'цена не указана', page: PAGE_NO_PRICE };
   if (!f.price_unit || !PRICE_UNIT_LABELS[f.price_unit]) return { text, key: null, gap: 'не записано, за что назначена цена' };
   return { text, key: `${Number(f.base_price)}|${f.price_unit}` };
 }
@@ -162,7 +172,7 @@ function groupPriceCell(row: CompareRow, people: number): Cell {
   const base = priceWithUnitWords(f.base_price, f.price_unit);
   const tail = base ? `; цена тура — ${base}` : '';
   if (!g || g.kind === 'no_price' || !base) {
-    return { text: 'цена не указана — итог назовёт оператор, не называй числа', key: null, gap: 'цена не указана' };
+    return { text: 'цена не указана — итог назовёт оператор, не называй числа', key: null, gap: 'цена не указана', page: PAGE_NO_PRICE };
   }
   if (g.kind === 'schedule_unknown') {
     return { text: `итог не посчитан: не смог проверить, ведёт ли тур расписание${tail}`, key: null, gap: 'итог не посчитан' };
@@ -180,7 +190,7 @@ function groupPriceCell(row: CompareRow, people: number): Cell {
   const why = g.basis === 'request' ? 'первая дата для заявки; расписания нет'
     : g.vedar === true ? `первая дата для заявки на ${people} чел.; ${VEDAR_SEATS_TAG}`
     : `первая дата, где мест хватит на ${people} чел.`;
-  return { text: `${label} — на ${longDay(g.date)} (${why})${tail}`, key: String(g.total.total) };
+  return { text: `${label} — на ${longDay(g.date)} (${why})${tail}`, key: String(g.total.total), page: `${label}\nна ${longDay(g.date)} (${why})${tail.replace('; ', '\n')}` };
 }
 
 function durationCell(f: CompareTourFacts): Cell {
@@ -195,7 +205,8 @@ function durationCell(f: CompareTourFacts): Cell {
  * Слово «не ограничена» — только по признаку 1342; потолок одной заявки на
  * сайте назван всегда, когда он есть.
  */
-function groupCell(f: CompareTourFacts): Cell {
+function groupCell(f: CompareTourFacts, hideGroupSize = false): Cell {
+  if (hideGroupSize) return { text: 'размер группы не публикуется', key: null, gap: 'размер группы не публикуется' };
   if (isGroupSizeUnlimited(f)) {
     return { text: unlimitedGroupSentence(f.max_participants).replace(/\.$/, ''), key: `unlimited|${bookingRequestCeiling(f.max_participants, true) ?? ''}` };
   }
@@ -230,13 +241,14 @@ function programCell(f: CompareTourFacts): Cell {
   return {
     text: `записана: ${titles.length} ${plural(titles.length, 'пункт', 'пункта', 'пунктов')} — ${titles.join('; ')} (тексты пунктов — get_tour_details)`,
     key: JSON.stringify(titles),
+    items: titles,
   };
 }
 
 function listCell(items: readonly string[] | null, gap: string): Cell {
   const list = cleanList(items);
   return list.length > 0
-    ? { text: list.join('; '), key: JSON.stringify(list) }
+    ? { text: list.join('; '), key: JSON.stringify(list), items: list }
     : { text: `не записано — ${NOT_RECORDED_ASK}`, key: null, gap };
 }
 
@@ -252,6 +264,7 @@ function cancellationCell(f: CompareTourFacts): Cell {
       text: CANCELLATION_ASK_OPERATOR + '; не называй сроков и процентов',
       key: null,
       gap: 'условия не записаны',
+      page: CANCELLATION_ASK_OPERATOR,
     };
   }
   return { text: policy, key: policy };
@@ -275,15 +288,19 @@ function verifiedWords(v: boolean | null): string {
 
 function operatorCell(f: CompareTourFacts, base: string): Cell {
   const page = operatorPagePath({ slug: f.operator_slug, is_public: f.operator_public });
+  const about = `${verifiedWords(f.operator_verified)}; `
+    + `исполнитель: ${sellerRequisitesLine(f) ?? 'реквизиты на платформе не записаны'}`;
   return {
-    text: `${f.operator_name ?? 'компания не записана'} — ${verifiedWords(f.operator_verified)}; `
-      + `исполнитель: ${sellerRequisitesLine(f) ?? 'реквизиты на платформе не записаны'}`
+    text: `${f.operator_name ?? 'компания не записана'} — ${about}`
       + (page ? `; страница: ${base}${page}` : ''),
     key: f.operator_id ?? `tour:${f.id}`,
+    // Страница сравнения печатает только имя оператора (ссылкой): без отметки
+    // «проверен платформой» и без реквизитов (Эскиз, 01.01.2027).
+    page: f.operator_name ? '' : 'компания не записана',
   };
 }
 
-function nearestCell(row: CompareRow, people: number | null, today: string): Cell {
+function nearestCell(row: CompareRow, people: number | null, today: string, hideGroupSize = false): Cell {
   const f = row.facts;
   if (people !== null && f.keeps_schedule === true) {
     const s = row.groupSlot;
@@ -295,11 +312,11 @@ function nearestCell(row: CompareRow, people: number | null, today: string): Cel
         key: s.date,
       };
     }
-    if (s?.state === 'found') return { text: `${longDay(s.date)}, свободно ${s.remaining} — мест хватит на ${people} чел.`, key: s.date };
+    if (s?.state === 'found') return { text: hideGroupSize ? `${longDay(s.date)}, есть места` : `${longDay(s.date)}, свободно ${s.remaining} — мест хватит на ${people} чел.`, key: s.date };
     if (s?.state === 'none') {
-      return { text: `в пределах года нет даты, где мест хватит на ${people} чел.; не обещай места`, key: null, gap: `нет даты на ${people} чел.` };
+      return { text: `в пределах года нет даты, где мест хватит на ${people} чел.; не обещай места`, key: null, gap: `нет даты на ${people} чел.`, page: `в пределах года нет даты, где мест хватит на ${people} чел.` };
     }
-    return { text: 'даты не загрузились — не говори, что дат нет', key: null, gap: 'даты не загрузились' };
+    return { text: 'даты не загрузились — не говори, что дат нет', key: null, gap: 'даты не загрузились', page: 'даты не загрузились' };
   }
   const phrase = offerDatesPhrase({
     nearestFreeDate: f.nearest_free_date, keepsSchedule: f.keeps_schedule,
@@ -320,27 +337,47 @@ function priceUnitWords(unit: string | null): string {
   return (unit && PRICE_UNIT_LABELS[unit]) || 'за что — не записано';
 }
 
-interface Section {
+/** Строка сравнения: одна величина у всех туров. Из неё — и текст агенту, и таблица страницы. */
+export interface ComparisonLine {
+  criterion: Criterion;
   heading: string;
+  /** Отметка для агента: со ссылками на ID туров. */
   mark: string;
-  lines: string[];
+  cells: Array<{ id: number; cell: Cell }>;
+  /** Отметка для страницы — без номеров туров; null — сравнить нечего, это видно из самих клеток. */
+  pageMark: string | null;
+  /** Заголовок для страницы, если `heading` обращён к агенту. */
+  pageHeading?: string;
+  /** Оговорка к строке на странице; агенту она уже сказана в `heading`. */
+  pageNote?: string;
 }
 
-function section(criterion: Criterion, input: CompareRenderInput): Section {
+function line(criterion: Criterion, cells: ComparisonLine['cells'], kind: MarkKind, over: Partial<ComparisonLine> = {}): ComparisonLine {
+  const mark = markOf(cells, kind);
+  return {
+    criterion, heading: CRITERION_HEADING[criterion], mark, cells,
+    pageMark: cells.some((c) => c.cell.key === null) ? null : mark,
+    ...over,
+  };
+}
+
+/** Строка одного критерия по всем турам. */
+export function comparisonLine(
+  criterion: Criterion,
+  input: Pick<CompareRenderInput, 'rows' | 'people' | 'today' | 'base' | 'hideGroupSize'>,
+): ComparisonLine {
   const { rows, people, today, base } = input;
   const cells = (fn: (r: CompareRow) => Cell) => rows.map((r) => ({ id: r.facts.id, cell: fn(r) }));
-  const lines = (cs: ReadonlyArray<{ id: number; cell: Cell }>) => cs.map((c) => `- ID${c.id}: ${c.cell.text}`);
   switch (criterion) {
     case 'price': {
       if (people !== null) {
-        const cs = cells((r) => groupPriceCell(r, people));
-        return {
+        return line('price', cells((r) => groupPriceCell(r, people)), 'value', {
           // Чего в итоге нет — общими словами с get_tour_availability; трансфер
           // не назван: у части туров он в цене (ревью 29.10).
           heading: `Цена за ${people} чел. (тем же расчётом, что заявка и get_tour_availability; ${GROUP_TOTAL_EXCLUDES})`,
-          mark: markOf(cs, 'value'),
-          lines: lines(cs),
-        };
+          pageHeading: `Цена за ${people} чел.`,
+          pageNote: GROUP_TOTAL_EXCLUDES,
+        });
       }
       const cs = cells((r) => basePriceCell(r.facts));
       const units = rows.map((r) => r.facts.price_unit);
@@ -349,36 +386,32 @@ function section(criterion: Criterion, input: CompareRenderInput): Section {
       // «отличается» между ними неправда. Итог за людей сравним всегда.
       // Незаписанная единица сюда не доходит: её клетка — «не сравнить».
       const mixed = recorded && new Set(units).size > 1;
-      return {
-        heading: CRITERION_HEADING.price,
-        mark: mixed
-          ? `не сравнить напрямую: цена назначена за разное — ${rows.map((r) => `ID${r.facts.id} ${priceUnitWords(r.facts.price_unit)}`).join('; ')}; итог за группу — с people`
-          : markOf(cs, 'value'),
-        lines: lines(cs),
-      };
+      return line('price', cs, 'value', mixed
+        ? {
+            mark: `не сравнить напрямую: цена назначена за разное — ${rows.map((r) => `ID${r.facts.id} ${priceUnitWords(r.facts.price_unit)}`).join('; ')}; итог за группу — с people`,
+            pageMark: 'цена назначена за разное — напрямую не сравнить',
+          }
+        : {});
     }
-    case 'duration': { const cs = cells((r) => durationCell(r.facts)); return { heading: CRITERION_HEADING.duration, mark: markOf(cs, 'value'), lines: lines(cs) }; }
-    case 'group': { const cs = cells((r) => groupCell(r.facts)); return { heading: CRITERION_HEADING.group, mark: markOf(cs, 'value'), lines: lines(cs) }; }
-    case 'difficulty': { const cs = cells((r) => difficultyCell(r.facts)); return { heading: CRITERION_HEADING.difficulty, mark: markOf(cs, 'value'), lines: lines(cs) }; }
-    case 'season': { const cs = cells((r) => seasonCell(r.facts, today)); return { heading: CRITERION_HEADING.season, mark: markOf(cs, 'value'), lines: lines(cs) }; }
-    case 'program': { const cs = cells((r) => programCell(r.facts)); return { heading: CRITERION_HEADING.program, mark: markOf(cs, 'record'), lines: lines(cs) }; }
-    case 'included': { const cs = cells((r) => listCell(r.facts.included, 'не записано, что входит')); return { heading: CRITERION_HEADING.included, mark: markOf(cs, 'record'), lines: lines(cs) }; }
-    case 'not_included': { const cs = cells((r) => listCell(r.facts.not_included, 'не записано, что не входит')); return { heading: CRITERION_HEADING.not_included, mark: markOf(cs, 'record'), lines: lines(cs) }; }
-    case 'cancellation': { const cs = cells((r) => cancellationCell(r.facts)); return { heading: CRITERION_HEADING.cancellation, mark: markOf(cs, 'record'), lines: lines(cs) }; }
-    case 'pickup': { const cs = cells((r) => pickupCell(r.facts)); return { heading: CRITERION_HEADING.pickup, mark: markOf(cs, 'record'), lines: lines(cs) }; }
-    case 'operator': { const cs = cells((r) => operatorCell(r.facts, base)); return { heading: CRITERION_HEADING.operator, mark: markOf(cs, 'operator'), lines: lines(cs) }; }
-    case 'nearest_date': {
-      const cs = cells((r) => nearestCell(r, people, today));
-      return {
+    case 'duration': return line(criterion, cells((r) => durationCell(r.facts)), 'value');
+    case 'group': return line(criterion, cells((r) => groupCell(r.facts, input.hideGroupSize)), 'value');
+    case 'difficulty': return line(criterion, cells((r) => difficultyCell(r.facts)), 'value');
+    case 'season': return line(criterion, cells((r) => seasonCell(r.facts, today)), 'value');
+    case 'program': return line(criterion, cells((r) => programCell(r.facts)), 'record');
+    case 'included': return line(criterion, cells((r) => listCell(r.facts.included, 'не записано, что входит')), 'record');
+    case 'not_included': return line(criterion, cells((r) => listCell(r.facts.not_included, 'не записано, что не входит')), 'record');
+    case 'cancellation': return line(criterion, cells((r) => cancellationCell(r.facts)), 'record');
+    case 'pickup': return line(criterion, cells((r) => pickupCell(r.facts)), 'record');
+    case 'operator': return line(criterion, cells((r) => operatorCell(r.facts, base)), 'operator');
+    case 'nearest_date':
+      return line(criterion, cells((r) => nearestCell(r, people, today, input.hideGroupSize)), 'value', people === null ? {} : {
         // Дата с меткой (1543) в столбце — заголовок без «мест хватит».
-        heading: people === null ? CRITERION_HEADING.nearest_date
-          : rows.some((r) => r.groupSlot?.state === 'found' && r.groupSlot.vedar === true)
-            ? `Ближайшая дата для заявки на ${people} чел.`
-            : `Ближайшая дата, где мест хватит на ${people} чел.`,
-        mark: markOf(cs, 'value'),
-        lines: lines(cs),
-      };
-    }
+        heading: rows.some((r) => r.groupSlot?.state === 'found' && r.groupSlot.vedar === true)
+          ? `Ближайшая дата для заявки на ${people} чел.`
+          : `Ближайшая дата, где мест хватит на ${people} чел.`,
+        // Тур без календаря мест не обещает: что за дата, говорит сама клетка.
+        pageHeading: `Ближайшая дата на ${people} чел.`,
+      });
   }
 }
 
@@ -391,7 +424,8 @@ export function renderComparison(input: CompareRenderInput): string {
     ...rows.map((r, i) => `${i + 1}. ID${r.facts.id} «${r.facts.title}» — ${r.facts.operator_name ?? 'компания не записана'} — ${base}${tourPath(r.facts)}`),
     ...input.notes,
   ];
-  const sections = criteria.map((c) => section(c, input)).map((s) => [`${s.heading} — ${s.mark}`, ...s.lines].join('\n'));
+  const sections = criteria.map((c) => comparisonLine(c, input))
+    .map((l) => [`${l.heading} — ${l.mark}`, ...l.cells.map((c) => `- ID${c.id}: ${c.cell.text}`)].join('\n'));
   const rest = (Object.keys(CRITERION_HEADING) as Criterion[]).filter((c) => !criteria.includes(c));
   const tail = [
     ...(input.unknown.length > 0
@@ -407,6 +441,7 @@ export function renderComparison(input: CompareRenderInput): string {
     ...(rest.length > 0 ? [`Другие строки — по запросу (criteria): ${rest.map((c) => CRITERION_HEADING[c].toLowerCase()).join(', ')}.`] : []),
     'Детали одного тура — get_tour_details, все даты и итог на другую дату — get_tour_availability с people, '
       + 'заявка — create_booking_request с номером тура. Выбирает человек: не выделяй ни один тур и не ставь оценок.',
+    ...(input.pageUrl ? [`Эта же таблица на сайте — дай человеку ссылку: ${input.pageUrl}`] : []),
   ];
   return [head.join('\n'), ...sections, tail.join('\n')].join('\n\n');
 }

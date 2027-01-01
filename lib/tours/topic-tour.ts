@@ -1,14 +1,14 @@
 /**
  * Строка тура для блока «Туры по теме» (components/tours/TopicTours) из строки
- * базы. Слова цены, срока и дат — те же, что на посадочных
- * (lib/seo/query-landing-view): второй редакции этих слов нет.
+ * базы. Цена — те же слова, что на посадочных. Срок и сезон — отдельные строки
+ * макета 01.01.2027 (#4991), не общая подпись посадочных.
  */
 import type { LandingBlockTour } from '@/lib/landings/tours';
 import type { FishingTour } from '@/lib/fish/fishing-tours';
 import type { NearbyPlaceTour } from '@/lib/places/nearby-tours';
 import { cardDuration } from '@/lib/tours/card-facts';
 import { isOwnImageUrl } from '@/lib/images/own-image-url';
-import { landingDuration, landingPrice, landingSeason } from '@/lib/seo/query-landing-view';
+import { landingPrice } from '@/lib/seo/query-landing-view';
 import { priceWithUnitWords } from '@/lib/tours/price-label';
 import { tourPath } from '@/lib/tours/tour-url';
 import { operatorPausedOnTourBlocks } from '@/lib/operators/site-pause';
@@ -47,12 +47,63 @@ export function moreToursLabel(n: number, { easy = false, about }: { easy?: bool
 
 const NO_PRICE = 'цена по запросу';
 
-/** Когда едут: сезон оператора, нет сезона — ближайшая свободная дата, нет и её — «даты по запросу». */
-function when(t: Pick<LandingBlockTour, 'season_start' | 'season_end' | 'next_open_date'>): string {
-  const season = landingSeason(t as LandingBlockTour, 'ru');
+/**
+ * Слова срока и сезона только для тематических блоков (макет 01.01.2027, #4991).
+ * Общие `landingDuration` и `landingSeason` не трогаем: на посадочных они остаются
+ * «≈ 1 дн.» и «сезон: ноя–янв». Здесь — отдельные строки макета.
+ */
+const TOPIC_MONTHS = ['янв', 'фев', 'мар', 'апр', 'май', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+
+function topicDate(iso: string | null | undefined): { day: number; month: number; year: number } | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso ?? '');
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  return { day, month, year };
+}
+
+function topicDayMonth(d: { day: number; month: number }): string {
+  return `${d.day} ${TOPIC_MONTHS[d.month - 1]}`;
+}
+
+/** «1 день», «1,5 дня», «10 ч». Неполные сутки не округляются до целого числа дней. */
+export function topicDurationLine(hours: number | string | null | undefined): string | null {
+  const h = typeof hours === 'number' ? hours : Number(hours);
+  if (!Number.isFinite(h) || h <= 0) return null;
+  if (h >= 24) {
+    const days = h / 24;
+    if (Number.isInteger(days)) return `${days} ${plural(days, 'день', 'дня', 'дней')}`;
+    const half = Math.round(h / 12) / 2;
+    if (!Number.isInteger(half)) return `${String(half).replace('.', ',')} дня`;
+    const shown = Number.isInteger(h) ? String(h) : String(Math.round(h * 10) / 10).replace('.', ',');
+    return `≈ ${shown} ч`;
+  }
+  const shown = Number.isInteger(h) ? String(h) : String(Math.round(h * 10) / 10).replace('.', ',');
+  return `${shown} ч`;
+}
+
+/**
+ * «Сезон: 15 ноя — 15 янв». Год не пишем, если сезон в одном году или через одну зиму:
+ * так в макете, и строка помещается на 320 px. Сезон длиннее года называет оба года.
+ */
+export function topicSeasonLine(start: string | null | undefined, end: string | null | undefined): string | null {
+  const a = topicDate(start);
+  const b = topicDate(end);
+  if (!a || !b) return null;
+  const oneWinter = a.year === b.year || (b.year === a.year + 1 && b.month < a.month);
+  const left = oneWinter ? topicDayMonth(a) : `${topicDayMonth(a)} ${a.year}`;
+  const right = oneWinter ? topicDayMonth(b) : `${topicDayMonth(b)} ${b.year}`;
+  return `Сезон: ${left} — ${right}`;
+}
+
+/** Сезон, нет сезона — ближайшая дата отдельной строкой, нет и её — «Даты по запросу». */
+export function topicWhenLine(t: Pick<LandingBlockTour, 'season_start' | 'season_end' | 'next_open_date'>): string {
+  const season = topicSeasonLine(t.season_start, t.season_end);
   if (season) return season;
-  const d = /^(\d{4})-(\d{2})-(\d{2})/.exec(t.next_open_date ?? '');
-  return d ? `ближайшая дата ${d[3]}.${d[2]}.${d[1]}` : 'даты по запросу';
+  const d = topicDate(t.next_open_date);
+  return d ? `Ближайшая дата: ${topicDayMonth(d)} ${d.year}` : 'Даты по запросу';
 }
 
 export function landingTopicTour(t: LandingBlockTour): TopicTour {
@@ -66,7 +117,7 @@ export function landingTopicTour(t: LandingBlockTour): TopicTour {
     operatorSlug: t.operator_slug ?? null,
     operatorPublic: t.operator_public ?? null,
     price: landingPrice(t, 'ru') ?? NO_PRICE,
-    facts: [landingDuration(t, 'ru'), when(t)],
+    facts: [topicDurationLine(t.duration_hours), topicWhenLine(t)],
   };
 }
 
@@ -82,7 +133,7 @@ export function fishingTopicTour(t: FishingTour): TopicTour {
     operatorSlug: t.operator_slug,
     operatorPublic: t.operator_public,
     price: priceWithUnitWords(t.base_price, t.price_unit) ?? NO_PRICE,
-    facts: [landingDuration(row, 'ru'), when(row)],
+    facts: [topicDurationLine(row.duration_hours), topicWhenLine(row)],
   };
 }
 
@@ -102,7 +153,7 @@ export function nearbyTopicTour(t: NearbyPlaceTour): TopicTour {
     price: priceWithUnitWords(o.basePrice, o.priceUnit) ?? NO_PRICE,
     facts: [
       cardDuration({ duration_type: o.durationType, multi_day_count: o.multiDayCount, duration_hours: o.durationHours }),
-      when({ season_start: season?.start ?? null, season_end: season?.end ?? null, next_open_date: o.nearestFreeDate }),
+      topicWhenLine({ season_start: season?.start ?? null, season_end: season?.end ?? null, next_open_date: o.nearestFreeDate }),
     ],
     where: `К месту «${t.placeName}»${t.km === null ? '' : `, ${t.km < 1 ? 'меньше километра' : `${t.km}\u00a0км`} по прямой`}`,
   };

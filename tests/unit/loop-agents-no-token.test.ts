@@ -126,7 +126,7 @@ for (const file of LOOPS) {
 
     it('из секретов в работе — только ключи моделей', () => {
       const used = new Set([...JSON.stringify(j.job).matchAll(/secrets\.([A-Za-z0-9_]+)/g)].map((m) => m[1]));
-      expect([...used].filter((s) => !['ANTHROPIC_API_KEY', 'OPENROUTER_API_KEY', 'XAI_API_KEY'].includes(s))).toEqual([]);
+      expect([...used].filter((s) => !['ANTHROPIC_API_KEY', 'OPENROUTER_API_KEY', 'XAI_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN'].includes(s))).toEqual([]);
     });
 
     it('checkout не оставляет учётку в .git/config', () => {

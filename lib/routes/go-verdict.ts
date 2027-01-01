@@ -91,8 +91,15 @@ export interface RouteSignals {
    * показать человеку, когда запретов несколько.
    */
   alerts: Array<{ title: string; severity: number; type?: string | null; zonal?: boolean }> | null;
-  /** Коды KVERT вулканов на коридоре маршрута. */
-  volcanoes: Array<{ name: string; acc: Acc }> | null;
+  /**
+   * Вулканы на коридоре маршрута: код KVERT (`acc`) и, для слов, вторая шкала.
+   * `accStale` — наблюдение KVERT старше срока; `kfegs` — цвет свежей сводки
+   * КФ ЕГС и её сутки, нет свежей или код не разобран — поля нет (#5107).
+   * Вердикт судит только `acc`.
+   */
+  volcanoes: Array<{
+    name: string; acc: Acc; accStale?: boolean; kfegs?: { color: string; date: string };
+  }> | null;
   /** Маршрут в своём сезоне сейчас. `null` — сезон в данных не задан. */
   inSeason: boolean | null;
   /** Опасная погода на окно выхода. `null` — прогноза нет (не критично). */
@@ -171,10 +178,13 @@ const ACC_WARNING: Acc[] = ['orange'];
  * медведи у посёлка, сводка Минтура, прочее разное. Такой алерт может дорасти
  * до запрета порогом «обращаются к туристам и велят не идти», но заголовок у
  * него, как правило, канцелярский.
+ *
+ * Лавины — с 01.01 (#5106): род завели после списка, и при лавинной опасности
+ * 2–5 января причиной лыжного маршрута называлось предупреждение о ветре на море.
  */
 const NAMED_HAZARD_TYPES = new Set([
   'tsunami_warning', 'volcanic_eruption', 'weather', 'flood', 'fire_danger',
-  'road_closure', 'earthquake', 'ashfall', 'park_closure',
+  'road_closure', 'earthquake', 'ashfall', 'park_closure', 'avalanche',
 ]);
 
 /**

@@ -11,7 +11,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-const h = vi.hoisted(() => ({ reason: null as 'webgl' | 'error' | null, ctorError: 'GPU', centerOn: vi.fn(), late: false, giveHandle: () => {}, fail: () => {} }));
+const h = vi.hoisted(() => ({ reason: null as 'webgl' | 'error' | null, ctorError: 'GPU', centerOn: vi.fn(), late: false, giveHandle: () => {}, fail: () => {}, tiles: (_missing: boolean) => {} }));
 
 vi.mock('maplibre-gl', () => ({
   addProtocol: () => {}, setWorkerUrl: () => {}, getWorkerUrl: () => '',
@@ -22,8 +22,8 @@ vi.mock('next/image', () => ({ default: (p: { alt: string }) => <span role="img"
 vi.mock('next/dynamic', () => ({
   default: (load: () => unknown) => {
     const map = /LeafletMap|VedarMap/.exec(String(load))?.[0];
-    return function DynamicStub(props: { onUnavailable?: (r: string) => void; onZoomHandle?: (x: unknown) => void }) {
-      React.useEffect(() => { if (map !== 'LeafletMap') return; h.giveHandle = () => props.onZoomHandle?.({ centerOn: h.centerOn, zoomIn() {}, zoomOut() {}, getZoom: () => 9, onZoom: () => () => {} }); if (!h.late) h.giveHandle(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    return function DynamicStub(props: { onUnavailable?: (r: string) => void; onTilesMissing?: (missing: boolean) => void; onZoomHandle?: (x: unknown) => void }) {
+      React.useEffect(() => { if (map !== 'LeafletMap') return; h.tiles = (missing) => props.onTilesMissing?.(missing); h.giveHandle = () => props.onZoomHandle?.({ centerOn: h.centerOn, zoomIn() {}, zoomOut() {}, getZoom: () => 9, onZoom: () => () => {} }); if (!h.late) h.giveHandle(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
       React.useEffect(() => { if (map !== 'VedarMap') return; h.fail = () => props.onUnavailable?.('webgl'); if (h.reason) props.onUnavailable?.(h.reason); }, []); // eslint-disable-line react-hooks/exhaustive-deps
       return map ? <div data-testid={map} /> : null;
     };
@@ -129,10 +129,10 @@ describe('/map ставит запасную карту', () => {
 });
 
 describe('«На маршруте»', () => {
-  const open = async () => {
+  const open = async (route = true) => {
     const id = 'e265d0f0-8187-4d7a-b0e4-fe9be5a2d9e0';
-    localStorage.setItem('active_trail_route_id', id);
-    localStorage.setItem(`trail_route_wps_v2_${id}`, JSON.stringify({ title: 'Скалы Три Брата', waypoints: [{ lat: 52.89, lng: 158.69, name: 'Скалы Три Брата' }] }));
+    if (route) localStorage.setItem('active_trail_route_id', id);
+    if (route) localStorage.setItem(`trail_route_wps_v2_${id}`, JSON.stringify({ title: 'Скалы Три Брата', waypoints: [{ lat: 52.89, lng: 158.69, name: 'Скалы Три Брата' }] }));
     window.history.replaceState(null, '', '/planning?mode=trail');
     const { PlanningClient } = await import('@/app/planning/_PlanningClient');
     render(<PlanningClient mapPackBaseUrl={PACKS} />);
@@ -150,5 +150,19 @@ describe('«На маршруте»', () => {
     await open();
     expect(await screen.findByTestId('VedarMap', undefined, { timeout: 10_000 })).toBeTruthy();
     expect(screen.queryByTestId('LeafletMap')).toBeNull();
+  });
+
+  // 01.01: плашку на самой карте закрывает лист приборов. Маршрута и точки
+  // нет — говорить всё равно надо.
+  it.each([['с маршрутом', true], ['без маршрута и GPS', false]] as const)('подложка не пришла — экран говорит об этом сам, %s', { timeout: 30_000 }, async (_name, route) => {
+    h.reason = 'webgl';
+    await open(route);
+    await screen.findByTestId('LeafletMap', undefined, { timeout: 10_000 });
+    const words = 'Подложка загрузилась не полностью, точки и линии на месте.';
+    expect(screen.queryByText(words)).toBeNull();
+    act(() => h.tiles(true));
+    expect(screen.getByText(words).getAttribute('role')).toBe('status');
+    act(() => h.tiles(false));
+    expect(screen.queryByText(words)).toBeNull();
   });
 });

@@ -35,9 +35,11 @@
  * пакеты карты — растровая закачка OSM остаётся выключенной (M0, 28.08), но
  * полевой экран её больше не зовёт.
  */
-import { describe, it, expect } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { preparePackStorage, saveRouteMap, type RouteMapPlan } from '@/lib/offline/route-map-save';
+import { savedMapKey } from '@/lib/offline/saved-map';
 
 const ROOT = process.cwd();
 const SRC = readFileSync(join(ROOT, 'app/planning/_PlanningClient.tsx'), 'utf-8');
@@ -46,6 +48,27 @@ const SW  = readFileSync(join(ROOT, 'public/sw.js'), 'utf-8');
 // карточка маршрута. Сторож идёт за кодом, а не за прежним адресом.
 const LIB = readFileSync(join(ROOT, 'lib/offline/route-map-save.ts'), 'utf-8');
 const ROUTE_CARD = readFileSync(join(ROOT, 'app/routes/[id]/_RouteDetailClient.tsx'), 'utf-8');
+
+const URLS = ['a', 'b', 'c'].map((n) => `https://vedarai.ru/map-packs/cell-${n}.terrain.pmtiles?e=1`);
+/** План из n файлов по 5 МБ. */
+const plan = (n: number): RouteMapPlan => ({
+  tiles: n, mb: n * 5, zooms: [], dropped: [], coverage: 'packs', bufferKm: null, unknownSize: 0, facts: null,
+  urls: URLS.slice(0, n), files: URLS.slice(0, n).map((url) => ({ url, kind: 'terrain' as const, pack: 'cell', bytes: 5e6 })),
+});
+/** Телефон с этими файлами в кэше; ответ — что скачали. */
+function phone(saved: string[] | Set<string>, status: (u: string) => number = () => 200): string[] {
+  const have = saved instanceof Set ? saved : new Set(saved); const gets: string[] = [];
+  const cache = {
+    match: async (r: string | Request) => (have.has(typeof r === 'string' ? r : r.url) ? new Response('x') : undefined),
+    put: async (u: string, r: Response) => { await r.arrayBuffer(); have.add(u); },
+    keys: async () => [...have].map((url) => ({ url })),
+  };
+  Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { ready: Promise.resolve({ active: {} }) } });
+  vi.stubGlobal('caches', { open: async () => cache, match: cache.match });
+  vi.stubGlobal('fetch', async (u: string) => { gets.push(u); return new Response('file', { status: status(u), headers: { 'Content-Length': '5000000' } }); });
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  return gets;
+}
 
 /** Тело saveRouteMap — общей закачки обеих кнопок. */
 function libSaveBody(): string {
@@ -93,12 +116,24 @@ describe('у сохранения карты нет немых выходов', 
 
   const lib = libSaveBody();
 
-  it('нет service worker — сказано, что сохранять нечем', () => {
-    expect(lib).toMatch(/!navigator\.serviceWorker\) \{\s*return \{ ok: false, error: '/);
+  // Проверка хранилища — одна на маршрут и на регион (01.01.2027), судится вызовом.
+  const worker = (active: unknown) => Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { ready: Promise.resolve({ active }) } });
+  const storage = (v: unknown) => Object.defineProperty(navigator, 'storage', { configurable: true, value: v });
+  afterEach(() => { vi.unstubAllGlobals(); Reflect.deleteProperty(navigator, 'serviceWorker'); Reflect.deleteProperty(navigator, 'storage'); });
+
+  it('сохранение маршрута спрашивает о хранилище и отдаёт его отказ, не начав качать', async () => {
+    const fetchFn = vi.fn(); vi.stubGlobal('fetch', fetchFn);
+    expect(await saveRouteMap('r1', plan(2), () => undefined)).toEqual({ ok: false, error: expect.stringContaining('нет service worker') });
+    expect(fetchFn).not.toHaveBeenCalled();
   });
 
-  it('service worker ещё не активен — сказано, а не проглочено', () => {
-    expect(lib).toMatch(/if \(!reg\.active\) \{\s*return \{ ok: false, error: '/);
+  it('нет service worker — сказано, что сохранять нечем', async () => {
+    expect(await preparePackStorage(10)).toEqual({ ok: false, error: expect.stringContaining('нет service worker') });
+  });
+
+  it('service worker ещё не активен — сказано, а не проглочено', async () => {
+    worker(null); vi.stubGlobal('caches', {});
+    expect(await preparePackStorage(10)).toEqual({ ok: false, error: expect.stringContaining('ещё не проснулось') });
   });
 
   it('исключение не глушится пустым catch', () => {
@@ -114,8 +149,18 @@ describe('у сохранения карты нет немых выходов', 
     expect(body.indexOf('setTileDl(null)')).toBeLessThan(body.indexOf('if (!res.ok)'));
   });
 
-  it('нет Cache Storage — сказано, что хранить негде', () => {
-    expect(lib).toMatch(/if \(typeof caches === 'undefined'\) \{\s*return \{ ok: false, error: '/);
+  it('нет Cache Storage — сказано, что хранить негде', async () => {
+    worker({});
+    expect(await preparePackStorage(10)).toEqual({ ok: false, error: expect.stringContaining('нет Cache Storage') });
+  });
+
+  it('места мало — отказ с числами; хватает или неизвестно — можно', async () => {
+    worker({}); vi.stubGlobal('caches', {});
+    storage({ estimate: async () => ({ quota: 100e6, usage: 50e6 }) });
+    expect(await preparePackStorage(60)).toEqual({ ok: false, error: 'Не хватит места: карта ~60 МБ, свободно ~50 МБ' });
+    expect(await preparePackStorage(20)).toMatchObject({ ok: true });
+    storage(undefined);
+    expect(await preparePackStorage(60)).toEqual({ ok: true, persisted: false });
   });
 });
 
@@ -155,26 +200,54 @@ describe('полевой экран сохраняет СВОИ пакеты и 
   it('не зовёт выключенную растровую закачку', () => {
     expect(body).not.toMatch(/CACHE_TILES/);
     expect(lib).not.toMatch(/CACHE_TILES/);
-    expect(lib).toMatch(/await downloadPackFiles\(plan\.files/);
   });
 
-  it('ноль сохранённых — отказ с первой причиной, а не запись «сохранено»', () => {
-    expect(lib).toMatch(/if \(res\.saved === 0\) \{\s*return \{ ok: false, error: `Карта не сохранилась: \$\{res\.failed\[0\]\?\.why/);
-    // Запись о сохранении идёт ПОСЛЕ проверки нуля — и в модуле, и на экране.
-    expect(lib.indexOf('res.saved === 0')).toBeLessThan(lib.indexOf('localStorage.setItem(savedMapKey'));
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); localStorage.clear(); Reflect.deleteProperty(navigator, 'serviceWorker'); });
+
+  it('ноль сохранённых — отказ с первой причиной, а не запись «сохранено»', async () => {
+    phone([], () => 502);
+    expect(await saveRouteMap('r1', plan(2), () => undefined)).toEqual({ ok: false, error: 'Карта не сохранилась: HTTP 502' });
+    expect(localStorage.getItem(savedMapKey('r1'))).toBeNull();
     expect(body.indexOf('if (!res.ok)')).toBeLessThan(body.indexOf('setSavedMap(res.rec)'));
   });
 
-  it('частичная закачка названа: сколько из скольких и что не легло', () => {
-    expect(lib).toMatch(/Сохранено \$\{res\.saved\} из \$\{plan\.tiles\} файлов карты — не легли/);
-    expect(body).toMatch(/setSaveMapError\(res\.warning\)/);
-    expect(body).toMatch(/assemblePack\(routeId, res\.failed\.length, res\.persisted\)/);
+  it('лежащее в телефоне второй раз не качается: ни под своим адресом, ни под прежним адресом хранилища', async () => {
+    const gets = phone([URLS[0], `https://s3.example/bucket${new URL(URLS[1]).pathname}?e=1`]);
+    const seen: number[] = [];
+    const r = await saveRouteMap('r1', plan(3), (p) => seen.push(p.total));
+    expect(gets).toEqual([URLS[2]]);
+    expect(new Set(seen)).toEqual(new Set([5]));
+    expect(r).toMatchObject({ ok: true, warning: null, rec: { failedFiles: 0, tiles: 3, mb: 15 } });
   });
 
-  it('место проверяется до закачки, а не после сотни мегабайт', () => {
-    expect(lib.indexOf('navigator.storage?.estimate')).toBeGreaterThan(-1);
-    expect(lib.indexOf('navigator.storage?.estimate')).toBeLessThan(lib.indexOf('await downloadPackFiles'));
-    expect(lib).toMatch(/Не хватит места: карта ~\$\{plan\.mb\} МБ/);
+  it('пока качали, общую клетку удалили — карта названа неполной, а не сохранённой', async () => {
+    const have = new Set([URLS[0]]);
+    phone(have, (u) => { if (u === URLS[1]) have.delete(URLS[0]); return 200; });
+    expect(await saveRouteMap('r1', plan(2), () => undefined)).toMatchObject({
+      ok: true, rec: { failedFiles: 1 }, warning: 'Сохранено 1 из 2 файлов карты — не легли: terrain. Повторите, пока есть связь',
+    });
+  });
+
+  it('не лёг последний недостающий — остальная карта на месте, и это не «не сохранилась»', async () => {
+    phone([URLS[0]], () => 502);
+    expect(await saveRouteMap('r1', plan(2), () => undefined)).toMatchObject({ ok: true, rec: { failedFiles: 1 } });
+  });
+
+  it('всё уже лежит — запись есть, ни одного запроса; другая версия файла — качается', async () => {
+    const gets = phone(URLS);
+    expect(await saveRouteMap('r1', plan(3), () => undefined)).toMatchObject({ ok: true, warning: null });
+    expect(gets).toEqual([]);
+    const again = phone([URLS[0].replace('e=1', 'e=0')]);
+    await saveRouteMap('r1', plan(1), () => undefined);
+    expect(again).toEqual([URLS[0]]);
+  });
+
+  it('частичная закачка названа: сколько из скольких и что не легло', async () => {
+    phone([URLS[0]], (u) => (u === URLS[1] ? 502 : 200));
+    expect(await saveRouteMap('r1', plan(3), () => undefined))
+      .toMatchObject({ ok: true, warning: 'Сохранено 2 из 3 файлов карты — не легли: terrain. Повторите, пока есть связь' });
+    expect(body).toMatch(/setSaveMapError\(res\.warning\)/);
+    expect(body).toMatch(/assemblePack\(routeId, res\.failed\.length, res\.persisted\)/);
   });
 });
 

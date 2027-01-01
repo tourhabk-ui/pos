@@ -119,8 +119,8 @@ const SILENT = 'c6000000-0000-4000-8000-000000000003';
 const STAND_CHAT = 9101;
 const FOREIGN_CHAT = 9102;
 const TOURIST_CHAT = 9201;
-/** Телефоны теста — заведомо не чьи-то: стендовый и пробный номер MCP. */
-const PHONE = '+70000000000';
+/** Условные телефоны теста. Не +7000…: такой номер заявка отклоняет (lib/mcp/normalize-phone). */
+const PHONE = '+79000000001';
 const PHONE_2 = '+79000000000';
 const NAME = 'Тест';
 /** Имя туриста отдельным словом: «Тестовый оператор» — название стенда, не имя. */
@@ -297,7 +297,7 @@ withPg('цикл запроса мест на тестовом оператор�
       // Данных туриста в запросе нет — ни в тексте для MAX, ни в заглушке.
       for (const text of [msg.text, msg.stub]) {
         expect(hasTouristName(text)).toBe(false);
-        expect(text).not.toContain('70000000000');
+        expect(text).not.toContain(PHONE.slice(1));
       }
       expect(msg.buttons?.map((b) => b.text)).toEqual(['Есть места', 'Мест нет', 'Другая дата / ответить на сайте']);
     });
@@ -306,7 +306,7 @@ withPg('цикл запроса мест на тестовом оператор�
       const box = await inbox();
       const item = box.items.find((i) => i.kind === 'seat_request' && i.id === requestId);
       expect(item).toMatchObject({ title: 'Тур стенда', date, people: 2, contact_id: null, contact_name: null });
-      expect(JSON.stringify(box)).not.toContain('70000000000');
+      expect(JSON.stringify(box)).not.toContain(PHONE.slice(1));
     });
 
     it('турист видит «ждём ответа» на странице статуса и подключает свой чат', async () => {
@@ -314,7 +314,7 @@ withPg('цикл запроса мест на тестовом оператор�
       expect(s.status).toBe(200);
       expect(s.body.data).toMatchObject({ status: 'pending', tourTitle: 'Тур стенда', date, participants: 2, bookingUrl: null, touristNotified: false });
       // Свои данные турист знает — в ответе их нет.
-      expect(JSON.stringify(s.body)).not.toContain('70000000000');
+      expect(JSON.stringify(s.body)).not.toContain(PHONE.slice(1));
 
       const { bindTouristChat } = await import('@/lib/seat-requests/service');
       expect(await bindTouristChat(token, 'max', TOURIST_CHAT)).toEqual({ ok: true, notified: false });
@@ -355,11 +355,11 @@ withPg('цикл запроса мест на тестовом оператор�
       // Контакты туриста уходят только теперь — оператору в его MAX и копией в
       // рабочий чат платформы (сообщение без адресата). Чужому партнёру — никогда;
       // в заглушке для Telegram контактов нет.
-      const withContacts = sent.pd.slice(pdBefore).filter((p) => p.text.includes('70000000000'));
+      const withContacts = sent.pd.slice(pdBefore).filter((p) => p.text.includes(PHONE.slice(1)));
       expect(withContacts.some(toStand)).toBe(true);
       for (const p of withContacts) {
         expect(toStand(p) || p.to === undefined).toBe(true);
-        expect(p.stub).not.toContain('70000000000');
+        expect(p.stub).not.toContain(PHONE.slice(1));
         expect(hasTouristName(p.stub)).toBe(false);
         // А в MAX имя и телефон есть: оператору теперь есть кому звонить.
         expect(hasTouristName(p.text)).toBe(true);

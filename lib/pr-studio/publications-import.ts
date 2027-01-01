@@ -31,6 +31,11 @@ import { uniqueSets, utmSetsIn, type UtmSet } from './utm-sets';
 
 export { platformCode } from './platforms';
 
+/** Ключ идемпотентной записи: тот же, что у разбора publications-list.md. */
+export function publicationSourceKey(url: string): string {
+  return `publications-list:${normalizeUrlKey(url)}`;
+}
+
 export const PUBLICATION_STATUSES = [
   'idea', 'draft', 'pending_approval', 'approved', 'scheduled', 'moderation', 'published', 'archived',
 ] as const;
@@ -156,7 +161,7 @@ function statusFrom(about: string, url: string | null, tail: string): PrPublicat
   return published || url ? 'published' : 'idea';
 }
 
-function normalizeUrlKey(url: string): string {
+export function normalizeUrlKey(url: string): string {
   if (!URL.canParse(url)) return url.toLowerCase();
   const u = new URL(url);
   const host = u.hostname.toLowerCase().replace(/^www\./, '').replace(/^vk\.ru$/, 'vk.com');
@@ -438,7 +443,7 @@ export function parsePublicationsList(markdown: string): PublicationsParseResult
     const platform = platformCode(d.platformLabel, url);
     const title = d.title ? tidyTitle(d.title) : null;
     const sourceKey = url
-      ? `publications-list:${normalizeUrlKey(url)}`
+      ? publicationSourceKey(url)
       : `publications-list:nourl:${platform}:${slugKey(title ?? `${d.platformLabel} ${dateFromText(d.dateText) ?? ''}`)}`;
 
     const ownSets = uniqueSets([...utmSetsIn(line), ...(line.startsWith('|') ? campaignCell(cellsOf(norm.text)) : [])]);

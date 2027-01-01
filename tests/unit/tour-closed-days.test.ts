@@ -65,7 +65,7 @@ describe('запрос мест на закрытый день', () => {
     season_start: '2099-07-15', season_end: '2099-10-15', duration_type: null, multi_day_count: null, duration_hours: 12,
   };
   const input = {
-    tourId: 60, date: '2099-08-05', participants: 2, touristName: 'Тест', touristPhone: '+70000000000',
+    tourId: 60, date: '2099-08-05', participants: 2, touristName: 'Тест', touristPhone: '+79142027406',
     replyChannel: { kind: 'none' }, pdConsent: { consented: true, version: 't', at: '2099-01-01T00:00:00Z' },
   } as unknown as Parameters<typeof createSeatRequest>[0];
 

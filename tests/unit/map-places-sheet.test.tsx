@@ -35,6 +35,7 @@ vi.mock('@/components/safety/SafetyReportPrompt', () => ({ SafetyReportPrompt: (
 
 
 import MapPageClient from '@/app/map/_MapPageClient';
+import { distanceToCity } from '@/lib/places/distance-to-city';
 
 const place = (id: string, title: string, locationType: string, lat: number, extra: Record<string, unknown> = {}) => ({
   id, title, locationType, activityType: null, lat, lng: 158.6, description: '', onRoute: false, urlSlug: id, placeTours: 0, ...extra,
@@ -125,11 +126,8 @@ describe('шторка списка мест', () => {
     expect(screen.getByTestId('place-card').textContent).toBe('Курильское озеро');
   });
 
-  it('своей точки нет — «Ближе ко мне» не предлагается; есть — список по расстоянию', async () => {
-    const without = await openSheet();
-    expect(without.queryByRole('button', { name: 'Ближе ко мне' })).toBeNull();
-    cleanup();
-    const position = { coords: { latitude: 51.4, longitude: 158.6, accuracy: 8 }, timestamp: Date.now() };
+  function standAt(latitude: number, longitude: number) {
+    const position = { coords: { latitude, longitude, accuracy: 8 }, timestamp: Date.now() };
     Object.defineProperty(navigator, 'geolocation', {
       configurable: true,
       value: {
@@ -138,15 +136,51 @@ describe('шторка списка мест', () => {
         clearWatch: () => undefined,
       },
     });
+  }
+  async function openSheetWithMe() {
     render(<MapPageClient mapPackBaseUrl={null} />);
     await waitFor(() => expect(screen.getByTestId('mobile-list-pill').textContent).toContain('Список · 3'));
     fireEvent.click(screen.getByRole('button', { name: /местоположение/i }));
     fireEvent.click(screen.getByTestId('mobile-list-pill'));
-    const s = within(screen.getByTestId('mobile-places-sheet'));
+    return within(screen.getByTestId('mobile-places-sheet'));
+  }
+  const rowsOf = (s: Sheet) => s.getAllByRole('button', { name: /км/ }).map((b) => b.textContent ?? '');
+
+  it('человек на Камчатке — расстояние и порядок от него', async () => {
+    standAt(51.4, 158.6);
+    const s = await openSheetWithMe();
+    expect(s.queryByText(/от Петропавловска/)).toBeNull();
     fireEvent.click(s.getByRole('button', { name: 'Ближе ко мне' }));
-    const rows = s.getAllByRole('button', { name: /км/ }).map((b) => b.textContent ?? '');
-    expect(rows[0]).toMatch(/^Курильское озеро.*5,6 км/);
-    expect(rows[1]).toMatch(/^Мутновский/);
+    expect(rowsOf(s)[0]).toMatch(/^Курильское озеро.*5,6 км/);
+    expect(rowsOf(s)[1]).toMatch(/^Мутновский/);
+  });
+
+  it('своей точки нет — от Петропавловска по прямой, теми же словами, что на странице места', async () => {
+    const s = await openSheet();
+    expect(s.queryByRole('button', { name: 'Ближе ко мне' })).toBeNull();
+    fireEvent.click(s.getByRole('button', { name: 'Ближе к городу' }));
+    expect(s.getByText('Сначала ближе к Петропавловску')).toBeTruthy();
+    const rows = rowsOf(s).filter((t) => t.includes('от Петропавловска'));
+    expect(rows.map((t) => PLACES.find((p) => t.startsWith(p.title))!.id)).toEqual(['avacha', 'mutnovsky', 'kurilskoe']);
+    for (const p of PLACES) {
+      expect(rows.find((t) => t.startsWith(p.title))).toContain(`${distanceToCity(p.lat, p.lng)!.label} от Петропавловска`);
+    }
+  });
+
+  it('выключили свою точку — порядок «Ближе ко мне» не превращается в «Ближе к городу»', async () => {
+    standAt(51.4, 158.6);
+    const s = await openSheetWithMe();
+    fireEvent.click(s.getByRole('button', { name: 'Ближе ко мне' }));
+    fireEvent.click(screen.getByRole('button', { name: /местоположение/i }));
+    expect(s.getByRole('button', { name: 'Ближе к городу' }).getAttribute('aria-pressed')).toBe('false');
+    expect(s.queryByText('Сначала ближе к Петропавловску')).toBeNull();
+  });
+
+  it('своя точка включена в Москве — всё равно от города, а не «6 800 км»', async () => {
+    standAt(55.75, 37.62);
+    const s = await openSheetWithMe();
+    expect(s.queryByRole('button', { name: 'Ближе ко мне' })).toBeNull();
+    expect(rowsOf(s).some((t) => t.includes('27 км по прямой от Петропавловска'))).toBe(true);
   });
 
   it('сводка о толчках не загрузилась — так и сказано, а не «на карте толчки»', async () => {

@@ -47,17 +47,6 @@ export function tourPriceText(t: Pick<PartnerSiteTourRow, 'base_price' | 'price_
   return `${Math.round(price).toLocaleString('ru-RU')} ₽ ${priceUnitLabel(t.price_unit)}`;
 }
 
-function groupText(t: PartnerSiteTourRow): string | null {
-  // Группа не ограничена (1342) — без «до N»: тем же словом, что карточка тура.
-  if (t.group_size_unlimited === true) return 'группа не ограничена';
-  const min = t.min_participants ?? 0;
-  const max = t.max_participants ?? 0;
-  if (min > 0 && max > 0) return min === max ? `группа ${min} чел.` : `группа ${min}–${max} чел.`;
-  if (min > 0) return `группа от ${min} чел.`;
-  if (max > 0) return `группа до ${max} чел.`;
-  return null;
-}
-
 function sameHost(href: string, host: string): boolean {
   try {
     return new URL(href).hostname.replace(/^www\./, '') === host;
@@ -167,7 +156,6 @@ export function PartnerSitePage({ data, host, vedarBase }: {
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
                 {tours.map((t) => {
                   const img = t.photos?.[0] ?? t.tour_image ?? null;
-                  const group = groupText(t);
                   return (
                     <article key={t.id} className="ds-card overflow-hidden flex flex-col" aria-labelledby={`tour-${t.id}`}>
                       {img && (
@@ -184,7 +172,6 @@ export function PartnerSitePage({ data, host, vedarBase }: {
                         )}
                         {t.short_description && <p className="text-sm text-[var(--text-secondary)]">{t.short_description}</p>}
                         <p className="text-lg font-semibold text-[var(--accent)]">{tourPriceText(t)}</p>
-                        {group && <p className="text-xs text-[var(--text-muted)]">{group}</p>}
                         {((t.included?.length ?? 0) > 0 || (t.not_included?.length ?? 0) > 0) && (
                           <details className="text-sm">
                             <summary className="cursor-pointer text-[var(--ocean)] py-1">Что входит в цену</summary>
