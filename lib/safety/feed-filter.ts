@@ -161,8 +161,8 @@ export function isSameAnnouncement(titleA: string, titleB: string): boolean {
  * сообщение. Поэтому при любом порядке слов смысл один: явление одно,
  * территория одна, и переставить «закрыто» и «открыто» негде.
  */
-const KRAI_AVALANCHE_NOTICE_RE =
-  /^(?:о|с|со|по|на|в|которая|будет|действовать|действует|объявлена|лавинн(?:ая|ой|ую)|опасност[ьи]|территории|(?:камчатского )?края|январ[ья]|феврал[ья]|марта?|апрел[ья]|ма[йя]|октябр[ья]|ноябр[ья]|декабр[ья]|\d+|года?| )+$/;
+const KRAI_AVALANCHE_WORD_RE =
+  /^(?:о|с|со|по|на|в|которая|будет|действовать|действует|объявлена|лавинн(?:ая|ой|ую)|опасност[ьи]|территории|камчатского|края|январ[ья]|феврал[ья]|марта?|апрел[ья]|ма[йя]|октябр[ья]|ноябр[ья]|декабр[ья]|\d+|г|года?)$/;
 
 /**
  * Одно объявление о лавинной опасности в крае, сказанное в другом порядке
@@ -171,7 +171,7 @@ const KRAI_AVALANCHE_NOTICE_RE =
 export function isSameDatedNotice(titleA: string, titleB: string): boolean {
   const dates = (title: string): string | null => {
     const norm = normalizeAlertText(title);
-    if (!KRAI_AVALANCHE_NOTICE_RE.test(norm) || !/лавинн/.test(norm) || !/края/.test(norm)) return null;
+    if (!norm.split(/[\s.]+/).filter(Boolean).every((w) => KRAI_AVALANCHE_WORD_RE.test(w)) || !/лавинн/.test(norm) || !/края/.test(norm)) return null;
     const found = tokenize(norm).filter((w) => /^\d+$/.test(w) || /^(?:янв|фев|мар|апр|ма[йя]$|окт|ноя|дек)/.test(w));
     return found.some((w) => /^\d+$/.test(w)) ? found.join(' ') : null;
   };
