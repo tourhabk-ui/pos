@@ -11,6 +11,7 @@
  * ровно то, что откроется. Три исхода (§4.0): список, пусто, null — прочитать
  * память не удалось.
  */
+import { decodeHtmlEntities } from '@/lib/html/entities';
 
 export type SavedPageKind = 'route' | 'place' | 'tour' | 'trip';
 
@@ -55,9 +56,7 @@ export function savedPageTitle(html: string, kind: SavedPageKind): string | null
   const raw = (kind === 'tour' || kind === 'place' ? /<meta property="og:title" content="([^"]*)"/i.exec(html)?.[1] : undefined)
     ?? /<title[^>]*>([^<]*)<\/title>/i.exec(html)?.[1];
   if (!raw) return null;
-  const text = raw
-    .replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-  const name = text.split(' | ')[0]!
+  const name = decodeHtmlEntities(raw).split(' | ')[0]!
     .replace(/ — маршрут(?: (?:на Камчатке|по Камчатке))?$/, '')
     .trim();
   return name || null;
