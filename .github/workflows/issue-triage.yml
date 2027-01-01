@@ -69,6 +69,7 @@ jobs:
     # самим экшеном, — чтобы отличить «рука не дошла до модели» от потери.
     outputs:
       hand_outcome: ${{ steps.hand.outcome }}
+      provider_blocked: ${{ steps.verdict.outputs.provider_blocked }}
       execution_file: ${{ steps.hand.outputs.execution_file }}
       # Номера собраны ДО агента: править список он уже не может.
       numbers: ${{ steps.pending.outputs.numbers }}
@@ -79,6 +80,21 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 1
+
+      # Классификатор отказа — из main до агента: агент может переписать файлы
+      # рабочей копии, а итог разбора решает по этому скрипту.
+      - name: Классификатор отказа — из main
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: scripts/hand-failure-kind.mjs
+          sparse-checkout-cone-mode: false
+          path: .hand-kind
+          persist-credentials: false
+
+      - name: Классификатор отказа — вне рабочей копии
+        run: cp .hand-kind/scripts/hand-failure-kind.mjs "$RUNNER_TEMP/hand-failure-kind.mjs"
 
       - name: Collect untriaged issues
         id: pending
@@ -153,6 +169,9 @@ jobs:
       - name: Run Claude triage
         id: hand
         if: steps.pending.outputs.count != '0'
+        # Отказ шага сам прогон не красит: итог решает шаг «Итог разбора» ниже.
+        # Нет кредитов у провайдера (402) — предупреждение, а не красный прогон.
+        continue-on-error: true
         uses: anthropics/claude-code-action@a1c1ca95b1c7d4bc259239f197fef687e3c00ebf # v1, ставит Claude Code 2.1.358
         # У агента нет токена GitHub с правом записи (22.12, слово владельца
         # «го»). Экшен сам пишет токен в .git/config (configureGitAuth: origin
@@ -238,6 +257,11 @@ jobs:
             2. Объём — один лейбл: size-S (до пары файлов), size-M (несколько
                файлов, без миграций схемы), size-L (миграции БД, авторизация,
                архитектура, много файлов). При сомнении — больший размер.
+            Если в задаче уже стоит size-L и needs-owner после того, как рука
+            упёрлась в лимит ходов, или задача явно больше одного прогона руки
+            (много несвязанных правок, несколько подсистем) — size-L и в
+            комментарии слово «разбить»: такую задачу руке целиком не отдавать.
+
             3. Маршрутизация:
                - type-safety ИЛИ type-money ИЛИ size-L → добавь лейбл needs-owner.
                  Конвейер НЕ запускать.
@@ -265,6 +289,31 @@ jobs:
             неясна, — не обходи это и не выдумывай. Запиши .agent-out/problem.json:
             {"kind": "environment" | "task", "summary": "<одна строка>", "detail": "<подробности>"}
             Шаг после тебя покажет его владельцу предупреждением в прогоне.
+
+      # ── Итог разбора: нет кредитов — не красный прогон (01.01) ─────────────
+      # Бесплатного запасного провайдера для Claude Code в репозитории нет:
+      # OpenRouter отвечал 401, DeepSeek пуст (#4943), Anthropic без купленных
+      # кредитов отвечает 400. Поэтому при 402 / spending-limit разбор
+      # пропускается с предупреждением «нет кредитов <провайдер>», задачи
+      # остаются без метки triaged до следующего раза. Другой отказ руки —
+      # красный, как раньше. Файл выполнения читается только как текст,
+      # скрипт из рабочей копии не исполняет ничего сверх этого.
+      - name: Итог разбора
+        id: verdict
+        if: always() && steps.hand.outcome == 'failure'
+        env:
+          HAND_EXECUTION_FILE: ${{ steps.hand.outputs.execution_file }}
+          PROVIDER: ${{ vars.AGENTS_PROVIDER || 'anthropic' }}
+        run: |
+          src="${HAND_EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}"
+          kind=$(node "$RUNNER_TEMP/hand-failure-kind.mjs" "$src" 2>/dev/null || echo other)
+          if [ "$kind" = "spending_limit" ]; then
+            echo "provider_blocked=true" >> "$GITHUB_OUTPUT"
+            echo "::warning title=provider-credits::нет кредитов ${PROVIDER}: провайдер ответил 402 / spending-limit, ночной разбор пропущен; бесплатного запасного провайдера нет"
+            exit 0
+          fi
+          echo "::error::Ночной разбор не выполнен — причина в шаге «Run Claude triage» (${kind})"
+          exit 1
 
       # ── Сообщение агента о проблеме (аудит инструкций 11.12, п. 3) ─────────
       # Агенту без человека нужен способ сказать «среда мешает» или «задача

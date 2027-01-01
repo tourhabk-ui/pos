@@ -72,6 +72,9 @@ export interface LoopInput {
   gate: GateRead;
   /** Сколько влитых правок с заявкой прочитал приговор по правке. */
   edits: { claimed: number } | { code: string };
+  /** Причина последнего разрыва шага 2 и шага 3, если её удалось прочитать. */
+  triage_reason?: string | null;
+  hand_reason?: string | null;
 }
 
 /** Снимок пишется раз в сутки: позавчерашний и старше — «Пульс» не видит. */
@@ -182,6 +185,20 @@ const JUDGES: Readonly<Record<LoopStepKey, (i: LoopInput) => Judged>> = Object.f
 /** Пять шагов и номера разорванных и непрочитанных. */
 export function judgeLoop(input: LoopInput): PulseLoop {
   const steps: LoopStep[] = LOOP_STEP_KEYS.map((key, idx) => ({ n: idx + 1, key, title: TITLES[key], ...JUDGES[key](input) }));
+  // Причина разрыва — словами рядом с состоянием шага (01.01).
+  const withReason = (key: LoopStepKey, reason: string | null | undefined, skippedAlive: boolean) => {
+    if (!reason) return;
+    const st = steps.find((x) => x.key === key);
+    if (!st) return;
+    if (st.state === 'ok' && skippedAlive) {
+      st.state = 'broken';
+      st.words = `${st.words}; ${reason}`;
+    } else if (st.state === 'broken') {
+      st.words = `${st.words}; ${reason}`;
+    }
+  };
+  withReason('files', input.triage_reason, /нет кредитов/.test(input.triage_reason ?? ''));
+  withReason('takes', input.hand_reason, /нет кредитов/.test(input.hand_reason ?? ''));
   const pick = (state: LoopStepState) => steps.filter((s) => s.state === state).map((s) => s.n);
   return { steps, broken: pick('broken'), unknown: pick('unknown') };
 }

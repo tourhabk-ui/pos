@@ -98,6 +98,8 @@ jobs:
     # самим экшеном, — чтобы отличить «рука не дошла до модели» от потери.
     outputs:
       hand_outcome: ${{ steps.hand.outcome }}
+      provider_blocked: ${{ steps.kind.outputs.provider_blocked }}
+      failure_kind: ${{ steps.kind.outputs.kind }}
       execution_file: ${{ steps.hand.outputs.execution_file }}
     steps:
       # ── Суточный предел запусков руки (слово владельца 04.12) ───────────
@@ -128,6 +130,21 @@ jobs:
 
       # Слова исхода — из вывода шага через env, а не подстановкой в скрипт.
       # Упоминания руки в них нет: комментарий не читается как новая просьба.
+      - name: Классификатор отказа из main
+        if: steps.cap.outputs.allowed == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: scripts/hand-failure-kind.mjs
+          sparse-checkout-cone-mode: false
+          path: .hand-kind
+          persist-credentials: false
+
+      - name: Классификатор отказа — вне рабочей копии
+        if: steps.cap.outputs.allowed == 'true'
+        run: cp .hand-kind/scripts/hand-failure-kind.mjs "$RUNNER_TEMP/hand-failure-kind.mjs"
+
       - name: Сказать в задаче, что рука её не взяла
         if: always() && steps.cap.outputs.outcome != '' && steps.cap.outputs.outcome != 'allowed' && (github.event.issue.number || github.event.pull_request.number)
         continue-on-error: true
@@ -432,6 +449,32 @@ jobs:
       # числа — сервер проверит их схемой. Секрета учёта (CRON_SECRET) в этой
       # работе нет и быть не должно: у агента Bash на этом раннере. Отказ
       # выжимки или загрузки не красит руку — потерю назовёт учёт.
+      # ── Чем кончилась рука (01.01) ───────────────────────────────────────
+      # Нет кредитов у провайдера (402 / spending-limit): бесплатного запасного
+      # провайдера для Claude Code в репозитории нет, поэтому прогон не красный,
+      # а пропущенный с предупреждением «нет кредитов <провайдер>». Решает
+      # работа hand-verdict по выходу provider_blocked.
+      # Лимит ходов: задача велика для одного прогона. Номер задачи пишется
+      # предупреждением, а работа split-oversized ставит size-L и needs-owner и
+      # снимает agent-proposal, чтобы рука не брала её целиком снова.
+      - name: Чем кончилась рука
+        id: kind
+        if: always() && steps.hand.outcome == 'failure'
+        env:
+          HAND_EXECUTION_FILE: ${{ steps.hand.outputs.execution_file }}
+          PROVIDER: ${{ vars.AGENTS_PROVIDER || 'anthropic' }}
+          TARGET: ${{ github.event.issue.number || github.event.pull_request.number }}
+        run: |
+          src="${HAND_EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}"
+          kind=$(node "$RUNNER_TEMP/hand-failure-kind.mjs" "$src" 2>/dev/null || echo other)
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          if [ "$kind" = "spending_limit" ]; then
+            echo "provider_blocked=true" >> "$GITHUB_OUTPUT"
+            echo "::warning title=provider-credits::нет кредитов ${PROVIDER}: провайдер ответил 402 / spending-limit, рука пропущена; бесплатного запасного провайдера нет"
+          elif [ "$kind" = "max_turns" ]; then
+            echo "::warning title=hand-max-turns::задача #${TARGET:-?} упёрлась в лимит ходов — её стоит разбить"
+          fi
+
       - name: Выжимка расхода руки — одни счётчики
         if: always() && steps.hand.outcome != 'skipped'
         continue-on-error: true
@@ -575,7 +618,13 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           ATTEMPT: ${{ github.run_attempt }}
           PAUSE: '10'
+          PROVIDER_BLOCKED: ${{ needs.claude.outputs.provider_blocked }}
         run: |
+          # Нет кредитов у провайдера — рука пропущена, а не сломана: не красный.
+          if [ "${PROVIDER_BLOCKED:-}" = "true" ]; then
+            echo "::warning title=provider-credits::нет кредитов у провайдера (402 / spending-limit): рука пропущена, задача ждёт следующего запуска"
+            exit 0
+          fi
           for try in 1 2 3; do
             notes=""
             if job=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" --jq '[.jobs[] | select(.name == "claude")][0].id // empty') && [ -n "$job" ] \
@@ -597,6 +646,33 @@ jobs:
           fi
           echo "::error::Рука работу не закончила — причина в шаге «Run Claude»"
           exit 1
+
+  # Задача, на которой рука упёрлась в лимит ходов, велика для одного прогона.
+  # Ей ставится size-L и needs-owner, снимается agent-proposal — рука не берёт
+  # её целиком снова, а ночной разбор и владелец видят «разбить».
+  split-oversized:
+    needs: claude
+    if: always() && needs.claude.outputs.failure_kind == 'max_turns' && (github.event.issue.number || github.event.pull_request.number)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Пометить крупную задачу
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TARGET: ${{ github.event.issue.number || github.event.pull_request.number }}
+        run: |
+          gh label create size-L --color B60205 --description "Крупная задача" 2>/dev/null || true
+          gh label create needs-owner --color D93F0B --description "Решение за владельцем (safety/деньги/крупное)" 2>/dev/null || true
+          gh issue edit "$TARGET" --add-label "size-L,needs-owner"
+          gh issue edit "$TARGET" --remove-label agent-proposal 2>/dev/null || true
+          gh issue comment "$TARGET" --body "Рука упёрлась в лимит ходов на этой задаче (прогон ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}). Задачу стоит разбить на части: поставлены size-L и needs-owner, agent-proposal снят."
+          echo "::warning title=hand-max-turns::задача #${TARGET} упёрлась в лимит ходов: size-L, needs-owner, разбить"
 
   # ── Расход руки — в книги llm_usage_log (аудит 15.10, AC-1) ─────────────
   #
