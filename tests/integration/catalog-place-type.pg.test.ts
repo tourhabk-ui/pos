@@ -648,6 +648,27 @@ withPg('поиск маршрута по виду места пути', () => {
       expect(await placeTours()).toEqual({ 'ТТ место a': 2, 'ТТ место b': 0 });
     });
 
+    // #5003: список, сравнение, даты и план называют закрытое место сами.
+    it('ответ агенту о туре несёт статус его главного места; черновик и чужой номер — нет', async () => {
+      await pool.query(
+        `INSERT INTO location_real_time_status (agent_route_id, is_open, recommender_status, updated_at)
+         VALUES ($1::uuid, FALSE, 'red', NOW())
+         ON CONFLICT (agent_route_id) DO UPDATE SET is_open = FALSE, recommender_status = 'red', updated_at = NOW()`,
+        [ark.a],
+      );
+      const { withTourPlaces } = await import('@/lib/kuzmich/tour-places-note');
+      const [main, way, , , draft] = created.tours;
+      const text = await withTourPlaces(`ID${main}: тур\nID${way}: тур\nID${draft}: черновик\nID999999999`);
+      expect(text).toContain(`- «ТТ место a» (ID${main}): сегодня отмечено ЗАКРЫТЫМ (статус для выхода КРАСНЫЙ).`);
+      expect(text).toContain(`главное место не записано, статуса нет: ID${way}.`);
+      await pool.query('DELETE FROM location_real_time_status WHERE agent_route_id = $1::uuid', [ark.a]);
+    });
+
+    it('ленты предупреждений: время опроса читается из журнала', async () => {
+      const { loadWarningSourcesLine, WARNING_SOURCES_NOT_READ } = await import('@/lib/safety/source-freshness');
+      expect(await loadWarningSourcesLine()).not.toContain(WARNING_SOURCES_NOT_READ);
+    });
+
     it('число — то же, что блок «Туры к этому месту» на странице места', async () => {
       const { loadPlaceTours, goesToPlace } = await import('@/lib/places/place-tours');
       const r = await loadPlaceTours('place-tt-a');
