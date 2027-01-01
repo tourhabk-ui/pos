@@ -81,6 +81,9 @@ export function boundsOfBundle(data: OfflineBundle): ViewBounds | null {
     : null;
 }
 
+/** У маршрута нет ни линии, ни точек с координатами: рисовать карту не вокруг чего. */
+const NOTHING_TO_MAP = 'Для этого маршрута карту выбрать не из чего: нет линии или координат';
+
 export type RouteMapFilesResult =
   | { ok: true; files: PackFile[]; bundle: OfflineBundle }
   | { ok: false; error: string };
@@ -107,6 +110,8 @@ export async function planRouteMapFiles(
     if (!res.ok) {
       const why = typeof data?.error === 'string' ? data.error : `HTTP ${res.status}`;
       console.error('[offline-bundle] план не посчитан:', why);
+      // 422 — сервер ответил: у маршрута нет ни линии, ни точек. Это не сбой.
+      if (res.status === 422) return { ok: false, error: NOTHING_TO_MAP };
       return { ok: false, error: `Сервер не отдал план карты (${why})` };
     }
     const bounds = boundsOfBundle(data);
@@ -119,7 +124,7 @@ export async function planRouteMapFiles(
         ok: false,
         error: bounds
           ? 'Под этим маршрутом нет собранных пакетов карты — сохранить нечего'
-          : 'Для этого маршрута карту выбрать не из чего: нет линии или координат',
+          : NOTHING_TO_MAP,
       };
     }
     return { ok: true, files: plan.files, bundle: data };

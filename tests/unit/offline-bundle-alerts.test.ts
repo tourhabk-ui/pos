@@ -14,6 +14,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'fs';
 import { join } from 'path';
+import { OFFLINE_BUNDLE_ROUTE_SQL } from '@/lib/offline/bundle-sql';
 
 const SRC = readFileSync(
   join(process.cwd(), 'app/api/routes/[id]/offline-bundle/route.ts'),
@@ -45,7 +46,7 @@ describe('офлайн-пакет маршрута', () => {
 
   it('маршрут по-прежнему читается с фильтром видимости', () => {
     // Скрытые маршруты не должны утекать даже через офлайн-пакет.
-    expect(CODE).toMatch(/is_visible = TRUE OR is_visible IS NULL/);
+    expect(OFFLINE_BUNDLE_ROUTE_SQL).toMatch(/kr\.is_visible = TRUE OR kr\.is_visible IS NULL/);
   });
 });
 
