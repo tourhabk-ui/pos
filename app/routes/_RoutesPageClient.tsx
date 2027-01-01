@@ -331,7 +331,10 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
     kind === 'route' ? priceRange : '', nearRadius ? [nearRadius, nearAnchor.lat, nearAnchor.lng] : null,
     hasTours, kind === 'route' ? [party.selfGuided, party.kids, party.access] : null,
   ]);
-  const [countedKey, setCountedKey] = useState<string | null>(() => ((kind === 'route' && priceRange) || nearRadius ? null : countKey));
+  const [countedKey, setCountedKey] = useState<string | null>(() => (initialError || (kind === 'route' && priceRange) || nearRadius ? null : countKey));
+  // Сбой тоже принадлежит своему набору: прежний отказ не ответ новому запросу.
+  const [failedKey, setFailedKey] = useState<string | null>(() => (initialError ? countKey : null));
+  const fetchSeqRef = useRef(0);
   const [loading,   setLoading]   = useState(false);
   const [dbError,   setDbError]   = useState(initialError);
   // Вкладка «Места» без мест по запросу — маршруты по тому же запросу
@@ -384,6 +387,9 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
     partyFilter?: RoutePartyFilter,
     key?: string,
   ) => {
+    // Отвечает только последний запрос: опоздавший ответ прежнего набора не
+    // ложится поверх нового — ни числом, ни списком.
+    const seq = ++fetchSeqRef.current;
     setLoading(true);
     const params = new URLSearchParams({ page: String(pg), limit: String(LIMIT), sort: srt, kind: k });
     if (q)                   params.set('q', q);
@@ -410,6 +416,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
     try {
       const res  = await fetch(`/api/routes?${params}`);
       const json: RoutesResponse = await res.json();
+      if (seq !== fetchSeqRef.current) return;
       if (json.success) {
         setMeta({
           total: json.meta.total,
@@ -429,9 +436,12 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
           setRoutes(json.data);
         }
       } else {
+        setFailedKey(key ?? null);
         setDbError(true);
       }
     } catch {
+      if (seq !== fetchSeqRef.current) return;
+      setFailedKey(key ?? null);
       setDbError(true);
     }
     setLoading(false);
@@ -666,7 +676,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
   const filterName = filterNames.length > 0 ? filterNames.map(n => `«${n}»`).join(', ') : null;
   const filterLead = filterNames.length > 1 ? 'Включены фильтры' : 'Включён фильтр';
   const counted = countedKey === countKey;
-  const totalText = counted ? meta.total.toLocaleString('ru-RU') : dbError ? '—' : '…';
+  const totalText = counted ? meta.total.toLocaleString('ru-RU') : dbError && failedKey === countKey ? '—' : '…';
   const showAllButton = filterName ? (
     <button
       type="button"

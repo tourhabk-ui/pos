@@ -102,6 +102,31 @@ describe('каталог называет включённый тип', () => {
     expect(lead()).not.toContain('364');
   });
 
+  it('опоздавший ответ прежнего набора не затирает новый', async () => {
+    await open('kind=place&location_type=hot_spring', 55, 9);
+    const answers: Array<(r: Response) => void> = [];
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>((res) => { answers.push(res); })));
+    const reply = (total: number, withToursCount: number) => new Response(JSON.stringify({ success: true, data: [], meta: { total, page: 1, pages: 1, withToursCount } }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Показать все места' })); });
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Термальные' })); });
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    await act(async () => { answers[1](reply(55, 9)); });
+    expect(lead()).toContain('«Термальные»: 55 · для 9 есть туры');
+    await act(async () => { answers[0](reply(364, 54)); });
+    expect(lead()).toContain('«Термальные»: 55 · для 9 есть туры');
+  });
+
+  it('сбой называется у своего набора, у следующего — «…»', async () => {
+    await open('kind=place&location_type=hot_spring', 55, 9);
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Показать все места' })); });
+    await vi.waitFor(() => expect(lead()).toContain('— природных мест'));
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Вулканы' })); });
+    expect(lead()).toContain('«Вулканы»: …');
+  });
+
   it('без фильтра подпись прежняя, кнопки «Показать все» нет', async () => {
     await open('kind=place', 364, 54);
     expect(lead()).toContain('природных мест и достопримечательностей');
