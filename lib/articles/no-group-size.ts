@@ -64,7 +64,7 @@ function cleanSegment(segment: string): string {
     const previousIsYear = prev && /\d\s+г\.\s+$/i.test(prev);
     const abbreviation = prev && /(?:^|[\s(«])(?:ул|г|о|п|д|р|оз|пос|им|просп|напр|см|ср|т|е|к|ст|рис|табл|[А-ЯЁA-Z])\.\s+$/i.test(prev);
     const continues = /^[\s*_]*(?:[а-яёa-z0-9])/.test(part);
-    const introducesName = prev && /(?:^|[\s(«])(?:ул|г|о|п|д|р|оз|пос|им|просп|ст|[А-ЯЁA-Z])\.\s+$/i.test(prev);
+    const introducesName = prev && (/(?:^|[\s(«])(?:ул|г|о|п|д|р|оз|пос|им|просп|ст)\.\s+$/i.test(prev) || /(?:^|[\s(«])[А-ЯЁA-Z]\.\s+$/.test(prev));
     if (prev && (continues ? (abbreviation || terminalList) : (introducesName && !previousIsYear && !terminalList))) {
       sentences[sentences.length - 1] = prev + part;
     } else {
