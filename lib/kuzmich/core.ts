@@ -3021,7 +3021,7 @@ async function executeTool(name: string, args: Record<string, string>, opts: Too
       // 2–4 тура рядом по тому, что важно человеку (слово владельца 29.10) —
       // lib/kuzmich/tour-compare-tool: тот же резолвер и шлюз, что у деталей.
       const { compareToursForKuzmich } = await import('@/lib/kuzmich/tour-compare-tool');
-      return await compareToursForKuzmich({ tours: args.tours, criteria: args.criteria, people: args.people, date: args.date });
+      return await compareToursForKuzmich({ tours: args.tours, criteria: args.criteria, people: args.people, date: args.date, pageLink: opts.surface !== 'mcp' });
     }
     return 'Неизвестный инструмент.';
   } catch (err) {

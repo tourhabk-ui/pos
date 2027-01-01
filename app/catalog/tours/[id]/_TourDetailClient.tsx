@@ -40,6 +40,7 @@ import { tourPhotoCaptions, tourPhotoCreditLine } from '@/lib/tours/photo-credit
 import type { SeasonWindowView } from '@/lib/tours/request-window';
 import type { TourClip } from '@/lib/tours/tour-clips';
 import { TourClips } from '@/components/tours/TourClips';
+import { CompareToggle } from '@/components/tours/CompareToggle';
 import { PlaceOffersLine, type PlaceOffersView } from '@/components/tours/PlaceOffersLine';
 import MessageOperatorButton from '@/components/marketplace/MessageOperatorButton';
 import SafetyWarnings from '@/components/safety/SafetyWarnings';
@@ -1323,6 +1324,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
                   <Heart className={`w-4 h-4 ${wishlisted ? 'fill-current' : ''}`} />{wishlisted ? 'В избранном' : 'В избранное'}
                 </button>
               </div>
+              <CompareToggle tourId={Number(tour.id)} className="mt-2" />
               {shareStatus && (
                 <p className="mt-2 text-xs text-[var(--text-secondary)] text-center" aria-live="polite">{shareStatus}</p>
               )}
