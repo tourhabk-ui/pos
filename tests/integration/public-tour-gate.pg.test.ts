@@ -1553,9 +1553,15 @@ withPg('витрина туров: снятый тур не в плане и н�
       expect(dup).toContain(`один и тот же тур ID${tourIds[0]}; в сравнении он один раз.`);
       expect(dup).toMatch(/^Сравнивать нечего/);
 
-      // MCP — тот же исполнитель и тот же текст.
+      // MCP — тот же исполнитель и тот же текст; в чате строкой больше — адрес страницы (#5021).
       const chatText = await cmp({ tours: `${tourIds[6]}, ${tourIds[0]}`, criteria: 'отмена, оператор' });
-      expect(await cmp({ tours: `${tourIds[6]}, ${tourIds[0]}`, criteria: 'отмена, оператор' }, 'mcp')).toBe(chatText);
+      expect(await cmp({ tours: `${tourIds[6]}, ${tourIds[0]}`, criteria: 'отмена, оператор' }, 'mcp'))
+        .toBe(chatText.replace(/\nЭта же таблица на сайте[^\n]*/, ''));
+      expect(chatText).toContain(`/catalog/compare?ids=${tourIds[6]},${tourIds[0]}`);
+      // Снимки страницы сравнения — тем же шлюзом.
+      const { loadComparePhotos } = await import('@/lib/tours/compare-load');
+      await pool.query(`UPDATE operator_tours SET tour_image = '/images/x.jpg' WHERE id::text = ANY($1::text[])`, [[tourIds[0], id.unpublished]]);
+      expect([...await loadComparePhotos([Number(tourIds[0]), Number(id.unpublished)])]).toEqual([[Number(tourIds[0]), '/images/x.jpg']]);
     } finally {
       vi.useRealTimers();
       await pool.query(`DELETE FROM tour_availability WHERE operator_tour_id::text = ANY($1::text[])`, [[tourIds[4], farId]]);

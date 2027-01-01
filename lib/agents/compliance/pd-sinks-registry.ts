@@ -114,6 +114,7 @@ export const DEVICE_STORAGE: readonly DeviceStorageEntry[] = [
   { file: 'hooks/useOfflineGPS.ts', personal: 'own-device', holds: 'последняя координата устройства', why: 'SOS и карта без сети' },
   { file: 'contexts/GeoContext.tsx', personal: 'own-device', holds: 'место устройства и режим геолокации', why: 'погода и обстановка рядом без повторного вопроса' },
   { file: 'lib/offline/last-fix.ts', personal: 'own-device', holds: 'точная последняя координата устройства и её точность на 30 суток', why: 'экран поля открывает нужный район, а экраны SOS показывают последнее место (не старше суток), пока телефон ищет себя' },
+  { file: 'lib/tours/compare-selection.ts', personal: 'none', keys: ['vedar_compare_tours'], holds: 'номера туров, отмеченных для сравнения (до четырёх)' },
   { file: 'lib/on-route/wp-progress.ts', personal: 'own-device', holds: 'номер пройденной точки маршрута', why: 'прогресс на маршруте без сети' },
   { file: 'lib/safety/register-submit.ts', personal: 'own-device', holds: 'случайный ключ повтора формы контроля возвращения', why: 'повтор той же формы узнаёт свою запись, а не создаёт вторую (§10)' },
   {
