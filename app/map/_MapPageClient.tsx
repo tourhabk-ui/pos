@@ -92,7 +92,8 @@ import {
   formatPresetLabels,
   mapCategoryLabel,
 } from '@/lib/map/v2-helpers';
-import { hasTours } from '@/lib/map/place-list-order';
+import { hasTours, offersFirst } from '@/lib/map/place-list-order';
+import { clusterGroupHeading, toListIds } from '@/lib/map/cluster-sheet';
 
 const LeafletMap = dynamic(() => import('@/components/shared/LeafletMap'), {
   ssr: false,
@@ -337,6 +338,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [mobileListOpen, setMobileListOpen] = useState(false);
   const [listSize, setListSize] = useState<SheetSize>('half');
+  /** Номера списка мест одной группы на карте; null — общий список (#5065). */
+  const [clusterIds, setClusterIds] = useState<readonly string[] | null>(null);
   const [listHeight, setListHeight] = useState(0);
   const [layersOpen, setLayersOpen] = useState(false);
   const [baseLayer, setBaseLayer] = useState<MapBaseLayer>(DEFAULT_BASE_LAYER);
@@ -570,6 +573,26 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     setListSize('half');
     setMobileListOpen(true);
   }, []);
+  const allRoutesRef = useRef(allRoutes);
+  allRoutesRef.current = allRoutes;
+  const openClusterList = useCallback((rawIds: string[]) => {
+    const ids = toListIds(rawIds, allRoutesRef.current);
+    if (ids.length === 0) {
+      console.error('[map] места группы не нашлись в списке');
+      return;
+    }
+    setSearchQuery('');
+    setClusterIds(ids);
+    openMobileList();
+  }, [openMobileList]);
+  const leaveCluster = useCallback(() => {
+    setClusterIds(null);
+    setSearchQuery('');
+    setWithTours(false);
+    setTop16Open(false);
+    setActiveFilter('all');
+    clearArea();
+  }, [clearArea]);
   const closeMobileList = useCallback(() => setMobileListOpen(false), []);
   if (mobileListOpen && (selectedPlaceData || vedarPlaceHit || quakeHit)) setMobileListOpen(false);
   useBackToClose(mobileListOpen, closeMobileList, 'mapPlacesSheet');
@@ -773,20 +796,36 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   // Часть карты сужает список, не точки: остальные точки за краем экрана, и
   // при сдвиге карта не должна оказаться пустой. Запрос ищет по всему краю.
   const queried = searchQuery.trim() !== '';
+  const clusterOn = clusterIds !== null && !queried;
   const inArea = useCallback(
     <T extends { id: string }>(list: readonly T[]): T[] => (area.chosen ? list.filter((p) => area.chosen?.has(p.id)) : [...list]),
     [area.chosen],
   );
   const areaState: MapAreaState = {
-    hereCount: !queried && !quakesMode && area.here ? filtered.filter((p) => area.here?.has(p.id)).length : null,
-    on: !queried && area.chosen !== null,
+    hereCount: !queried && !clusterOn && !quakesMode && area.here ? filtered.filter((p) => area.here?.has(p.id)).length : null,
+    on: !queried && !clusterOn && area.chosen !== null,
     onTake: area.take,
     onClear: area.clear,
   };
-  const visibleListPlaces = useMemo<RoutePoint[]>(() => {
+  // Группа на карте сужает список сильнее части карты. Запрос ищет по всему краю.
+  const inCluster = useCallback(
+    <T extends { id: string }>(list: readonly T[]): T[] | null => {
+      if (!clusterOn || !clusterIds) return null;
+      const want = new Set(clusterIds);
+      return list.filter((p) => want.has(p.id));
+    },
+    [clusterOn, clusterIds],
+  );
+  const clusterNote = useMemo(
+    () => (clusterOn ? offersFirst(inCluster(filtered) ?? []).note : null),
+    [clusterOn, inCluster, filtered],
+  );
+  const visibleListPlaces = useMemo<readonly RoutePoint[]>(() => {
     if (found) return found.hits.map(({ place, alias }) => (alias ? { ...place, foundAs: alias } : place));
+    const grouped = inCluster(filtered);
+    if (grouped) return offersFirst(grouped).list;
     return inArea(filtered);
-  }, [filtered, found, inArea]);
+  }, [filtered, found, inArea, inCluster]);
 
   const reading = found?.reading ?? null;
   const aliasesKnown = useMemo(() => allRoutes.some((r) => (r.aliases?.length ?? 0) > 0), [allRoutes]);
@@ -801,8 +840,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   }), [reading, catalog, asTyped, aliasesKnown, searchQuery]);
 
   const sheetPlaces = useMemo(
-    () => (found ? visibleListPlaces : inArea(beforeTours)).map((p) => ({ ...p, notice: p.restrictions?.[0] ?? p.parkClosure ?? null })),
-    [found, visibleListPlaces, beforeTours, inArea],
+    () => (inCluster(beforeTours) ?? (found ? visibleListPlaces : inArea(beforeTours))).map((p) => ({ ...p, notice: p.restrictions?.[0] ?? p.parkClosure ?? null })),
+    [found, visibleListPlaces, beforeTours, inArea, inCluster],
   );
   const distanceTo = useMemo(
     () => (showMyLocation && userPos ? (p: MapPanelPlace) => haversineDistance(userPos.lat, userPos.lng, p.lat, p.lng) : null),
@@ -827,7 +866,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       return;
     }
     setTop16Open(false);
-    if (preset === 'all') { setWithTours(false); clearArea(); }
+    if (preset === 'all') { setWithTours(false); clearArea(); setClusterIds(null); }
     setActiveFilter(preset === 'on_route' ? ON_ROUTE_FILTER : 'all');
   }, [clearArea]);
 
@@ -1006,6 +1045,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       withTours={withToursNow}
       onWithTours={setWithTours}
       area={areaState}
+      group={clusterOn ? { onClear: leaveCluster } : null}
       categoryOptions={categoryOptions}
       onSelectPreset={handleSelectPreset}
       onSelectCategory={handleSelectCategory}
@@ -1075,6 +1115,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
           markers={allMarkers}
           height="100%"
           onMarkerClick={handleMarkerClick}
+          onClusterPlaces={compact ? undefined : openClusterList}
           onZoomHandle={watchArea}
           builtInZoom
           showUserLocation={showMyLocation}
@@ -1490,6 +1531,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               onSelectPreset={handleSelectPreset}
               onSelectCategory={handleSelectCategory}
               area={areaState}
+              group={clusterOn && clusterNote ? { heading: clusterGroupHeading(visibleListPlaces.length), note: clusterNote, onClear: leaveCluster } : null}
               categoryOptions={categoryOptions}
               onRouteCount={countFor(ON_ROUTE_FILTER)}
               allCount={allRoutes.length}
@@ -1545,6 +1587,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                       packs={regionPacks}
                       baseRegion={OVERVIEW_ID}
                       onPlaceClick={handleLayerPlaceClick}
+                      onClusterPlaces={openClusterList}
                       onControls={handleMapControls}
                       clusterPlaces
                       highlightPlaceId={hoveredPlaceId === null ? null : layerIdOf(hoveredPlaceId)}
@@ -1572,6 +1615,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                     markers={allMarkers}
                     height={mapHeight}
                     onMarkerClick={handleMarkerClick}
+                    onClusterPlaces={compact ? undefined : openClusterList}
                     onZoomHandle={handleLeafletZoom}
                     clusterVariant={compact ? 'default' : 'ocean'}
                     highlightMarkerId={hoveredPlaceId}
