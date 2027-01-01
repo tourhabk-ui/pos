@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, type ReactNode, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent } from 'react';
 import dynamic from 'next/dynamic';
+import { PlanningNextStep, planningChecklistElementId } from './PlanningNextStep';
 import Link from 'next/link';
 import { funnelBeacon } from '@/lib/funnel/beacon';
 import Logo from '@/components/shared/Logo';
@@ -6205,16 +6206,7 @@ function PlanningTab({ onStartTrail, intro }: { onStartTrail?: (routeId: string)
       if (mapsStatus === 'idle' || mapsStatus === 'error' || mapsStatus === 'partial') downloadMaps();
       return;
     }
-    // mchs opens a form URL
-    if (id === 'mchs') {
-      window.open(MCHS_ONLINE_FORM_URL, '_blank', 'noopener,noreferrer');
-      return;
-    }
-    // emergency scrolls to the section
-    if (id === 'emergency') {
-      emergencyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return;
-    }
+    // mchs and emergency: explicit manual toggle; separate controls lead to the form and emergency block.
     // gear opens the checklist modal
     if (id === 'gear') {
       setShowGearModal(true);
@@ -6369,6 +6361,7 @@ function PlanningTab({ onStartTrail, intro }: { onStartTrail?: (routeId: string)
             </p>
           </div>
         </div>
+        <PlanningNextStep items={effectiveChecklist} />
         {/* Полный план подготовки — вход в маршрутный экран семи доменов
             (FCN этап 4). Этот чек-лист остаётся быстрой механикой (карты,
             МЧС), доменная модель живёт в одном месте — lib/preparation. */}
@@ -6393,32 +6386,70 @@ function PlanningTab({ onStartTrail, intro }: { onStartTrail?: (routeId: string)
             const isExternal = item.id === 'mchs' || item.id === 'emergency';
             const isDownloading = item.id === 'maps' && (mapsStatus === 'fetching-routes' || mapsStatus === 'caching-tiles');
             const showDownloadIcon = item.id === 'maps' && !item.done && mapsStatus !== 'caching-tiles' && mapsStatus !== 'fetching-routes';
+            const mark = (
+              <>
+                <div className={item.done
+                  ? 'w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors bg-[var(--success)]'
+                  : 'w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors border-2 border-[var(--border)]'}>
+                  {item.done && <Check className="w-3 h-3 text-white" strokeWidth={3} />}
+                </div>
+                <span className={item.done ? 'flex-1 text-sm line-through text-[var(--text-muted)]' : 'flex-1 text-sm text-[var(--text-primary)]'}>
+                  {item.label}
+                </span>
+              </>
+            );
             return (
               <div key={item.id}>
-                <button
-                  onClick={() => toggleItem(item.id)}
-                  className="w-full flex items-center gap-3 px-3 py-3 rounded-xl transition-colors hover:bg-[var(--bg-hover)] text-left min-h-[44px]"
-                >
-                  <div className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                    item.done
-                      ? 'bg-[var(--success)]'
-                      : 'border-2 border-[var(--border)]'
-                  }`}>
-                    {item.done && <Check className="w-3 h-3 text-white" strokeWidth={3} />}
+                {isExternal ? (
+                  <div className="w-full flex items-center rounded-xl transition-colors hover:bg-[var(--bg-hover)]">
+                    <button
+                      type="button"
+                      id={planningChecklistElementId(item.id)}
+                      role="checkbox"
+                      aria-checked={item.done}
+                      onClick={() => toggleItem(item.id)}
+                      className="flex-1 min-w-0 flex items-center gap-3 pl-3 py-3 rounded-xl text-left min-h-[44px]"
+                    >
+                      {mark}
+                    </button>
+                    {item.id === 'mchs' ? (
+                      <a
+                        href={MCHS_ONLINE_FORM_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label="Открыть форму регистрации МЧС (в новой вкладке)"
+                        title="Открыть форму регистрации МЧС"
+                        className="shrink-0 w-11 self-stretch min-h-[44px] flex items-center justify-end pr-3 rounded-xl"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 text-[var(--ocean)] shrink-0" aria-hidden="true" />
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => emergencyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                        aria-label="Перейти к блоку «Экстренная связь»"
+                        title="Перейти к блоку «Экстренная связь»"
+                        className="shrink-0 w-11 self-stretch min-h-[44px] flex items-center justify-end pr-3 rounded-xl"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 text-[var(--ocean)] shrink-0" aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
-                  <span className={`flex-1 text-sm ${item.done ? 'line-through text-[var(--text-muted)]' : 'text-[var(--text-primary)]'}`}>
-                    {item.label}
-                  </span>
-                  {isExternal && !item.done && (
-                    <ExternalLink className="w-3.5 h-3.5 text-[var(--ocean)] shrink-0" />
-                  )}
-                  {showDownloadIcon && (
-                    <Download className="w-3.5 h-3.5 text-[var(--ocean)] shrink-0" />
-                  )}
-                  {isDownloading && (
-                    <span className="text-[10px] text-[var(--accent)] font-medium shrink-0">{mapsProgress.percent}%</span>
-                  )}
-                </button>
+                ) : (
+                  <button
+                    id={planningChecklistElementId(item.id)}
+                    onClick={() => toggleItem(item.id)}
+                    className="w-full flex items-center gap-3 px-3 py-3 rounded-xl transition-colors hover:bg-[var(--bg-hover)] text-left min-h-[44px]"
+                  >
+                    {mark}
+                    {showDownloadIcon && (
+                      <Download className="w-3.5 h-3.5 text-[var(--ocean)] shrink-0" />
+                    )}
+                    {isDownloading && (
+                      <span className="text-[10px] text-[var(--accent)] font-medium shrink-0">{mapsProgress.percent}%</span>
+                    )}
+                  </button>
+                )}
                 {isDownloading && (
                   <div className="px-4 pb-2">
                     <div className="w-full h-1 rounded-full overflow-hidden" style={{ background: 'var(--border)' }}>
