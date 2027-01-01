@@ -157,6 +157,7 @@ describe('сохранение', () => {
     broken = () => { removed ??= removeAutoMap('avacha'); return false; };
     expect(await saveLater('avacha')).toEqual({ state: 'off' });
     await removed;
+    expect(gets.filter((u) => u.includes('cell-53')).length).toBeLessThanOrEqual(1); // дальше не качали
     expect(record('avacha')).toBeNull();
     expect(cells()).toEqual(new Set(['cell-55n158e']));
   });
