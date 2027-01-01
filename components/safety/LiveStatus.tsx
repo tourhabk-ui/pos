@@ -28,6 +28,7 @@ import Link from 'next/link';
 import { ChevronDown } from 'lucide-react';
 import type { SafetyAlert } from '@/app/_home/data';
 import { clip } from '@/lib/safety/alert-clip';
+import { plural } from '@/lib/home/data-freshness';
 import { compactTicker, tickerCycleSeconds } from '@/lib/safety/ticker-compact';
 import { alertTerm, isTechnicalExpiry } from '@/lib/safety/alert-dates';
 
@@ -683,7 +684,7 @@ export function SeismicPulse({ events, source }: { events: PulseQuake[]; source:
           <span className="ptx"><b>{selected.place}</b><span suppressHydrationWarning>{selected.depth != null ? `${Math.round(selected.depth)} км · ` : ''}{fmtAgo(new Date(selected.time).toISOString())}</span></span>
         </button>
       ) : (
-        <div className="psum">за ~48 ч — {events.length} толчков · макс M{strongest.magnitude.toFixed(1)}</div>
+        <div className="psum">за ~48 ч — {events.length} {plural(events.length, 'толчок', 'толчка', 'толчков')} · макс M{strongest.magnitude.toFixed(1)}</div>
       )}
     </div>
   );
@@ -861,7 +862,7 @@ export const LIVE_STATUS_CSS = `
 .kh-live .safety{border:1px solid var(--border);padding:16px;margin-top:14px}
 .kh-live .safety.calm{display:flex;flex-direction:column;gap:6px}
 .kh-live .safety.calm b{font:600 15px/1.3 var(--font-playfair),Georgia,serif;color:var(--success)}
-.kh-live .safety.calm span{font:400 11.5px/1.5 var(--font-outfit),system-ui,sans-serif;color:var(--text-secondary)}
+.kh-live .safety.calm span{font:400 13px/1.5 var(--font-outfit),system-ui,sans-serif;color:var(--text-secondary)}
 .kh-live .ticker{position:relative;overflow:hidden}
 .kh-live .ticker.scroll{height:76px;-webkit-mask-image:linear-gradient(180deg,transparent 0,#000 16%,#000 84%,transparent 100%);mask-image:linear-gradient(180deg,transparent 0,#000 16%,#000 84%,transparent 100%)}
 .kh-live .ticker.scroll .ticker-track{animation:v7-ticker linear infinite;will-change:transform}
@@ -909,13 +910,13 @@ export const LIVE_STATUS_CSS = `
 /* Без анимации окно компактной ленты остаётся на --tk-rows строк: остальное —
    раскрывашкой, а не простынёй из двадцати строк на главной. */
 @media (prefers-reduced-motion:reduce){.kh-live .ticker.compact.scroll:not(.open){height:calc(var(--tk-rows) * 46px)}}
-.kh-live .safety .src{margin-top:12px;padding-top:10px;border-top:1px solid color-mix(in srgb,var(--border) 55%,transparent);font:400 8.5px/1.4 var(--fm);color:var(--text-muted)}
+.kh-live .safety .src{margin-top:12px;padding-top:10px;border-top:1px solid color-mix(in srgb,var(--border) 55%,transparent);font:400 12px/1.4 var(--font-outfit),system-ui,sans-serif;color:var(--text-muted)}
 .kh-live .pulse{margin-top:12px;border:1px solid var(--border);border-radius:14px;padding:13px 14px;background:color-mix(in srgb,var(--bg-hover) 45%,transparent)}
 .kh-live .pulse .phead{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
 .kh-live .pulse .pbig b{font:600 21px/1 var(--font-playfair),Georgia,serif;letter-spacing:-.02em;display:block}
-.kh-live .pulse .pbig span{display:block;margin-top:4px;font:400 8.5px/1.3 var(--fm);color:var(--text-secondary)}
-.kh-live .pulse .psrc{text-align:right;font:600 8px/1.3 var(--font-outfit),system-ui,sans-serif;letter-spacing:.16em;text-transform:uppercase;color:var(--text-muted)}
-.kh-live .pulse .psrc i{display:block;font:400 7.5px/1.4 var(--fm);letter-spacing:.06em;color:var(--text-muted);text-transform:none;font-style:normal;margin-top:2px;opacity:.85}
+.kh-live .pulse .pbig span{display:block;margin-top:4px;font:400 12px/1.35 var(--font-outfit),system-ui,sans-serif;color:var(--text-secondary)}
+.kh-live .pulse .psrc{text-align:right;font:600 12px/1.3 var(--font-outfit),system-ui,sans-serif;letter-spacing:.06em;text-transform:uppercase;color:var(--text-muted)}
+.kh-live .pulse .psrc i{display:block;font:400 12px/1.4 var(--font-outfit),system-ui,sans-serif;letter-spacing:0;color:var(--text-muted);text-transform:none;font-style:normal;margin-top:2px;opacity:.85}
 .kh-live .pulse .pbars{margin-top:12px;display:flex;align-items:flex-end;gap:3px;height:44px}
 .kh-live .pulse .pbar{flex:1;min-width:0;border:0;padding:0;border-radius:2px;cursor:pointer;opacity:.62;transition:opacity .18s ease,box-shadow .18s ease;transform-origin:bottom}
 .kh-live .pulse .pbar:hover{opacity:.9}
@@ -923,11 +924,23 @@ export const LIVE_STATUS_CSS = `
 .kh-live .pulse .pbar.vbar{transition:opacity .18s ease,box-shadow .18s ease,background-color .6s ease,height .6s ease}
 .kh-live .pulse .psel .pmag{transition:background-color .6s ease}
 @media (prefers-reduced-motion:reduce){.kh-live .pulse .pbar.vbar,.kh-live .pulse .psel .pmag{transition:none}}
-.kh-live .pulse .paxis{margin-top:8px;display:flex;justify-content:space-between;font:400 7.5px/1 var(--fm);letter-spacing:.1em;text-transform:uppercase;color:var(--text-muted)}
-.kh-live .pulse .psum{margin-top:11px;padding-top:9px;border-top:1px solid color-mix(in srgb,var(--border) 55%,transparent);font:400 9px/1.4 var(--fm);color:var(--text-secondary)}
+.kh-live .pulse .paxis{margin-top:8px;display:flex;justify-content:space-between;font:400 12px/1.2 var(--font-outfit),system-ui,sans-serif;color:var(--text-muted)}
+.kh-live .pulse .psum{margin-top:11px;padding-top:9px;border-top:1px solid color-mix(in srgb,var(--border) 55%,transparent);font:400 13px/1.45 var(--font-outfit),system-ui,sans-serif;color:var(--text-secondary)}
 .kh-live .pulse .psel{margin-top:11px;width:100%;display:flex;align-items:center;gap:10px;text-align:left;background:none;border:0;border-top:1px solid color-mix(in srgb,var(--border) 55%,transparent);padding:10px 0 0;cursor:pointer;font-family:var(--font-outfit),system-ui,sans-serif}
-.kh-live .pulse .psel .pmag{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;color:#fff;font:700 11px/1 var(--font-playfair),Georgia,serif}
+.kh-live .pulse .psel .pmag{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;color:#fff;font:700 12px/1 var(--font-playfair),Georgia,serif}
 .kh-live .pulse .psel .ptx{display:flex;flex-direction:column;gap:2px}
-.kh-live .pulse .psel .ptx b{font:500 11px/1.3 var(--font-outfit),system-ui,sans-serif;color:var(--text-primary)}
-.kh-live .pulse .psel .ptx span{font:400 8px/1.3 var(--fm);color:var(--text-muted)}
+.kh-live .pulse .psel .ptx b{font:500 14px/1.3 var(--font-outfit),system-ui,sans-serif;color:var(--text-primary)}
+.kh-live .pulse .psel .ptx span{font:400 12px/1.3 var(--font-outfit),system-ui,sans-serif;color:var(--text-muted)}
+/* Лента на /safety (01.01): здесь предупреждения читают, а не замечают краем
+   глаза. Срок стоит под текстом, а не сбоку: сбоку он отнимал треть строки у
+   самого предупреждения. Лента главной — своя, её эти правила не трогают. */
+.kh-live.kh-safety .alerts li{flex-wrap:wrap;padding:10px 0}
+.kh-live.kh-safety .alerts li i{align-self:flex-start;width:8px;height:8px;margin-top:6px}
+.kh-live.kh-safety .alerts .atx{font-size:14px;min-width:0}
+.kh-live.kh-safety .alerts .adesc{font-size:13px;line-height:1.4;color:var(--text-secondary)}
+.kh-live.kh-safety .alerts .ago{flex-basis:100%;padding-left:18px;font:400 12px/1.3 var(--font-outfit),system-ui,sans-serif}
+.kh-live.kh-safety .ticker.scroll:not(.open){height:190px}
+.kh-live.kh-safety .ticker.open .alerts li:first-child .atx{padding-right:36px}
+.kh-live.kh-safety .ticker-more{min-height:44px;padding:0;font-size:13px;color:var(--ocean)}
+@media (prefers-reduced-motion:reduce){.kh-live.kh-safety .ticker.scroll:not(.open){height:auto}}
 `;

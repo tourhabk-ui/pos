@@ -155,7 +155,7 @@ export default function SafetyWarnings({ tourId, routeId, compact = false }: Saf
           {/* Оба бейджа — одной группой: на узком экране они переносятся вместе,
               а не по одному. */}
           <span className="inline-flex items-center gap-2 shrink-0">
-            <span className={`text-[10px] px-2 py-0.5 rounded-full font-bold whitespace-nowrap shrink-0 ${overallStyle.badge}`}>
+            <span className={`text-xs px-2 py-0.5 rounded-full font-bold whitespace-nowrap shrink-0 ${overallStyle.badge}`}>
               {LEVEL_LABELS[data.danger_level] || 'ИНФОРМАЦИЯ'}
             </span>
             <span className="text-xs text-[var(--text-muted)] whitespace-nowrap shrink-0">
@@ -238,7 +238,7 @@ export default function SafetyWarnings({ tourId, routeId, compact = false }: Saf
                   <div className="flex-1 min-w-0">
                     <span className={`text-sm font-medium ${style.text}`}>{signal.title}</span>
                   </div>
-                  <span className={`text-[9px] px-1.5 py-0.5 rounded font-bold ${style.badge}`}>
+                  <span className={`text-xs px-1.5 py-0.5 rounded font-bold ${style.badge}`}>
                     {LEVEL_LABELS[signal.level]}
                   </span>
                   {isExpanded ? (
@@ -256,7 +256,7 @@ export default function SafetyWarnings({ tourId, routeId, compact = false }: Saf
 
                     {signal.precautions.length > 0 && (
                       <div>
-                        <p className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider mb-1.5">
+                        <p className="text-xs font-bold text-[var(--text-muted)] uppercase tracking-wider mb-1.5">
                           Меры предосторожности
                         </p>
                         <ul className="space-y-1">
@@ -271,7 +271,7 @@ export default function SafetyWarnings({ tourId, routeId, compact = false }: Saf
                     )}
 
                     {signal.incident_ref && (
-                      <div className="text-[10px] text-[var(--text-muted)] italic border-t border-[var(--border)] pt-2">
+                      <div className="text-xs text-[var(--text-muted)] italic border-t border-[var(--border)] pt-2">
                         Реальный инцидент: {signal.incident_ref}
                       </div>
                     )}
@@ -293,7 +293,7 @@ export default function SafetyWarnings({ tourId, routeId, compact = false }: Saf
           {/* Emergency contacts */}
           {data.emergency_contacts.length > 0 && (
             <div className="mt-3 pt-3 border-t border-[var(--border)]">
-              <p className="text-[10px] font-bold text-[var(--text-muted)] uppercase tracking-wider mb-2">
+              <p className="text-xs font-bold text-[var(--text-muted)] uppercase tracking-wider mb-2">
                 Экстренные контакты
               </p>
               <div className="grid grid-cols-2 gap-2">
@@ -305,8 +305,8 @@ export default function SafetyWarnings({ tourId, routeId, compact = false }: Saf
                   >
                     <Phone className="w-3 h-3 text-[var(--accent)]" />
                     <div>
-                      <div className="text-[var(--text-primary)] font-medium text-[10px]">{c.name}</div>
-                      <div className="text-[var(--text-muted)] text-[10px]">{c.phone}</div>
+                      <div className="text-[var(--text-primary)] font-medium text-xs">{c.name}</div>
+                      <div className="text-[var(--text-muted)] text-xs">{c.phone}</div>
                     </div>
                   </a>
                 ))}
@@ -315,7 +315,7 @@ export default function SafetyWarnings({ tourId, routeId, compact = false }: Saf
           )}
 
           {/* Disclaimer */}
-          <p className="text-[9px] text-[var(--text-muted)] mt-2 leading-relaxed">
+          <p className="text-xs text-[var(--text-muted)] mt-2 leading-relaxed">
             {data.disclaimer}
           </p>
         </div>
@@ -331,7 +331,7 @@ export default function SafetyWarnings({ tourId, routeId, compact = false }: Saf
               return (
                 <span
                   key={signal.hazard}
-                  className={`inline-flex items-center gap-1 text-[10px] px-2 py-1 rounded-full ${style.bg} ${style.text} border ${style.border}`}
+                  className={`inline-flex items-center gap-1 text-xs px-2 py-1 rounded-full ${style.bg} ${style.text} border ${style.border}`}
                 >
                   <SignalIcon className="w-3 h-3" />
                   {signal.title}
@@ -339,7 +339,7 @@ export default function SafetyWarnings({ tourId, routeId, compact = false }: Saf
               );
             })}
             {data.signals.length > 4 && (
-              <span className="text-[10px] text-[var(--text-muted)] self-center">
+              <span className="text-xs text-[var(--text-muted)] self-center">
                 +{data.signals.length - 4}
               </span>
             )}

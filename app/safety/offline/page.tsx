@@ -216,7 +216,7 @@ export default function OfflineSurvivalPage() {
                   'Убедитесь, что экстренный контакт — реальный человек, который поднимет тревогу, если вы не вышли на связь.',
                 ] as ReactNode[]).map((text, i) => (
                   <li key={i} className="flex gap-3 text-sm">
-                    <span className="flex-shrink-0 w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold mt-0.5"
+                    <span className="flex-shrink-0 w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold mt-0.5"
                       style={{ background: 'color-mix(in srgb, var(--success) 15%, transparent)', color: 'var(--success)' }}>
                       {i + 1}
                     </span>
@@ -377,7 +377,7 @@ export default function OfflineSurvivalPage() {
                   <ol className="px-5 py-4 space-y-3">
                     {section.steps.map((step, i) => (
                       <li key={i} className="flex gap-3 text-sm">
-                        <span className="flex-shrink-0 w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-bold mt-0.5"
+                        <span className="flex-shrink-0 w-5 h-5 rounded-full flex items-center justify-center text-xs font-bold mt-0.5"
                           style={{ background: `color-mix(in srgb, ${section.color} 15%, transparent)`, color: section.color }}>
                           {i + 1}
                         </span>
