@@ -1522,10 +1522,12 @@ withPg('витрина туров: снятый тур не в плане и н�
       expect(facts).not.toMatch(/лучш|дешевл|дороже|рекоменд|рейтинг|балл/i);
 
       // Витрина: черновик и удалённый не сравниваются и названы словами соседей.
-      const gate = await cmp({ tours: `${tourIds[0]}, ${id.unpublished}, ${id.deleted}, ${tourIds[3]}` });
-      expect(headIds(gate)).toEqual([tourIds[0], tourIds[3]]);
-      for (const h of [id.unpublished, id.deleted]) expect(gate).toContain(`Тур по запросу "${h}" не найден среди активных — в сравнение не взят.`);
-      expect(gate).not.toMatch(/W2PT тур (unpublished|deleted)/);
+      for (const h of [id.unpublished, id.deleted]) {
+        const gate = await cmp({ tours: `${tourIds[0]}, ${h}, ${tourIds[3]}` });
+        expect(headIds(gate)).toEqual([tourIds[0], tourIds[3]]);
+        expect(gate).toContain(`Тур по запросу "${h}" не найден среди активных — в сравнение не взят.`);
+        expect(gate).not.toMatch(/W2PT тур (unpublished|deleted)/);
+      }
       expect(await cmp({ tours: `${tourIds[0]}, ${id.inactive}` })).toMatch(/^Сравнивать нечего: на витрине из названных остался один тур/);
 
       // Неоднозначное имя — сравнения нет, номера туров разных компаний.

@@ -36,9 +36,12 @@ export function parseCompareIds(raw: Param): { ids: number[]; extra: number } {
  * показывается (правило владельца 07.11 и 04.12).
  */
 export const COMPARE_PAGE_LINES: readonly Criterion[] = [
-  'price', 'nearest_date', 'duration', 'difficulty', 'season', 'included', 'not_included',
-  'pickup', 'program', 'cancellation', 'operator',
+  'price', 'duration', 'nearest_date', 'difficulty', 'season', 'included', 'not_included', 'operator',
+  'pickup', 'program', 'cancellation',
 ];
+
+/** Строки под раскрытием «Как попасть, программа и условия отмены». */
+export const COMPARE_FOLDED_LINES: readonly Criterion[] = ['pickup', 'program', 'cancellation'];
 
 export interface CompareColumn {
   id: number;
@@ -89,13 +92,14 @@ export function compareTable(
     rows: COMPARE_PAGE_LINES.map((criterion) => {
       // Число людей странице не передаётся никогда: итог на компанию — только в форме заявки.
       const l = comparisonLine(criterion, { rows, people: null, today: opts.today, base: '' });
-      const words = l.cells.map(({ cell }) => cell.page ?? cell.text);
+      // Нет данных — «—»; слова «не записано» остаются для скринридера (в таблице).
+      const words = l.cells.map(({ cell }) => (cell.key === null ? '—' : cell.page ?? cell.text));
       const sameKey = l.cells.every((c) => c.cell.key !== null) && new Set(l.cells.map((c) => c.cell.key)).size === 1;
       const same = sameKey && new Set(words).size === 1;
       return {
         key: criterion,
         // На странице оператор — только имя, поэтому и заголовок без «и проверка».
-        heading: criterion === 'operator' ? 'Оператор' : l.pageHeading ?? l.heading,
+        heading: criterion === 'operator' ? 'Оператор' : criterion === 'nearest_date' ? 'Ближайшая дата' : l.pageHeading ?? l.heading,
         // Итог один, а дата или цена тура рядом с ним разные: «одинаково» было бы неправдой.
         mark: sameKey && !same ? null : l.pageMark,
         note: l.pageNote ?? null,

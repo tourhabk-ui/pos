@@ -39,7 +39,7 @@ import { tourPhotoCaptions, tourPhotoCreditLine } from '@/lib/tours/photo-credit
 import type { SeasonWindowView } from '@/lib/tours/request-window';
 import type { TourClip } from '@/lib/tours/tour-clips';
 import { TourClips } from '@/components/tours/TourClips';
-import { CompareToggle } from '@/components/tours/CompareToggle';
+import { TourActionRow } from '@/components/tours/TourActionRow';
 import { PlaceOffersLine, type PlaceOffersView } from '@/components/tours/PlaceOffersLine';
 import MessageOperatorButton from '@/components/marketplace/MessageOperatorButton';
 import SafetyWarnings from '@/components/safety/SafetyWarnings';
@@ -725,6 +725,16 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
               <span className="text-[var(--text-primary)] tabular-nums" style={{ fontFamily: FT, fontWeight: 700, fontSize: 26, letterSpacing: '-0.02em', ...NUMS }}>{priceText}</span>
               <span className="text-sm text-[var(--text-secondary)]">{priceLabel}</span>
             </div>
+            <TourActionRow
+              tourId={Number(tour.id)}
+              wishlisted={wishlisted}
+              wishlistLoading={wishlistLoading}
+              onWishlist={handleWishlist}
+              onShare={handleShare}
+              shareStatus={shareStatus}
+              wishlistError={wishlistError}
+              className="mt-3"
+            />
             {includedShown.length > 0 && (
               <p data-testid="tour-included-line" className="mt-1 text-sm leading-snug text-[var(--text-secondary)]">
                 Входит: {includedShown.join(', ')}
@@ -1271,6 +1281,16 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
                   <span className="text-[var(--accent)]" style={{ fontFamily: FT, fontWeight: 700, fontSize: 30, letterSpacing: '-0.02em', ...NUMS }}>{priceText}</span>
                 </div>
                 <p className="text-sm text-[var(--text-secondary)] mb-4">{priceLabel}</p>
+                <TourActionRow
+                tourId={Number(tour.id)}
+                wishlisted={wishlisted}
+                wishlistLoading={wishlistLoading}
+                onWishlist={handleWishlist}
+                onShare={handleShare}
+                shareStatus={shareStatus}
+                wishlistError={wishlistError}
+                className="mt-3"
+            />
 
                 {/* Ближайшие даты — сразу под ценой в правой колонке (десктоп);
                     на телефоне тот же блок стоит в карточке решения. */}
@@ -1322,21 +1342,6 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
                 </div>
               </div>
 
-              <div className="flex gap-2">
-                <button onClick={handleShare} className="flex-1 ds-card flex items-center justify-center gap-2 py-2.5 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer" style={{ minHeight: 44 }}>
-                  <Share2 className="w-4 h-4" /> Поделиться
-                </button>
-                <button onClick={handleWishlist} disabled={wishlistLoading} className="flex-1 ds-card flex items-center justify-center gap-2 py-2.5 text-sm transition-colors cursor-pointer disabled:opacity-50" style={{ minHeight: 44, ...(wishlisted ? { color: 'var(--danger)' } : { color: 'var(--text-secondary)' }) }}>
-                  <Heart className={`w-4 h-4 ${wishlisted ? 'fill-current' : ''}`} />{wishlisted ? 'В избранном' : 'В избранное'}
-                </button>
-              </div>
-              <CompareToggle tourId={Number(tour.id)} className="mt-2" />
-              {shareStatus && (
-                <p className="mt-2 text-xs text-[var(--text-secondary)] text-center" aria-live="polite">{shareStatus}</p>
-              )}
-              {wishlistError && (
-                <p className="mt-2 text-xs text-[var(--danger)] text-center">{wishlistError}</p>
-              )}
             </div>
           </aside>
         </div>

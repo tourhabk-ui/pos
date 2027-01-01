@@ -807,7 +807,7 @@ describe('платное ревью — только где ошибка сто�
       'routes', 'routing', 'transport', 'weather',
     ],
     'витрина туров, планер, подборки': [
-      'collections', 'explain', 'gear', 'home', 'planner', 'plans', 'search', 'svodka', 'tours', 'travel-apps',
+      'collections', 'explain', 'gear', 'recent', 'home', 'planner', 'plans', 'search', 'svodka', 'tours', 'travel-apps',
       'trending', 'trip', 'webmcp', 'wishlist', 'fish-species.ts', 'planner-constants.ts',
     ],
     'тексты, страницы, переводы, оформление': [

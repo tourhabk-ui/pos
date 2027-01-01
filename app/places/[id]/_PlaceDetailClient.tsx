@@ -58,6 +58,7 @@ import { PlaceHistoryBlock, placeHistoryHeight, placeHistoryTitle } from '@/comp
 import { PlaceColumns, PlaceColumnItem, PlaceColumnTail, PLACE_FIRST_AREA, PLACE_GRID } from '@/components/places/PlaceColumns';
 import { rowsHeight, textHeight } from '@/lib/places/place-columns';
 import { descriptionLead } from '@/lib/places/description-lead';
+import { addRecentView } from '@/lib/recent/recent-views';
 
 /*
  * КАРТОЧКА МЕСТА v2 — ПЯТЬ ЧИСТЫХ БЛОКОВ (макет Эскиза 04-place-stalo,
@@ -264,6 +265,19 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
   const autoRoute = typeof window !== 'undefined'
     && new URLSearchParams(window.location.search).get('route') === '1';
   const [place, setPlace] = useState<PlaceData | null>(initialPlace);
+  // «Недавно смотрели»: открытое место запоминается на устройстве.
+  useEffect(() => {
+    if (!place?.name) return;
+    const toCity = distanceToCity(place.lat, place.lng);
+    addRecentView({
+      kind: 'place',
+      id: String(slug ?? id),
+      href: `/places/${slug ?? id}`,
+      title: place.name,
+      photo: place.photoUrl ?? (place.images as string[] | undefined)?.[0] ?? null,
+      meta: toCity ? `${toCity.label} от Петропавловска` : null,
+    });
+  }, [place, slug, id]);
   const [loading, setLoading] = useState(!initialPlace);
   const [error, setError] = useState<string | null>(null);
   const [fromCache, setFromCache] = useState(false);
