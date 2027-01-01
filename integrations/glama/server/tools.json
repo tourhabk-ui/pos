@@ -190,6 +190,11 @@
         "destructiveHint": false,
         "idempotentHint": true,
         "openWorldHint": false
+      },
+      "_meta": {
+        "ui": {
+          "resourceUri": "ui://vedar/tours.html"
+        }
       }
     },
     {
