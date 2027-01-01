@@ -19,7 +19,8 @@
  * проверить (сеть, нет туров в каталоге) — это не «хорошо».
  */
 
-const LABELLED = ['booking-participants', 'booking-name', 'booking-phone', 'booking-email'];
+// Почты у гостевой формы v3 нет (#5012): гость оставляет имя и телефон.
+const LABELLED = ['booking-participants', 'booking-name', 'booking-phone'];
 
 /** @returns {{ check: string, ok: boolean, detail?: string }[]} */
 export function checkAgentTourHtml(html, { slug, date, guests, base = 'https://vedarai.ru' }) {
@@ -32,7 +33,11 @@ export function checkAgentTourHtml(html, { slug, date, guests, base = 'https://v
   const dateInput = /<input[^>]*\bid="booking-date-value"[^>]*>/.exec(html)?.[0] ?? '';
   add('дата подставлена', dateInput.includes(`value="${date}"`), dateInput ? undefined : 'нет поля booking-date-value');
   const select = /<select[^>]*\bid="booking-participants"[^>]*>([\s\S]*?)<\/select>/.exec(html)?.[1] ?? '';
-  add('число людей подставлено', new RegExp(`<option[^>]*value="${guests}"[^>]*selected|<option[^>]*selected[^>]*value="${guests}"`).test(select));
+  const stepper = /<output[^>]*\bid="booking-participants"[^>]*>([\s\S]*?)<\/output>/.exec(html)?.[1] ?? '';
+  const peopleOk = select
+    ? new RegExp(`<option[^>]*value="${guests}"[^>]*selected|<option[^>]*selected[^>]*value="${guests}"`).test(select)
+    : new RegExp(`(?:^|\\D)${guests}(?:\\D|$)`).test(stepper.replace(/<[^>]+>/g, ''));
+  add('число людей подставлено', peopleOk);
   for (const id of LABELLED) add(`поле ${id} подписано`, html.includes(`for="${id}"`) && html.includes(`id="${id}"`));
   add('капчи нет', !/captcha|recaptcha|hcaptcha|turnstile/i.test(html));
   const template = `${base}/catalog/tours/${slug}?date={date}&guests={guests}#booking`;

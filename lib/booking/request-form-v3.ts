@@ -4,7 +4,7 @@
  * и сторож. Числа мест и размера группы здесь нет.
  */
 
-import { acceptableRequestDate, isRealIsoDate, type DateRange } from '@/lib/booking/date-param';
+import { acceptableRequestDate, isRealIsoDate, kamchatkaTodayIso, type DateRange } from '@/lib/booking/date-param';
 import { bookingTotal, normalizePriceUnit, type PriceUnit } from '@/lib/tours/booking-total';
 import type { TourDurationSource } from '@/lib/bookings/duration';
 
@@ -51,9 +51,13 @@ export function manualDateProblem(
     if (parsed.why === 'empty') return opts.required ? DATE_REQUIRED : null;
     return parsed.why === 'format' ? DATE_FORMAT : 'Такой даты нет в календаре — проверьте день и месяц.';
   }
-  if (!acceptableRequestDate(parsed.iso, { today: opts.today, season: opts.season })) {
-    const today = opts.today;
-    if (today && parsed.iso < today) return DATE_PAST;
+  const iso = parsed.iso;
+  const acceptable: boolean = acceptableRequestDate(iso, { today: opts.today, season: opts.season });
+  if (!acceptable) {
+    // acceptableRequestDate — предикат v is string: в отрицательной ветке
+    // parsed.iso сузился бы до never, поэтому сравниваем отдельную строку.
+    const today = opts.today ?? kamchatkaTodayIso();
+    if (iso < today) return DATE_PAST;
     return DATE_SEASON;
   }
   return null;
@@ -110,4 +114,18 @@ export function safeDiscountLabel(label: string | null | undefined): string | nu
   if (!label) return null;
   if (/мест|остал|вместим|групп/i.test(label)) return null;
   return label;
+}
+
+/**
+ * Строка «Не входит: …» под итогом (#5012, дополнение Эскиза 01.01).
+ * Пункты — дословно из поля «не входит» карточки тура, через запятую.
+ * Поля нет или оно пустое — null, строку не выводим.
+ */
+export function notIncludedLine(items: readonly unknown[] | null | undefined): string | null {
+  if (!Array.isArray(items)) return null;
+  const list = items
+    .map((s) => (typeof s === 'string' ? s.trim() : ''))
+    .filter((s) => s.length > 0);
+  if (list.length === 0) return null;
+  return 'Не входит: ' + list.join(', ');
 }

@@ -308,3 +308,67 @@
     animation: none;
   }
 }
+
+.trf-total-wrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* Дополнение Эскиза 01.01: 14 px, #5A6B72, обычное начертание, 4 px сверху, без иконки. */
+.trf-not-included {
+  margin: 4px 0 0;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.4;
+  color: #5A6B72;
+}
+
+:root[data-theme="dark"] .trf-not-included,
+[data-theme="dark"] .trf-not-included {
+  color: var(--text-secondary);
+}
+
+.trf-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.trf-spin {
+  width: 16px;
+  height: 16px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: trf-spin 0.8s linear infinite;
+}
+
+@keyframes trf-spin {
+  to { transform: rotate(360deg); }
+}
+
+.trf-ask {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.trf-ask-btn {
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  background: var(--bg-card);
+  color: var(--accent);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.trf input[type='checkbox'] {
+  width: 24px;
+  height: 24px;
+}

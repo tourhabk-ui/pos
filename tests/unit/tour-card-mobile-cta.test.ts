@@ -25,15 +25,15 @@ const LAYOUT = readFileSync(join(ROOT, 'app/layout.tsx'), 'utf-8');
 
 describe('карточка решения на мобильном', () => {
   it('стоит выше секции «О туре» и скрыта на desktop', () => {
-    const decision = CARD.indexOf('variant="m"');
+    const decision = CARD.indexOf('data-testid="tour-decision"');
     const about = CARD.indexOf('<Eyebrow>О туре</Eyebrow>');
     expect(decision, 'карточка решения не найдена').toBeGreaterThan(0);
     expect(about, 'секция «О туре» не найдена').toBeGreaterThan(0);
     expect(decision, 'цена и CTA должны идти до длинного описания').toBeLessThan(about);
 
     // До карточки решения — только герой и фотолента; desktop не меняется.
-    const head = CARD.slice(0, decision);
-    const decisionBlockStart = head.lastIndexOf('lg:hidden');
+    const head = CARD.slice(decision, decision + 180);
+    const decisionBlockStart = head.indexOf('lg:hidden');
     expect(decisionBlockStart, 'блок решения обязан быть lg:hidden').toBeGreaterThan(0);
   });
 
@@ -49,7 +49,7 @@ describe('контекстная нижняя панель', () => {
   it('непрозрачная: действие, не контекст (§5)', () => {
     const panelStart = CARD.indexOf('Контекстная нижняя панель');
     expect(panelStart, 'панель не найдена').toBeGreaterThan(0);
-    const panel = CARD.slice(panelStart, CARD.indexOf("'Выбрать дату' : requestLabel}", panelStart) + 40);
+    const panel = CARD.slice(panelStart, CARD.indexOf('tour-bottom-bar-price', panelStart) + 40);
     expect(panel).toContain("background: 'var(--bg-card)'");
     expect(panel).not.toContain('backdrop-blur');
     expect(panel).toContain('safe-area-inset-bottom');

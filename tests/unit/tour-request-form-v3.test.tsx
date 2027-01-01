@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { TourDateProvider } from '@/components/tours/TourDateContext';
 import TourRequestFormV3 from '@/components/marketplace/TourRequestFormV3';
-import { priceCaption, parsePeople, manualDateProblem } from '@/lib/booking/request-form-v3';
+import { priceCaption, parsePeople, manualDateProblem, notIncludedLine } from '@/lib/booking/request-form-v3';
 
 const auth = vi.hoisted(() => ({ value: { user: null, isLoading: false } as unknown }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
@@ -91,13 +91,13 @@ describe('гость', () => {
     expect(screen.queryByText(/осталось|до \d|Нужно больше мест/)).toBeNull();
     fireEvent.submit(document.querySelector('form')!);
     expect(await screen.findByRole('alert')).toHaveTextContent('Заявку пока не отправили');
-    expect(calls).toHaveLength(0);
+    expect(calls.filter((c) => c.url === '/api/leads/tour-request')).toHaveLength(0);
     fill();
     fireEvent.submit(document.querySelector('form')!);
-    expect(await screen.findByRole('status')).toHaveTextContent('Заявка отправлена');
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.url).toBe('/api/leads/tour-request');
-    expect(calls[0]!.body.participants_count).toBe(1);
+    expect(await screen.findByText('Заявка отправлена')).toBeInTheDocument();
+    const leads = calls.filter((c) => c.url === '/api/leads/tour-request');
+    expect(leads).toHaveLength(1);
+    expect(leads[0]!.body.participants_count).toBe(1);
     expect(screen.getAllByText(/Ведар оплату не принимает|Ведар платежи не принимает/).length).toBe(1);
   });
 
@@ -121,5 +121,31 @@ describe('гость', () => {
     await screen.findByRole('alert');
     expect(calls).toHaveLength(2);
     expect(calls[0]!.body.idempotency_key).toBe(calls[1]!.body.idempotency_key);
+  });
+});
+
+describe('не входит', () => {
+  it('пункты дословно через запятую; пусто — строки нет', () => {
+    expect(notIncludedLine(['трансфер до базы', 'питание'])).toBe('Не входит: трансфер до базы, питание');
+    expect(notIncludedLine([])).toBeNull();
+    expect(notIncludedLine(null)).toBeNull();
+    expect(notIncludedLine(['  '])).toBeNull();
+  });
+
+  it('строка стоит сразу под итогом; без поля её нет', () => {
+    const { container, rerender } = render(
+      <TourDateProvider>
+        <TourRequestFormV3 tourId={27} basePrice={15000} priceUnit="per_person" tourTitle="Мутновский" basePath="/catalog/tours/mutnovsky" notIncluded={['трансфер до базы']} />
+      </TourDateProvider>,
+    );
+    const line = container.querySelector('[data-testid="booking-not-included"]')!;
+    expect(line.textContent).toBe('Не входит: трансфер до базы');
+    expect(line.previousElementSibling?.getAttribute('data-testid')).toBe('booking-total');
+    rerender(
+      <TourDateProvider>
+        <TourRequestFormV3 tourId={27} basePrice={15000} priceUnit="per_person" tourTitle="Мутновский" basePath="/catalog/tours/mutnovsky" notIncluded={[]} />
+      </TourDateProvider>,
+    );
+    expect(container.querySelector('[data-testid="booking-not-included"]')).toBeNull();
   });
 });

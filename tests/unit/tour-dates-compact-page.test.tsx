@@ -75,6 +75,7 @@ describe('страница тура с блоком дат', () => {
   });
 
   it('ручной ввод подсвечивает чип', async () => {
+    vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
     const { container } = render(<TourDetailClient {...props} compactDates={DATES} />);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Изменить' })); });
     const input = container.querySelector('#booking-date-manual') as HTMLInputElement;

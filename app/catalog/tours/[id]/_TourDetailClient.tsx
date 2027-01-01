@@ -1305,6 +1305,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
                     anyDate={anyDate}
                     vedarSeats={compactDates?.vedar ? { dates: compactDates.vedar.dates } : null}
                     cancellationFacts={{ cancellation_policy: tour.cancellation_policy, safety_notes: tour.safety_notes ?? null }}
+                    notIncluded={notIncluded}
                     duration={{ multi_day_count: tour.multi_day_count, duration_hours: tour.duration_hours == null ? null : Number(tour.duration_hours) }}
                     onSentChange={setRequestSent}
                   />

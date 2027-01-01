@@ -30,7 +30,7 @@ import { agentReferralForBooking } from '@/lib/referral/agent-link';
 import { bookingFormToken } from '@/lib/bookings/form-token-client';
 import { goToLeadLogin } from '@/lib/leads/lead-draft';
 import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadContactVerify';
-import { PdConsentCheckbox, PD_CONSENT_SELF_NOTE } from '@/components/legal/PdConsentCheckbox';
+import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { useOptionalAuth } from '@/contexts/AuthContext';
 import { useTourDate } from '@/components/tours/TourDateContext';
 import { dedupId } from '@/lib/security/random-uuid';
@@ -55,6 +55,7 @@ import {
   manualDateProblem,
   parsePeople,
   parseRuDate,
+  notIncludedLine,
   priceCaption,
   safeDiscountLabel,
   formatRub,
@@ -86,6 +87,8 @@ export interface TourRequestFormV3Props {
   anyDate?: boolean;
   vedarSeats?: { dates: readonly string[] } | null;
   cancellationFacts?: CancellationFacts | null;
+  /** Поле «не входит» карточки тура, как его показывает карточка. */
+  notIncluded?: readonly string[] | null;
   onSentChange?: (sent: boolean) => void;
 }
 
@@ -110,7 +113,7 @@ export default function TourRequestFormV3({
   tourId, basePrice, priceUnit, duration, tourTitle, basePath,
   initialDate, initialGuests, compactDates = null, dateOnRequest = false,
   seasonWindow = null, seasonNote = null, anyDate = false, vedarSeats = null,
-  cancellationFacts, onSentChange,
+  cancellationFacts, notIncluded = null, onSentChange,
 }: TourRequestFormV3Props) {
   const auth = useOptionalAuth();
   const guest = auth !== undefined && !auth.user;
@@ -136,6 +139,9 @@ export default function TourRequestFormV3({
   const [sending, setSending] = useState(false);
   const [sent, setSent] = useState<SentView | null>(null);
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [askOperator, setAskOperator] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [asked, setAsked] = useState<string | null>(null);
   const [priced, setPriced] = useState<{ status: 'base' | 'checked' | 'unchecked'; total: number; baseTotal: number; label: string | null }>({
     status: 'base', total: 0, baseTotal: 0, label: null,
   });
@@ -150,6 +156,7 @@ export default function TourRequestFormV3({
   const discount = priced.status === 'checked' && priced.baseTotal > priced.total ? formatRub(priced.baseTotal) : null;
   const discountLabel = safeDiscountLabel(priced.label);
   const vedarOn = Boolean(date && vedarSeats?.dates.includes(date));
+  const notIncludedText = notIncludedLine(notIncluded);
   const dateWords = date ? dateCardLabel(date) : '';
 
   useEffect(() => { onSentChange?.(sent !== null); }, [onSentChange, sent]);
@@ -345,6 +352,48 @@ export default function TourRequestFormV3({
     return 'fail';
   }
 
+
+  /** Вопрос оператору: ходит ли он в дату, которую в календаре закрыл Ведар. Заявка, не бронь. */
+  const askOperatorAboutDate = async () => {
+    if (asking || !consent || !date) return;
+    const normPhone = leadPhone(phone);
+    if (!normPhone) {
+      setErrors((e) => ({ ...e, tourist_phone: PHONE_BAD }));
+      return;
+    }
+    setAsking(true);
+    try {
+      const res = await postJson('/api/leads/tour-date-question', {
+        tour_id: Number(tourId),
+        date,
+        participants_count: count,
+        name: name.trim(),
+        phone: normPhone,
+        comment: wishes.trim() || undefined,
+        pd_consent: consent,
+      });
+      if (res.status === 401) {
+        goToLeadLogin('tour-booking', { tourist_name: name, tourist_phone: phone, participants_count: people, booking_date: date, special_requests: wishes });
+        return;
+      }
+      const data = res.data;
+      if (res.lost || !(res.status >= 200 && res.status < 300) || data?.success !== true) {
+        const raw = typeof data?.error === 'string' ? data.error : '';
+        const said = /[А-Яа-яЁё]/.test(raw) ? raw : 'Не удалось отправить вопрос. Попробуйте позже или свяжитесь с оператором напрямую.';
+        setBanner({ title: 'Вопрос пока не отправили', body: said });
+        if (res.status === 409 || res.status === 404) setAskOperator(false);
+        return;
+      }
+      const inner = (data.data ?? {}) as Record<string, unknown>;
+      const msg = typeof inner.message === 'string' && inner.message ? inner.message : 'Вопрос отправлен оператору. Это не бронь.';
+      setAsked(/мест/i.test(msg) ? 'Вопрос отправлен оператору. Это не бронь.' : msg);
+      setAskOperator(false);
+      setBanner(null);
+    } finally {
+      setAsking(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (sendingRef.current) return;
@@ -372,6 +421,7 @@ export default function TourRequestFormV3({
     sendingRef.current = true;
     setSending(true);
     setBanner(null);
+    setAskOperator(false);
     try {
       if (!guest && count <= 100) {
         const formToken = await bookingFormToken(Number(tourId));
@@ -417,6 +467,8 @@ export default function TourRequestFormV3({
           const safe = /мест|остал|максимум|Доступно/i.test(raw) ? 'На эту дату заявку так не принять. Можно отправить её оператору на согласование.' : (/[А-Яа-яЁё]/.test(raw) ? raw : 'Не удалось отправить заявку. Попробуйте ещё раз.');
           if (code === 'DATE_CLOSED_BY_PLATFORM') {
             setBanner({ title: SEND_FAILED_TITLE, body: safe });
+            setAskOperator(true);
+            setAsked(null);
             return;
           }
           setBanner({ title: SEND_FAILED_TITLE, body: safe });
@@ -456,13 +508,24 @@ export default function TourRequestFormV3({
         <div ref={bannerRef} className="trf-banner" role="alert" tabIndex={-1}>
           <h3>{banner.title}</h3>
           <p className="text-sm">{banner.body}</p>
+          {askOperator && (
+            <div className="trf-ask" data-ask-operator>
+              <button type="button" className="trf-ask-btn" onClick={askOperatorAboutDate} disabled={asking || !consent || !date}>
+                {asking ? 'Отправляем вопрос…' : 'Спросить оператора про эту дату'}
+              </button>
+              <p className="text-xs text-[var(--text-secondary)]">Оператор получит ваши имя и телефон и вопрос, ходит ли он в этот день. Это не бронь.</p>
+            </div>
+          )}
         </div>
       )}
+      {asked && <p className="trf-note" role="status">{asked}</p>}
       {onlineNote && !banner && <p className="text-sm text-[var(--text-secondary)]">{onlineNote}</p>}
       <p className="trf-kicker" data-testid="request-not-booking">Заявка — не бронь: оператор подтвердит даты.</p>
       <h2>Оставить заявку на тур</h2>
       {tourTitle && <p className="trf-title">{tourTitle}</p>}
 
+      {/* Машинная дата для агентов без JS: то же скрытое поле, что было у прежней формы. */}
+      <input type="hidden" id="booking-date-value" name="booking_date_value" value={date} data-testid="booking-date-value" readOnly />
       <div id="dates" data-testid="tour-dates">
         <span id="dates-d" hidden />
         <p className="trf-label">{needsDate ? 'Дата *' : 'Дата — можно не выбирать'}</p>
@@ -500,7 +563,7 @@ export default function TourRequestFormV3({
         )}
         <div className="trf-row" data-booking-date={date}>
           <p className="text-sm text-[var(--text-primary)]">
-            {dateWords ? <>Выбрана дата: <strong>{dateWords}</strong></> : 'Дата не выбрана'}
+            {dateWords ? <>Выбрана дата: <strong><time dateTime={date}>{dateWords}</time></strong></> : 'Дата не выбрана'}
           </p>
           <span>
             {date && <button type="button" className="trf-linkish" onClick={clearDate}>Снять</button>}
@@ -548,12 +611,12 @@ export default function TourRequestFormV3({
       </div>
 
       <div>
-        <label className="trf-label" htmlFor="booking-people">Сколько вас поедет</label>
+        <label className="trf-label" htmlFor="booking-participants">Сколько вас поедет</label>
         <div className="trf-step">
           <button type="button" aria-label="Меньше" disabled={sending || count <= 1} onClick={() => setPeople(String(Math.max(1, count - 1)))}>−</button>
           {editingPeople ? (
             <input
-              id="booking-people"
+              id="booking-participants"
               className="trf-input"
               style={{ maxWidth: 120 }}
               inputMode="numeric"
@@ -565,12 +628,13 @@ export default function TourRequestFormV3({
               onChange={(ev) => setPeople(ev.target.value.replace(/[^\d]/g, ''))}
             />
           ) : (
-            <output id="booking-people" className="trf-people" htmlFor="booking-people" onClick={() => setEditingPeople(true)}>{count} чел.</output>
+            <output id="booking-participants" className="trf-people" htmlFor="booking-participants" onClick={() => setEditingPeople(true)}>{count} чел.</output>
           )}
           <button type="button" aria-label="Больше" disabled={sending} onClick={() => setPeople(String(count + 1))}>+</button>
         </div>
       </div>
 
+      <div className="trf-total-wrap">
       <div className="trf-total" data-testid="booking-total">
         <p className="trf-total-k">Итого по цене на странице</p>
         {local && shownTotal ? (
@@ -581,7 +645,9 @@ export default function TourRequestFormV3({
         ) : <p className="text-sm">{PRICE_UNKNOWN}</p>}
         {discountLabel && <p className="text-sm text-[var(--text-secondary)]">{discountLabel}</p>}
         {priced.status === 'unchecked' && <p className="text-sm text-[var(--text-secondary)]">{PRICE_UNCHECKED}</p>}
-        <p className="text-sm text-[var(--text-secondary)] mt-1">Итог и условия подтвердит оператор. {paymentLine()}</p>
+        <p className="text-sm text-[var(--text-secondary)] mt-1">Итог и условия подтвердит оператор. {platformAcceptsPayments() ? PAYMENT_AFTER : 'Оплата — напрямую оператору, Ведар платежи не принимает.'}</p>
+      </div>
+      {notIncludedText && <p className="trf-not-included" data-testid="booking-not-included">{notIncludedText}</p>}
       </div>
 
       <div className="trf-fields">
@@ -639,7 +705,6 @@ export default function TourRequestFormV3({
       <div>
         <PdConsentCheckbox checked={consent} onChange={(v) => { setConsent(v); if (v) clearField('pd_consent'); }} id="pd-consent-tour-booking" />
         {errors.pd_consent && <p id="err-pd_consent" className="trf-err">{errors.pd_consent}</p>}
-        <p className="text-xs text-[var(--text-secondary)]">{PD_CONSENT_SELF_NOTE}</p>
         {(cancellationFacts !== undefined) && (
           <p className="text-xs text-[var(--text-secondary)] whitespace-pre-line" data-cancellation-terms>
             {cancellationShownText(cancellationFacts?.cancellation_policy)}
@@ -649,7 +714,7 @@ export default function TourRequestFormV3({
       </div>
 
       <button type="submit" className="trf-submit" disabled={sending}>
-        {sending ? 'Отправляем заявку…' : 'Оставить заявку'}
+        {sending ? <><span className="trf-spin" aria-hidden="true" />Отправляем заявку…</> : 'Оставить заявку'}
       </button>
       {sending && <p className="text-sm text-[var(--text-secondary)]">Не закрывайте страницу. Повторно нажимать не нужно.</p>}
       <span className="sr-only" aria-hidden>{bookingTotal({ basePrice, priceUnit, participants: count, duration })}</span>
