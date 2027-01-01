@@ -56,8 +56,8 @@ const plan = (n: number): RouteMapPlan => ({
   urls: URLS.slice(0, n), files: URLS.slice(0, n).map((url) => ({ url, kind: 'terrain' as const, pack: 'cell', bytes: 5e6 })),
 });
 /** Телефон с этими файлами в кэше; ответ — что скачали. */
-function phone(saved: string[], status: (u: string) => number = () => 200): string[] {
-  const have = new Set(saved); const gets: string[] = [];
+function phone(saved: string[] | Set<string>, status: (u: string) => number = () => 200): string[] {
+  const have = saved instanceof Set ? saved : new Set(saved); const gets: string[] = [];
   const cache = {
     match: async (r: string | Request) => (have.has(typeof r === 'string' ? r : r.url) ? new Response('x') : undefined),
     put: async (u: string, r: Response) => { await r.arrayBuffer(); have.add(u); },
@@ -218,6 +218,19 @@ describe('полевой экран сохраняет СВОИ пакеты и 
     expect(gets).toEqual([URLS[2]]);
     expect(new Set(seen)).toEqual(new Set([5]));
     expect(r).toMatchObject({ ok: true, warning: null, rec: { failedFiles: 0, tiles: 3, mb: 15 } });
+  });
+
+  it('пока качали, общую клетку удалили — карта названа неполной, а не сохранённой', async () => {
+    const have = new Set([URLS[0]]);
+    phone(have, (u) => { if (u === URLS[1]) have.delete(URLS[0]); return 200; });
+    expect(await saveRouteMap('r1', plan(2), () => undefined)).toMatchObject({
+      ok: true, rec: { failedFiles: 1 }, warning: 'Сохранено 1 из 2 файлов карты — не легли: terrain. Повторите, пока есть связь',
+    });
+  });
+
+  it('не лёг последний недостающий — остальная карта на месте, и это не «не сохранилась»', async () => {
+    phone([URLS[0]], () => 502);
+    expect(await saveRouteMap('r1', plan(2), () => undefined)).toMatchObject({ ok: true, rec: { failedFiles: 1 } });
   });
 
   it('всё уже лежит — запись есть, ни одного запроса; другая версия файла — качается', async () => {
