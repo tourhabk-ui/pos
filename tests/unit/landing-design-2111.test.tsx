@@ -13,7 +13,7 @@ import { render, cleanup } from '@testing-library/react';
 import { LANDINGS, landingBySlug } from '@/lib/landings/landings';
 import { parseArticleMarkdown, inlineText, type Block } from '@/lib/articles/markdown';
 import {
-  LANDING_DESIGN, allLandingPhotos, landingDesign, landingOgImagePath, REVIEWED_TOUR_COVERS, reviewedTourCover,
+  LANDING_DESIGN, allLandingPhotos, landingDesign, landingOgImagePath,
 } from '@/lib/landings/design';
 import { operatorPausedOnTourBlocks } from '@/lib/operators/site-pause';
 import { calloutFor } from '@/components/landings/LandingBody';
@@ -74,18 +74,6 @@ describe('реестр оформления', () => {
         expect(photo.src, where).toContain(`/s3/photos/${photo.credit.operator}/`);
       }
     }
-  });
-
-  it('обложки туров — только просмотренные, не от операторов на паузе, и та же, что в базе', () => {
-    for (const [slug, src] of Object.entries(REVIEWED_TOUR_COVERS)) {
-      expect(slug).not.toMatch(/mestechko/);
-      expect(src).toMatch(/^\/api\/images\/s3\/photos\//);
-      expect(src).not.toMatch(/mestechko/);
-    }
-    const [slug, src] = Object.entries(REVIEWED_TOUR_COVERS)[0];
-    expect(reviewedTourCover(slug, `https://vedarai.ru${src}`)).toBe(src);
-    expect(reviewedTourCover(slug, '/api/images/s3/photos/other/new-cover.jpg')).toBeNull();
-    expect(reviewedTourCover('neizvestnyj', src)).toBeNull();
   });
 });
 
@@ -169,52 +157,34 @@ describe('страница', () => {
     expect(container.querySelector('[data-landing-callout="danger"]')).toBeTruthy();
   });
 
-  it('карточка тура: просмотренная обложка с подписью оператора; чужая обложка — градиент', () => {
-    const [slug, src] = Object.entries(REVIEWED_TOUR_COVERS)[0];
-    const base = {
-      base_price: '10000', price_unit: 'per_person', duration_hours: '8', operator_name: 'Лагуна Экспедиция',
-      operator_slug: 'laguna-expedition', operator_public: true, season_start: null, season_end: null,
-      next_open_date: null, any_day_open: null,
-    } as unknown as LandingBlockTour;
-    const l = LANDINGS.find((x) => x.tours.kind !== 'none' && landingDesign(x.slug).hero)!;
-    const { container } = render(
-      <LandingContent landing={l} showH1={false} tours={[
-        { ...base, id: '1', slug, title: 'Тур А', cover: src },
-        { ...base, id: '2', slug: 'drugoj', title: 'Тур Б', cover: '/api/images/s3/photos/x/y.jpg' },
-      ]} />,
-    );
-    const cards = container.querySelectorAll('[data-landing-tour]');
-    expect(cards[0].querySelector('img.landing-tour-cover')?.getAttribute('loading')).toBe('lazy');
-    expect(cards[0].querySelector('img.landing-tour-cover')?.getAttribute('fetchpriority')).toBeNull();
-    expect(cards[0].textContent).toMatch(/Фото: Лагуна Экспедиция/);
-    expect(cards[1].querySelector('img')).toBeNull();
-    expect(cards[1].querySelector('.landing-tour-cover--plain')).toBeTruthy();
+  const SRC = '/api/images/s3/photos/laguna-expedition/zelenovskie-ozerki-cover.jpg';
+  const row = (id: string, over: Partial<LandingBlockTour> = {}): LandingBlockTour => ({
+    id, slug: `t-${id}`, title: `Тур ${id}`, cover: SRC,
+    base_price: '10000', price_unit: 'per_person', duration_hours: '8', operator_name: 'Лагуна Экспедиция',
+    operator_slug: 'laguna-expedition', operator_public: true, season_start: null, season_end: null,
+    next_open_date: null, any_day_open: null, ...over,
   });
 
-  it('без героя первая обложка — eager, вторая остаётся lazy', () => {
-    const [slug, src] = Object.entries(REVIEWED_TOUR_COVERS)[0];
-    const base = {
-      base_price: '10000', price_unit: 'per_person', duration_hours: '8', operator_name: 'Лагуна Экспедиция',
-      operator_slug: 'laguna-expedition', operator_public: true, season_start: null, season_end: null,
-      next_open_date: null, any_day_open: null,
-    } as unknown as LandingBlockTour;
+  it('строка тура: свой снимок с подписью автора; своего нет — картинки нет', () => {
+    const l = LANDINGS.find((x) => x.tours.kind !== 'none' && landingDesign(x.slug).hero)!;
+    const { container } = render(<LandingContent landing={l} showH1={false} tours={[row('1'), row('2', { cover: null })]} />);
+    const rows = container.querySelectorAll('[data-tour-id]');
+    expect(rows[0].querySelector('img')?.getAttribute('loading')).toBe('lazy');
+    expect(rows[0].querySelector('img')?.getAttribute('fetchpriority')).toBeNull();
+    expect(rows[0].textContent).toMatch(/Фото: Лагуна Экспедиция/);
+    expect(rows[1].querySelector('img')).toBeNull();
+  });
+
+  it('без героя первый снимок списка — eager, остальные lazy; копия одна, лёгкая', () => {
     const l = landingBySlug('chto-vzyat-s-soboj-na-kamchatku');
     expect(landingDesign(l.slug).hero).toBeNull();
-    const { container } = render(
-      <LandingContent landing={l} showH1={false} tours={[
-        { ...base, id: '1', slug, title: 'Тур А', cover: src },
-        { ...base, id: '2', slug, title: 'Тур Б', cover: src },
-      ]} />,
-    );
-    const covers = [...container.querySelectorAll('img.landing-tour-cover')];
-    expect(covers).toHaveLength(2);
-    expect(covers[0].getAttribute('loading')).toBeNull();
-    expect(covers[0].getAttribute('fetchpriority')).toBe('high');
-    expect(covers[1].getAttribute('loading')).toBe('lazy');
-    expect(covers[1].getAttribute('fetchpriority')).toBeNull();
-    // Телефону не предлагается копия шире 640: он взял бы 1280 на 300 КБ (31.12).
+    const { container } = render(<LandingContent landing={l} showH1={false} tours={[row('1', { cover: null }), row('2'), row('3'), row('4')]} />);
+    const covers = [...container.querySelectorAll('[data-tour-id] img')];
+    expect(covers).toHaveLength(3);
+    expect(covers.map((c) => c.getAttribute('loading'))).toEqual([null, 'lazy', 'lazy']);
+    expect(covers.map((c) => c.getAttribute('fetchpriority'))).toEqual(['high', null, null]);
     for (const c of covers) {
-      expect(c.getAttribute('src')).toMatch(/\.640\.webp$/);
+      expect(c.getAttribute('src')).toMatch(/\.320\.webp$/);
       expect(c.getAttribute('srcset')).toBeNull();
     }
   });

@@ -1,9 +1,8 @@
 /**
- * Строка тура для блока «туры по теме» (components/tours/TopicTours) из строки
+ * Строка тура для блока «Туры по теме» (components/tours/TopicTours) из строки
  * базы. Слова цены, срока и дат — те же, что на посадочных
  * (lib/seo/query-landing-view): второй редакции этих слов нет.
  */
-import type { TopicTour } from '@/components/tours/TopicTours';
 import type { LandingBlockTour } from '@/lib/landings/tours';
 import type { FishingTour } from '@/lib/fish/fishing-tours';
 import type { NearbyPlaceTour } from '@/lib/places/nearby-tours';
@@ -12,6 +11,39 @@ import { isOwnImageUrl } from '@/lib/images/own-image-url';
 import { landingDuration, landingPrice, landingSeason } from '@/lib/seo/query-landing-view';
 import { priceWithUnitWords } from '@/lib/tours/price-label';
 import { tourPath } from '@/lib/tours/tour-url';
+import { operatorPausedOnTourBlocks } from '@/lib/operators/site-pause';
+import { plural } from '@/lib/home/data-freshness';
+
+/** Сколько туров блока видно сразу; остальные — под «Ещё N туров» (макет 01.01.2027). */
+export const TOPIC_TOURS_VISIBLE = 3;
+
+export interface TopicTour {
+  id: string | number;
+  title: string;
+  /** Адрес карточки тура. */
+  href: string;
+  /** Свой снимок тура; нет — null. */
+  cover: string | null;
+  /** Записанный автор этого снимка (partners.gallery_credits); записи нет — null. */
+  photoBy?: string | null;
+  operatorName: string;
+  operatorSlug: string | null;
+  operatorPublic: boolean | null;
+  /** Цена с единицей словами. */
+  price: string;
+  /** Длительность, сезон или дата — уже словами. */
+  facts: ReadonlyArray<string | null>;
+  /** Куда идёт тур, когда он не к самой странице, а к месту рядом. */
+  where?: string;
+  /** Факт о способе поездки, который надо видеть до нажатия: «Вертолёт · …». */
+  badge?: string;
+}
+
+/** «Ещё 3 тура», «Ещё 5 лёгких туров», «Ещё 3 тура: летняя рыбалка». */
+export function moreToursLabel(n: number, { easy = false, about }: { easy?: boolean; about?: string | null } = {}): string {
+  const word = easy ? plural(n, 'лёгкий тур', 'лёгких тура', 'лёгких туров') : plural(n, 'тур', 'тура', 'туров');
+  return `Ещё ${n} ${word}${about ? `: ${about}` : ''}`;
+}
 
 const NO_PRICE = 'цена по запросу';
 
@@ -28,7 +60,8 @@ export function landingTopicTour(t: LandingBlockTour): TopicTour {
     id: t.id,
     title: t.title,
     href: tourPath(t),
-    cover: t.cover ?? null,
+    cover: operatorPausedOnTourBlocks(t.operator_slug) ? null : t.cover ?? null,
+    photoBy: t.cover_credit?.trim() || null,
     operatorName: t.operator_name,
     operatorSlug: t.operator_slug ?? null,
     operatorPublic: t.operator_public ?? null,
@@ -44,6 +77,7 @@ export function fishingTopicTour(t: FishingTour): TopicTour {
     title: t.title,
     href: tourPath(t),
     cover: t.cover ?? null,
+    photoBy: t.cover_credit?.trim() || null,
     operatorName: t.operator_name,
     operatorSlug: t.operator_slug,
     operatorPublic: t.operator_public,

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 vi.mock('@/components/layout/Header', () => ({ Header: () => null }));
 vi.mock('@/lib/fish/fishing-tours', () => ({
   getFishingTours: async () => [{
-    id: 1, title: 'Зимняя рыбалка', slug: 'zimnyaya-rybalka', base_price: 22000, duration_hours: 24,
+    id: 1, named_species: ['kundzha'], title: 'Зимняя рыбалка', slug: 'zimnyaya-rybalka', base_price: 22000, duration_hours: 24,
     operator_name: 'Камчатская рыбалка', operator_slug: 'fishingkam', operator_public: true,
   }, {
     id: 2, title: 'Летняя рыбалка', slug: 'letnyaya-rybalka', base_price: 28000, duration_hours: 24,

@@ -31,14 +31,15 @@ const tour = (o: Partial<LandingBlockTour>): LandingBlockTour => ({
 });
 
 describe('вторая партия посадочных', () => {
-  it('10 новых адресов, у каждого страница и блок туров', () => {
+  it('10 новых адресов, у каждого страница; блок туров — где он по теме', () => {
     expect(LANDING_TEXTS_BATCH2.map((l) => l.slug).sort()).toEqual(SLUGS);
     for (const s of SLUGS) {
       const l = landingBySlug(s);
       expect(l.type, s).toBe('new');
       expect(l.path, s).toBe(`/${s}`);
       expect(existsSync(join(process.cwd(), 'app', s, 'page.tsx')), s).toBe(true);
-      expect(l.tours.kind, s).not.toBe('none');
+      // Сувениры и кухня: рыболовный тур не по теме (#4981).
+      expect(l.tours.kind === 'none', s).toBe(s === 'chto-privezti-s-kamchatki' || s === 'kamchatskaya-kukhnya-gde-poest');
     }
   });
 
