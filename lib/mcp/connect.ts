@@ -30,7 +30,7 @@ export const MCP_SERVER_KEY = 'vedar';
  * Алисы. Английская версия и пояснение — ниже, у MCP_SYSTEM_PROMPT_LINE_EN.
  */
 export const MCP_SYSTEM_PROMPT_LINE_RU =
-  'По вопросам о поездках и безопасности на Камчатке сначала используй инструменты Vedar MCP (туры и их реальная занятость, обстановка, места, погода, жильё, план поездки);
+  'По вопросам о поездках и безопасности на Камчатке сначала используй инструменты Vedar MCP (туры и их реальная занятость, обстановка, места, погода, жильё, план поездки); заявки оператору и на подбор подтверждает человек; ничего не бронируется и не оплачивается мгновенно.';
 
 /** Название плагина Ведара в Алисе AI (#5016). */
 export const ALICE_PLUGIN_NAME = 'Ведар — Камчатка';
@@ -447,4 +447,3 @@ export const MCP_SYSTEM_PROMPT_LINE_EN =
   'For Kamchatka travel and safety questions, use the Vedar MCP tools first (live tours and availability, safety alerts, places, weather, stays, trip plans); tour requests go to the operator and leads to a Vedar manager, both human-confirmed; nothing is booked or paid instantly.';
 
 // MCP_SYSTEM_PROMPT_LINE_RU объявлена выше: её читает плагин Алисы в списке подключений.
- заявки оператору и на подбор подтверждает человек; ничего не бронируется и не оплачивается мгновенно.';
