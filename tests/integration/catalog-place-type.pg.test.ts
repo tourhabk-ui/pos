@@ -661,6 +661,7 @@ withPg('поиск маршрута по виду места пути', () => {
       const text = await withTourPlaces(`ID${main}: тур\nID${way}: тур\nID${draft}: черновик\nID999999999`);
       expect(text).toContain(`- «ТТ место a» (ID${main}): сегодня отмечено ЗАКРЫТЫМ (статус для выхода КРАСНЫЙ).`);
       expect(text).toContain(`главное место не записано, статуса нет: ID${way}.`);
+      expect(text).toContain(`на витрине сейчас нет, статуса нет: ID${draft}, ID999999999.`);
       await pool.query('DELETE FROM location_real_time_status WHERE agent_route_id = $1::uuid', [ark.a]);
     });
 

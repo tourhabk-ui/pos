@@ -45,7 +45,7 @@ export function warningSourcesLine(rows: readonly SourceRunRow[], now: number = 
   ].filter(Boolean).join(' ');
 }
 
-export const WARNING_SOURCES_NOT_READ = 'Когда прочитаны ленты предупреждений, проверить не удалось.';
+export const WARNING_SOURCES_NOT_READ = 'Когда прочитаны ленты предупреждений, проверить не удалось — «предупреждений нет» не говорите.';
 
 export async function loadWarningSourcesLine(now: number = Date.now()): Promise<string> {
   try {

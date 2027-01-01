@@ -9,7 +9,7 @@ vi.mock('@/lib/db-pool', () => ({ pool: { query } }));
 import {
   TOUR_PLACES_NOT_READ, TOUR_PLACES_NOTE_TOOLS, tourIdsInAnswer, withTourPlaces,
 } from '@/lib/kuzmich/tour-places-note';
-import { warningSourcesLine } from '@/lib/safety/source-freshness';
+import { loadWarningSourcesLine, warningSourcesLine } from '@/lib/safety/source-freshness';
 
 const NOW = Date.parse('2027-01-01T08:00:00Z');
 const at = (h: number): string => new Date(NOW - h * 3_600_000).toISOString();
@@ -30,12 +30,13 @@ describe('обстановка у главных мест туров', () => {
       row(1, 'a', { tp_is_open: false }), row(2, 'a', { tp_is_open: false }),
       row(3, 'b', { tp_status: 'yellow' }), row(4, 'c'), row(5, null), row(6, 'd', { tp_status_at: at(30) }),
     ] });
-    const text = await withTourPlaces('ID1 ID2 ID3 ID4 ID5 ID6', NOW);
+    const text = await withTourPlaces('ID1 ID2 ID3 ID4 ID5 ID6 ID7', NOW);
     expect(text).toMatch(/- «Место a» \(ID1, ID2\): сегодня отмечено ЗАКРЫТЫМ/);
     expect(text).toMatch(/- «Место b» \(ID3\): статус для выхода сегодня ЖЁЛТЫЙ/);
     expect(text).toMatch(/ЗЕЛЁНЫЙ: «Место c» \(ID4\)\./);
     expect(text).toMatch(/«Место d» \(ID6\): статус не пересчитывался/);
     expect(text).toMatch(/главное место не записано, статуса нет: ID5\./);
+    expect(text).toMatch(/на витрине сейчас нет, статуса нет: ID7\./);
     expect(text).toMatch(/на сегодня, а не на дату тура.*112\.$/);
   });
 
@@ -65,6 +66,12 @@ describe('время опроса лент предупреждений', () => 
     const line = warningSourcesLine([run('mchs_rss', 1), run('vk_mchs', 50, 'error'), run('meteoalert', 0, 'empty'), run('visitkamchatka', 2)], NOW);
     expect(line).toMatch(/МЧС — 01\.01, 19:00; Росгидромет — 01\.01, 20:00/);
     expect(line).not.toContain('Свежих данных нет');
+  });
+
+  it('журнал опроса не прочитался — тоже не тишина', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    query.mockRejectedValue(new Error('down'));
+    expect(await loadWarningSourcesLine(NOW)).toContain('«предупреждений нет» не говорите');
   });
 
   it('старая, упавшая и неизвестная лента — не тишина', () => {

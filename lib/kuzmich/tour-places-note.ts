@@ -36,7 +36,7 @@ interface TourPlaces { id: number; status: TourPlaceStatus | null }
 const needsWords = (s: TourPlaceStatus): boolean => s.closed || s.color !== 'green';
 
 /** Чистая сборка строк: место называется один раз, со всеми его турами. */
-export function renderTourPlaces(tours: readonly TourPlaces[]): string {
+export function renderTourPlaces(tours: readonly TourPlaces[], offStorefront: readonly number[] = []): string {
   if (tours.length === 0) return '';
   const byPlace = new Map<string, { status: TourPlaceStatus; ids: number[] }>();
   const noPlace: number[] = [];
@@ -56,6 +56,8 @@ export function renderTourPlaces(tours: readonly TourPlaces[]): string {
       ? [`- статус для выхода ЗЕЛЁНЫЙ: ${green.map((p) => `«${p.status.place}» (${idList(p.ids)})`).join(', ')}.`]
       : []),
     ...(noPlace.length > 0 ? [`- главное место не записано, статуса нет: ${idList(noPlace)}.`] : []),
+    // Каталог отдаётся из памяти, и снятый тур в нём ещё бывает: о нём — словами.
+    ...(offStorefront.length > 0 ? [`- на витрине сейчас нет, статуса нет: ${idList(offStorefront)}.`] : []),
     'Статус — на сегодня, а не на дату тура, и не гарантия безопасности; состоится ли выезд, решает оператор. '
       + `Предупреждения и опасности места — get_guardian_context. Экстренный вызов — ${EMERGENCY_PRIMARY.phone}.`,
   ].join('\n');
@@ -76,7 +78,7 @@ export async function withTourPlaces(text: string, now: number = Date.now()): Pr
       const row = byId.get(id);
       return row ? [{ id, status: tourPlaceStatus(row, now) }] : [];
     });
-    const note = renderTourPlaces(tours);
+    const note = renderTourPlaces(tours, ids.filter((id) => !byId.has(id)));
     return note ? `${text}\n\n${note}` : text;
   } catch (err) {
     logSwallowedFailure('kuzmich', 'обстановка у мест туров', err);
