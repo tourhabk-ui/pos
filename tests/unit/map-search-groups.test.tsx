@@ -7,6 +7,14 @@ import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, act, fireEvent, waitFor, within } from '@testing-library/react';
 
+/** Строка места, не сердечко «Хочу сюда: …» в той же строке. */
+function placeRow(root: { getByRole: (role: 'button', opts: { name: (n: string) => boolean }) => HTMLElement }, name: RegExp | string) {
+  const match = typeof name === 'string'
+    ? (n: string) => n === name
+    : (n: string) => name.test(n) && !n.includes('Убрать из недавних');
+  return root.getByRole('button', { name: (n) => match(n) && !n.startsWith('Хочу сюда') });
+}
+
 const { maps } = vi.hoisted(() => ({ maps: [] as Array<Record<string, unknown>> }));
 vi.mock('next/dynamic', () => ({
   default: () => function MapStub(props: Record<string, unknown>) { if ('keepView' in props) maps.push(props); return null; },
@@ -89,7 +97,7 @@ describe('туры и маршруты к запросу', () => {
     const tours = within(await list().findByRole('region', { name: 'Туры' }));
     expect(tours.getByRole('link').getAttribute('href')).toBe('/catalog/tours/7');
     expect(within(list().getByRole('region', { name: 'Маршруты' })).getByRole('link').getAttribute('href')).toBe('/routes/9');
-    const row = list().getByRole('button', { name: /Вулкан Авачинский/ });
+    const row = placeRow(list(), /Вулкан Авачинский/);
     expect(row.textContent).toContain('Вулкан · есть маршрут · 5 туров');
     expect(row.textContent).toContain('Маршруты парка закрыты');
     expect(row.compareDocumentPosition(tours.getByRole('link')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -108,7 +116,7 @@ describe('туры и маршруты к запросу', () => {
     await showMap();
     type('авач');
     expect(await list().findByText('Туры и маршруты сейчас не искались: поиск сайта не ответил.')).toBeTruthy();
-    expect(list().getByRole('button', { name: /Вулкан Авачинский/ })).toBeTruthy();
+    expect(placeRow(list(), /Вулкан Авачинский/)).toBeTruthy();
     answer = () => ({ ok: true, body: { success: true, data: [FOUND[1]], unavailable: ['tours'] } });
     type('авачи');
     expect(await list().findByText('Туры сейчас не искались: это сбой, а не пустой ответ.')).toBeTruthy();
@@ -125,12 +133,12 @@ describe('туры и маршруты к запросу', () => {
     // Маршруты в скачанном пакете не записаны: «С маршрутом · 0» было бы неправдой.
     expect(s.queryByRole('button', { name: /С маршрутом|Топ-16/ })).toBeNull();
     fireEvent.change(s.getByRole('searchbox'), { target: { value: 'авачинская сопка' } });
-    expect(s.getByRole('button', { name: /также Авачинская сопка/ })).toBeTruthy();
+    expect(placeRow(s, /также Авачинская сопка/)).toBeTruthy();
     expect(s.getByText(/^Без интернета ищу по сохранённым местам/)).toBeTruthy();
     // Дольше задержки набора: запрос, если бы он был, уже ушёл бы.
     await act(async () => { await new Promise((r) => setTimeout(r, CATALOG_SEARCH_DELAY_MS + 50)); });
     expect(asked).toEqual([]);
-    fireEvent.click(s.getByRole('button', { name: /также Авачинская сопка/ }));
+    fireEvent.click(placeRow(s, /также Авачинская сопка/));
     expect(screen.queryByTestId('mobile-places-sheet')).toBeNull();
     expect(maps.at(-1)).toMatchObject({ center: [53.2, 158.8], keepView: true });
   });
@@ -178,9 +186,9 @@ describe('пустое поле', () => {
     fireEvent.click(screen.getByLabelText('Закрыть список мест'));
 
     type('мутновский');
-    fireEvent.click(list().getByRole('button', { name: /Вулкан Мутновский/ }));
+    fireEvent.click(placeRow(list(), /Вулкан Мутновский/));
     type('');
-    expect(start().getByRole('button', { name: 'Вулкан Мутновский' })).toBeTruthy();
+    expect(placeRow(start(), 'Вулкан Мутновский')).toBeTruthy();
     fireEvent.click(start().getByRole('button', { name: 'Убрать из недавних: Вулкан Мутновский' }));
     expect(start().queryByRole('region', { name: 'Недавние места' })).toBeNull();
     expect(localStorage.getItem('vedar_map_recent_places')).toBe('[]');
@@ -202,7 +210,7 @@ describe('пустое поле', () => {
     expect(s.getByTestId('map-search-start')).toBeTruthy();
     fireEvent.click(s.getByRole('button', { name: 'Все · 3' }));
     expect(s.queryByTestId('map-search-start')).toBeNull();
-    expect(s.getByRole('button', { name: /Зелёное озеро/ })).toBeTruthy();
+    expect(placeRow(s, /Зелёное озеро/)).toBeTruthy();
   });
 });
 
@@ -219,6 +227,6 @@ describe('голос', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'Сказать, что ищем' })[0]!);
     act(() => { rec.onresult?.({ results: [[{ transcript: 'мутновский' }]] }); });
     expect(field().value).toBe('мутновский');
-    expect(list().getByRole('button', { name: /Вулкан Мутновский/ })).toBeTruthy();
+    expect(placeRow(list(), /Вулкан Мутновский/)).toBeTruthy();
   });
 });

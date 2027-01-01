@@ -5,6 +5,7 @@
  * ближайших. «Рядом» есть, только когда карта знает, где человек.
  */
 import { Clock, MapPin, X } from 'lucide-react';
+import { PlaceWantButton } from '@/components/places/PlaceWantButton';
 import type { MapPanelPlace } from '@/components/map/MapDesktopPanel';
 import type { RecentPlace } from '@/lib/map/recent-places';
 import { mapCategoryLabel } from '@/lib/map/v2-helpers';
@@ -36,6 +37,7 @@ export function MapSearchStart({ recent, kinds, near, onPickRecent, onRemoveRece
                   <Clock className="w-4 h-4 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
                   <span className="min-w-0 truncate">{r.title}</span>
                 </button>
+                <PlaceWantButton placeId={r.id} name={r.title} />
                 <button
                   type="button"
                   onClick={() => onRemoveRecent(r.id)}
@@ -71,7 +73,7 @@ export function MapSearchStart({ recent, kinds, near, onPickRecent, onRemoveRece
           <h3 className={HEAD}>Рядом с вами</h3>
           <ul>
             {near.map(({ place, distance }) => (
-              <li key={place.id}>
+              <li key={place.id} className="flex items-center">
                 <button type="button" onClick={() => onPick(place)} className={ROW}>
                   <MapPin className="w-4 h-4 shrink-0 text-[var(--accent)]" aria-hidden="true" />
                   <span className="min-w-0">
@@ -79,6 +81,7 @@ export function MapSearchStart({ recent, kinds, near, onPickRecent, onRemoveRece
                     <span className="block text-xs text-[var(--text-muted)]">{mapCategoryLabel(place.locationType)} · {distance}</span>
                   </span>
                 </button>
+                <PlaceWantButton placeId={place.id} name={place.title} />
               </li>
             ))}
           </ul>

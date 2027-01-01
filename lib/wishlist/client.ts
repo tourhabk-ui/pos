@@ -61,13 +61,36 @@ export function isLocallyWishlisted(type: WishlistItemType, id: string): boolean
   return readLocal().includes(localKey(type, id));
 }
 
+/**
+ * Событие той же вкладки: `storage` приходит только в другие вкладки, а фильтр
+ * списка и точка карты должны увидеть отметку сразу, без своей копии правила.
+ */
+export const WISHLIST_CHANGED = 'vedar-wishlist-changed';
+
+function notifyWishlist(): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new Event(WISHLIST_CHANGED));
+}
+
+/** Идентификаторы одного типа из зеркала. Ключ — `place:id`, не своё хранилище. */
+export function localWishlistIds(type: WishlistItemType): string[] {
+  const prefix = `${type}:`;
+  return readLocal().flatMap((key) => (key.startsWith(prefix) && key.length > prefix.length ? [key.slice(prefix.length)] : []));
+}
+
 function writeLocal(type: WishlistItemType, id: string, on: boolean): void {
   if (typeof localStorage === 'undefined') return;
   const key = localKey(type, id);
   const next = on
     ? Array.from(new Set([...readLocal(), key]))
     : readLocal().filter(k => k !== key);
-  try { localStorage.setItem(LS_KEY, JSON.stringify(next)); } catch { /* квота или приватный режим */ }
+  try {
+    localStorage.setItem(LS_KEY, JSON.stringify(next));
+  } catch (err) {
+    console.error('[wishlist] зеркало не записалось', err instanceof Error ? err.message : String(err));
+    return;
+  }
+  notifyWishlist();
 }
 
 /** Неподтверждённая сервером отметка: что досылать, когда связь вернётся. */

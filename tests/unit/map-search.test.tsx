@@ -101,7 +101,7 @@ describe('поиск на мобильной карте', () => {
     // Запрос фильтром не считается.
     expect(screen.getByTestId('mobile-filters-toggle').textContent).toContain('Фильтры (1)');
 
-    fireEvent.click(within(results).getByRole('button', { name: /Музей Лосося/ }));
+    fireEvent.click(within(results).getByRole('button', { name: (n) => /Музей Лосося/.test(n) && !n.startsWith('Хочу сюда') }));
     expect(h.centerOn).toHaveBeenCalledWith(53.02, 158.64, expect.any(Number));
     expect(h.sheet.at(-1)?.initialData.title).toBe('Музей Лосося');
     // Фильтр, в котором места нет, снят: маркер виден на карте.
@@ -149,7 +149,7 @@ describe('поиск на мобильной карте', () => {
     expect(field().value).toBe('музей');
 
     fireEvent.click(field());
-    const found = within(list()!).getByRole('button', { name: /Музей Лосося/ });
+    const found = within(list()!).getByRole('button', { name: (n) => /Музей Лосося/.test(n) && !n.startsWith('Хочу сюда') });
     found.focus();
     fireEvent.keyDown(found, { key: 'Escape' });
     expect(list()).toBeNull();

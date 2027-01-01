@@ -11,8 +11,7 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
-import { useRouter } from 'next/navigation';
-import { setWishlisted, isLocallyWishlisted, flushPendingWishlist } from '@/lib/wishlist/client';
+import { setWishlisted, isLocallyWishlisted, flushPendingWishlist, localWishlistIds, WISHLIST_CHANGED } from '@/lib/wishlist/client';
 import { funnelBeacon } from '@/lib/funnel/beacon';
 import type { WishlistItemType } from '@/lib/wishlist/contract';
 
@@ -46,7 +45,6 @@ export function wishlistLabel(fav: Pick<UseWishlist, 'on' | 'localOnly'>): strin
 }
 
 export function useWishlist(type: WishlistItemType, id: string | number): UseWishlist {
-  const router = useRouter();
   const itemId = String(id);
   const [on, setOn] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -55,8 +53,18 @@ export function useWishlist(type: WishlistItemType, id: string | number): UseWis
 
   // Локальное зеркало даёт мгновенное состояние без запроса на карточку в
   // списке; истина сервера видна в личном кабинете и на странице тура.
+  // Событие — чтобы вторая кнопка того же места (список и страница) закрасилась
+  // от одной записи, а не ждала размонтирования.
   useEffect(() => {
-    setOn(isLocallyWishlisted(type, itemId));
+    const sync = () => setOn(isLocallyWishlisted(type, itemId));
+    sync();
+    if (typeof window === 'undefined') return;
+    window.addEventListener(WISHLIST_CHANGED, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(WISHLIST_CHANGED, sync);
+      window.removeEventListener('storage', sync);
+    };
   }, [type, itemId]);
 
   // Досылка неподтверждённых отметок (13.09). До этой правки отметка,
@@ -88,7 +96,9 @@ export function useWishlist(type: WishlistItemType, id: string | number): UseWis
     const res = await setWishlisted(type, itemId, next);
     if (res.unauthorized) {
       const from = typeof window !== 'undefined' ? window.location.pathname : '/catalog';
-      router.push(`/auth/login?from=${encodeURIComponent(from)}`);
+      // Полный переход, не useRouter: кнопка в списке карты не должна требовать
+      // смонтированный маршрутизатор, чтобы просто нарисоваться.
+      if (typeof window !== 'undefined') window.location.assign(`/auth/login?from=${encodeURIComponent(from)}`);
     } else if (res.ok) {
       setOn(next);
       // Исход «сохранено только здесь» не приравнивается к «сохранено»:
@@ -99,7 +109,28 @@ export function useWishlist(type: WishlistItemType, id: string | number): UseWis
       setError(res.error ?? 'Не удалось обновить избранное');
     }
     setBusy(false);
-  }, [busy, on, type, itemId, router]);
+  }, [busy, on, type, itemId]);
 
   return { on, busy, error, localOnly, toggle };
+}
+
+/**
+ * Отмеченные идентификаторы одного типа — из того же зеркала, что кнопка.
+ * Нужны фильтру «Отложенные» и отметке на точке карты: по одной кнопке на
+ * строку их не собрать.
+ */
+export function useLocalWishlistIds(type: WishlistItemType): readonly string[] {
+  const [ids, setIds] = useState<readonly string[]>([]);
+  useEffect(() => {
+    const sync = () => setIds(localWishlistIds(type));
+    sync();
+    if (typeof window === 'undefined') return;
+    window.addEventListener(WISHLIST_CHANGED, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(WISHLIST_CHANGED, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, [type]);
+  return ids;
 }

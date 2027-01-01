@@ -21,6 +21,7 @@ export { MarkerType } from '@/components/shared/leaflet-types';
 export type { MapMarkerGeometry, MapMarker } from '@/components/shared/leaflet-types';
 import { LEAFLET_ATTRIBUTION, type MapMarker, type MapMarkerGeometry } from '@/components/shared/leaflet-types';
 import { placeMarkerSvg } from '@/lib/map/place-marker-icons';
+import { savedMarkHtml } from '@/lib/map/saved-place-mark';
 // Цвета пинов — общая таблица (22.10): из неё же берёт цвет легенда
 // планировщика, и легенда показывает ровно тот цвет, каким нарисован пин.
 import { resolveMarkerColor } from '@/lib/map/marker-colors';
@@ -1194,6 +1195,20 @@ export default function LeafletMap({
       // Пины с подписью — поверх точек; выделенный (день, который правят) —
       // поверх остальных пинов с подписью. Leaflet ставит z-index = y + сдвиг:
       // при равном сдвиге решала бы лишь высота на экране и порядок в DOM.
+      if (marker.saved) {
+        drawn.push(L.marker(marker.coords, {
+          icon: L.divIcon({
+            html: savedMarkHtml(),
+            className: 'kh-saved-mark',
+            iconSize: [14, 14],
+            iconAnchor: [-2, 24],
+          }),
+          interactive: false,
+          keyboard: false,
+          zIndexOffset: 400,
+        }).addTo(map));
+      }
+
       const m = L.marker(
         marker.coords,
         labelled
