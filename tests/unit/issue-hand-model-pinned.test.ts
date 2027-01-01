@@ -271,7 +271,11 @@ describe('модель руки задана явно', () => {
       expect(String(all[fbAt].with?.anthropic_api_key)).toContain('secrets.XAI_API_KEY');
       expect(all[fbAt].env?.ANTHROPIC_BASE_URL).toBe('http://127.0.0.1:8787');
       // Тот же промпт и те же инструменты, что у основного шага.
-      expect(all[fbAt].with?.prompt).toBe(all[handAt].with?.prompt);
+      const extra = String(all[handAt].with?.prompt ?? '').split(String.fromCharCode(10)).filter((l) => l.startsWith("$" + "{{ vars.AGENTS_PROVIDER == 'subscription' && '") && l.endsWith("' || '' }}"));
+      expect(extra.length).toBeLessThanOrEqual(1);
+      let primaryPrompt = String(all[handAt].with?.prompt ?? '');
+      for (const l of extra) primaryPrompt = primaryPrompt.replace(l + String.fromCharCode(10), '');
+      expect(all[fbAt].with?.prompt).toBe(primaryPrompt);
       // Запасной переходник — из main, между проверкой лимита и запасным шагом.
       const shimAt = all.findIndex((st) => st.with?.path === '.xai-shim-fb');
       expect(shimAt).toBeGreaterThan(limitAt);
@@ -284,7 +288,9 @@ describe('модель руки задана явно', () => {
       // почему модель прибита. Судится код, а не слово.
       const code = src.replace(/^[ \t]*#.*$/gm, '');
       // Второй `--model` — только у запасного шага xAI (02.01).
-      expect(code.match(/--model /g) ?? []).toHaveLength(2);
+      expect(code.match(/(?<![\w-])--model /g) ?? []).toHaveLength(2);
+      // Запасная модель внутри подписки при перегрузке основной — не больше одной строки.
+      expect((code.match(/--fallback-model /g) ?? []).length).toBe(1);
       expect(code).toMatch(/id: hand_fb[\s\S]*--model grok-4\.[37]\n/);
     });
   }

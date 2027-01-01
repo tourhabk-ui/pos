@@ -207,6 +207,7 @@ jobs:
           github_token: ${{ github.token }}
           claude_args: |
             --model ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-sonnet-5-6' || vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-opus-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || 'claude-opus-5-5' }}
+            ${{ vars.AGENTS_PROVIDER == 'subscription' && '--fallback-model claude-opus-5-6,claude-haiku-5-5' || '' }}
             --allowedTools "Read,Write,Edit,Glob,Grep"
             --max-turns 40
           show_full_output: true
