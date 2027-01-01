@@ -505,4 +505,50 @@ withPg('PR-студия', () => {
       }
     });
   });
+
+  describe('запись агента', () => {
+    it('повтор по URL заполняет пустое и не затирает ручную правку; дублей и удалений нет', async () => {
+      const { recordsFromAgent } = await import('@/lib/pr-studio/agent-publications');
+      const { applyImportedRecords } = await import('@/lib/pr-studio/registry-import');
+      const first = recordsFromAgent([{
+        date: '2026-12-26', platform: 'Хабр', title: null, url: 'https://habr.com/ru/articles/agent-write/',
+        utm_source: 'habr', utm_campaign: 'agent-zima', status: 'published',
+      }]);
+      if ('error' in first) throw new Error(first.error);
+      expect(await applyImportedRecords(first.records)).toMatchObject({ inserted: 1, updated: 0 });
+      const id = (await pool.query<{ id: string }>(
+        `SELECT id::text AS id FROM pr_publications WHERE url = 'https://habr.com/ru/articles/agent-write/'`)).rows[0].id;
+
+      const fill = recordsFromAgent([{
+        date: '2026-12-26', platform: 'Хабр', title: 'Заголовок агента', url: 'https://habr.com/ru/articles/agent-write/',
+        utm_source: 'habr', utm_campaign: 'agent-zima', target_url: 'https://vedarai.ru/tours', status: 'published',
+      }]);
+      if ('error' in fill) throw new Error(fill.error);
+      expect(await applyImportedRecords(fill.records)).toMatchObject({ inserted: 0, updated: 1 });
+      expect((await pool.query(`SELECT title, canonical_url FROM pr_publications WHERE id = $1`, [id])).rows[0])
+        .toMatchObject({ title: 'Заголовок агента', canonical_url: 'https://vedarai.ru/tours' });
+
+      await pool.query(`UPDATE pr_publications SET title = 'Поправил человек' WHERE id = $1`, [id]);
+      const again = recordsFromAgent([{
+        date: '2026-12-26', platform: 'Хабр', title: 'Снова агент', url: 'https://habr.com/ru/articles/agent-write/',
+        utm_source: 'habr', utm_campaign: 'agent-zima', status: 'published',
+      }]);
+      if ('error' in again) throw new Error(again.error);
+      const kept = await applyImportedRecords(again.records);
+      expect(kept.keptManual).toBeGreaterThan(0);
+      expect((await pool.query(`SELECT title FROM pr_publications WHERE id = $1`, [id])).rows[0].title).toBe('Поправил человек');
+      expect((await pool.query(`SELECT 1 FROM pr_publications WHERE url = 'https://habr.com/ru/articles/agent-write/'`)).rowCount).toBe(1);
+    });
+
+    it('аналитика за date1/date2 — те же блоки, без строк посетителя', async () => {
+      const { loadAnalyticsRange } = await import('@/lib/pr-studio/analytics');
+      const a = await loadAnalyticsRange('2026-12-20', '2026-12-26', null);
+      expect(a.days).toBe(7);
+      expect(a.periods.current[0]).toBe('2026-12-20');
+      expect(a.periods.current.at(-1)).toBe('2026-12-26');
+      expect(a.visits.ok && a.table.ok && a.referrers.ok && a.publications.ok).toBe(true);
+      const text = JSON.stringify(a);
+      expect(text).not.toMatch(/visitor_hash|session_id|ip_hash/);
+    });
+  });
 });

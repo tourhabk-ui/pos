@@ -207,3 +207,56 @@ export async function applyImport(text: string, sourceKeys: readonly string[], u
   return result;
 }
 
+export interface AgentWriteResult {
+  inserted: number;
+  updated: number;
+  unchanged: number;
+  /** Поля, которые не тронули: их правил человек. */
+  keptManual: number;
+}
+
+/**
+ * Запись агента без предпросмотра: новые строки вставляются, у существующих
+ * заполняются пустые и неисправленные человеком поля. Ручная правка цела
+ * (то же правило, что у загрузки списка). Ничего не удаляется.
+ */
+export async function applyImportedRecords(records: readonly ImportedPublication[]): Promise<AgentWriteResult> {
+  const result: AgentWriteResult = { inserted: 0, updated: 0, unchanged: 0, keptManual: 0 };
+  if (records.length === 0) return result;
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const existing = await matchExisting(client, records, true);
+    for (const r of records) {
+      const have = existing.get(r.sourceKey);
+      if (!have) {
+        if (await insertPublication(client, r)) result.inserted += 1;
+        else result.unchanged += 1;
+        continue;
+      }
+      const pending = importChanges(r, have.current, have.snapshot);
+      const changes = pending.filter((c) => !c.manual);
+      result.keptManual += pending.length - changes.length;
+      if (changes.length === 0) { result.unchanged += 1; continue; }
+      const patch = Object.fromEntries(changes.map((c) => [c.field, c.to])) as Partial<ImportValues>;
+      if ('platform' in patch) patch.platformLabel = r.platformLabel;
+      const next: ImportValues = { ...have.current, ...patch };
+      const { published, planned } = dateColumns(next.status, next.date);
+      await client.query(UPDATE_SQL, [
+        have.id, next.title, next.platform, next.platformLabel, next.status, published, planned,
+        next.url, next.canonicalUrl, JSON.stringify(next.utmSets), JSON.stringify({ ...have.snapshot, ...patch }),
+        'status' in patch || 'date' in patch,
+      ]);
+      result.updated += 1;
+    }
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch((e: unknown) => logSwallowedFailure('pr-studio/registry', 'откат записи агента', e));
+    throw err;
+  } finally {
+    client.release();
+  }
+  return result;
+}
+
