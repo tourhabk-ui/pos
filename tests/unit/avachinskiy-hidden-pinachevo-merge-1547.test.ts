@@ -14,6 +14,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { OFFLINE_BUNDLE_ROUTE_SQL } from '@/lib/offline/bundle-sql';
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf-8');
 const sql = read('migrations/1547_avachinskiy_track_hidden_pinachevo_merge.sql');
@@ -60,7 +61,7 @@ describe('1547: каждый публичный читатель соблюда�
   });
 
   it('offline-bundle — только видимые', () => {
-    expect(read('app/api/routes/[id]/offline-bundle/route.ts')).toMatch(/is_visible = TRUE OR is_visible IS NULL/);
+    expect(OFFLINE_BUNDLE_ROUTE_SQL).toMatch(/kr\.is_visible = TRUE OR kr\.is_visible IS NULL/);
   });
 
   it('каталог и поиск маршрутов — только видимые', () => {

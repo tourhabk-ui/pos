@@ -115,9 +115,8 @@ describe('запросы к v_kamchatka_routes_api совпадают с его 
   it('фильтр видимости при чтении мастер-таблицы не потерян', () => {
     // Правило CLAUDE.md про представление существует ради того, чтобы наружу не
     // попадали скрытые маршруты. Читаем мастер — обязаны фильтровать сами.
-    for (const file of ['lib/services/safety/rescue-coverage.ts', 'lib/services/offline-readiness.ts']) {
-      const src = readFileSync(join(ROOT, file), 'utf-8');
-      expect(src, `${file}: нет фильтра is_visible`).toMatch(/is_visible\s*=\s*TRUE/i);
-    }
+    // Готовность офлайн-пакета судится самим запросом — offline-readiness.test.ts.
+    const src = readFileSync(join(ROOT, 'lib/services/safety/rescue-coverage.ts'), 'utf-8');
+    expect(src).toMatch(/is_visible\s*=\s*TRUE/i);
   });
 });

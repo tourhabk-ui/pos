@@ -44,7 +44,7 @@ import { meteoalertEvents } from '@/lib/services/safety/meteoalert';
 import { ZONE_CENSUS_SQL, summarizeZoneCensus, zoneProbes, type ZoneCensusRow } from '@/lib/places/zone-census';
 import { readFileSync } from 'node:fs';
 import { holdParkClosures } from '@/lib/services/safety/park-closure-hold';
-import { OFFLINE_BUNDLE_WAYPOINTS_SQL, offlineBundleWaypoints } from '@/lib/offline/bundle-sql';
+import { OFFLINE_BUNDLE_ROUTE_SQL, OFFLINE_BUNDLE_WAYPOINTS_SQL, ROUTE_BY_CARD_ID_WHERE_SQL, offlineBundleWaypoints } from '@/lib/offline/bundle-sql';
 import { applyParkReopenings, markParkStatusUnknown, rejectParkReopening } from '@/lib/services/safety/park-reopening';
 import { bindParkRouteOpenings, rejectParkRouteOpening } from '@/lib/services/safety/park-route-opening';
 import { bindApprovedRoutePlaces } from '@/lib/parks/approved-route-places';
@@ -3793,6 +3793,56 @@ withPg('кого накрывает предупреждение', () => {
         await pool.query(`DELETE FROM places WHERE id = ANY($1::text[])`, [places.map((p) => p[0])]);
         await pool.query(`DELETE FROM kamchatka_routes WHERE id = $1::uuid`, [route]);
       }
+    });
+  });
+
+  // 01.01.2027: 59 маршрутов из 324 отвечали «Not found» — в адресе номер
+  // карточки COALESCE(ark_id, id), а пакет искал только по id строки.
+  describe('офлайн-пакет маршрута: номер карточки и линия карточки', () => {
+    const ID = '0b1e0000-0000-4000-8000-00000000d001';
+    const CARD = '0b1e0000-0000-4000-8000-00000000d002';
+    const COPY = '0b1e0000-0000-4000-8000-00000000d003';
+    const HIDDEN = '0b1e0000-0000-4000-8000-00000000d004';
+    const DONOR = '0b1e0000-0000-4000-8000-00000000d005';
+    const SRC = 'https://example.test/passports/t-two-numbers.pdf';
+    const LINE = { type: 'LineString', coordinates: [[158.7, 53.3], [158.9, 53.5]] };
+    beforeAll(async () => {
+      for (const [id, ark, title, visible, src, geometry, metadata] of [
+        [ID, CARD, 'Т Два номера', true, SRC, null, {}],
+        [COPY, CARD, 'Т Слитая копия', true, null, null, {}],
+        [HIDDEN, null, 'Т Скрытый', false, null, null, {}],
+        [DONOR, null, 'Т Донор линии', true, SRC, LINE, {}],
+      ] as const) {
+        await pool.query(
+          `INSERT INTO kamchatka_routes (id, ark_id, category, title, zone, is_visible, source_url, geometry, metadata)
+           VALUES ($1::uuid, $2::uuid, 'hiking', $3, 'southern', $4, $5, $6::jsonb, $7::jsonb)`,
+          [id, ark, title, visible, src, geometry && JSON.stringify(geometry), JSON.stringify(metadata)],
+        );
+      }
+      await pool.query(`UPDATE kamchatka_routes SET merged_into_id = $1::uuid WHERE id = $2::uuid`, [ID, COPY]);
+    });
+    afterAll(async () => {
+      await pool.query(`UPDATE kamchatka_routes SET merged_into_id = NULL WHERE id = $1::uuid`, [COPY]);
+      await pool.query(`DELETE FROM route_geometry_archive WHERE route_id = ANY($1::uuid[])`, [[ID, COPY, HIDDEN, DONOR]]);
+      await pool.query(`DELETE FROM kamchatka_routes WHERE id = ANY($1::uuid[])`, [[ID, COPY, HIDDEN, DONOR]]);
+    });
+    const ask = async (id: string) => (await pool.query(OFFLINE_BUNDLE_ROUTE_SQL, [id])).rows;
+
+    it('находит маршрут по номеру карточки и по своему; слитую копию не берёт', async () => {
+      for (const id of [CARD, ID]) expect((await ask(id)).map((r) => r.id)).toEqual([ID]);
+      expect(await ask(COPY)).toEqual([]);
+      const ready = await pool.query(`SELECT kr.title FROM kamchatka_routes kr ${ROUTE_BY_CARD_ID_WHERE_SQL}`, [CARD]);
+      expect(ready.rows).toEqual([{ title: 'Т Два номера' }]);
+    });
+
+    it('скрытый маршрут в пакет не утекает', async () => {
+      expect(await ask(HIDDEN)).toEqual([]);
+    });
+
+    it('своей линии нет — линия записи того же источника, как на карточке; отметка «не показывать» её снимает', async () => {
+      expect((await ask(CARD))[0].geometry).toEqual(LINE);
+      await pool.query(`UPDATE kamchatka_routes SET metadata = '{"line_source":"owner-decision"}' WHERE id = $1::uuid`, [ID]);
+      expect((await ask(CARD))[0].geometry).toBeNull();
     });
   });
 });
