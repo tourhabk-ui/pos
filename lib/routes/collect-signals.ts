@@ -32,6 +32,11 @@ import { PARK_STATUS_FRESH_HOURS, routeParkStatus, type ParkRouteStatus } from '
 import { roadAlertNamesRoute, routeRoadKind } from '@/lib/safety/road-route-alert';
 import { isInlandRoute, ROUTE_ARK_LOCATION_TYPE } from '@/lib/safety/marine-inland';
 import { extractTrackpoints } from '@/lib/routes/track';
+import { isMarineAlert } from '@/lib/safety/marine-alert';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
+import { kraiAvalancheKey } from '@/lib/safety/feed-filter';
+import { isVolcanoObservationStale } from '@/lib/services/safety/kvert-vona';
+import { kfegsIsFresh } from '@/lib/services/safety/volcano-scales';
 
 /** Минимальный контракт запроса — ровно то, что нужно сборщику. */
 export type QueryFn = <T>(sql: string, params: unknown[]) => Promise<{ rows: T[] }>;
@@ -131,7 +136,7 @@ interface AlertRow {
   /** Глубина очага (NUMERIC приходит строкой); у дорожных ограничений её нет. */
   depth_km?: string | number | null;
 }
-interface VolcanoRow { name: string; acc: string }
+interface VolcanoRow { name: string; acc: string; observed_at?: string | null; kfegs_color?: string | null; kfegs_date?: string | null }
 interface ClosureRow { name: string; reason: string | null }
 
 /** Опорные точки маршрута: он сам плюс его путевые точки. */
@@ -294,6 +299,9 @@ const SEVERITY_WHEN_UNSET = 1;
  * Сравнение по полному заголовку их не сводит, сравнение по началу — сводит.
  */
 function alertFingerprint(title: string): string {
+  // Одно лавинное объявление по краю в разных словах (#5108).
+  const avalanche = kraiAvalancheKey(title);
+  if (avalanche) return `лавины ${avalanche}`;
   return title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 60);
 }
 
@@ -377,12 +385,17 @@ async function loadAlerts(
     // Запросы идут по одному: оба — на одном `q`, а он может быть клиентом
     // транзакции (CLAUDE.md §4).
     const named = await loadNamedRoadAlerts(routeTitle, q);
-    // Порядок — важность, затем порядок запроса (свежесть): первой остаётся
+    // Порядок — важность, затем порядок запроса (свежесть), а морское — после
+    // сухопутного той же важности (#5106): маршрут у берега тревогу о море
+    // получает, но причиной «Осторожно» на суше стояла она, а не метель и
+    // лавины. Первой остаётся
     // самая тяжёлая копия дубля, а не случайная. Названное ограничение того же
     // текста идёт раньше зонального: оно не зональное.
     const merged = [...named, ...rows]
       .map((r, i) => ({ r, i }))
-      .sort((a, b) => (Number(b.r.severity ?? -1) - Number(a.r.severity ?? -1)) || a.i - b.i)
+      .sort((a, b) => (Number(b.r.severity ?? -1) - Number(a.r.severity ?? -1))
+        || Number(isMarineAlert(a.r.alert_type, a.r.title)) - Number(isMarineAlert(b.r.alert_type, b.r.title))
+        || a.i - b.i)
       .map(({ r }) => r);
     const seen = new Set<string>();
     const out: Array<{ title: string; severity: number; type: string | null; zonal: boolean }> = [];
@@ -435,7 +448,7 @@ async function loadVolcanoes(
   points: Array<{ lat: number; lng: number }>,
   routeDbId: string,
   q: QueryFn,
-): Promise<Array<{ name: string; acc: Acc }> | null> {
+): Promise<RouteSignals['volcanoes']> {
   if (points.length === 0) return null; // не от чего мерить — значит не знаем
   try {
     const lats = points.map((p) => p.lat);
@@ -444,9 +457,18 @@ async function loadVolcanoes(
       `WITH anchor AS (
          SELECT unnest($1::float8[]) AS lat, unnest($2::float8[]) AS lng
        )
-       SELECT DISTINCT p.name, vs.aviation_color_code AS acc
+       SELECT DISTINCT p.name, vs.aviation_color_code AS acc, vs.observed_at::text AS observed_at,
+              kb.color AS kfegs_color, kb.observed_date::text AS kfegs_date
          FROM volcano_status vs
          JOIN places p ON p.ark_id = vs.place_ark_id
+         -- Вторая шкала — только для слов (#5107): вердикт судит код KVERT.
+         LEFT JOIN LATERAL (
+           SELECT b.color, b.observed_date
+             FROM volcano_bulletin_kfegs b
+            WHERE b.place_ark_id = vs.place_ark_id
+            ORDER BY b.observed_date DESC
+            LIMIT 1
+         ) kb ON TRUE
         WHERE (
                 p.lat IS NOT NULL AND p.lng IS NOT NULL
                 AND EXISTS (
@@ -471,8 +493,13 @@ async function loadVolcanoes(
       name: r.name,
       // Неизвестный код не выдаём за зелёный: у него своё значение.
       acc: (allowed as string[]).includes(r.acc) ? (r.acc as Acc) : 'unassigned',
+      ...(isVolcanoObservationStale(r.observed_at) ? { accStale: true } : {}),
+      // Устаревшая сводка о сегодняшнем дне не говорит — её цвета нет.
+      ...(r.kfegs_color && r.kfegs_date && kfegsIsFresh(r.kfegs_date)
+        ? { kfegs: { color: r.kfegs_color, date: r.kfegs_date } } : {}),
     }));
-  } catch {
+  } catch (err) {
+    logSwallowedFailure('collect-signals', 'коды вулканов маршрута', err);
     return null;
   }
 }
