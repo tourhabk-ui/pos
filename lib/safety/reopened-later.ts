@@ -23,18 +23,19 @@ export const REOPENED_LATER_NOTE =
 const ROAD_WORD_RE = /движени|проезд|дорог|зимник|трасс|переправ/i;
 /** Имя с заглавной, через дефис — одним словом: «Усть-Камчатск» и «Усть-Большерецк» — разные места. */
 const NAME_RE = /[А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)*/g;
-/** Край целиком места не называет. */
-const WHOLE_REGION_RE = /^камчат/;
+/** Край целиком, ведомства и страна места на дороге не называют. */
+const NOT_A_PLACE_RE = /^(?:камчат|росси|минтур|минтранс|министерств|управлени|упрдор|автодор|госавто|росгидромет|гидромет|турпортал)/;
 const MIN_STEM = 4;
 
-/** Основы названных мест. Первое слово фразы с заглавной всегда — именем не считается. */
+/** Основы названных мест. Первое слово фразы и слово после двоеточия бывают с заглавной и без имени — их не считаем. */
 export function namedPlaceStems(title: string): string[] {
   const stems: string[] = [];
   for (const m of title.matchAll(NAME_RE)) {
     const before = title.slice(0, m.index).trimEnd();
-    if ((before === '' || /[.!?]$/.test(before)) && !m[0].includes('-')) continue;
-    const stem = stemRu(m[0].toLowerCase().replace(/ё/g, 'е'));
-    if (stem.length >= MIN_STEM && !WHOLE_REGION_RE.test(stem)) stems.push(stem);
+    if ((before === '' || /[.!?:]$/.test(before)) && !m[0].includes('-')) continue;
+    const word = m[0].toLowerCase().replace(/ё/g, 'е');
+    const stem = stemRu(word);
+    if (stem.length >= MIN_STEM && !NOT_A_PLACE_RE.test(word)) stems.push(stem);
   }
   return stems;
 }
