@@ -519,6 +519,16 @@ withPg('поиск маршрута по виду места пути', () => {
     }
   });
 
+  // Слой карты собран по places.id, а id выдачи — places.ark_id (#4941).
+  it('у места есть номер слоя карты, у маршрута его нет', async () => {
+    const { items } = await queryCatalog(schema.parse({ limit: '2000', hasCoords: 'true' }));
+    const { rows } = await pool.query<{ id: string; ark_id: string }>('SELECT id::text, ark_id::text FROM places WHERE is_visible AND merged_into_id IS NULL');
+    const places = items.filter((i) => i.kind === 'place');
+    expect(places.length).toBeGreaterThan(0);
+    for (const p of places) expect(p.placeId, p.title).toBe(rows.find((r) => r.ark_id === p.id)?.id);
+    expect(items.filter((i) => i.kind === 'route').every((i) => i.placeId === null)).toBe(true);
+  });
+
   it('вид, которого на пути нет, — пусто, а не всё подряд', async () => {
     expect(await titles({ place_type: 'geyser', hasCoords: 'true' })).toEqual({ titles: [], total: 0 });
   });

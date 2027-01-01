@@ -7,7 +7,7 @@
  * «Фильтры», а что из них действует, по ней не было видно.
  *
  * Запрос и фильтр — те же, что у карты: набрал здесь — видно там. «С турами»
- * и «Ближе ко мне» живут только в списке: в слое карты числа туров нет.
+ * — тоже (#4941); «Ближе ко мне» — порядок списка, карту он не меняет.
  * Нажатие на строку ведёт карту к месту и открывает его карточку, страница
  * не меняется.
  *
@@ -26,7 +26,7 @@ import { PlaceThumb } from '@/components/map/PlaceThumb';
 import { FoundTitle, PlaceFacts, PlacesNotFound, SearchReadingNote } from '@/components/map/MapSearchText';
 import { useOverlayEscape } from '@/hooks/use-modal-dialog';
 import { plural } from '@/lib/home/data-freshness';
-import { offersFirst } from '@/lib/map/place-list-order';
+import { hasTours, offersFirst } from '@/lib/map/place-list-order';
 import {
   MAP_LIST_BATCH_SIZE, MCHS_TOP16_CAPTION,
   buildKuzmichAreaHref, formatPresetLabels, formatShowMoreLabel,
@@ -65,6 +65,9 @@ export interface MobilePlacesSheetProps {
   onSearchChange: (q: string) => void;
   activeFilter: string;
   top16Active: boolean;
+  /** «С турами» — общий отбор страницы; `places` приходят до него. */
+  withTours: boolean;
+  onWithTours: (on: boolean) => void;
   categoryOptions: readonly MapCategoryOption[];
   onSelectPreset: (preset: 'on_route' | 'all' | 'top16') => void;
   onSelectCategory: (id: string) => void;
@@ -98,7 +101,7 @@ function chipClass(on: boolean): string {
 }
 
 export function MobilePlacesSheet({
-  places, allCount, onRouteCount, loading, search, start, onSearchFocus, routesKnown, anyWidth = false, searchQuery, onSearchChange, activeFilter, top16Active,
+  places, allCount, onRouteCount, loading, search, start, onSearchFocus, routesKnown, anyWidth = false, searchQuery, onSearchChange, activeFilter, top16Active, withTours, onWithTours,
   categoryOptions, onSelectPreset, onSelectCategory, distanceTo, onPick, onClose, size, onSize, onHeight,
 }: MobilePlacesSheetProps) {
   const rootRef = useRef<HTMLDivElement>(null);
@@ -132,7 +135,6 @@ export function MobilePlacesSheet({
   const [moreOpen, setMoreOpen] = useState(false);
   // Курсор в пустом поле: вместо списка — недавние, виды и ближайшие.
   const [starting, setStarting] = useState(false);
-  const [withTours, setWithTours] = useState(false);
   const [nearest, setNearest] = useState(false);
 
   const query = searchQuery.trim();
@@ -142,9 +144,9 @@ export function MobilePlacesSheet({
   const [batch, setBatch] = useState({ key: listKey, count: MAP_LIST_BATCH_SIZE });
   const shown = batch.key === listKey ? batch.count : MAP_LIST_BATCH_SIZE;
 
-  const toursCount = useMemo(() => places.filter((p) => (p.placeTours ?? 0) > 0).length, [places]);
+  const toursCount = useMemo(() => places.filter(hasTours).length, [places]);
   const { list, order } = useMemo<{ list: readonly SheetPlace[]; order: string }>(() => {
-    const kept = withTours ? places.filter((p) => (p.placeTours ?? 0) > 0) : places;
+    const kept = withTours ? places.filter(hasTours) : places;
     if (sortNear && distanceTo) {
       return { list: kept.map((p) => ({ p, d: distanceTo(p) })).sort((a, b) => a.d - b.d).map((x) => x.p), order: 'Ближайшие к вам — первыми' };
     }
@@ -190,7 +192,7 @@ export function MobilePlacesSheet({
     setMoreOpen(false);
     setStarting(false);
     onSearchChange('');
-    setWithTours(false);
+    onWithTours(false);
     onSelectPreset('all');
   };
 
@@ -287,7 +289,7 @@ export function MobilePlacesSheet({
           <button type="button" aria-pressed={isOn('all') && !withTours} onClick={reset} className={chipClass(isOn('all') && !withTours)}>{presets.all}</button>
           {routesKnown && <button type="button" aria-pressed={isOn('on_route')} onClick={() => pickPreset('on_route')} className={chipClass(isOn('on_route'))}>{presets.onRoute}</button>}
           {(toursCount > 0 || withTours) && (
-            <button type="button" aria-pressed={withTours} onClick={() => { setStarting(false); setWithTours((v) => !v); }} className={chipClass(withTours)}>
+            <button type="button" aria-pressed={withTours} onClick={() => { setStarting(false); onWithTours(!withTours); }} className={chipClass(withTours)}>
               {`С турами · ${toursCount}`}
             </button>
           )}

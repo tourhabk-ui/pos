@@ -68,6 +68,7 @@ import { MapFocusNotice } from '@/components/map/MapFocusNotice';
 import { MapFallbackNotice, type MapUnavailableReason } from '@/components/map/MapFallbackNotice';
 import { MapCategoryOptions } from '@/components/map/MapCategoryOptions';
 import { useBackToClose } from '@/hooks/use-back-to-close';
+import { MapToursToggle } from '@/components/map/MapToursToggle';
 import { MobilePlacesSheet, type SheetSize } from '@/components/map/MobilePlacesSheet';
 import type { VedarMapHandle } from '@/components/shared/VedarMap';
 import type { LeafletZoomHandle } from '@/components/shared/LeafletMap';
@@ -87,6 +88,7 @@ import {
   formatPresetLabels,
   mapCategoryLabel,
 } from '@/lib/map/v2-helpers';
+import { hasTours } from '@/lib/map/place-list-order';
 
 const LeafletMap = dynamic(() => import('@/components/shared/LeafletMap'), {
   ssr: false,
@@ -166,6 +168,8 @@ const OVERVIEW_ZOOM_LEAFLET = OVERVIEW_ZOOM + 1;
 
 interface RoutePoint {
   id: string;
+  /** Номер места в слое карты (places.id); нет — слой собран по `id` (офлайн-кэш). */
+  placeId?: string | null;
   title: string;
   locationType: string | null;
   activityType: string | null;
@@ -316,6 +320,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   // Место по ссылке открывается тем же листом, что и тап по карте.
   // Список «Топ-16 МЧС» над картой и ручка своей карты, чтобы подвинуть центр к выбранному месту.
   const [top16Open, setTop16Open] = useState(false);
+  const [withTours, setWithTours] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   // Запрос, который человек попросил искать как набран.
@@ -645,8 +650,9 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
         if (!data.success) return;
         const points: RoutePoint[] = (data.data ?? [])
           .filter((r: { lat: number | null; lng: number | null }) => r.lat != null && r.lng != null)
-          .map((r: { id: string; title: string; locationType: string | null; activityType: string | null; lat: number; lng: number; description: string; volcanoStatus?: string | null; geometry?: MapMarkerGeometry | null; isOpen?: boolean | null; parkClosure?: string | null; onRoute?: boolean | null; urlSlug?: string | null; placeTours?: number | null; aliases?: string[] | null; imageUrl?: string | null }) => ({
+          .map((r: { id: string; title: string; locationType: string | null; activityType: string | null; lat: number; lng: number; description: string; volcanoStatus?: string | null; geometry?: MapMarkerGeometry | null; isOpen?: boolean | null; parkClosure?: string | null; onRoute?: boolean | null; urlSlug?: string | null; placeTours?: number | null; aliases?: string[] | null; imageUrl?: string | null; placeId?: string | null }) => ({
             id:           r.id,
+            placeId:      r.placeId ?? null,
             title:         r.title,
             locationType:  r.locationType ?? 'other',
             activityType:  r.activityType ?? null,
@@ -696,8 +702,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     ? 'all'
     : activeFilter;
 
-  const quakesMode = filterNow === QUAKES_FILTER;
-  const filtered = useMemo(() =>
+  const quakesMode = filterNow === QUAKES_FILTER && !top16Open;
+  const byKind = useMemo(() =>
     filterNow === QUAKES_FILTER
       ? []
       : filterNow === 'all'
@@ -708,6 +714,31 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
           ? allRoutes.filter(r => r.activityType === filterNow.slice(9))
           : allRoutes.filter(r => placeMatchesFilter(r.locationType, filterNow)),
   [allRoutes, filterNow]);
+  const top16Places = useMemo(() => {
+    const bySlug = new Map(allRoutes.map((p) => [p.urlSlug, p] as const));
+    return MCHS_TOP16_PLACES.flatMap((m) => bySlug.get(m.slug) ?? []);
+  }, [allRoutes]);
+  // Отбор один на список и на точки карты (#4941): «С турами» и «Топ-16 МЧС»
+  // сужали только список, а на карте оставались все места. Числа туров не
+  // прочитались ни у одного места — «С турами» не действует (§4.0).
+  const withToursNow = withTours && allRoutes.some(hasTours);
+  const beforeTours = top16Open ? top16Places : byKind;
+  const filtered = useMemo(() => (withToursNow ? beforeTours.filter(hasTours) : beforeTours), [withToursNow, beforeTours]);
+  const toursCount = useMemo(() => beforeTours.filter(hasTours).length, [beforeTours]);
+  // Слой своей карты ни туров, ни «Топ-16» не знает — ему уходит список мест.
+  const layerOnly = useMemo(
+    () => (withToursNow || top16Open ? filtered.map((p) => p.placeId ?? p.id) : null),
+    [withToursNow, top16Open, filtered],
+  );
+  const layerKind = filterNow !== 'all' && filterNow !== QUAKES_FILTER && !top16Open && !filterNow.startsWith('activity:') ? filterNow : null;
+
+  // Номер места в слое и в списке — разные (places.id и places.ark_id): без
+  // перевода точка и строка не узнавали друг друга, а карточка по нажатию на
+  // точку открывалась без описания и без закрытия из списка.
+  const layerIdOf = useCallback((id: string) => allRoutes.find((p) => p.id === id)?.placeId ?? id, [allRoutes]);
+  const listIdOf = useCallback((id: string) => allRoutes.find((p) => p.placeId === id)?.id ?? id, [allRoutes]);
+  const handleLayerPlaceClick = useCallback((hit: VedarMapPlaceHit) => setVedarPlaceHit({ ...hit, id: listIdOf(hit.id) }), [listIdOf]);
+  const handleLayerPlaceHover = useCallback((id: string | null) => setHoveredPlaceId(id === null ? null : listIdOf(id)), [listIdOf]);
 
   const countFor = useCallback((id: string) => {
     if (id === 'all') return allRoutes.length;
@@ -726,15 +757,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   );
   const visibleListPlaces = useMemo<RoutePoint[]>(() => {
     if (found) return found.hits.map(({ place, alias }) => (alias ? { ...place, foundAs: alias } : place));
-    if (!top16Open) return filtered;
-    const bySlug = new Map<string, RoutePoint>();
-    for (const p of allRoutes) {
-      if (p.urlSlug) bySlug.set(p.urlSlug, p);
-    }
-    return MCHS_TOP16_PLACES
-      .map((m) => bySlug.get(m.slug))
-      .filter((p): p is RoutePoint => Boolean(p));
-  }, [allRoutes, filtered, top16Open, found]);
+    return filtered;
+  }, [filtered, found]);
 
   const reading = found?.reading ?? null;
   const aliasesKnown = useMemo(() => allRoutes.some((r) => (r.aliases?.length ?? 0) > 0), [allRoutes]);
@@ -749,8 +773,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   }), [reading, catalog, asTyped, aliasesKnown, searchQuery]);
 
   const sheetPlaces = useMemo(
-    () => visibleListPlaces.map((p) => ({ ...p, notice: p.restrictions?.[0] ?? p.parkClosure ?? null })),
-    [visibleListPlaces],
+    () => (found ? visibleListPlaces : beforeTours).map((p) => ({ ...p, notice: p.restrictions?.[0] ?? p.parkClosure ?? null })),
+    [found, visibleListPlaces, beforeTours],
   );
   const distanceTo = useMemo(
     () => (showMyLocation && userPos ? (p: MapPanelPlace) => haversineDistance(userPos.lat, userPos.lng, p.lat, p.lng) : null),
@@ -767,7 +791,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   }, [countFor, quakesState]);
 
   // Запрос — не фильтр: он ищет по всем местам и в счётчик фильтров не входит.
-  const activeFilterCount = top16Open || filterNow !== 'all' ? 1 : 0;
+  const activeFilterCount = (top16Open || filterNow !== 'all' ? 1 : 0) + (withToursNow ? 1 : 0);
 
   const handleSelectPreset = useCallback((preset: 'on_route' | 'all' | 'top16') => {
     if (preset === 'top16') {
@@ -775,6 +799,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       return;
     }
     setTop16Open(false);
+    if (preset === 'all') setWithTours(false);
     setActiveFilter(preset === 'on_route' ? ON_ROUTE_FILTER : 'all');
   }, []);
 
@@ -806,10 +831,10 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   // Находку фильтр прятать не должен: он снимается, если места в нём нет.
   const handlePickFound = useCallback((pt: MapPanelPlace) => {
     setSearchOpen(false);
-    if (!filtered.some((p) => p.id === pt.id)) setActiveFilter('all');
+    if (!filtered.some((p) => p.id === pt.id)) handleSelectPreset('all');
     setRecentPlaces(addRecentPlace(readRecentPlaces(), pt));
     handleFocusPanelPlace(pt);
-  }, [filtered, handleFocusPanelPlace]);
+  }, [filtered, handleSelectPreset, handleFocusPanelPlace]);
 
   const showSearch = useCallback(() => {
     setRecentPlaces(readRecentPlaces());
@@ -950,6 +975,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       onSearchChange={setSearchQuery}
       activeFilter={filterNow}
       top16Active={top16Open}
+      withTours={withToursNow}
+      onWithTours={setWithTours}
       categoryOptions={categoryOptions}
       onSelectPreset={handleSelectPreset}
       onSelectCategory={handleSelectCategory}
@@ -1345,11 +1372,12 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                         showUserLocation={false}
                         packs={regionPacks}
                         baseRegion={OVERVIEW_ID}
-                        onPlaceClick={setVedarPlaceHit}
+                        onPlaceClick={handleLayerPlaceClick}
                         onControls={handleMapControls}
                         quakes={quakesMode ? quakes : undefined}
                         onQuakeClick={setQuakeHit}
-                        placesFilter={filterNow !== 'all' && !quakesMode && !filterNow.startsWith('activity:') ? filterNow : null}
+                        placesFilter={layerKind}
+                      placesOnly={layerOnly}
                         placesVisible={!quakesMode}
                         onDiagnostic={setMapDiag}
                         onUnavailable={setVedarFailure}
@@ -1425,6 +1453,9 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               onSearchChange={setSearchQuery}
               activeFilter={filterNow}
               top16Active={top16Open}
+              withTours={withToursNow}
+              toursCount={toursCount}
+              onWithTours={(on) => { setSearchQuery(''); setWithTours(on); }}
               onSelectPreset={handleSelectPreset}
               onSelectCategory={handleSelectCategory}
               categoryOptions={categoryOptions}
@@ -1481,18 +1512,19 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                       showZoomButtons={false}
                       packs={regionPacks}
                       baseRegion={OVERVIEW_ID}
-                      onPlaceClick={setVedarPlaceHit}
+                      onPlaceClick={handleLayerPlaceClick}
                       onControls={handleMapControls}
                       clusterPlaces
-                      highlightPlaceId={hoveredPlaceId}
-                      onPlaceHover={handlePlaceHover}
+                      highlightPlaceId={hoveredPlaceId === null ? null : layerIdOf(hoveredPlaceId)}
+                      onPlaceHover={handleLayerPlaceHover}
                       baseLayer={baseLayer}
                       onSatelliteError={handleSatelliteError}
                       quakes={showEarthquakesOverlay ? quakes : undefined}
                       onQuakeClick={setQuakeHit}
                       closurePoints={overlays.mchsClosures ? closurePoints : undefined}
                       top16Points={overlays.mchsTop16 ? top16Points : undefined}
-                      placesFilter={filterNow !== 'all' && !quakesMode && !filterNow.startsWith('activity:') ? filterNow : null}
+                      placesFilter={layerKind}
+                      placesOnly={layerOnly}
                       placesVisible={!quakesMode}
                       onDiagnostic={setMapDiag}
                       onUnavailable={setVedarFailure}
@@ -1612,7 +1644,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                         type="button"
                         onClick={() => { handleSelectPreset('all'); setMobileFiltersOpen(false); }}
                         className={`min-h-[44px] px-1 py-1.5 rounded-lg text-[11px] font-semibold leading-tight text-center whitespace-nowrap tabular-nums border ${
-                          !top16Open && filterNow === 'all'
+                          !top16Open && filterNow === 'all' && !withToursNow
                             ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
                             : 'bg-[var(--bg-primary)] text-[var(--text-primary)] border-[var(--border)]'
                         }`}
@@ -1644,6 +1676,9 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                         <MapCategoryOptions options={categoryOptions} loading={loading} />
                       </select>
                     </div>
+                    {(toursCount > 0 || withToursNow) && (
+                      <MapToursToggle on={withToursNow} count={toursCount} onChange={(on) => { setSearchQuery(''); setWithTours(on); setMobileFiltersOpen(false); }} />
+                    )}
                   </div>
                 )}
               </div>

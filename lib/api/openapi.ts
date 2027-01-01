@@ -138,6 +138,7 @@ export function buildOpenApiDocument(base: string): Json {
         parkClosure: nullable('string', { description: 'Только у kind=place: маршруты парка, где стоит место, закрыты — словами. null — закрытия не знаем, а не «парк открыт»' }),
         lineGrade: nullable('string', { enum: ['surveyed', 'sketch', 'unknown', 'points_only', 'none', null], description: 'Только у kind=route: откуда линия' }),
         onRoute: nullable('boolean', { description: 'Только у kind=place' }),
+        placeId: nullable('string', { description: 'Только у kind=place: номер места в слое карты; `id` у места другой' }),
         zone: nullable('string', { description: 'Зона записи в базе: avachinsky, western, eastern, northern или метка района вне них; null — не записана' }),
       },
     },

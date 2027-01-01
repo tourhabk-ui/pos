@@ -43,16 +43,18 @@ export interface PlaceCollection {
 }
 
 /** Тот же отбор, что applyPlacesFilter делает выражением слоя. */
-export function placeFeatureMatches(props: Record<string, unknown> | null, filter: string | null | undefined): boolean {
+export function placeFeatureMatches(props: Record<string, unknown> | null, filter: string | null | undefined, only?: ReadonlySet<string> | null): boolean {
+  if (only && !only.has(String(props?.id))) return false;
   if (!filter) return true;
   if (filter === ON_ROUTE_FILTER) return props?.on_route === true;
   const kind = props?.kind;
   return placeMatchesFilter(typeof kind === 'string' ? kind : null, filter);
 }
 
-export function filterPlaceCollection(data: PlaceCollection, filter: string | null | undefined): PlaceCollection {
-  if (!filter) return data;
-  return { type: 'FeatureCollection', features: data.features.filter((f) => placeFeatureMatches(f.properties, filter)) };
+export function filterPlaceCollection(data: PlaceCollection, filter: string | null | undefined, only?: readonly string[] | null): PlaceCollection {
+  if (!filter && !only) return data;
+  const ids = only ? new Set(only) : null;
+  return { type: 'FeatureCollection', features: data.features.filter((f) => placeFeatureMatches(f.properties, filter, ids)) };
 }
 
 export function isPlaceCollection(value: unknown): value is PlaceCollection {

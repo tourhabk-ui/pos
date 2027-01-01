@@ -388,6 +388,11 @@ export interface CatalogItem {
    */
   onRoute: boolean | null;
   /**
+   * Номер места в слое карты (`places.id`): слой собран по нему, а `id` выдачи
+   * у места — `places.ark_id`. null — не место.
+   */
+  placeId: string | null;
+  /**
    * Зона записи как она стоит в базе (kamchatka_routes.zone / places.zone):
    * одна из четырёх зон планировщика или метка района вне них
    * (`krai_koryak`, `kuril_north`…); null — не записана. Добавлено 22.10 для
@@ -757,6 +762,9 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
             WHERE pp.ark_id = ark.id AND ${placeOnLiveRouteSql('pp.id')}
          ) END AS on_route,
          CASE WHEN ark.kind = 'place' THEN (
+           SELECT p_lay.id::text FROM places p_lay WHERE p_lay.ark_id = ark.id
+         ) END AS place_id,
+         CASE WHEN ark.kind = 'place' THEN (
            SELECT NULLIF(btrim(p_acc.access_info), '')
              FROM places p_acc
             WHERE p_acc.ark_id = ark.id
@@ -879,6 +887,7 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
           )
         : null,
       onRoute: r.on_route == null ? null : Boolean(r.on_route),
+      placeId: (r.place_id as string | null) ?? null,
       zone:    typeof r.zone === 'string' && r.zone.trim() !== '' ? r.zone.trim() : null,
       accessInfo: typeof r.access_info === 'string' && r.access_info.trim() !== '' ? r.access_info.trim() : null,
     };
