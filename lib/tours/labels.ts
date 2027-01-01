@@ -84,6 +84,22 @@ export function activitySpellings(activity: string): string[] {
   return [canon, ...Object.keys(ACTIVITY_ALIASES).filter((k) => ACTIVITY_ALIASES[k] === canon)];
 }
 
+/** Категории маршрутов, у которых занятие названо другим словом, чем в словаре. */
+const ACTIVITY_ROUTE_CATEGORIES: Record<string, string[]> = {
+  thermal:   ['hot_spring'],
+  boat_trip: ['sea_cruise'],
+};
+
+/**
+ * Категории, по которым маршрут БЕЗ записанного занятия относится к виду.
+ * Плитка каталога в этом случае подписана категорией, и фильтр обязан искать
+ * так же: 01.01 «Треккинг» находил 83 маршрута, а ещё 193 с той же подписью
+ * на плитке терял.
+ */
+export function activityRouteCategories(activity: string): string[] {
+  return [...activitySpellings(activity), ...(ACTIVITY_ROUTE_CATEGORIES[canonicalActivity(activity)] ?? [])];
+}
+
 /**
  * Подпись вида, только если вид есть в словаре; неизвестный ключ — null, а
  * не служебное слово («horseback» стояло сырым в календаре, 16.11).
