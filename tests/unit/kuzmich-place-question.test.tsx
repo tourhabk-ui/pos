@@ -61,9 +61,10 @@ describe('текст вопроса', () => {
 });
 
 describe('страница /kuzmich с контекстом места', () => {
-  function stubFetch(place: unknown) {
+  function stubFetch(place: unknown, history: Array<{ role: string; content: string }> = []) {
     const posts: string[] = [];
     vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (String(url).startsWith('/api/ai/chat?sessionId=')) return Promise.resolve(new Response(JSON.stringify({ data: { messages: history } })));
       if (String(url).startsWith('/api/places/')) return Promise.resolve(new Response(JSON.stringify(place)));
       if (init?.method === 'POST' && String(url).startsWith('/api/ai/chat')) {
         posts.push(JSON.parse(String(init.body)).message);
@@ -87,6 +88,22 @@ describe('страница /kuzmich с контекстом места', () => {
     await waitFor(() => expect(posts).toEqual([`О месте «Узон»: ${Q_PERMIT}`]));
     expect(await screen.findByText('Да, нужен пропуск.')).toBeTruthy();
     expect(screen.queryByText('Вопрос о месте: Узон')).toBeNull();
+  });
+
+  it('сохранённая история разговора не прячет место: свой вопрос уходит с именем', async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    window.history.replaceState(null, '', `/kuzmich?context=place&id=${ID}`);
+    const posts = stubFetch(
+      { success: true, data: { name: 'Узон', eco: null, lat: 54.5, lng: 160, tours: [] } },
+      [{ role: 'user', content: 'Прошлый вопрос' }, { role: 'assistant', content: 'Прошлый ответ' }],
+    );
+    render(<KuzmichClient />);
+    expect(await screen.findByText('Прошлый ответ')).toBeTruthy();
+    expect(await screen.findByText('Вопрос о месте: Узон')).toBeTruthy();
+    const box = screen.getByPlaceholderText(/Спросите про тур/);
+    fireEvent.change(box, { target: { value: 'Как туда добраться?' } });
+    fireEvent.keyDown(box, { key: 'Enter' });
+    await waitFor(() => expect(posts).toEqual(['О месте «Узон»: Как туда добраться?']));
   });
 
   it('место не найдено — обычный чат с быстрыми запросами', async () => {

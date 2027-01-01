@@ -489,19 +489,27 @@ export default function KuzmichClient() {
 
   // Вопрос о месте с карточки (#5035): /kuzmich?context=place&id=…. Имя и
   // готовые вопросы — с сервера по id; не нашлось место — обычный чат.
+  // Строка показывается и поверх сохранённой истории разговора: турист пришёл
+  // с карточки места сейчас, и вопрос — об этом месте (ревью #5047).
   const [placeCtx, setPlaceCtx] = useState<{ name: string; chips: string[] } | null>(null);
+  // Пока место читается, общие быстрые запросы не показываются: нажатие в
+  // этот миг начало бы разговор без места (ревью #5047).
+  const [placePending, setPlacePending] = useState(false);
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const id = parsePlaceContext(new URL(window.location.href).searchParams);
     if (!id) return;
     let cancelled = false;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- адрес читается только в браузере
+    setPlacePending(true);
     fetch(`/api/places/${encodeURIComponent(id)}?view=0`)
       .then((r) => r.json())
       .then((body: unknown) => {
         const card = placeCardFromResponse(body);
         if (!cancelled && card) setPlaceCtx({ name: card.name, chips: placeQuestionChips(card) });
       })
-      .catch((err: unknown) => reportClientError('error', err));
+      .catch((err: unknown) => reportClientError('error', err))
+      .finally(() => { if (!cancelled) setPlacePending(false); });
     return () => { cancelled = true; };
   }, []);
 
@@ -667,11 +675,12 @@ export default function KuzmichClient() {
 
   const hasMessages = messages.length > 0;
   const voiceNote = voice.listening || input.trim() ? null : voice.problem;
-  // Первый вопрос из контекста места уходит с именем места; дальше имя уже
-  // в истории разговора, и строка «Вопрос о месте» убирается.
+  // Первый вопрос после прихода с карточки места уходит с именем места; дальше
+  // имя уже в истории разговора, и строка «Вопрос о месте» убирается.
   const sendTyped = (text: string) => {
-    if (placeCtx && !hasMessages && text.trim()) {
-      const msg = placeQuestionMessage(placeCtx.name, text);
+    // Фото без подписи тоже вопрос о месте: send подставил бы «Что на этом фото?» без имени.
+    if (placeCtx && (text.trim() || imageFileRef.current)) {
+      const msg = placeQuestionMessage(placeCtx.name, text.trim() || 'Что на этом фото?');
       setPlaceCtx(null);
       void send(msg);
       return;
@@ -806,8 +815,8 @@ export default function KuzmichClient() {
 
         {/* Чипы — до первого сообщения, под полем ввода. На телефоне — первые
             четыре, с sm: — все восемь. */}
-        {!hasMessages && placeCtx && (
-          <div className="order-4 p-5 flex-1 flex flex-col" data-kuzmich-place>
+        {placeCtx && (
+          <div className={`order-4 p-5 flex flex-col${hasMessages ? '' : ' flex-1'}`} data-kuzmich-place>
             <h2 className="text-sm font-semibold text-[var(--text-primary)] text-center text-balance">Вопрос о месте: {placeCtx.name}</h2>
             {placeCtx.chips.length > 0 && (
               <div className="mt-3 flex flex-wrap justify-center gap-2">
@@ -824,7 +833,7 @@ export default function KuzmichClient() {
             </p>
           </div>
         )}
-        {!hasMessages && !placeCtx && (
+        {!hasMessages && !placeCtx && !placePending && (
           <div className="order-4 p-5 flex-1 flex flex-col">
             <p className="text-xs text-[var(--text-muted)] mb-3 text-center">Быстрые запросы:</p>
             <div className="flex flex-wrap justify-center gap-2">
