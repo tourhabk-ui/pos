@@ -16,8 +16,8 @@
  *   - выключили или удалили карту, пока она качается, — закачка останавливается.
  */
 import type { RegionPack } from '@/lib/map/field-base-map';
-import { deletePackUrls, otherPackHolders, packSample, releasablePackUrls, savedRouteMaps } from '@/lib/offline/pack-ownership';
-import { missingFromCache } from '@/lib/offline/map-freshness';
+import { otherPackHolders, packSample, releasablePackUrls, savedRouteMaps } from '@/lib/offline/pack-ownership';
+import { deletePackUrls, missingFromCache } from '@/lib/offline/pack-cache';
 import { topUpPacks } from '@/lib/offline/pack-topup';
 import { routeFactsKey, saveRouteFacts } from '@/lib/offline/route-facts';
 import { planRouteMap } from '@/lib/offline/route-map-save';

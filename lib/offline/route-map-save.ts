@@ -20,6 +20,7 @@
  * «сохранилось» (§4.0).
  */
 import { planPackFiles, type PackFile } from '@/lib/offline/pack-files';
+import { filesToFetch, missingFromCache } from '@/lib/offline/pack-cache';
 import { measurePackFiles, downloadPackFiles, totalMb, type PackDownloadResult } from '@/lib/offline/pack-download';
 import { savedMapKey, requestPersistentStorage, SAVED_PROBE_SIZE, type SavedMapRecord } from '@/lib/offline/saved-map';
 import { packSample } from '@/lib/offline/pack-ownership';
@@ -223,34 +224,42 @@ export async function saveRouteMap(
   plan: RouteMapPlan,
   onProgress: (p: RouteMapProgress) => void,
 ): Promise<RouteMapSaveResult> {
-  const room = await preparePackStorage(plan.mb);
+  // Клетка весит до 120 МБ: соседний маршрут и скачанный регион за неё уже заплатили.
+  const todo = await filesToFetch(plan.files);
+  const { mb } = totalMb(todo.map((f) => ({ ...f, status: null })));
+  const room = await preparePackStorage(mb);
   if (!room.ok) return room;
   const { persisted } = room;
   try {
-    const byMb = plan.mb > 0;
-    onProgress(byMb ? { done: 0, total: plan.mb, unit: 'МБ' } : { done: 0, total: plan.tiles, unit: 'файлов' });
-    const res = await downloadPackFiles(plan.files, (p) => {
+    const byMb = mb > 0;
+    onProgress(byMb ? { done: 0, total: mb, unit: 'МБ' } : { done: 0, total: todo.length, unit: 'файлов' });
+    const res = await downloadPackFiles(todo, (p) => {
       onProgress(byMb
-        ? { done: Math.min(plan.mb, Math.floor(p.bytesDone / 1e6)), total: plan.mb, unit: 'МБ' }
+        ? { done: Math.min(mb, Math.floor(p.bytesDone / 1e6)), total: mb, unit: 'МБ' }
         : { done: p.done, total: p.total, unit: 'файлов' });
     });
-    if (res.failed.length > 0) {
+    // Сверка в конце, по кэшу: пока качали, общую клетку могли удалить вместе
+    // с соседней картой, а этой записи, которая её держит, ещё не было.
+    const gone = (await missingFromCache(plan.files))?.missing ?? [];
+    const failed = [...res.failed, ...gone.filter(f => !res.failed.some(r => r.url === f.url))
+      .map(f => ({ url: f.url, kind: f.kind, why: 'файл удалён из телефона во время сохранения' }))];
+    if (failed.length > 0) {
       console.error('[field-pack] не легли файлы карты, маршрут', routeId,
-        res.failed.map(f => `${f.kind}: ${f.why}`).join('; '));
+        failed.map(f => `${f.kind}: ${f.why}`).join('; '));
     }
-    if (res.saved === 0) {
-      return { ok: false, error: `Карта не сохранилась: ${res.failed[0]?.why ?? 'причина неизвестна'}` };
+    if (plan.files.length > 0 && failed.length === plan.files.length) {
+      return { ok: false, error: `Карта не сохранилась: ${failed[0]?.why ?? 'причина неизвестна'}` };
     }
-    const warning = res.failed.length > 0
-      ? `Сохранено ${res.saved} из ${plan.tiles} файлов карты — не легли: `
-        + res.failed.map(f => f.kind).join(', ') + '. Повторите, пока есть связь'
+    const warning = failed.length > 0
+      ? `Сохранено ${plan.tiles - failed.length} из ${plan.tiles} файлов карты — не легли: `
+        + failed.map(f => f.kind).join(', ') + '. Повторите, пока есть связь'
       : null;
     const rec: SavedMapRecord = {
-      at: Date.now(), tiles: plan.tiles, mb: Math.round(res.bytes / 1e6) || plan.mb,
+      at: Date.now(), tiles: plan.tiles, mb: (todo.length === plan.files.length && Math.round(res.bytes / 1e6)) || plan.mb,
       zooms: plan.zooms, droppedZooms: plan.dropped,
       coverage: plan.coverage, bufferKm: plan.bufferKm, persisted,
       sampleUrls: packSample(plan.urls, SAVED_PROBE_SIZE),
-      failedFiles: res.failed.length,
+      failedFiles: failed.length,
     };
     // Приватный режим отказывает в записи, а карта при этом уже сохранена —
     // пугать этим человека нечем.
@@ -258,7 +267,7 @@ export async function saveRouteMap(
     // Факты — вместе с картой: по ним Кузьмич отвечает без сети. Не легли —
     // карта всё равно сохранена, причина уже в логе.
     if (plan.facts) saveRouteFacts(plan.facts);
-    return { ok: true, rec, persisted, failed: res.failed, warning };
+    return { ok: true, rec, persisted, failed, warning };
   } catch (err) {
     // Пустой catch превращал поломку в «ничего не случилось», что перед
     // выходом в поле дороже.
