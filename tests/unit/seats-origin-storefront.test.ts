@@ -164,7 +164,8 @@ describe('календарь /calendar', () => {
       return Promise.resolve({ rows: [] });
     });
     const body = await (await monthRoute(req('http://localhost/api/availability?month=2099-07'))).json() as { days: Array<{ date: string; freeSlots: number | null }> };
-    expect(body.days.map((d) => [d.date, d.freeSlots])).toEqual([['2099-07-18', null], ['2099-07-19', 4]]);
+    expect(body.days.map((d) => d.date)).toEqual(['2099-07-18', '2099-07-19']);
+    for (const d of body.days) expect(d).not.toHaveProperty('freeSlots');
     expect(JSON.stringify(body)).not.toContain(String(VEDAR_N + 4));
     expect(String(h.pool.mock.calls[0]![0])).toMatch(/BOOL_OR\(ta\.slots_origin IS NOT DISTINCT FROM 'platform_capacity'\)/);
   });
@@ -186,11 +187,16 @@ describe('календарь /calendar', () => {
     };
     const t1 = body.tours.find((t) => t.tourId === 1)!;
     const t2 = body.tours.find((t) => t.tourId === 2)!;
-    expect([t1.availableSlots, t1.bookedSlots, t1.freeSlots]).toEqual([null, null, null]);
+    for (const t of [t1, t2]) {
+      for (const key of ['availableSlots', 'bookedSlots', 'freeSlots', 'maxParticipants', 'minParticipants', 'groupSizeUnlimited']) {
+        expect(t).not.toHaveProperty(key);
+      }
+    }
+    expect(t1).toHaveProperty('availabilityLevel', null);
     expect(t1.vedarSeats).toEqual({ tag: VEDAR_SEATS_TAG, dateNote: VEDAR_SEATS_DATE_TEXT });
-    expect(t1.maxParticipants).toBe(12);
+    expect(t1).not.toHaveProperty('maxParticipants');
     expect(JSON.stringify(t1)).not.toMatch(new RegExp(`\\b(${VEDAR_N}|${VEDAR_N - 2})\\b`));
-    expect([t2.availableSlots, t2.bookedSlots, t2.freeSlots]).toEqual([10, 2, 8]);
+    expect(t2).toHaveProperty('availabilityLevel', 'many');
     expect(t2.vedarSeats).toBeNull();
     expect(t1.bookingVedarSeats).toEqual({ dateNote: VEDAR_SEATS_DATE_TEXT, dates: ['2099-07-18', '2099-07-20'] });
     expect(t2.bookingVedarSeats).toEqual({ dateNote: VEDAR_SEATS_DATE_TEXT, dates: ['2099-07-25'] });
@@ -232,11 +238,12 @@ describe('/api/tours/[id]/availability', () => {
     const res = await tourAvailability(req('http://localhost/api/tours/51/availability?startDate=2099-07-18&endDate=2099-07-20'), { params: Promise.resolve({ id: '51' }) });
     const body = await res.json() as { data: { availability: Array<{ date: string; available: boolean; spotsLeft: number | null; seatsNote?: string }> } };
     const by = new Map(body.data.availability.map((a) => [a.date, a]));
-    expect(by.get('2099-07-18')).toMatchObject({ available: true, spotsLeft: null, seatsNote: VEDAR_SEATS_TAG });
+    expect(by.get('2099-07-18')).toMatchObject({ available: true, seatsNote: VEDAR_SEATS_TAG });
     // Дата оператора и дата без строки календаря — прежнее правило, без пометки.
-    expect(by.get('2099-07-19')).toMatchObject({ available: true, spotsLeft: VEDAR_N });
+    expect(by.get('2099-07-19')).toMatchObject({ available: true });
     expect(by.get('2099-07-19')!.seatsNote).toBeUndefined();
-    expect(by.get('2099-07-20')).toMatchObject({ available: true, spotsLeft: VEDAR_N });
+    expect(by.get('2099-07-20')).toMatchObject({ available: true });
+    for (const d of body.data.availability) expect(d).not.toHaveProperty('spotsLeft');
     expect(by.get('2099-07-20')!.seatsNote).toBeUndefined();
   });
 });

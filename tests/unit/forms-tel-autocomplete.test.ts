@@ -38,7 +38,7 @@ describe('заявка на карточке тура', () => {
   it('запрос мест оператору: телефону добавлен inputMode tel', () => {
     expect(SEAT).toMatch(/type="tel" inputMode="tel"/);
     expect(SEAT).toContain('autoComplete="tel"');
-    expect(SEAT).toContain('<span className="ds-label">Телефон</span>');
+    expect(SEAT).toContain('<label htmlFor="seat-request-phone"');
   });
 });
 

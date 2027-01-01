@@ -56,7 +56,7 @@ function ExcursionCard({ item }: { item: PlaceTripsterBlockData['items'][number]
   );
 }
 
-export default function PlaceTripsterExcursions({ data }: { data: PlaceTripsterBlockData | null | undefined }) {
+export default function PlaceTripsterExcursions({ data, embedded = false }: { data: PlaceTripsterBlockData | null | undefined; /** Внутри колонки чтения, сразу после туров: без полей карточки места. */ embedded?: boolean }) {
   if (!data || data.items.length === 0 || !data.disclosure || !/erid:\s*\S+/.test(data.disclosure)) return null;
   const [first, ...rest] = data.items;
   return (
@@ -64,7 +64,7 @@ export default function PlaceTripsterExcursions({ data }: { data: PlaceTripsterB
       id="place-tripster"
       data-place-block="tripster"
       aria-label="Экскурсии на Tripster, реклама"
-      className="mx-4 mt-3 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg-card)] scroll-mt-[calc(var(--header-bottom)+8px)]"
+      className={`${embedded ? '' : 'mx-4 mt-3 '}overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg-card)] scroll-mt-[calc(var(--header-bottom)+8px)]`}
     >
       <details className="group/tripster">
         <summary className="flex min-h-[48px] cursor-pointer list-none items-center justify-between gap-2 px-4 py-2.5 [&::-webkit-details-marker]:hidden">

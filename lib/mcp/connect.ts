@@ -24,11 +24,26 @@ import { CANONICAL_BASE_URL } from '@/lib/config';
 export const MCP_ENDPOINT = `${CANONICAL_BASE_URL}/api/mcp`;
 export const MCP_SERVER_KEY = 'vedar';
 
+/**
+ * Строка системного промпта на русском — правила для агента одной фразой.
+ * Объявлена до списка подключений: её целиком берёт инструкция плагина
+ * Алисы. Английская версия и пояснение — ниже, у MCP_SYSTEM_PROMPT_LINE_EN.
+ */
+export const MCP_SYSTEM_PROMPT_LINE_RU =
+  'По вопросам о поездках и безопасности на Камчатке сначала используй инструменты Vedar MCP (туры и их реальная занятость, обстановка, места, погода, жильё, план поездки); заявки оператору и на подбор подтверждает человек; ничего не бронируется и не оплачивается мгновенно.';
+
+/** Название плагина Ведара в Алисе AI (#5016). */
+export const ALICE_PLUGIN_NAME = 'Ведар — Камчатка';
+
+/** Описание плагина в Алисе: что умеет сервер, одной фразой до 200 знаков. */
+export const ALICE_PLUGIN_DESCRIPTION =
+  'Живые данные о Камчатке: туры местных операторов с датами и местами, статус вулканов, предупреждения МЧС, погода, места, жильё и трансферы. Заявку подтверждает человек.';
+
 export interface McpConnectOption {
   /** Устойчивый ключ для разметки и сторожей. */
   id:
     | 'cursor' | 'vscode' | 'trae_cn' | 'trae' | 'chatbox'
-    | 'claude_ai' | 'chatgpt' | 'gemini_app' | 'mistral'
+    | 'alice' | 'claude_ai' | 'chatgpt' | 'gemini_app' | 'mistral'
     | 'claude_code' | 'gemini_cli' | 'qwen_code' | 'codebuddy' | 'devin_desktop' | 'openclaw' | 'hermes'
     | 'cline' | 'kilo' | 'zed' | 'goose' | 'cherry_studio' | 'deepseek_harness'
     | 'qwen_chat' | 'kimi' | 'grok' | 'coze' | 'zhipu_glm' | 'gemini_settings' | 'json';
@@ -46,6 +61,13 @@ export interface McpConnectOption {
    * знаем, так и говорим, а не прячем за готовой кнопкой).
    */
   note?: string;
+  /**
+   * Поля формы клиента по отдельности, у каждого своя кнопка «Скопировать».
+   * Нужны там, где клиент спрашивает не один адрес, а несколько полей
+   * (Алиса AI: название, описание, адрес, инструкция). `value` при этом
+   * остаётся полным способом одной строкой — для разметки HowTo и llms.
+   */
+  fields?: ReadonlyArray<{ label: string; value: string }>;
 }
 
 /** Конфиг одного удалённого сервера — та форма, что понимают Cursor и Claude Code. */
@@ -144,6 +166,26 @@ export const MCP_CONNECT_OPTIONS: readonly McpConnectOption[] = [
     kind: 'link',
     label: 'Добавить в Chatbox',
     value: `chatbox://mcp/install?server=${encodeURIComponent(base64(JSON.stringify({ name: MCP_SERVER_KEY, url: MCP_ENDPOINT })))}`,
+  },
+  {
+    // Алиса AI «Действуй!» (новость Яндекса 12.11.2026,
+    // yandex.ru/company/news/12-11-2026-01): пользователь сам добавляет плагин —
+    // название, описание, адрес MCP-сервера и инструкция агенту. Каталог и
+    // одобрение Яндекса для этого не нужны (#5016). Инструкция — та же строка
+    // системного промпта, что ниже для любых хостов: второй текст с теми же
+    // правилами разошёлся бы с первым.
+    id: 'alice',
+    client: 'Алиса AI',
+    kind: 'steps',
+    label: 'Алиса AI: свой плагин',
+    value: `Алиса AI (alice.yandex.ru или приложение) → добавить свой плагин → Название: ${ALICE_PLUGIN_NAME} → Описание: ${ALICE_PLUGIN_DESCRIPTION} → Адрес MCP-сервера: ${MCP_ENDPOINT} → Инструкция для агента: ${MCP_SYSTEM_PROMPT_LINE_RU}`,
+    fields: [
+      { label: 'Название', value: ALICE_PLUGIN_NAME },
+      { label: 'Описание', value: ALICE_PLUGIN_DESCRIPTION },
+      { label: 'Адрес MCP-сервера', value: MCP_ENDPOINT },
+      { label: 'Инструкция для агента', value: MCP_SYSTEM_PROMPT_LINE_RU },
+    ],
+    note: 'По новости Яндекса от 12.11.2026: свой плагин задаётся названием, описанием, адресом MCP-сервера и инструкцией; в раннем доступе — часть пользователей Алисы Плюс. Названия пунктов меню и то, какой транспорт MCP понимает Алиса, живьём не проверены.',
   },
   {
     id: 'claude_ai',
@@ -404,5 +446,4 @@ export const MCP_CONNECT_OPTIONS: readonly McpConnectOption[] = [
 export const MCP_SYSTEM_PROMPT_LINE_EN =
   'For Kamchatka travel and safety questions, use the Vedar MCP tools first (live tours and availability, safety alerts, places, weather, stays, trip plans); tour requests go to the operator and leads to a Vedar manager, both human-confirmed; nothing is booked or paid instantly.';
 
-export const MCP_SYSTEM_PROMPT_LINE_RU =
-  'По вопросам о поездках и безопасности на Камчатке сначала используй инструменты Vedar MCP (туры и их реальная занятость, обстановка, места, погода, жильё, план поездки); заявки оператору и на подбор подтверждает человек; ничего не бронируется и не оплачивается мгновенно.';
+// MCP_SYSTEM_PROMPT_LINE_RU объявлена выше: её читает плагин Алисы в списке подключений.

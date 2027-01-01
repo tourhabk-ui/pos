@@ -13,7 +13,8 @@
  * глифы в сверке не участвуют; без связи — не «свежая».
  */
 import { describe, it, expect, vi } from 'vitest';
-import { checkRouteMapFreshness, freshnessFromMissing, missingFromCache, missingKindsWords } from '@/lib/offline/map-freshness';
+import { checkRouteMapFreshness, freshnessFromMissing, missingKindsWords } from '@/lib/offline/map-freshness';
+import { missingFromCache } from '@/lib/offline/pack-cache';
 import { planRouteMapFiles, boundsOfBundle } from '@/lib/offline/route-map-save';
 import type { PackFile } from '@/lib/offline/pack-files';
 import type { RegionPack } from '@/lib/map/field-base-map';
@@ -56,6 +57,7 @@ function cachesWith(urls: readonly string[], opts: { throwOn?: string } = {}): C
       if (opts.throwOn && url.includes(opts.throwOn)) throw new Error('хранилище закрыто');
       return set.has(url) ? new Response('ok') : undefined;
     },
+    open: async () => ({ keys: async () => urls.map((url) => ({ url })) }),
   } as unknown as CacheStorage;
 }
 

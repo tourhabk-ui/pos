@@ -16,6 +16,7 @@ import { geolocationOnce } from '@/lib/geo/current-position';
 import { reportClientError } from '@/lib/client-errors/report';
 import { dedupId } from '@/lib/security/random-uuid';
 import { pageBehindSos } from '@/lib/offline/page-behind-sos';
+import { SavedPages } from '@/components/PWA/SavedPages';
 import { SOS_SMS_LABEL, SOS_SMS_STEP, sosSmsHint, sosSmsHref } from '@/lib/safety/sos-sms';
 
 const SYSTEM_FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -508,6 +509,7 @@ export default function SosPage() {
 
       {/* Обычная ссылка, не next/link: без сети переход нужен документом. */}
       {missedPage && <a href={missedPage} style={ONLINE_LINK}>Открыть страницу снова</a>}
+      {missedPage && <SavedPages />}
 
       {/* Координаты — честная деградация: прогресс, причина отказа, повтор */}
       <div style={{

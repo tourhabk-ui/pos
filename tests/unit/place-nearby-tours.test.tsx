@@ -50,7 +50,7 @@ describe('место без своих туров', () => {
     expect(tours.map((t: NearbyPlaceTour) => t.offer.id)).toEqual(['blizhnij', 'dalnij', 'maj']);
     // Строка называет дату, по которой тур стоит первым, а не летний сезон.
     const h = renderToStaticMarkup(<PlaceNoTours nearby={tours} />);
-    expect(h.match(/ближайшая дата 28\.12\.2026/g)).toHaveLength(2);
+    expect(h.match(/Ближайшая дата: 28 дек 2026/g)).toHaveLength(2);
     const rest = await load([nearRow('leto', 1, summer), nearRow('lyuboj', 3, { any_day_open: true })]);
     expect(rest.map((t: NearbyPlaceTour) => t.offer.id)).toEqual(['lyuboj', 'leto']);
   });

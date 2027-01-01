@@ -10,6 +10,7 @@ import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadConta
 import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
 import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
 import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
+import { PhoneInput } from '@/components/shared/PhoneInput';
 
 interface LeadModalProps {
   open: boolean;
@@ -202,9 +203,8 @@ export default function LeadModal({ open, onClose, routeId, routeTitle, sourceUr
                   <label htmlFor="lead-phone" className="ds-label mb-1">
                     Телефон <span className="text-[var(--accent)]">*</span>
                   </label>
-                  <div className="relative">
-                    <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--text-muted)] pointer-events-none" />
-                    <input
+                    <PhoneInput
+                      icon={<Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-[var(--text-muted)] pointer-events-none" />}
                       id="lead-phone"
                       type="tel"
                       className="ds-input pl-8 w-full"
@@ -215,7 +215,6 @@ export default function LeadModal({ open, onClose, routeId, routeTitle, sourceUr
                       maxLength={30}
                       autoComplete="tel"
                     />
-                  </div>
                 </div>
 
                 {/* Comment */}

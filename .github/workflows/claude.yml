@@ -64,6 +64,11 @@ concurrency:
 # «переключи на antropic»: по умолчанию руки снова идут в Anthropic (ключ
 # Console ANTHROPIC_API_KEY, модель claude-opus-5-5). Вернуть OpenRouter без
 # правки кода: переменная репозитория AGENTS_PROVIDER=openrouter.
+# 02.01 (слово владельца «у нас подписка почему мы пишем grok?»): AGENTS_PROVIDER=subscription —
+# руки идут по токену подписки Claude (секрет CLAUDE_CODE_OAUTH_TOKEN, вход
+# claude_code_oauth_token), без ключа API, без ANTHROPIC_BASE_URL и без переходника.
+# Упёрлась подписка в лимит (429 / usage limit) — тот же шаг один раз повторяется
+# на xAI. Вернуть xAI без правки кода: AGENTS_PROVIDER=xai.
 # Сторож: tests/unit/issue-hand-model-pinned.test.ts.
 jobs:
   claude:
@@ -97,8 +102,10 @@ jobs:
     # AC-1): ей нужен исход шага руки и путь файла выполнения, названный
     # самим экшеном, — чтобы отличить «рука не дошла до модели» от потери.
     outputs:
-      hand_outcome: ${{ steps.hand.outcome }}
-      execution_file: ${{ steps.hand.outputs.execution_file }}
+      hand_outcome: ${{ (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outcome || steps.hand.outcome) }}
+      provider_blocked: ${{ steps.kind.outputs.provider_blocked }}
+      failure_kind: ${{ steps.kind.outputs.kind }}
+      execution_file: ${{ (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outputs.execution_file || steps.hand.outputs.execution_file) }}
     steps:
       # ── Суточный предел запусков руки (слово владельца 04.12) ───────────
       # До этого у руки был один потолок — 60 ходов на прогон; числа прогонов
@@ -128,6 +135,21 @@ jobs:
 
       # Слова исхода — из вывода шага через env, а не подстановкой в скрипт.
       # Упоминания руки в них нет: комментарий не читается как новая просьба.
+      - name: Классификатор отказа из main
+        if: steps.cap.outputs.allowed == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: scripts/hand-failure-kind.mjs
+          sparse-checkout-cone-mode: false
+          path: .hand-kind
+          persist-credentials: false
+
+      - name: Классификатор отказа — вне рабочей копии
+        if: steps.cap.outputs.allowed == 'true'
+        run: cp .hand-kind/scripts/hand-failure-kind.mjs "$RUNNER_TEMP/hand-failure-kind.mjs"
+
       - name: Сказать в задаче, что рука её не взяла
         if: always() && steps.cap.outputs.outcome != '' && steps.cap.outputs.outcome != 'allowed' && (github.event.issue.number || github.event.pull_request.number)
         continue-on-error: true
@@ -303,14 +325,17 @@ jobs:
         continue-on-error: true
         uses: anthropics/claude-code-action@a1c1ca95b1c7d4bc259239f197fef687e3c00ebf # v1, ставит Claude Code 2.1.358
         env:
-          ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com' }}
-          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-haiku-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
+          ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER != 'subscription' && (vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com') || '' }}
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-haiku-5-5' || vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-haiku-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.3' || '' }}
           # AGENTS_PROVIDER=xai: Claude Code сам зовёт лёгкую и среднюю модели
           # (подагенты, служебные запросы) по своим именам claude-*; на api.x.ai
-          # таких нет, поэтому все роли ведут на grok-4.7. Вне xai пусто — как было.
-          ANTHROPIC_DEFAULT_SONNET_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
-          ANTHROPIC_DEFAULT_OPUS_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
-          CLAUDE_CODE_SUBAGENT_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
+          # таких нет, поэтому HAIKU и подагенты идут на более дешёвой grok-4.3,
+          # а основная модель, SONNET и OPUS остаются на grok-4.7. Вне xai пусто — как было.
+          ANTHROPIC_DEFAULT_SONNET_MODEL: ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-sonnet-5-6' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
+          ANTHROPIC_DEFAULT_OPUS_MODEL: ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-opus-5-6' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
+          CLAUDE_CODE_SUBAGENT_MODEL: ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-sonnet-5-6' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.3' || '' }}
+          # Без FORCE подагент с model: sonnet (poisk, razbor-vyvoda) остаётся на grok-4.7.
+          CLAUDE_CODE_SUBAGENT_MODEL_FORCE: ${{ vars.AGENTS_PROVIDER == 'xai' && '1' || '' }}
         with:
           # Ключ Console из репозиторного секрета — решение владельца 13.10:
           # «я пополню лучше баланс», после того как выпуск токена подписки
@@ -330,7 +355,11 @@ jobs:
           # xai: пустой XAI_API_KEY НЕ падает на ключ Anthropic (он ушёл бы на api.x.ai) —
           # вместо него идёт заведомо негодная строка, и xAI ответит 401; шаг запуска
           # переходника ещё раньше останавливает прогон с понятной ошибкой.
-          anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'openrouter' && secrets.OPENROUTER_API_KEY || vars.AGENTS_PROVIDER == 'xai' && (secrets.XAI_API_KEY || 'XAI_API_KEY-не-задан') || secrets.ANTHROPIC_API_KEY }}
+          anthropic_api_key: ${{ vars.AGENTS_PROVIDER != 'subscription' && (vars.AGENTS_PROVIDER == 'openrouter' && secrets.OPENROUTER_API_KEY || vars.AGENTS_PROVIDER == 'xai' && (secrets.XAI_API_KEY || 'XAI_API_KEY-не-задан') || secrets.ANTHROPIC_API_KEY) || '' }}
+          # Подписка Claude (02.01, слово владельца «у нас подписка почему мы пишем grok?»):
+          # токен из `claude setup-token`, без ключа API и без ANTHROPIC_BASE_URL — иначе
+          # ключ старше токена, а адрес мог бы увести запрос мимо Anthropic.
+          claude_code_oauth_token: ${{ vars.AGENTS_PROVIDER == 'subscription' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           # Потолок ходов — 120 (слово владельца 25.12 «1 да»). С 06.09 было
           # 60, и 25.12 шесть прогонов подряд упёрлись в него, не открыв PR:
           # работа пропала целиком. Поэтому же в промпте черновик PR
@@ -342,7 +371,226 @@ jobs:
           # в CLI как аргументы, и строка с решёткой стала бы аргументом «#»,
           # а не пояснением.
           claude_args: |
-            --model ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-opus-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || 'claude-opus-5-5' }}
+            --model ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-opus-5-6' || vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-opus-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || 'claude-opus-5-5' }}
+            ${{ vars.AGENTS_PROVIDER == 'subscription' && '--fallback-model claude-sonnet-5-6,claude-opus-5-5' || '' }}
+            --allowedTools "Bash,Read,Write,Edit,Glob,Grep"
+            --max-turns 120
+          show_full_output: true
+          # ВАЖНО: кастомный prompt ЗАМЕНЯЕТ дефолтный контекст action —
+          # без явной вставки текста issue агент получал одни правила,
+          # отвечал «чем помочь?» и завершался (все старые success-раны
+          # были такими пустышками). Текст задачи обязан быть в prompt.
+          prompt: |
+            Ты работаешь с кодовой базой Ведар (Next.js 15, TypeScript strict, PostgreSQL).
+
+            ══ ЗАДАЧА ══
+            Issue #${{ github.event.issue.number }}: ${{ github.event.issue.title }}
+
+            ${{ github.event.issue.body }}
+
+            Комментарий-триггер (если есть):
+            ${{ github.event.comment.body || github.event.review.body || '—' }}
+
+            Выполни эту задачу до конца — от чтения кода до draft-PR. Не
+            спрашивай уточнений: если что-то неоднозначно, выбери разумный
+            вариант и опиши выбор в PR. Если задача не требует изменений кода
+            (анализ/разведка) — оставь развёрнутый результат комментарием:
+            gh issue comment ${{ github.event.issue.number }} --body "..."
+
+            У тебя не больше 120 ходов — это потолок прогона, и на нём работа
+            обрывается без предупреждения. Сохраняй сделанное по ходу:
+            - на чтение кода — не больше трети ходов, дальше начинай правку;
+            - сразу после первой осмысленной правки закоммить её, запушь ветку
+              и открой draft-PR; в теле напиши, что сделано и что осталось;
+            - дальше коммить и пушь каждую законченную часть;
+            - в конце обнови тело PR. Работы больше, чем ходов, — доведи до
+              конца законченную часть и перечисли в PR остаток.
+
+            Если мешает среда (нет доступа, нет инструмента, внешний сервис
+            отказал) или задача неясна так, что разумного варианта нет, — не
+            обходи это. Напиши в задаче комментарием, что мешает и что нужно,
+            той же командой gh issue comment.
+
+            ОБЯЗАТЕЛЬНО ПЕРЕД ЛЮБЫМИ ИЗМЕНЕНИЯМИ:
+            1. CLAUDE.md уже у тебя в контексте — Claude Code кладёт его сам. Не
+               перечитывай его целиком (220 КБ на каждом следующем ходу — главная
+               статья расхода руки, разбор 07.11): нужный раздел ищи grep'ом.
+            2. Найди и прочитай 2-3 похожих существующих файла — не угадывай паттерны
+            3. Проверь типы: npx tsc --noEmit после всех изменений
+
+            ${{ vars.AGENTS_PROVIDER == 'subscription' && 'Подагенты на Sonnet: широкий поиск по репозиторию отдай подагенту poisk, длинный вывод тестов и логов — подагенту razbor-vyvoda. Перед последним обновлением PR один раз просмотри свой итоговый дифф (git diff origin/main...HEAD), исправь найденные регрессии и отсутствующие проверки; не вызывай подагента ради мелкой правки в одном файле.' || '' }}
+            ПРОВЕРКИ — ЦЕЛЕВЫЕ, НЕ ВЕСЬ НАБОР:
+            Гоняй только затронутые тест-файлы: npx vitest run tests/unit/<файл>.
+            Полный `npx vitest run` здесь ЗАПРЕЩЁН: это десятки тысяч тестов,
+            весь их вывод оседает в твоём контексте, и ровно то же самое
+            CI прогонит на твоём PR — второй раз и без расхода на модель.
+            Замер 06.09 (прогон 550): 70 ходов и 17 минут, значительная часть
+            которых — ожидание полного набора, а результат ушёл в никуда.
+            В теле PR так и пиши: «целевые тесты зелёные, полный набор — за CI».
+
+            ЗАПРЕЩЕНО (нарушения блокируют коммит):
+            ${{ steps.ctx.outputs.RULES }}
+
+            ПРАВИЛА GIT (СТРОГО):
+            - НИКОГДА не делай git push origin main — это сломает прод
+            - Сначала найди ветки этой задачи от прошлых прогонов:
+              git ls-remote --heads origin 'claude/issue-${{ github.event.issue.number }}' 'claude/issue-${{ github.event.issue.number }}-*'
+              · веток нет — создай: git checkout -b claude/issue-${{ github.event.issue.number }}
+              · есть — возьми последнюю (без номера в конце — первая, дальше
+                -2, -3) и посмотри её PR: gh pr list --state all --head <ветка>
+              · PR открыт или его нет — продолжай с неё:
+                git fetch origin <ветка> && git checkout -B <ветка> FETCH_HEAD;
+                открытый PR дополняй, второй не заводи
+              · PR влит или закрыт — новая ветка от main со следующим номером:
+                claude/issue-${{ github.event.issue.number }}-2, затем -3
+            - После первой правки и каждой законченной части: git push origin <ветка этой задачи>
+            - Если открытого PR ещё нет, открой его в main после первой правки через gh pr create с описанием что сделано
+            - В body PR укажи «Closes #${{ github.event.issue.number }}» — GitHub закроет issue при мерже
+            - Если правка должна сдвинуть строку «Пульса Ведара», добавь в body PR
+              отдельной строкой «Пульс: <ключ>», подставив ключ вместо <ключ>.
+              Несколько ключей — через запятую на той же строке. После двоеточия
+              только ключи латиницей, без пояснений: строка с прозой заявкой не
+              считается. Ключи с приговором: kuzmich, client_errors, park_status,
+              tour_seasons, fruitless_agents, requests_unanswered, seat_requests.
+              Правка эти строки не трогает — строки «Пульс:» в PR нет.
+            - PR создаётся как draft: gh pr create --draft
+            ${{ steps.handoff.outputs.block }}
+
+
+      # ── Расход руки — в книги (аудит 15.10, AC-1) ──────────────────────
+      # К работе учёта usage-books уезжают ОДНИ СЧЁТЧИКИ, а не файл выполнения.
+      # Файл выполнения — полный транскрипт агента: выводы Bash и Read, тексты
+      # чужих issues, логи CI. Репозиторий публичный, артефакт скачивает любой
+      # пользователь GitHub, а маски секретов в файлах артефакта нет — она есть
+      # только в логе. Поэтому выжимка собирается здесь, белым списком полей:
+      # тип сообщения, total_cost_usd, modelUsage (четыре счётчика на модель),
+      # у ответа модели — id, модель и четыре счётчика usage. Текста, content и
+      # tool_use в ней нет; не число на месте числа и не имя на месте имени —
+      # null, и учёт назовёт расход неразобранным. Агент может переписать
+      # числа — сервер проверит их схемой. Секрета учёта (CRON_SECRET) в этой
+      # работе нет и быть не должно: у агента Bash на этом раннере. Отказ
+      # выжимки или загрузки не красит руку — потерю назовёт учёт.
+      # ── Чем кончилась рука (01.01) ───────────────────────────────────────
+      # Нет кредитов у провайдера (402 / spending-limit): бесплатного запасного
+      # провайдера для Claude Code в репозитории нет, поэтому прогон не красный,
+      # а пропущенный с предупреждением «нет кредитов <провайдер>». Решает
+      # работа hand-verdict по выходу provider_blocked.
+      # Лимит ходов: задача велика для одного прогона. Номер задачи пишется
+      # предупреждением, а работа split-oversized ставит size-L и needs-owner и
+      # снимает agent-proposal, чтобы рука не брала её целиком снова.
+
+      # Лимит подписки? Смотрим только итоговый result файла выполнения (тексты
+      # задач и вывод инструментов не в счёт). Скрипт — встроенный, без файлов
+      # рабочей копии, которые агент мог переписать.
+      - name: Лимит подписки Claude — нужен ли запасной xAI
+        id: sub_limit
+        if: ${{ !cancelled() && vars.AGENTS_PROVIDER == 'subscription' && steps.hand.outcome == 'failure' }}
+        continue-on-error: true
+        env:
+          HAND_EXECUTION_FILE: ${{ steps.hand.outputs.execution_file }}
+        run: |
+          src="${HAND_EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}"
+          retry=false
+          if [ -f "$src" ] && node -e '
+            const fs = require("fs");
+            let t = ""; try { t = fs.readFileSync(process.argv[1], "utf8"); } catch { process.exit(1); }
+            let p; try { p = JSON.parse(t); } catch { try { p = t.split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l)); } catch { p = null; } }
+            const list = (Array.isArray(p) ? p : p ? [p] : []).filter((e) => e && typeof e === "object");
+            const r = [...list].reverse().find((e) => e.type === "result");
+            let msgs = [];
+            let status = null;
+            if (r) {
+              if (r.is_error !== true && r.subtype === "success") process.exit(1);
+              status = r.api_error_status ?? null;
+              msgs = [r.result, ...(Array.isArray(r.errors) ? r.errors : [])];
+            } else {
+              const last = [...list].reverse().find((e) => e.is_api_error_message === true);
+              if (last) { status = last.api_error_status ?? null; const c = last.message && last.message.content; msgs = typeof c === "string" ? [c] : Array.isArray(c) ? c.map((x) => x && x.text) : []; }
+              else if (!list.length) msgs = [t];
+            }
+            const text = msgs.filter((x) => typeof x === "string").join("\n");
+            const limit = status === 429 || /\b429\b|usage limit|hit your [a-z ]*limit|rate[- _]?limit|limit reached|out of extra usage/i.test(text);
+            process.exit(limit ? 0 : 1);
+          ' "$src"; then retry=true; fi
+          echo "retry=$retry" >> "$GITHUB_OUTPUT"
+          if [ "$retry" = true ]; then echo "::warning title=subscription-limit::подписка Claude упёрлась в лимит — один повтор на xAI"; else echo "Отказ подписки не похож на лимит — запасной xAI не запускается"; fi
+
+      - name: Переходник xAI для запасного пути — из main
+        if: ${{ !cancelled() && steps.sub_limit.outputs.retry == 'true' }}
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: scripts/xai-anthropic-shim.mjs
+          sparse-checkout-cone-mode: false
+          path: .xai-shim-fb
+          persist-credentials: false
+
+      - name: Запуск переходника xAI для запасного пути
+        if: ${{ !cancelled() && steps.sub_limit.outputs.retry == 'true' }}
+        env:
+          XAI_KEY_SET: ${{ secrets.XAI_API_KEY != '' && 'yes' || '' }}
+        run: |
+          if [ -z "$XAI_KEY_SET" ]; then echo "::error::запасной путь xAI, а секрета XAI_API_KEY нет"; exit 1; fi
+          nohup node .xai-shim-fb/scripts/xai-anthropic-shim.mjs > "$RUNNER_TEMP/xai-shim.log" 2>&1 &
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            curl -fsS http://127.0.0.1:8787/__health > /dev/null 2>&1 && exit 0
+            sleep 1
+          done
+          echo "::error::Переходник xAI не поднялся"; cat "$RUNNER_TEMP/xai-shim.log"; exit 1
+
+      # Запасной путь (02.01): подписка Claude упёрлась в лимит (429 / «usage limit») —
+      # тот же шаг один раз на xAI, с теми же настройками, что при AGENTS_PROVIDER=xai.
+      # Другой отказ подписки сюда не уходит: его видно как есть.
+      - name: Запасной xAI — Run Claude
+        id: hand_fb
+        if: ${{ !cancelled() && steps.sub_limit.outputs.retry == 'true' && steps.cap.outputs.allowed == 'true' }}
+        continue-on-error: true
+        uses: anthropics/claude-code-action@a1c1ca95b1c7d4bc259239f197fef687e3c00ebf # v1, ставит Claude Code 2.1.358
+        env:
+          ANTHROPIC_BASE_URL: http://127.0.0.1:8787
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: 'grok-4.3'
+          # AGENTS_PROVIDER=xai: Claude Code сам зовёт лёгкую и среднюю модели
+          # (подагенты, служебные запросы) по своим именам claude-*; на api.x.ai
+          # таких нет, поэтому HAIKU и подагенты идут на более дешёвой grok-4.3,
+          # а основная модель, SONNET и OPUS остаются на grok-4.7. Вне xai пусто — как было.
+          ANTHROPIC_DEFAULT_SONNET_MODEL: 'grok-4.7'
+          ANTHROPIC_DEFAULT_OPUS_MODEL: 'grok-4.7'
+          CLAUDE_CODE_SUBAGENT_MODEL: 'grok-4.3'
+          # Без FORCE подагент с model: sonnet (poisk, razbor-vyvoda) остаётся на grok-4.7.
+          CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1'
+        with:
+          # Ключ Console из репозиторного секрета — решение владельца 13.10:
+          # «я пополню лучше баланс», после того как выпуск токена подписки
+          # (claude setup-token) с компьютера упёрся в гео-блок claude.ai.
+          # Что известно (#2396, пробы 19–22 и документация Anthropic,
+          # api-credits-for-subscribers): 238 $ на счету Console — месячные
+          # кредиты плана Max, они покрывают API, Agent SDK и playground, но НЕ
+          # Claude Code; любой запрос с подписью Claude Code (бета-заголовок
+          # claude-code-20250219 или user-agent claude-cli) получал 400 «credit
+          # balance is too low», потому что купленного баланса было 0. Купленные
+          # кредиты эту дыру закрывают: Claude Code списывает с них, обычные
+          # запросы — по-прежнему с месячных. Руки оживают в момент пополнения,
+          # без правок; пока баланс не куплен, отказ тот же 400, читать его как
+          # «не пополнено», а не «ключ сломан». Токен подписки рядом НЕ держать:
+          # отказ должен читаться как «ключ», а не «какой из двух».
+          # Сторож: tests/unit/issue-hand-model-pinned.test.ts.
+          # xai: пустой XAI_API_KEY НЕ падает на ключ Anthropic (он ушёл бы на api.x.ai) —
+          # вместо него идёт заведомо негодная строка, и xAI ответит 401; шаг запуска
+          # переходника ещё раньше останавливает прогон с понятной ошибкой.
+          anthropic_api_key: ${{ secrets.XAI_API_KEY || 'XAI_API_KEY-не-задан' }}
+          # Потолок ходов — 120 (слово владельца 25.12 «1 да»). С 06.09 было
+          # 60, и 25.12 шесть прогонов подряд упёрлись в него, не открыв PR:
+          # работа пропала целиком. Поэтому же в промпте черновик PR
+          # открывается после первой правки, а не в конце: обрыв на потолке
+          # оставляет сделанное. Без потолка нельзя: прогон 550 ушёл на 70
+          # ходов впустую.
+          #
+          # Комментарии тут ТОЛЬКО снаружи блока: содержимое claude_args уходит
+          # в CLI как аргументы, и строка с решёткой стала бы аргументом «#»,
+          # а не пояснением.
+          claude_args: |
+            --model grok-4.7
             --allowedTools "Bash,Read,Write,Edit,Glob,Grep"
             --max-turns 120
           show_full_output: true
@@ -415,6 +663,13 @@ jobs:
             - После первой правки и каждой законченной части: git push origin <ветка этой задачи>
             - Если открытого PR ещё нет, открой его в main после первой правки через gh pr create с описанием что сделано
             - В body PR укажи «Closes #${{ github.event.issue.number }}» — GitHub закроет issue при мерже
+            - Если правка должна сдвинуть строку «Пульса Ведара», добавь в body PR
+              отдельной строкой «Пульс: <ключ>», подставив ключ вместо <ключ>.
+              Несколько ключей — через запятую на той же строке. После двоеточия
+              только ключи латиницей, без пояснений: строка с прозой заявкой не
+              считается. Ключи с приговором: kuzmich, client_errors, park_status,
+              tour_seasons, fruitless_agents, requests_unanswered, seat_requests.
+              Правка эти строки не трогает — строки «Пульс:» в PR нет.
             - PR создаётся как draft: gh pr create --draft
             ${{ steps.handoff.outputs.block }}
 
@@ -432,11 +687,63 @@ jobs:
       # числа — сервер проверит их схемой. Секрета учёта (CRON_SECRET) в этой
       # работе нет и быть не должно: у агента Bash на этом раннере. Отказ
       # выжимки или загрузки не красит руку — потерю назовёт учёт.
+      # ── Чем кончилась рука (01.01) ───────────────────────────────────────
+      # Нет кредитов у провайдера (402 / spending-limit): бесплатного запасного
+      # провайдера для Claude Code в репозитории нет, поэтому прогон не красный,
+      # а пропущенный с предупреждением «нет кредитов <провайдер>». Решает
+      # работа hand-verdict по выходу provider_blocked.
+      # Лимит ходов: задача велика для одного прогона. Номер задачи пишется
+      # предупреждением, а работа split-oversized ставит size-L и needs-owner и
+      # снимает agent-proposal, чтобы рука не брала её целиком снова.
+      - name: Чем кончилась рука
+        id: kind
+        if: always() && (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outcome || steps.hand.outcome) == 'failure'
+        env:
+          HAND_EXECUTION_FILE: ${{ (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outputs.execution_file || steps.hand.outputs.execution_file) }}
+          PROVIDER: ${{ vars.AGENTS_PROVIDER || 'anthropic' }}
+          TARGET: ${{ github.event.issue.number || github.event.pull_request.number }}
+        run: |
+          src="${HAND_EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}"
+          kind=$(node "$RUNNER_TEMP/hand-failure-kind.mjs" "$src" 2>/dev/null || echo other)
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          if [ "$kind" = "spending_limit" ]; then
+            echo "provider_blocked=true" >> "$GITHUB_OUTPUT"
+            echo "::warning title=provider-credits::нет кредитов ${PROVIDER}: провайдер ответил 402 / spending-limit, рука пропущена; бесплатного запасного провайдера нет"
+          elif [ "$kind" = "max_turns" ]; then
+            echo "::warning title=hand-max-turns::задача #${TARGET:-?} упёрлась в лимит ходов — её стоит разбить"
+          fi
+
+      # Отметки для страницы «Пульса»: причина видна в списке шагов без чтения лога.
+      - name: 'Пульс: нет кредитов xAI'
+        if: always() && steps.kind.outputs.provider_blocked == 'true' && vars.AGENTS_PROVIDER == 'xai'
+        continue-on-error: true
+        run: 'true'
+
+      - name: 'Пульс: нет кредитов Anthropic'
+        if: always() && steps.kind.outputs.provider_blocked == 'true' && (vars.AGENTS_PROVIDER == '' || vars.AGENTS_PROVIDER == 'anthropic')
+        continue-on-error: true
+        run: 'true'
+
+      - name: 'Пульс: нет кредитов OpenRouter'
+        if: always() && steps.kind.outputs.provider_blocked == 'true' && vars.AGENTS_PROVIDER == 'openrouter'
+        continue-on-error: true
+        run: 'true'
+
+      - name: 'Пульс: нет кредитов провайдера'
+        if: always() && steps.kind.outputs.provider_blocked == 'true' && vars.AGENTS_PROVIDER != '' && vars.AGENTS_PROVIDER != 'xai' && vars.AGENTS_PROVIDER != 'anthropic' && vars.AGENTS_PROVIDER != 'openrouter'
+        continue-on-error: true
+        run: 'true'
+
+      - name: 'Пульс: лимит ходов'
+        if: always() && steps.kind.outputs.kind == 'max_turns'
+        continue-on-error: true
+        run: 'true'
+
       - name: Выжимка расхода руки — одни счётчики
-        if: always() && steps.hand.outcome != 'skipped'
+        if: always() && (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outcome || steps.hand.outcome) != 'skipped'
         continue-on-error: true
         env:
-          HAND_EXECUTION_FILE: ${{ steps.hand.outputs.execution_file }}
+          HAND_EXECUTION_FILE: ${{ (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outputs.execution_file || steps.hand.outputs.execution_file) }}
         run: |
           src="${HAND_EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}"
           dst="$RUNNER_TEMP/hand-usage/hand-usage.json"
@@ -466,7 +773,7 @@ jobs:
           mv "$dst.tmp" "$dst"
 
       - name: Счётчики расхода руки — к учёту
-        if: always() && steps.hand.outcome != 'skipped'
+        if: always() && (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outcome || steps.hand.outcome) != 'skipped'
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
@@ -496,12 +803,12 @@ jobs:
       # Незапушенные правки руки в ветку не коммитятся: репозиторий публичный.
       # В заметке только список файлов.
       - name: Скрипт заметки продолжения — убрать копию, которую мог трогать агент
-        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.cap.outputs.allowed == 'true' }}
+        if: ${{ !cancelled() && (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outcome || steps.hand.outcome) != 'skipped' && steps.cap.outputs.allowed == 'true' }}
         continue-on-error: true
         run: rm -rf .handoff-src
 
       - name: Скрипт заметки продолжения — заново из main перед сохранением
-        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.cap.outputs.allowed == 'true' }}
+        if: ${{ !cancelled() && (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outcome || steps.hand.outcome) != 'skipped' && steps.cap.outputs.allowed == 'true' }}
         continue-on-error: true
         uses: actions/checkout@v7
         with:
@@ -516,7 +823,7 @@ jobs:
 
       - name: Скрипт заметки продолжения — свежая копия вне рабочей копии
         id: handoff_fresh
-        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.cap.outputs.allowed == 'true' }}
+        if: ${{ !cancelled() && (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outcome || steps.hand.outcome) != 'skipped' && steps.cap.outputs.allowed == 'true' }}
         continue-on-error: true
         run: |
           set +e
@@ -532,13 +839,13 @@ jobs:
 
       - name: Заметка прогона руки — сохранить
         id: handoff_save
-        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.cap.outputs.allowed == 'true' && steps.handoff_fresh.outcome == 'success' }}
+        if: ${{ !cancelled() && (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outcome || steps.hand.outcome) != 'skipped' && steps.cap.outputs.allowed == 'true' && steps.handoff_fresh.outcome == 'success' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           ISSUE: ${{ github.event.issue.number || github.event.pull_request.number }}
-          HAND_OUTCOME: ${{ steps.hand.outcome }}
-          HAND_EXECUTION_FILE: ${{ steps.hand.outputs.execution_file }}
+          HAND_OUTCOME: ${{ (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outcome || steps.hand.outcome) }}
+          HAND_EXECUTION_FILE: ${{ (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outputs.execution_file || steps.hand.outputs.execution_file) }}
           OUT_DIR: ${{ runner.temp }}/hand-handoff-out
         run: |
           set +e
@@ -575,6 +882,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           ATTEMPT: ${{ github.run_attempt }}
           PAUSE: '10'
+          PROVIDER_BLOCKED: ${{ needs.claude.outputs.provider_blocked }}
         run: |
           for try in 1 2 3; do
             notes=""
@@ -586,6 +894,14 @@ jobs:
             sleep "$PAUSE"
           done
           if [ -z "$notes" ]; then echo "::error::Рука упала, а причину GitHub не отдал — не засчитано"; exit 1; fi
+          # Нет кредитов у провайдера — рука пропущена, а не сломана. Сверяем с
+          # аннотациями экшена: другой отказ не превращается в пропуск.
+          api=$(printf '%s\n' 'Claude result reported subtype success with is_error:true (run did not complete successfully)' \
+            'Action failed with error: Claude execution failed: result is_error:true' 'Process completed with exit code 1.' | sort)
+          if [ "${PROVIDER_BLOCKED:-}" = "true" ] && [ "$(sort <<< "$notes")" = "$api" ]; then
+            echo "::warning title=provider-credits::нет кредитов у провайдера (402 / spending-limit): рука пропущена, задача ждёт следующего запуска"
+            exit 0
+          fi
           # Ровно три записи: две от экшена с одним и тем же числом ходов и код
           # выхода от раннера. Лишняя — не засчитано.
           over=$(grep -xE -m1 'Claude reported a successful result after [0-9]+ turns, exceeding the configured maximum of [0-9]+' <<< "$notes" || true)
@@ -597,6 +913,51 @@ jobs:
           fi
           echo "::error::Рука работу не закончила — причина в шаге «Run Claude»"
           exit 1
+
+  # Задача, на которой рука упёрлась в лимит ходов, велика для одного прогона.
+  # Ей ставится size-L, needs-owner и «разбить», снимается agent-proposal — рука не берёт
+  # её целиком снова, а ночной разбор и владелец видят «разбить».
+  split-oversized:
+    needs: claude
+    if: always() && !cancelled() && needs.claude.outputs.hand_outcome == 'failure' && github.event.issue.number && !github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      issues: write
+    steps:
+      - name: Пометить крупную задачу
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          TARGET: ${{ github.event.issue.number }}
+        run: |
+          set -uo pipefail
+          [[ "$TARGET" =~ ^[0-9]+$ ]] || exit 0
+          hit=0
+          for try in 1 2 3; do
+            if job=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" --jq '[.jobs[] | select(.name == "claude")][0].id // empty') && [ -n "$job" ]               && notes=$(gh api "repos/$REPO/check-runs/$job/annotations?per_page=100" --jq '.[] | select(.annotation_level == "failure") | .message') && [ -n "$notes" ]; then
+              if grep -qE '^Execution failed: Reached maximum number of turns \([0-9]+\)$' <<< "$notes"; then hit=1; fi
+              break
+            fi
+            sleep 5
+          done
+          [ "$hit" = 1 ] || exit 0
+          echo "::warning title=hand-max-turns::задача #$TARGET упёрлась в лимит ходов — её стоит разбить"
+          gh label create size-L --color B60205 --description "Крупная задача" 2>/dev/null || true
+          gh label create needs-owner --color D93F0B --description "Решение за владельцем (safety/деньги/крупное)" 2>/dev/null || true
+          gh label create 'разбить' --color B60205 --description "Задачу нужно разбить на части, рука не берёт целиком" 2>/dev/null || true
+          gh api -X POST "repos/$REPO/issues/$TARGET/labels" -f 'labels[]=size-L' -f 'labels[]=needs-owner' -f 'labels[]=разбить' >/dev/null
+          for l in size-M size-S agent-proposal; do
+            gh api -X DELETE "repos/$REPO/issues/$TARGET/labels/$l" >/dev/null 2>&1 || true
+          done
+          gh issue comment "$TARGET" --body "Рука упёрлась в лимит ходов на этой задаче (прогон $GITHUB_SERVER_URL/$REPO/actions/runs/$RUN_ID). Задачу нужно разбить на части: поставлены size-L, needs-owner и «разбить», agent-proposal снят."
 
   # ── Расход руки — в книги llm_usage_log (аудит 15.10, AC-1) ─────────────
   #

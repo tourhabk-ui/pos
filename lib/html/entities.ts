@@ -34,6 +34,8 @@ const ENTITIES: Record<string, string> = {
   apos: "'",
   '#39': "'",
   '#039': "'",
+  // Так апостроф пишет React — список сохранённых страниц читает его разметку (01.01.2027).
+  '#x27': "'",
   '#33': '!',
   laquo: '«',
   raquo: '»',
@@ -47,7 +49,7 @@ const ENTITIES: Record<string, string> = {
   '#176': '°',
 };
 
-const ENTITY_RE = /&(nbsp|amp|lt|gt|quot|apos|laquo|raquo|mdash|ndash|deg|#39|#039|#33|#34|#171|#176|#187);/gi;
+const ENTITY_RE = /&(nbsp|amp|lt|gt|quot|apos|laquo|raquo|mdash|ndash|deg|#39|#039|#x27|#33|#34|#171|#176|#187);/gi;
 
 export function decodeHtmlEntities(s: string): string {
   return s.replace(ENTITY_RE, (whole, name: string) => ENTITIES[name.toLowerCase()] ?? whole);

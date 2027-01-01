@@ -31,8 +31,12 @@ export interface Region {
   bbox: RegionBbox;
   center: { lat: number; lng: number };
   defaultZoom: number;
-  /** Приблизительный размер региона при скачивании (тайлы + данные), для отображения ДО скачивания */
-  estimatedSizeRange: string;
+  /**
+   * Вес карты региона в МБ — сумма файлов из хранилища на 01.01.2027 (обзор
+   * края, клетки 1°×1°, подписи). Показывается ДО нажатия; перед закачкой вес
+   * меряется заново, и соседний регион докачивает только недостающее.
+   */
+  mapMb: number;
   /** Приблизительное число маршрутов в регионе, для отображения ДО скачивания */
   estimatedRoutes: number;
 }
@@ -45,7 +49,7 @@ export const REGIONS: Record<RegionId, Region> = {
     bbox: { south: 52.8, west: 158.4, north: 53.6, east: 159.4 },
     center: { lat: 53.26, lng: 158.83 },
     defaultZoom: 10,
-    estimatedSizeRange: '5-15 MB',
+    mapMb: 235,
     estimatedRoutes: 41,
   },
 
@@ -60,7 +64,7 @@ export const REGIONS: Record<RegionId, Region> = {
     bbox: { south: 52.2, west: 157.6, north: 53.1, east: 158.8 },
     center: { lat: 52.45, lng: 158.19 },
     defaultZoom: 10,
-    estimatedSizeRange: '5-15 MB',
+    mapMb: 376,
     estimatedRoutes: 85,
   },
 
@@ -71,7 +75,7 @@ export const REGIONS: Record<RegionId, Region> = {
     bbox: { south: 53.1, west: 158.7, north: 53.9, east: 159.9 },
     center: { lat: 53.52, lng: 159.2 },
     defaultZoom: 10,
-    estimatedSizeRange: '5-15 MB',
+    mapMb: 179,
     estimatedRoutes: 95,
   },
 
@@ -82,7 +86,7 @@ export const REGIONS: Record<RegionId, Region> = {
     bbox: { south: 55.5, west: 159.8, north: 56.8, east: 161.5 },
     center: { lat: 56.07, lng: 160.64 },
     defaultZoom: 9,
-    estimatedSizeRange: '10-25 MB',
+    mapMb: 563,
     estimatedRoutes: 70,
   },
 
@@ -93,7 +97,7 @@ export const REGIONS: Record<RegionId, Region> = {
     bbox: { south: 51.0, west: 156.8, north: 52.4, east: 158.5 },
     center: { lat: 51.5, lng: 157.4 },
     defaultZoom: 9,
-    estimatedSizeRange: '10-30 MB',
+    mapMb: 291,
     estimatedRoutes: 55,
   },
 
@@ -104,7 +108,7 @@ export const REGIONS: Record<RegionId, Region> = {
     bbox: { south: 52.6, west: 157.8, north: 53.2, east: 158.6 },
     center: { lat: 52.9, lng: 158.17 },
     defaultZoom: 10,
-    estimatedSizeRange: '3-10 MB',
+    mapMb: 376,
     estimatedRoutes: 40,
   },
 
@@ -115,7 +119,7 @@ export const REGIONS: Record<RegionId, Region> = {
     bbox: { south: 55.4, west: 157.5, north: 56.8, east: 159.5 },
     center: { lat: 55.93, lng: 158.7 },
     defaultZoom: 9,
-    estimatedSizeRange: '15-40 MB',
+    mapMb: 559,
     estimatedRoutes: 60,
   },
 
@@ -126,7 +130,7 @@ export const REGIONS: Record<RegionId, Region> = {
     bbox: { south: 53.8, west: 159.9, north: 55.0, east: 162.0 },
     center: { lat: 54.45, lng: 160.6 },
     defaultZoom: 9,
-    estimatedSizeRange: '15-45 MB',
+    mapMb: 575,
     estimatedRoutes: 45,
   },
 
@@ -137,7 +141,7 @@ export const REGIONS: Record<RegionId, Region> = {
     bbox: { south: 54.5, west: 165.5, north: 56.0, east: 167.5 },
     center: { lat: 55.2, lng: 166.3 },
     defaultZoom: 9,
-    estimatedSizeRange: '10-25 MB',
+    mapMb: 24,
     estimatedRoutes: 20,
   },
 
@@ -148,7 +152,7 @@ export const REGIONS: Record<RegionId, Region> = {
     bbox: { south: 53.9, west: 159.0, north: 55.0, east: 160.8 },
     center: { lat: 54.05, lng: 159.44 },
     defaultZoom: 9,
-    estimatedSizeRange: '10-30 MB',
+    mapMb: 741,
     estimatedRoutes: 35,
   },
 };

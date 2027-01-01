@@ -364,6 +364,21 @@ export default function McpLandingPage() {
                   >
                     {o.value}
                   </pre>
+                  {o.fields && (
+                    <dl className="space-y-2 pt-1" data-connect-fields={o.id}>
+                      {o.fields.map((f) => (
+                        <div key={f.label} className="space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <dt className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>{f.label}</dt>
+                            <CopyButton text={f.value} ariaLabel={`Скопировать: ${f.label}`} />
+                          </div>
+                          <dd className="text-xs rounded-lg p-2 break-words" style={{ background: 'var(--bg-hover)', color: 'var(--text-primary)' }}>
+                            {f.value}
+                          </dd>
+                        </div>
+                      ))}
+                    </dl>
+                  )}
                   {o.note && (
                     <p className="text-xs" style={{ color: 'var(--text-secondary)' }} data-connect-note={o.id}>
                       {o.note}

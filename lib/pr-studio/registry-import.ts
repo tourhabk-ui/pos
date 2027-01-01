@@ -7,7 +7,8 @@
 import { pool } from '@/lib/db-pool';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { importChanges, importValues, type FieldChange, type ImportField, type ImportValues } from './import-diff';
-import { EXTRA_URLS_MARK, parsePublicationsList, type ImportedPublication, type SkippedLine } from './publications-import';
+import { EXTRA_URLS_MARK, parsePublicationsList, publicationSourceKey, type ImportedPublication, type SkippedLine } from './publications-import';
+import type { AgentImportedPublication } from './agent-publications';
 import type { UtmSet } from './utm-sets';
 
 /** Соединение или пул: разбор совпадений один на студию и на скрипт переноса. */
@@ -48,21 +49,29 @@ const markOf = (r: ImportedPublication) => (r.notes ?? '').split(EXTRA_URLS_MARK
 export async function matchExisting(db: Db, records: readonly ImportedPublication[], lock = false): Promise<Map<string, ExistingPublication>> {
   const out = new Map<string, ExistingPublication>();
   if (records.length === 0) return out;
-  const { rows } = await db.query<ExistingRow>(`${EXISTING_SQL}${lock ? ' FOR UPDATE' : ''}`, [
+  const { rows: loaded } = await db.query<ExistingRow>(`${EXISTING_SQL}${lock ? ' FOR UPDATE' : ''}`, [
     records.map((r) => r.sourceKey), records.map(markOf), EXTRA_URLS_MARK, records.flatMap((r) => (r.url ? [r.url] : [])),
     records.flatMap((r) => (r.title ? [r.title] : [])),
   ]);
+  const rows = [...loaded];
   const taken = new Set<string>();
-  const claim = (fits: (r: ImportedPublication, row: ExistingRow) => boolean) => {
+  const fromRow = (row: ExistingRow): ExistingPublication => ({
+    id: Number(row.id), sourceKey: row.source_key, snapshot: row.import_snapshot,
+    current: { title: row.title, platform: row.platform, platformLabel: row.platform_label, status: row.status, date: row.day, url: row.url, canonicalUrl: row.canonical_url, utmSets: row.utm_sets },
+  });
+  const fits = (r: ImportedPublication, x: ExistingRow) =>
+    x.source_key === r.sourceKey
+    || (!!x.mark && x.mark === markOf(r))
+    || (!!r.url && x.url === r.url)
+    || (x.url === null && !!r.title && x.title === r.title && x.platform === r.platform)
+    || (!!r.url && !!x.url && publicationSourceKey(x.url) === r.sourceKey);
+  const claim = (ok: (r: ImportedPublication, row: ExistingRow) => boolean) => {
     for (const r of records) {
       if (out.has(r.sourceKey)) continue;
-      const row = rows.find((x) => !taken.has(x.id) && fits(r, x));
+      const row = rows.find((x) => !taken.has(x.id) && ok(r, x));
       if (!row) continue;
       taken.add(row.id);
-      out.set(r.sourceKey, {
-        id: Number(row.id), sourceKey: row.source_key, snapshot: row.import_snapshot,
-        current: { title: row.title, platform: row.platform, platformLabel: row.platform_label, status: row.status, date: row.day, url: row.url, canonicalUrl: row.canonical_url, utmSets: row.utm_sets },
-      });
+      out.set(r.sourceKey, fromRow(row));
     }
   };
   // Точный ключ — раньше приблизительных примет: иначе примета увела бы чужую запись.
@@ -71,6 +80,67 @@ export async function matchExisting(db: Db, records: readonly ImportedPublicatio
   claim((r, x) => !!r.url && x.url === r.url);
   // Публикация вышла: в списке у неё появился адрес, а в реестре она лежит без него.
   claim((r, x) => x.url === null && !!r.title && x.title === r.title && x.platform === r.platform);
+  // Старый ключ и другое написание того же адреса: точный url в выборку не попал.
+  // Читаем без замка: иначе новая публикация запирала бы весь реестр.
+  // После замка строка сверяется заново: пока её не держали, адрес могли сменить или строку удалить.
+  const lockedIds = new Set(lock ? loaded.map((x) => x.id) : []);
+  for (let pass = 0; pass < 3 && records.some((r) => r.url && !out.has(r.sourceKey)); pass += 1) {
+    const extra = await db.query<ExistingRow>(
+      `SELECT id::text AS id, source_key, split_part(notes, $1, 1) AS mark, title, platform, platform_label, status,
+              to_char(COALESCE(published_at, planned_at) AT TIME ZONE 'Asia/Kamchatka', 'YYYY-MM-DD') AS day,
+              url, canonical_url, utm_sets, import_snapshot
+         FROM pr_publications
+        WHERE url IS NOT NULL
+        ORDER BY id`,
+      [EXTRA_URLS_MARK],
+    );
+    const seen = new Set(rows.map((x) => x.id));
+    for (const row of extra.rows) {
+      if (!seen.has(row.id)) rows.push(row);
+      else {
+        const i = rows.findIndex((x) => x.id === row.id);
+        if (i >= 0) rows[i] = row;
+      }
+    }
+    const beforeIds = new Set([...out.values()].map((x) => x.id));
+    claim((r, x) => !!r.url && !!x.url && publicationSourceKey(x.url) === r.sourceKey);
+    const extraClaimed = [...out.entries()].filter(([, have]) => !beforeIds.has(have.id));
+    if (extraClaimed.length === 0) break;
+    if (!lock) break;
+    const extraIds = extraClaimed.map(([, have]) => have.id).filter((id) => !lockedIds.has(String(id)));
+    const byId = new Map<number, ExistingRow>();
+    if (extraIds.length > 0) {
+      const locked = await db.query<ExistingRow>(
+        `SELECT id::text AS id, source_key, split_part(notes, $2, 1) AS mark, title, platform, platform_label, status,
+                to_char(COALESCE(published_at, planned_at) AT TIME ZONE 'Asia/Kamchatka', 'YYYY-MM-DD') AS day,
+                url, canonical_url, utm_sets, import_snapshot
+           FROM pr_publications
+          WHERE id = ANY($1::bigint[])
+          ORDER BY id
+          FOR UPDATE`,
+        [extraIds, EXTRA_URLS_MARK],
+      );
+      for (const id of extraIds) lockedIds.add(String(id));
+      for (const row of locked.rows) byId.set(Number(row.id), row);
+      for (let i = rows.length - 1; i >= 0; i -= 1) {
+        const id = Number(rows[i].id);
+        if (!extraIds.includes(id)) continue;
+        const lockedRow = byId.get(id);
+        if (!lockedRow) rows.splice(i, 1);
+        else rows[i] = lockedRow;
+      }
+    }
+    for (const [key, have] of extraClaimed) {
+      const row = byId.get(have.id) ?? rows.find((x) => Number(x.id) === have.id);
+      const record = records.find((r) => r.sourceKey === key);
+      if (!row || !record || !fits(record, row) || (extraIds.includes(have.id) && !byId.has(have.id))) {
+        out.delete(key);
+        taken.delete(String(have.id));
+        continue;
+      }
+      out.set(key, fromRow(row));
+    }
+  }
   return out;
 }
 
@@ -204,6 +274,103 @@ export async function applyImport(text: string, sourceKeys: readonly string[], u
     client.release();
   }
   result.unknown += fields.size;
+  return result;
+}
+
+export interface AgentWriteResult {
+  inserted: number;
+  updated: number;
+  unchanged: number;
+  /** Поля, которые не тронули: их правил человек. */
+  keptManual: number;
+}
+
+/**
+ * Запись агента без предпросмотра: новые строки вставляются, у существующих
+ * заполняются пустые и неисправленные человеком поля. Ручная правка цела
+ * (то же правило, что у загрузки списка). Ничего не удаляется.
+ */
+const emptyValue = (v: unknown) => v === null || (Array.isArray(v) && v.length === 0);
+
+function keepOmitted(r: AgentImportedPublication, current: ImportValues): ImportedPublication {
+  return {
+    ...r,
+    title: r.provided.title ? r.title : current.title,
+    status: r.provided.status ? r.status : (current.status as ImportedPublication['status']),
+    publishedDate: r.provided.date ? r.publishedDate : current.date,
+    canonicalUrl: r.provided.canonicalUrl ? r.canonicalUrl : current.canonicalUrl,
+    utmSets: r.provided.utmSets ? r.utmSets : current.utmSets,
+  };
+}
+
+export async function applyImportedRecords(records: readonly AgentImportedPublication[]): Promise<AgentWriteResult> {
+  const result: AgentWriteResult = { inserted: 0, updated: 0, unchanged: 0, keptManual: 0 };
+  if (records.length === 0) return result;
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const existing = await matchExisting(client, records, true);
+    for (const r of records) {
+      const have = existing.get(r.sourceKey);
+      if (!have) {
+        if (await insertPublication(client, r)) result.inserted += 1;
+        else result.unchanged += 1;
+        continue;
+      }
+      const incoming = keepOmitted(r, have.current);
+      const pending = importChanges(incoming, have.current, have.snapshot);
+      const changes = pending.filter((c) => {
+        if (!c.manual) return true;
+        // Снимка нет: пустое поле можно заполнить, непустое не трогаем.
+        return have.snapshot === null && emptyValue(c.from) && !emptyValue(c.to);
+      });
+      result.keptManual += pending.filter((c) => c.manual).length - changes.filter((c) => c.manual).length;
+      const patch = Object.fromEntries(changes.map((c) => [c.field, c.to])) as Partial<ImportValues>;
+      if ('platform' in patch) patch.platformLabel = incoming.platformLabel;
+      const next: ImportValues = { ...have.current, ...patch };
+      let wrote = changes.length > 0;
+      if (wrote) {
+        const { published, planned } = dateColumns(next.status, next.date);
+        // Снимка не было: записываем только заполненное агентом. Непустые поля
+        // без снимка остаются ручными, а пустые utm_sets можно дописать позже.
+        const snapshot: Partial<ImportValues> = have.snapshot === null
+          ? {
+              ...(Array.isArray(next.utmSets) && next.utmSets.length === 0 ? { utmSets: [] } : {}),
+              ...patch,
+            }
+          : { ...have.snapshot, ...patch };
+        await client.query(UPDATE_SQL, [
+          have.id, next.title, next.platform, next.platformLabel, next.status, published, planned,
+          next.url, next.canonicalUrl, JSON.stringify(next.utmSets), JSON.stringify(snapshot),
+          'status' in patch || 'date' in patch,
+        ]);
+      }
+      // Ключ двигаем, если URL записан, либо дополняем пустой, nourl- или
+      // старый ключ, когда сохранённый адрес — та же публикация. Канонический
+      // ключ после ручной смены адреса не трогаем: повтор исходной ссылки
+      // не должен дать дубль.
+      const missingKey = have.sourceKey === null || have.sourceKey.startsWith('publications-list:nourl:');
+      const staleKey = have.sourceKey !== null && have.sourceKey.startsWith('publications-list:old:');
+      if (next.url && have.sourceKey !== publicationSourceKey(next.url) &&
+          ('url' in patch || ((missingKey || staleKey) && publicationSourceKey(next.url) === r.sourceKey))) {
+        const keyed = await client.query(
+          `UPDATE pr_publications SET source_key = $2::text WHERE id = $1::bigint AND NOT EXISTS (
+             SELECT 1 FROM pr_publications x WHERE x.source_key = $2::text AND x.id <> $1::bigint)`,
+          [have.id, publicationSourceKey(next.url)],
+        );
+        if ((keyed.rowCount ?? 0) > 0) wrote = true;
+      }
+      if (wrote) result.updated += 1;
+      else result.unchanged += 1;
+    }
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch((e: unknown) => logSwallowedFailure('pr-studio/registry', 'откат записи агента', e));
+    throw err;
+  } finally {
+    client.release();
+  }
   return result;
 }
 

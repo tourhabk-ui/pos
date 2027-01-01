@@ -16,7 +16,7 @@ import { useTourDate } from '@/components/tours/TourDateContext';
 import { ANY_DATE_LINE, type SeasonWindowView } from '@/lib/tours/request-window';
 import { SeatRequestForm } from '@/components/planner/SeatRequestForm';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
-import { normalizePhone } from '@/lib/mcp/normalize-phone';
+import { leadPhone, LEAD_PHONE_INVALID } from '@/lib/leads/lead-phone';
 import { funnelBeacon } from '@/lib/funnel/beacon';
 import { trackLeadSuccess } from '@/lib/analytics/lead-tracking';
 import { agentReferralForBooking } from '@/lib/referral/agent-link';
@@ -182,6 +182,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
   // Вопрос оператору о дате, закрытой Ведаром (этап 6б): идёт отправка / отправлен.
   const [asking, setAsking] = useState(false);
   const [asked, setAsked] = useState<AskedState | null>(null);
+  const [phoneLeft, setPhoneLeft] = useState(false);
   const errorRef = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   // Сообщение об ошибке обязано оказаться на экране: кнопка внизу длинной
@@ -412,6 +413,10 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
     ? { 'aria-invalid': true as const, 'aria-describedby': 'booking-error', style: { borderColor: 'var(--danger)' } }
     : {};
 
+  // Номер с ошибкой виден сразу под полем, как только из него вышли, а не после
+  // кнопки внизу формы; исчезает, как только номер стал верным.
+  const phoneBad = (phoneLeft && formData.tourist_phone.trim() !== '' && !leadPhone(formData.tourist_phone)) || invalid('tourist_phone');
+
   /** Короткая заявка гостя: согласие и телефон проверены, дата может быть пустой. */
   const sendGuestRequest = async (phone: string) => {
     setLoading(true);
@@ -482,9 +487,10 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
       setError({ message: GUEST_EMAIL_REQUIRED_MESSAGE, field: 'tourist_email', kind: 'validation' });
       return;
     }
-    const phone = normalizePhone(formData.tourist_phone);
+    const phone = leadPhone(formData.tourist_phone);
     if (!phone) {
-      setError({ message: 'Проверьте телефон: нужен номер из 10–15 цифр, например +7 900 000 00 00', field: 'tourist_phone', kind: 'validation' });
+      setPhoneLeft(true);
+      setError({ message: LEAD_PHONE_INVALID, field: 'tourist_phone', kind: 'validation' });
       return;
     }
     if (guest) { await sendGuestRequest(phone); return; }
@@ -591,9 +597,10 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
    */
   const askOperatorAboutDate = async () => {
     if (asking || !pdConsent || !formData.booking_date) return;
-    const phone = normalizePhone(formData.tourist_phone);
+    const phone = leadPhone(formData.tourist_phone);
     if (!phone) {
-      setError({ message: 'Проверьте телефон: нужен номер из 10–15 цифр, например +7 900 000 00 00', field: 'tourist_phone', kind: 'validation' });
+      setPhoneLeft(true);
+      setError({ message: LEAD_PHONE_INVALID, field: 'tourist_phone', kind: 'validation' });
       return;
     }
     setAsking(true);
@@ -893,11 +900,19 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
             autoComplete="tel"
             value={formData.tourist_phone}
             onChange={handleChange}
+            onBlur={() => setPhoneLeft(formData.tourist_phone.trim() !== '')}
             placeholder="+7 900 000 00 00"
             className="ds-input w-full"
             required
-            {...invalidProps('tourist_phone')}
+            aria-invalid={phoneBad || undefined}
+            aria-describedby={invalid('tourist_phone') ? 'booking-phone-hint booking-error' : 'booking-phone-hint'}
+            style={phoneBad ? { borderColor: 'var(--danger)' } : undefined}
           />
+          {/* Строка стоит всегда: появись она только с ошибкой, кнопка уехала бы
+              из-под пальца в тот самый миг, когда на неё нажали. */}
+          <p id="booking-phone-hint" aria-live="polite" className={`mt-1.5 text-xs ${phoneBad ? 'text-[var(--danger)]' : 'text-[var(--text-secondary)]'}`}>
+            {phoneBad ? 'Номер неполный или с ошибкой' : 'Номер другой страны начните с «+»'}
+          </p>
         </div>
         {!guest && <div>
           {/* Почта обязательна (решение владельца 04.10, пересматривает 24.09):

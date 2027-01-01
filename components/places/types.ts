@@ -28,7 +28,7 @@ export interface PlaceSafety {
   capacityPerDay: number | null;
   /** Чья это норма: приказ парка, квота заповедника, решение владельца. */
   capacityPerDaySource?: string | null;
-  optimalGroupSize: number | null;
+  optimalGroupSize?: number | null;
   openFromDate: string | null;
   openToDate: string | null;
   requiredGear: string[];

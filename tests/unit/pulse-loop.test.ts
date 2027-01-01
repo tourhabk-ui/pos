@@ -18,6 +18,8 @@ const edits = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/db-pool', () => ({ pool: { query: (sql: string, params?: unknown[]) => poolQuery(sql, params) } }));
 vi.mock('@/lib/agents/pulse/pulse-github', () => ({ readPulseGitHub: (...a: unknown[]) => github(...a) }));
 vi.mock('@/lib/agents/pulse/pulse-edits-read', () => ({ readPulseEdits: (...a: unknown[]) => edits(...a) }));
+// Причина разрыва читает логи GitHub — здесь сети нет, причины нет.
+vi.mock('@/lib/agents/pulse/pulse-loop-reason', async (orig) => ({ ...(await orig<object>()), readStepReason: async () => null }));
 
 import {
   GATE_BROKEN_STREAK, HAND_FAILING_BROKEN_DAYS, HAND_IDLE_BROKEN_DAYS, LOOP_STEP_KEYS, SEES_BROKEN_DAYS,

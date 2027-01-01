@@ -148,6 +148,14 @@ export function CollectionDetailClient({ collection, others = [] }: {
               {collection.description && (
                 <p className="text-[var(--text-secondary)] text-lg max-w-3xl">{collection.description}</p>
               )}
+              {/* SEO-GEO №47: из подборки горячих источников — ссылка на статью о них. */}
+              {collection.slug === 'goryachie-istochniki' && (
+                <p className="mt-3 text-sm">
+                  <Link href="/articles/goryachie-istochniki" className="underline font-semibold" style={{ color: 'var(--ocean)' }}>
+                    Горячие источники Камчатки: где и как добраться
+                  </Link>
+                </p>
+              )}
               <div className="flex items-center gap-4 mt-3 text-sm text-[var(--text-muted)]">
                 <span className="flex items-center gap-1"><Eye className="w-4 h-4" /> {collection.view_count.toLocaleString('ru')}</span>
                 <span>{totalItems} объектов</span>

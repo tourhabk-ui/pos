@@ -16,12 +16,6 @@ export const dynamic = 'force-dynamic';
 interface AvailabilityDate {
   date: string;
   available: boolean;
-  /**
-   * null — дату открыл Ведар, а не оператор (метка 1543): на такой дате
-   * `max_participants - занято` совпадает с числом мест, которое назвал
-   * Ведар, поэтому числа нет, а есть `seatsNote` (lib/tours/seats-origin).
-   */
-  spotsLeft: number | null;
   /** Слова вместо числа мест на дате с меткой; иначе поля нет. */
   seatsNote?: string;
   price: number;
@@ -154,7 +148,6 @@ export async function GET(
       const closed = calendarDay.get(row.date) === true;
       const outOfSeason = !calendarDay.has(row.date) && !dateInWindow(window, row.date);
       const available = row.status === 'available' && !closed && !outOfSeason;
-      const spotsLeft = parseInt(row.spots_left);
 
       let reason: string | undefined;
       if (row.status === 'past') {
@@ -171,7 +164,6 @@ export async function GET(
       return {
         date: row.date,
         available,
-        spotsLeft: vedar ? null : available ? spotsLeft : 0,
         ...(vedar ? { seatsNote: VEDAR_SEATS_TAG } : {}),
         price: parseFloat(tour.price),
         reason
@@ -184,8 +176,6 @@ export async function GET(
         tourId: id,
         tourName: tour.name,
         availability,
-        maxGroupSize,
-        minGroupSize: groupSizeOf(tour.min_group_size),
         // Сезон словами — той же строкой, что карточка и MCP.
         season: window.kind === 'season' ? windowLabel(window) : tourSeasonWords(tour),
       }

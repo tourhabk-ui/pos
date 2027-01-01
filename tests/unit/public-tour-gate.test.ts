@@ -201,7 +201,7 @@ describe('каждый публичный роут туров спрашивае
 // Проверка MCP 29.09: публичный MCP и Кузьмич — тоже витрина. Резолвер тура
 // смотрел только is_active и deleted_at: черновик находился картой и заявкой.
 describe('туры на пути Кузьмича и MCP — через тот же шлюз', () => {
-  const FILES = ['lib/kuzmich/tour-availability-tool.ts', 'lib/kuzmich/core.ts', 'lib/kuzmich/tour-compare-tool.ts'];
+  const FILES = ['lib/kuzmich/tour-availability-tool.ts', 'lib/kuzmich/core.ts', 'lib/tours/compare-load.ts'];
   it('каждый FROM operator_tours в них зовёт publicTourSql', () => {
     for (const f of FILES) {
       const src = readFileSync(join(process.cwd(), f), 'utf-8');
@@ -389,7 +389,6 @@ const KNOWN_HAND_COPIES: Record<string, { n: number; why: string }> = {
   'lib/bookings/reserve.ts': { n: 2, why: `${NOT_SHOWCASE}: дверь брони по номеру тура под FOR UPDATE — тур витрины или черновик своего оператора; тестовый профиль (1495) свои туры проверочно бронирует. Компонент брони — правка двери по §5 отдельным планом` },
   'lib/eco/compensation.ts': { n: 1, why: `${NOT_SHOWCASE}: порог эко «активный оператор», не показ тура` },
   'lib/guides/team-queries.ts': { n: 1, why: `${NOT_SHOWCASE}: кабинет гида и команды` },
-  'lib/leads/create.ts': { n: 1, why: `${NOT_SHOWCASE}: атрибуция лида оператору, тур не показывается` },
   'lib/safety/safety-selfcheck.ts': { n: 1, why: `${NOT_SHOWCASE}: самопроверка «есть покупаемый тур», диагностика` },
   'lib/seat-requests/service.ts': { n: 2, why: `${NOT_SHOWCASE}: дверь запроса мест по номеру тура — тур витрины или черновик своего оператора (тестовый стенд 24.10); отбора туров для показа здесь нет` },
   'lib/services/routes/route-description-cache.ts': { n: 1, why: `${NOT_SHOWCASE}: писатель кэша описаний` },
@@ -624,7 +623,7 @@ const TOURIST_SELECTIONS: Record<string, string> = {
   'lib/kuzmich/core.ts': 'общий мозг Кузьмича',
   'lib/tours/on-storefront.ts': 'какие туры каталога на витрине сейчас — для блока «Туры по вопросу» Кузьмича',
   'lib/kuzmich/tour-availability-tool.ts': 'инструмент дат Кузьмича',
-  'lib/kuzmich/tour-compare-tool.ts': 'сравнение 2–4 туров для Кузьмича, MCP и A2A (compare_tours)',
+  'lib/tours/compare-load.ts': 'сравнение 2–4 туров: инструмент compare_tours (Кузьмич, MCP, A2A) и страница /catalog/compare',
   'lib/ai/booking-intent.ts': 'туры в чате по намерению',
   'lib/telegram/tourist-tours.ts': 'кнопки туров в Telegram-боте туриста',
   'lib/kuzmich/engagement.ts': 'напоминание туристу о туре в Telegram',

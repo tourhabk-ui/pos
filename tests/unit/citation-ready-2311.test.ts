@@ -24,7 +24,11 @@ describe('посадочные «когда ехать» и «что взять�
     const lead = when().before.split('\n\n')[0] ?? '';
     expect(lead).toMatch(/^\*\*Коротко\.\*\*/);
     expect(lead).toMatch(/июль, август или сентябрь/);
-    expect(lead).toMatch(/Долин[еы] гейзеров/);
+    // 02.01, очередь SEO-GEO №75: три предложения о первой поездке, фрирайде и межсезонье.
+    expect(lead).toMatch(/Курильском озере/);
+    expect(lead).toMatch(/феврале–марте — на фрирайд/);
+    expect(lead).toMatch(/В мае и июне.*в октябре/);
+    expect(when().before).toMatch(/Долин[еы] гейзеров/);
     expect(lead).toMatch(/\[1\]/);
     expect(when().date).toBe('2026-11-23');
 

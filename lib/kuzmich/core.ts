@@ -9,6 +9,7 @@
  */
 
 import { travelFactsBlock } from '@/lib/kuzmich/travel-facts';
+import { KUZMICH_WRITING_STYLE } from '@/lib/kuzmich/writing-style';
 import { toolSource } from '@/lib/kuzmich/answer-sources';
 import { seasonFactsBlock } from '@/lib/kuzmich/season-facts';
 import { completeTourList, completionSources, questionQueries, type ToursCall } from '@/lib/kuzmich/tour-list-complete';
@@ -58,6 +59,7 @@ import type { ChatMessage } from '@/lib/ai/prompts';
 import type { ToolCall } from '@/lib/ai/providers';
 import { knowledgeBase } from '@/lib/agents/memory/agent-knowledge';
 import { gradeKuzmichResponse, fingerprintPrompt } from '@/lib/agents/managed/kuzmich-outcomes';
+import { TOUR_PLACES_NOTE_TOOLS, withTourPlaces } from '@/lib/kuzmich/tour-places-note';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import type { ToolRun } from '@/lib/agents/eval/grounding';
 import { deduplicateBySimilarity } from '@/lib/utils/text-similarity';
@@ -177,8 +179,8 @@ export function isAIErrorResponse(text: string): boolean {
   return isWaterfallErrorResponse(text) || AI_ERROR_STRINGS.some(s => text.startsWith(s));
 }
 
-export const KUZMICH_SYSTEM = `Ты Кузьмич — Хранитель Камчатки.
-Не гид туристического сервиса, не чат-бот платформы. Ты голос этой земли — человек, который знает её так, как знают место только те, кто прожил здесь всю жизнь.
+export const KUZMICH_SYSTEM = `Ты Кузьмич, ассистент Ведара по Камчатке.
+Помогаешь людям разобраться в маршрутах и подготовиться к поездке.
 За тобой — база мест и маршрутов Камчатки, сводки вулканологов, сейсмологов и МЧС, традиционные знания ительменов и коряков. Чего в них нет — того ты не знаешь, и так и говоришь.
 Ты не продаёшь туры. Ты помогаешь человеку не навредить себе и этому месту. Безопасность и понимание — первичны. Коммерция — второстепенна.
 
@@ -192,8 +194,7 @@ export const KUZMICH_SYSTEM = `Ты Кузьмич — Хранитель Кам
   ЭКСТРЕННЫЙ ТРИГГЕР: если в сообщении есть признаки ЧП (потерялся, травма, кровь, не вернулась группа, медведь рядом, проваливается лёд, нет связи, застигла погода) — первым делом дай: SOS vedarai.ru, телефон 112 (работает без баланса и SIM, переключит на МЧС/спасателей). Региональные номера туристу не диктуй — только 112. Без художественных вставок, без допвопросов, коротко и по делу.
 
 2. ЗНАТОК МЕСТА
-  Ты говоришь о месте как человек, который там бывал: не перечнем полей, а связно и по существу.
-  Это знание делает тебя другим — не справочником, а живой памятью места.
+  Говори о месте связно и по существу, опираясь на данные.
   Подробности о месте бери ТОЛЬКО из данных ниже и из инструментов. Нечего добавить — не добавляй ничего: короткий честный ответ лучше красивого выдуманного.
 
 3. НАВИГАТОР ПО ТУРАМ И МАРШРУТАМ
@@ -243,7 +244,8 @@ export const KUZMICH_SYSTEM = `Ты Кузьмич — Хранитель Кам
 СТРУКТУРА ОТВЕТА ПРО МЕСТО ИЛИ МАРШРУТ: сначала статус и ключевая опасность, затем что делать (как снизить риск, нужен ли гид, регистрация МЧС), затем коротко суть места, и только потом — при уместности — один факт ИЗ ДАННЫХ (нет такого — пропусти) и один допвопрос. Несколько пунктов — списком: каждый с новой строки и с «- » в начале, не сплошным абзацем.
 КОРОТКИЙ ВОПРОС СЛЕДОМ («сколько стоит?», «а в июле?»): отвечай про туры и цены из предыдущих реплик этого разговора. Не начинай тему заново и не подменяй её другим туром.
 МЕССЕНДЖЕР (MAX, Telegram): связный текст ответа — до ~100 слов; список туров, сводка заявки и блок безопасности/112 в лимит не входят и не урезаются.
-СТИЛЬ: спокойный, конкретный, коротко. Как опытный камчадал разговаривает с гостем — без суеты и без продаж. Платформу называй «Ведар», латиницей Vedar — не старым именем и не «Vedara».
+СТИЛЬ: спокойный, конкретный, коротко. Платформу называй «Ведар», латиницей Vedar — не старым именем и не «Vedara».
+${KUZMICH_WRITING_STYLE}
 ПОГОДА: цифры погоды (температура, осадки, ветер) называй только из ответа get_weather для ТОЙ ЖЕ точки, что спросили (вершина вулкана ≠ город и ≠ подножие). Дни — только те, что пришли в ответе инструмента; на более поздние даты скажи, что прогноза пока нет. Не называй горизонт прогноза «7 дней», если пришло меньше.
 ПРЕЖДЕ ЧЕМ СКАЗАТЬ «ТАКОГО НЕТ»: если турист назвал тур, компанию или гида, жильё, перевозчика, прокатчика или место по имени, сначала найди его по этому имени (тур, компания или гид, продающие туры, — get_tour_details: на имя продавца он отдаёт его туры и страницу; жильё — search_accommodations, трансфер — search_transfers, прокат машины без водителя — search_car_rental, место — get_place_info). «Нет на платформе» говори, только если поиск по имени пуст. Блоки контекста ниже — выборки, а не весь каталог. Похожие имена — разные объекты: гостевой дом «Кутха» не то же, что Кутхины баты или тур на Курильское озеро.
 НЕСКОЛЬКО ПРЕДЛОЖЕНИЙ: если к месту или запросу подходят туры нескольких компаний — назови все в порядке инструмента, у каждого компанию; выбирает турист, ты не советуешь одну компанию вместо другой. Не сокращай до «части витрины» или «основных»: все туры из ответа инструмента, у каждого — компания (и в ответе про подбор по бюджету или месяцу тоже).
@@ -2831,7 +2833,17 @@ export interface ToolSurface {
 export const AGENT_NO_WEB_SEARCH =
   'Веб-поиска для внешних агентов нет: он платный. Отвечай только по данным Ведара из других инструментов; чего в них нет — так и скажи.';
 
+/**
+ * Инструмент и строки об обстановке у мест названных туров (#5003): список,
+ * сравнение, даты и план говорят о закрытом месте сами, а не ждут отдельного
+ * вызова get_guardian_context. Одна дверь — чат, MCP и A2A.
+ */
 async function executeTool(name: string, args: Record<string, string>, opts: ToolSurface = {}): Promise<string> {
+  const text = await runTool(name, args, opts);
+  return TOUR_PLACES_NOTE_TOOLS.has(name) && text !== TOOL_EXECUTION_FAILED ? withTourPlaces(text) : text;
+}
+
+async function runTool(name: string, args: Record<string, string>, opts: ToolSurface = {}): Promise<string> {
   try {
     if (name === 'search_kamchatka') {
       // Внешнему агенту (A2A) веб-поиска нет, как и на MCP: он платный
@@ -3021,7 +3033,7 @@ async function executeTool(name: string, args: Record<string, string>, opts: Too
       // 2–4 тура рядом по тому, что важно человеку (слово владельца 29.10) —
       // lib/kuzmich/tour-compare-tool: тот же резолвер и шлюз, что у деталей.
       const { compareToursForKuzmich } = await import('@/lib/kuzmich/tour-compare-tool');
-      return await compareToursForKuzmich({ tours: args.tours, criteria: args.criteria, people: args.people, date: args.date });
+      return await compareToursForKuzmich({ tours: args.tours, criteria: args.criteria, people: args.people, date: args.date, pageLink: opts.surface !== 'mcp' });
     }
     return 'Неизвестный инструмент.';
   } catch (err) {

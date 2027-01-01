@@ -52,30 +52,10 @@ describe('частичный офлайн-регион не выдаётся з�
     expect(hook).toMatch(/'cached'\s*\|\s*'partial'\s*\|\s*'error'/);
   });
 
-  it('метаданные при монтировании проверяются пробой Cache Storage', () => {
-    // Запись «скачано» без тайлов — partial, а не cached: верить памяти
-    // о закачке, не глядя в кэш, значит показать карту, которой нет.
-    //
-    // Проверяется ФАКТ пробы, а не место её реализации: 20.09 правило свелось
-    // в общий `lib/offline/coverage.ts` — до этого оно жило тремя копиями, и
-    // две из трёх судили «хоть один адрес на месте» (см.
-    // tiles-probe-single-source). Прежняя редакция требовала `caches.match`
-    // прямо в хуке, то есть держала копию, а не проверку.
+  // Проба при открытии, потери закачки и запись о них — поведением:
+  // tests/unit/offline-region-map.test.tsx.
+  it('наличие судит общая проба, а не своя копия', () => {
     expect(hook).toContain("from '@/lib/offline/coverage'");
-    expect(hook).toMatch(/probeCoverage\(generateTileUrls\(region\.bbox\)\)/);
-  });
-
-  it('пропажа и неполнота одинаково снимают «готово»', () => {
-    expect(hook).toMatch(/tiles\?\.state === 'none' \|\| tiles\?\.state === 'partial'/);
-  });
-
-  it('закачка с потерями кончается partial, а не cached', () => {
-    expect(hook).toMatch(/failedTiles > 0 \? 'partial' : 'cached'/);
-  });
-
-  it('число нескачанных тайлов доезжает до записи региона', () => {
-    expect(read('lib/offline/db.ts')).toMatch(/tilesFailed\?: number/);
-    expect(hook).toMatch(/tilesFailed: failedTiles/);
   });
 
   it('интерфейсы различают partial и cached словами', () => {

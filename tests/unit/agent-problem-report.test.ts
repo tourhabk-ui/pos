@@ -44,8 +44,9 @@ function jobSteps(file: string): Step[] {
   const withAgent = Object.values(doc.jobs).filter((j) => (j.steps ?? []).some(isAgentRun));
   if (withAgent.length !== 1) throw new Error(`в ${file} работ с запуском агента: ${withAgent.length}, а нужна одна`);
   const steps = withAgent[0].steps ?? [];
+  // Запасной шаг xAI (id: hand_fb, 02.01) — тот же агент после лимита подписки.
   const runs = steps.filter(isAgentRun);
-  if (runs.length !== 1 || runs[0].id !== 'hand') throw new Error(`в ${file} запуск агента не один или не id: hand`);
+  if (runs.length !== 2 || runs[0].id !== 'hand' || runs[1].id !== 'hand_fb') throw new Error(`в ${file} запуск агента не один или не id: hand`);
   return steps;
 }
 
@@ -121,7 +122,7 @@ describe.each(WORKFLOWS)('%s: сообщение агента о проблем�
     const hand = steps.findIndex((s) => s.id === 'hand');
     const report = steps.findIndex((s) => s.name === STEP_NAME);
     expect(report).toBeGreaterThan(hand);
-    expect(problemStep(file).if).toBe("always() && steps.hand.outcome != 'skipped'");
+    expect(problemStep(file).if).toBe("always() && (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outcome || steps.hand.outcome) != 'skipped'");
   });
 
   it('шаг целиком — эталон: имя, условие и текст, без env, shell и прочих ключей', () => {
@@ -134,10 +135,10 @@ describe.each(WORKFLOWS)('%s: сообщение агента о проблем�
     // тоже повод краснеть (шестая находка ревью).
     expect(allSteps(file).filter((s) => s.name === STEP_NAME)).toHaveLength(1);
     expect(allSteps(file).filter((s) => s.id === 'hand')).toHaveLength(1);
-    expect(allSteps(file).filter(isAgentRun)).toHaveLength(1);
+    expect(allSteps(file).filter(isAgentRun).map((s) => s.id)).toEqual(['hand', 'hand_fb']);
     const same = jobSteps(file).filter((s) => s.name === STEP_NAME);
     expect(same).toHaveLength(1);
-    expect(same[0]).toEqual({ name: STEP_NAME, if: "always() && steps.hand.outcome != 'skipped'", run: PINNED_STEP });
+    expect(same[0]).toEqual({ name: STEP_NAME, if: "always() && (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outcome || steps.hand.outcome) != 'skipped'", run: PINNED_STEP });
   });
 
   it('у работы и workflow нет env, defaults, container и services', () => {

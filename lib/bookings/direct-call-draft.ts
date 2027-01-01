@@ -9,6 +9,7 @@
  * из любых десяти знаков. Черновик с такими данными отказал бы человеку уже
  * после нажатия, поэтому отказ называется сразу, до ссылки.
  */
+import { LEAD_PHONE_INVALID } from '@/lib/leads/lead-phone';
 import { query } from '@/lib/database';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { confirmPageUrl, createPendingRequest, PENDING_REQUEST_TTL_MIN } from '@/lib/mcp/pending-request';
@@ -30,7 +31,7 @@ interface DirectCall { tourId: number; date: string; participants: number; name:
 /** Что заявка MCP не примет (bookingRequestArgsSchema в app/api/mcp/route.ts), хотя дверь брони пропустила. */
 function refusedByRequest(b: DirectCall): { field: string; message: string } | null {
   const phone = normalizePhone(b.phone);
-  if (!phone || implausiblePhone(phone)) return { field: 'tourist_phone', message: 'Проверьте телефон: нужен номер из 10–15 цифр, например +7 900 000 00 00' };
+  if (!phone || implausiblePhone(phone)) return { field: 'tourist_phone', message: LEAD_PHONE_INVALID };
   if (!isRealDate(b.date)) return { field: 'booking_date', message: 'Такой даты нет в календаре. Проверьте дату.' };
   if (b.participants > 30) return { field: 'participants_count', message: 'Не больше 30 участников в одной заявке' };
   if (b.name.trim().length > 120) return { field: 'tourist_name', message: 'Имя длиннее 120 символов' };

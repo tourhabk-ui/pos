@@ -1,4 +1,5 @@
 'use client';
+import { RecentViews } from '@/components/recent/RecentViews';
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
@@ -371,8 +372,8 @@ export default function PlacesPageClient({
                     name="q"
                     value={searchInput}
                     onChange={(e) => setSearchInput(e.target.value)}
-                    placeholder="Поиск по названию или району"
-                    aria-label="Поиск места по названию"
+                    placeholder="Название или район"
+                    aria-label="Поиск места по названию или району"
                     className="ds-input w-full pl-10 pr-9 min-h-[44px] rounded-xl bg-[var(--bg-card)] border-[var(--border)] text-sm"
                   />
                   {searchInput && (
@@ -391,6 +392,9 @@ export default function PlacesPageClient({
                   )}
                 </form>
               </div>
+
+              {/* «Недавно смотрели» — под поиском (Эскиз, 01.01.2027). */}
+              <RecentViews />
 
               {/* Быстрые пресеты */}
               <QuickPresetStrip
