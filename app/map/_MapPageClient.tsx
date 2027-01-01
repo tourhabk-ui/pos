@@ -544,6 +544,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   // бы спасателям как нынешние.
   const [posLostAt, setPosLostAt] = useState<number | null>(null);
   const lastFixAtRef = useRef<number | null>(null);
+  // Отсюда меряются расстояния «от вас»: только свежее место.
+  const herePos = showMyLocation && posLostAt === null ? userPos : null;
   // Толчки за сутки — слой поверх мест (владелец 02.10).
   const { quakes, state: quakesState } = useMapQuakes();
   const [quakeHit, setQuakeHit] = useState<VedarMapQuake | null>(null);
@@ -844,7 +846,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     () => (found ? visibleListPlaces : inArea(beforeTours)).map((p) => ({ ...p, notice: p.restrictions?.[0] ?? p.parkClosure ?? null })),
     [found, visibleListPlaces, beforeTours, inArea],
   );
-  const reach = useMemo(() => placeReach(showMyLocation ? userPos : null), [showMyLocation, userPos]);
+  const reach = useMemo(() => placeReach(herePos), [herePos]);
 
   const categoryOptions = useMemo<MapCategoryOption[]>(() => {
     return LOCATION_FILTERS
@@ -975,7 +977,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       : baseColor;
 
     // Расстояние от пользователя (если известно)
-    const dist = userPos ? haversineDistance(userPos.lat, userPos.lng, r.lat, r.lng) : null;
+    const dist = herePos ? haversineDistance(herePos.lat, herePos.lng, r.lat, r.lng) : null;
     // Обрезка по слову и с многоточием: `slice` рвал слово («дно илис»), и
     // обрывок читался как полный текст — см. lib/text/clip-at-word.
     const firstLine = r.description.split('\n')[0];
@@ -1000,7 +1002,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       // В офлайне: показываем балун (без suppressBalloon) — человек должен видеть описание точки без клика на маршрут-страницу (нет интернета)
       suppressBalloon: false,
     };
-  }), [filtered, filterNow, userPos]);
+  }), [filtered, filterNow, herePos]);
 
   // Stable merged marker array — memoized so LeafletMap's useEffect doesn't
   // fire (and destroy+recreate the map) when _MapPageClient re-renders for
@@ -1094,7 +1096,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       isOffline={isOffline}
       regionalAlertCount={regionalAlertCount}
       onClose={() => setVedarPlaceHit(null)}
-      distLabel={userPos ? formatDistanceLabel(haversineDistance(userPos.lat, userPos.lng, vedarPlaceHit.lat, vedarPlaceHit.lng)) : null}
+      distLabel={herePos ? formatDistanceLabel(haversineDistance(herePos.lat, herePos.lng, vedarPlaceHit.lat, vedarPlaceHit.lng)) : null}
     />
   );
 
@@ -1405,7 +1407,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             userPos={userPos}
             isOffline={true}
             onClose={() => setSelectedPlaceId(null)}
-            distLabel={userPos ? formatDistanceLabel(haversineDistance(userPos.lat, userPos.lng, selectedPlaceData.lat, selectedPlaceData.lng)) : null}
+            distLabel={herePos ? formatDistanceLabel(haversineDistance(herePos.lat, herePos.lng, selectedPlaceData.lat, selectedPlaceData.lng)) : null}
           />
         )}
 
@@ -2058,7 +2060,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
             isOffline={false}
             regionalAlertCount={regionalAlertCount}
             onClose={() => setSelectedPlaceId(null)}
-            distLabel={userPos ? formatDistanceLabel(haversineDistance(userPos.lat, userPos.lng, selectedPlaceData.lat, selectedPlaceData.lng)) : null}
+            distLabel={herePos ? formatDistanceLabel(haversineDistance(herePos.lat, herePos.lng, selectedPlaceData.lat, selectedPlaceData.lng)) : null}
           />
         )}
 

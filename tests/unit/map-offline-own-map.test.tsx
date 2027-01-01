@@ -134,8 +134,9 @@ describe('/map без связи', () => {
 
     it('расстояние до места — настоящее, а не в тысячу раз больше', async () => {
       const here = { coords: { latitude: 53.2301, longitude: 158.8701 - 0.075 } };
+      let lost = () => undefined as void;
       vi.stubGlobal('navigator', Object.assign(Object.create(navigator), {
-        geolocation: { watchPosition: (ok: (p: unknown) => void) => { ok(here); return 1; }, clearWatch: () => undefined },
+        geolocation: { watchPosition: (ok: (p: unknown) => void, no: () => void) => { lost = no; ok(here); return 1; }, clearWatch: () => undefined },
       }));
       phoneHas(AVACHA);
       await open();
@@ -143,6 +144,9 @@ describe('/map без связи', () => {
       await act(async () => { screen.getByText('GPS').closest('button')!.click(); });
       await tap({});
       expect(document.body.textContent).toMatch(/· 5 км от вас/);
+      // GPS пропал — где человек теперь, неизвестно, и «от вас» не говорится.
+      await act(async () => { lost(); });
+      expect(document.body.textContent).not.toContain('от вас');
     });
 
     it('свои координаты и отказ GPS — над нижней полосой, а не под ней', async () => {
