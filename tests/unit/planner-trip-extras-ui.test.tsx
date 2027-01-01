@@ -12,7 +12,7 @@
  *     тремя исходами;
  *   — оценка движка подписана оценкой, чтобы не спутать её с предложениями.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
 import React from 'react';
 
@@ -26,6 +26,10 @@ vi.mock('@/hooks/useMyReferralCode', () => ({ useMyReferralCode: () => null }));
 vi.mock('@/lib/funnel/beacon', () => ({ funnelBeacon: vi.fn() }));
 
 import { PlannerClient } from '@/app/planner/_PlannerClient';
+import { loadDayDragKit } from '@/components/planner/day-drag-kit';
+
+// Перетаскивание дней грузится отдельно (planner-lazy-weight): здесь — заранее.
+beforeAll(async () => { await loadDayDragKit(); });
 
 type Call = { url: string; body: Record<string, unknown> | null };
 let calls: Call[] = [];
