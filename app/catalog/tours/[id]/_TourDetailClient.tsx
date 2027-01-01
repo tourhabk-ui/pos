@@ -22,7 +22,7 @@ import {
   Phone, Send, AlertTriangle, Check, Video, Globe, MessageCircle, RotateCcw, ArrowUpRight, HelpCircle,
 } from 'lucide-react';
 import { shareLink, shareOutcomeMessage } from '@/lib/share';
-import { pickupForCard } from '@/lib/tours/pickup';
+import { pickupForCard, pickupStartLine } from '@/lib/tours/pickup';
 import TourReviewForm from '@/components/marketplace/TourReviewForm';
 import { isTallPhoto, photoSrc, photoSrcSet } from '@/lib/images/variant';
 import BookingFormClient from '@/components/marketplace/BookingFormClient';
@@ -606,6 +606,8 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
     seasonRecorded ? seasonStrip : null,
     placeShown ? placeText : null,
   ].filter((v): v is string => typeof v === 'string' && v.trim() !== '' && !/не указан|не записан/i.test(v)).join(' · ');
+  // Где и когда начало — в первом экране: от рейса в 10:00 зависит день, а сам блок лежит в конце страницы.
+  const startLine = pickupStartLine(tour.pickup_type, tour.pickup_details, tour.meeting_point);
   // «Входит: …» под ценой: первые пункты состава, остальное — по ссылке на полный список.
   const INCLUDED_SHOWN = 4;
   const includedShown = included.map(s => String(s).trim()).filter(Boolean).slice(0, INCLUDED_SHOWN);
@@ -699,6 +701,13 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
           {/* Факты — одной строкой, без пустых полей и без размера группы. */}
           {factsLine && (
             <p data-testid="tour-facts" className="mt-1.5 text-sm text-[var(--text-secondary)] tabular-nums" style={NUMS}>{factsLine}</p>
+          )}
+          {startLine && (
+            <a href="#pickup" data-testid="tour-start-line" className="mt-1.5 flex min-h-[44px] max-w-[80ch] items-center gap-2 text-sm leading-snug text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+              <MapPin className="w-4 h-4 shrink-0 text-[var(--ocean)]" aria-hidden />
+              <span className="min-w-0 flex-1 line-clamp-3"><span className="text-[var(--text-primary)]">Начало:</span> {startLine}</span>
+              <ChevronRight className="w-4 h-4 shrink-0" aria-hidden />
+            </a>
           )}
           {rating > 0 && (
             <p className="mt-1.5 flex items-center gap-1.5 text-sm text-[var(--text-secondary)]">
@@ -1001,7 +1010,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
               const pickup = pickupForCard(tour.pickup_type, tour.pickup_details, tour.meeting_point);
               if (!pickup) return null;
               return (
-                <section>
+                <section id="pickup" className="scroll-mt-24">
                   <SectionTitle icon={MapPin}>{pickup.title}</SectionTitle>
                   <div className="ds-card p-5 space-y-2.5">
                     <p className="text-sm text-[var(--text-secondary)]">{pickup.summary}</p>
@@ -1019,7 +1028,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
             {/* Старая точка сбора: показывается только там, где новое поле не
                 заполнено, иначе один и тот же ответ звучал бы дважды. */}
             {!tour.pickup_type && tour.meeting_point && (
-              <section>
+              <section id="pickup" className="scroll-mt-24">
                 <SectionTitle icon={MapPin}>Точка сбора</SectionTitle>
                 <div className="ds-card p-5 space-y-2.5">
                   {tour.meeting_point.split('\n').filter(l => l.trim()).map((line, i) => (

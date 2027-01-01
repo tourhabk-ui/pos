@@ -80,3 +80,19 @@ export function pickupForCard(
   const lines = raw ? raw.split('\n').map((l) => l.trim()).filter(Boolean) : [];
   return { title: w.title, summary: w.summary, lines };
 }
+
+/**
+ * Начало тура одной строкой — для первого экрана карточки: где встреча, во
+ * сколько, кто забирает. Слова те же, что в блоке ниже, — ничего не
+ * сокращается и не дописывается. `null` — не записано, строки нет.
+ */
+export function pickupStartLine(
+  type: unknown,
+  details: string | null | undefined,
+  legacyMeetingPoint?: string | null,
+): string | null {
+  const pickup = pickupForCard(type, details, legacyMeetingPoint);
+  if (pickup) return pickup.lines.length > 0 ? pickup.lines.join(' ') : pickup.summary;
+  const legacy = (legacyMeetingPoint ?? '').split('\n').map((l) => l.trim()).filter(Boolean).join(' ');
+  return legacy || null;
+}
