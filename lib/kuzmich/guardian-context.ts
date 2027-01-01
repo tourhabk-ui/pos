@@ -1,6 +1,7 @@
 import { pool } from '@/lib/db-pool';
 import { isoUtcSql, UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { ACC_META, type AccColor } from '@/lib/services/safety/kvert-vona';
+import { loadWarningSourcesLine } from '@/lib/safety/source-freshness';
 import { kfegsPhrase, kfegsIsFresh, levelForColor, type ScaleColor } from '@/lib/services/safety/volcano-scales';
 import { placeTypeLabel } from '@/lib/places/type-label';
 import { hazardLabelLower } from '@/lib/safety/hazard-labels';
@@ -1316,6 +1317,10 @@ export async function getGuardianContextDetailed(placeNameRaw: string, opts: Gua
       parts.push(`${k.title}: ${k.compiled_truth.slice(0, 200)}`);
     }
   }
+
+  // «Предупреждений нет» без времени опроса лент — молчание сломанной ленты,
+  // выданное за тишину (#5003). У вулканов и цвета время стоит в их строках.
+  parts.push(await loadWarningSourcesLine());
 
   return { text: parts.join('\n'), found: placeRows.length > 0, places: statuses, routes: routeStatuses };
 }

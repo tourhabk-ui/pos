@@ -58,6 +58,7 @@ import type { ChatMessage } from '@/lib/ai/prompts';
 import type { ToolCall } from '@/lib/ai/providers';
 import { knowledgeBase } from '@/lib/agents/memory/agent-knowledge';
 import { gradeKuzmichResponse, fingerprintPrompt } from '@/lib/agents/managed/kuzmich-outcomes';
+import { TOUR_PLACES_NOTE_TOOLS, withTourPlaces } from '@/lib/kuzmich/tour-places-note';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import type { ToolRun } from '@/lib/agents/eval/grounding';
 import { deduplicateBySimilarity } from '@/lib/utils/text-similarity';
@@ -2831,7 +2832,17 @@ export interface ToolSurface {
 export const AGENT_NO_WEB_SEARCH =
   'Веб-поиска для внешних агентов нет: он платный. Отвечай только по данным Ведара из других инструментов; чего в них нет — так и скажи.';
 
+/**
+ * Инструмент и строки об обстановке у мест названных туров (#5003): список,
+ * сравнение, даты и план говорят о закрытом месте сами, а не ждут отдельного
+ * вызова get_guardian_context. Одна дверь — чат, MCP и A2A.
+ */
 async function executeTool(name: string, args: Record<string, string>, opts: ToolSurface = {}): Promise<string> {
+  const text = await runTool(name, args, opts);
+  return TOUR_PLACES_NOTE_TOOLS.has(name) && text !== TOOL_EXECUTION_FAILED ? withTourPlaces(text) : text;
+}
+
+async function runTool(name: string, args: Record<string, string>, opts: ToolSurface = {}): Promise<string> {
   try {
     if (name === 'search_kamchatka') {
       // Внешнему агенту (A2A) веб-поиска нет, как и на MCP: он платный
