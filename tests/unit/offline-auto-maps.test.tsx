@@ -151,6 +151,16 @@ describe('сохранение', () => {
     expect(localStorage.getItem(savedMapKey('avacha'))).toBe(manual);
   });
 
+  it('удалили, пока качалось, — не возвращается, файлы не остаются', async () => {
+    allow(); await saveLater('esso');
+    let removed: Promise<void> | null = null;
+    broken = () => { removed ??= removeAutoMap('avacha'); return false; };
+    expect(await saveLater('avacha')).toEqual({ state: 'off' });
+    await removed;
+    expect(record('avacha')).toBeNull();
+    expect(cells()).toEqual(new Set(['cell-55n158e']));
+  });
+
   it('часть файлов не легла — запись неполная; вернулись — докачано недостающее', async () => {
     allow(); broken = (u) => u.includes('terrain');
     await save('avacha');

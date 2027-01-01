@@ -154,9 +154,14 @@ async function save(routeId: string, regionPacks: readonly RegionPack[]): Promis
     return true;
   };
 
-  const res = await topUpPacks(plan.files, (missing) => {
-    if (missing > 0) write(record(missing, before?.persisted ?? false, before?.at ?? Date.now()));
+  const res = await topUpPacks(plan.files, () => {
+    write(record(plan.files.length, before?.persisted ?? false, before?.at ?? Date.now()));
   });
+  if (res.ok && !readRecord(routeId)) {
+    // Запись стёрли, пока качали: человек удалил карту — не возвращаем её.
+    await deletePackUrls(releasablePackUrls(plan.urls, await otherPackHolders({ routeId })));
+    return { state: 'off' };
+  }
   if (!res.ok) {
     if (!before && readRecord(routeId)?.auto) localStorage.removeItem(savedMapKey(routeId));
     return { state: 'failed', note: res.error };

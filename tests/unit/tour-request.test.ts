@@ -122,14 +122,17 @@ describe('отказы: каждый своими словами, заявки �
     expect(r?.error).toMatch(words);
     expect(m.create).not.toHaveBeenCalled();
   };
-  it('мест нет и мест меньше', async () => {
+  it('закрытая дата — отказ без числа мест; людей больше записанных — заявка, не отказ', async () => {
     m.avail.mockResolvedValue([]);
-    await none(INPUT, 'no_seats', /мест нет.*без даты/, 422);
+    await none(INPUT, 'no_seats', /не принимает/, 422);
+    expect(String(m.create.mock.calls)).not.toMatch(/свободно мест/);
     m.avail.mockResolvedValue([{ remaining: 1, vedarSeats: false }]);
-    await none(INPUT, 'no_seats', /свободно мест: 1/, 422);
-    // Число мест назвал Ведар, а не оператор: числом его не называем.
+    expect(await sendTourRequest(INPUT)).toMatchObject({ state: 'sent' });
+    expect(lead().comment).not.toMatch(/свободно мест: \d/);
+    m.create.mockClear();
     m.avail.mockResolvedValue([{ remaining: 1, vedarSeats: true }]);
-    await none(INPUT, 'no_seats', /мест нет/, 422);
+    expect(await sendTourRequest(INPUT)).toMatchObject({ state: 'sent' });
+    expect(lead().comment).not.toMatch(/свободно \d/);
   });
   it('вне сезона, парк закрыт, дата прошла, даты нет, тура нет', async () => {
     m.avail.mockResolvedValue([]);

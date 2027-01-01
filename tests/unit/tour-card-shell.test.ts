@@ -81,7 +81,7 @@ describe('липкая колонка брони (десктоп)', () => {
     const price = aside.indexOf('{priceText}');
     const cta = aside.search(/<a href="#booking" data-testid="aside-cta" className="hidden lg:flex ds-btn ds-btn-primary/);
     const shield = aside.indexOf('Оплата — только после того');
-    const form = aside.indexOf('<BookingFormClient');
+    const form = aside.indexOf('<TourRequestFormV3');
     expect(price).toBeGreaterThan(0);
     expect(cta, 'в липкой колонке нет действия под ценой').toBeGreaterThan(price);
     expect(cta).toBeLessThan(shield);

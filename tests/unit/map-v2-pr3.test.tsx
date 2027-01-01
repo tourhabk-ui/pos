@@ -7,7 +7,7 @@ import React from 'react';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react';
 
 const h = vi.hoisted(() => ({
   leaflet: [] as Array<Record<string, unknown>>,
@@ -113,6 +113,9 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
+      if (String(url).startsWith('/map-data/')) {
+        return { ok: true, status: 200, json: async () => JSON.parse(readRepo(`public${url}`)) } as Response;
+      }
       if (String(url).includes('/api/routes')) {
         return { ok: true, status: 200, json: async () => ({ success: true, data: PLACES }) } as Response;
       }
@@ -298,5 +301,23 @@ describe('/map v2 PR 3 — спутник CC BY 4.0, CSP и 3 правки PR 2'
     const z8Idx = radius.indexOf(8);
     expect(z8Idx).toBeGreaterThan(-1);
     expect(radius[z8Idx + 1] as number).toBeGreaterThanOrEqual(5);
+  });
+
+  it('#5038: границы доходят до карты, тап внутри заповедника открывает карточку, выключенный слой её убирает', async () => {
+    render(<MapPageClient mapPackBaseUrl={null} />);
+    const last = () => h.leaflet[h.leaflet.length - 1] as { protectedAreas?: unknown; onMapClick?: (lat: number, lng: number) => void };
+    await waitFor(() => expect(last()?.protectedAreas).toBeTruthy());
+
+    act(() => last().onMapClick?.(54.4306, 160.1397));
+    expect(screen.getByRole('dialog', { name: 'Кроноцкий заповедник' }).textContent).toContain('по заявке и разрешению');
+
+    act(() => last().onMapClick?.(53.0245, 158.6435));
+    expect(screen.queryByRole('dialog', { name: 'Кроноцкий заповедник' })).toBeNull();
+
+    act(() => last().onMapClick?.(54.4306, 160.1397));
+    fireEvent.click(screen.getByTestId('map-layers-button'));
+    fireEvent.click(screen.getByTestId('map-overlay-protectedAreas'));
+    expect(screen.queryByRole('dialog', { name: 'Кроноцкий заповедник' })).toBeNull();
+    expect(last().protectedAreas).toBeNull();
   });
 });

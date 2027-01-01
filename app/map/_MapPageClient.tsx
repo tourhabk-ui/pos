@@ -24,6 +24,9 @@ import { PLACE_GROUPS, placeMatchesFilter } from '@/lib/map/place-filter';
 import type { VedarMapPlaceHit, VedarMapQuake } from '@/components/shared/VedarMap';
 import { useMapQuakes, MAP_QUAKE_HOURS } from '@/hooks/useMapQuakes';
 import { QuakeCard } from '@/components/map/QuakeCard';
+import { ProtectedAreaCard } from '@/components/map/ProtectedAreaCard';
+import { useProtectedAreas } from '@/hooks/use-protected-areas';
+import { protectedAreaAt, type ProtectedAreaInfo } from '@/lib/map/protected-areas';
 import { trackLine } from '@/lib/map/line-standard';
 import { builtRegionPacks } from '@/lib/map/field-base-map';
 import { resolvePackSource, BUILT_PACK_REGIONS, OVERVIEW_MIN_ZOOM } from '@/lib/map/pack-source';
@@ -572,6 +575,16 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   }, []);
   const closeMobileList = useCallback(() => setMobileListOpen(false), []);
   if (mobileListOpen && (selectedPlaceData || vedarPlaceHit || quakeHit)) setMobileListOpen(false);
+  // Граница заповедника или парка (#5038): тап по земле внутри неё. Карточка
+  // места или толчка важнее — территория уступает ей низ экрана.
+  const areas = useProtectedAreas(overlays.protectedAreas && !compact);
+  const areasShown = overlays.protectedAreas ? areas.data : null;
+  const [areaHit, setAreaHit] = useState<ProtectedAreaInfo | null>(null);
+  if (areaHit && (mobileListOpen || selectedPlaceData || vedarPlaceHit || quakeHit || !areasShown)) setAreaHit(null);
+  const handleLandTap = useCallback((lat: number, lng: number) => {
+    setAreaHit(areasShown ? protectedAreaAt(areasShown, lng, lat) : null);
+  }, [areasShown]);
+  const handleVedarLandTap = useCallback((p: { lat: number; lng: number }) => handleLandTap(p.lat, p.lng), [handleLandTap]);
   useBackToClose(mobileListOpen, closeMobileList, 'mapPlacesSheet');
 
   // Владелец 10.09: «никаких активностей маршрутов и туров на этой карте» —
@@ -1555,6 +1568,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                       onQuakeClick={setQuakeHit}
                       closurePoints={overlays.mchsClosures ? closurePoints : undefined}
                       top16Points={overlays.mchsTop16 ? top16Points : undefined}
+                      protectedAreas={areasShown}
+                      onMapClick={handleVedarLandTap}
                       placesFilter={layerKind}
                       placesOnly={layerOnly}
                       placesVisible={!quakesMode}
@@ -1582,6 +1597,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                     onQuakeClick={setQuakeHit}
                     closurePoints={overlays.mchsClosures ? closurePoints : undefined}
                     top16Points={overlays.mchsTop16 ? top16Points : undefined}
+                    protectedAreas={areasShown}
+                    onMapClick={handleLandTap}
                     showUserLocation={showMyLocation}
                     locationPriority="highAccuracy"
                     topInset={gpsButtonInset}
@@ -1749,6 +1766,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               </div>
 
               {showEarthquakesOverlay && quakeHit && <QuakeCard quake={quakeHit} onClose={() => setQuakeHit(null)} />}
+              {areaHit && areasShown && <ProtectedAreaCard area={areaHit} asOf={areasShown.asOf} onClose={() => setAreaHit(null)} />}
 
               {/* Поповер «Слои» закреплён сверху области карты, а не растёт вверх
                   от нижних кнопок: иначе на 390 px он уходит под строку поиска,
@@ -1770,6 +1788,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                     satelliteNotice={satelliteNotice}
                     quakeCount={quakes.length}
                     closuresCount={closurePoints.length}
+                    areasFailed={areas.failed}
                     triggerRef={layersBtnRef}
                   />
                 </div>,
@@ -1820,7 +1839,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                   aria-label="Слои карты"
                   aria-expanded={layersOpen}
                   className={`w-11 h-11 flex items-center justify-center rounded-full border shadow-md transition-colors ${
-                    layersOpen || baseLayer !== DEFAULT_BASE_LAYER || overlays.earthquakes || overlays.mchsTop16 || !overlays.mchsClosures || quakesMode
+                    layersOpen || baseLayer !== DEFAULT_BASE_LAYER || overlays.earthquakes || overlays.mchsTop16 || !overlays.mchsClosures || !overlays.protectedAreas || quakesMode
                       ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
                       : 'bg-[var(--bg-card)] text-[var(--text-primary)] border-[var(--border)] hover:bg-[var(--bg-hover)]'
                   }`}
