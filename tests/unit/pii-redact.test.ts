@@ -208,6 +208,34 @@ describe('redactPII — режет телефоны и email перед зару
     expect(redactPII(undefined)).toBe('');
     expect(redactPII('')).toBe('');
   });
+
+  // #5000: замер цитирования сохранял цены и чужие URL как [телефон].
+  it.each([
+    '15 000–25 000 ₽',
+    '95 000–140 000 ₽',
+    'от 8 000 до 12 000 руб.',
+    'https://vk.com/wall-123456789_1234',
+    'https://www.tripadvisor.ru/Attraction_Review-g298574-d12345678',
+    'https://ria.ru/20250415/kamchatka-2011238506.html',
+    'https://vegatourkamchatka.ru/tproduct/980567083242-avachinskii-vulkan',
+  ])('цена и адрес не телефон: %s', (text) => {
+    expect(redactPII(text)).toBe(text);
+    expect(hasPII(text)).toBe(false);
+  });
+
+  it('настоящий телефон скрывается, в том числе рядом с ценой', () => {
+    expect(redactPII('+7 914 123-45-67')).toBe('[телефон]');
+    expect(redactPII('8(4152)12-34-56')).toBe('[телефон]');
+    expect(redactPII('звоните +7 914 123-45-67, тур 15 000–25 000 ₽')).toBe('звоните [телефон], тур 15 000–25 000 ₽');
+    expect(redactPII('8(4152)12-34-56, от 8 000 до 12 000 руб.')).toBe('[телефон], от 8 000 до 12 000 руб.');
+    expect(redactPII('+7 914 123-45-67 95 000–140 000 ₽')).toBe('[телефон] 95 000–140 000 ₽');
+  });
+
+  it('невидимый знак внутри адреса не отдаёт идентификатор как телефон', () => {
+    const url = 'https://ria.ru/20250415/kamchatka-\u200B2011238506.html';
+    expect(redactPII(url)).toBe(url);
+    expect(redactPII('15 000–\u200B25 000 ₽')).toBe('15 000–\u200B25 000 ₽');
+  });
 });
 
 describe('redactChatPD — маска Telegram (разбор 03.11)', () => {
@@ -225,6 +253,14 @@ describe('redactChatPD — маска Telegram (разбор 03.11)', () => {
   it('места и почту не путает с ником', () => {
     expect(redactChatPD('Едем к Мутновскому 5 ноября')).toBe('Едем к Мутновскому 5 ноября');
     expect(redactChatPD('почта a.b@mail.ru')).toBe('почта [email]');
+  });
+  it('ссылка на профиль и телефон в wa.me закрываются целиком, чужой адрес статьи — тоже в переписке', () => {
+    expect(redactTurnPD('пишите wa.me/79141234567')).toBe('пишите [ссылка]');
+    expect(redactChatPD('пишите https://wa.me/79141234567')).toBe('пишите [ссылка]');
+    expect(redactTurnPD('смотрите https://vk.com/wall-123456789_1234')).toBe('смотрите [ссылка]');
+    expect(redactChatPD('смотрите https://ria.ru/20250415/kamchatka-2011238506.html')).toBe('смотрите [ссылка]');
+    expect(redactTurnPD('смотрите https://ria.ru/20250415/kamchatka-2011238506.html'))
+      .toBe('смотрите https://ria.ru/20250415/kamchatka-2011238506.html');
   });
 });
 
