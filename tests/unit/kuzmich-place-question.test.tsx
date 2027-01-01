@@ -83,6 +83,12 @@ describe('ответ без связи выбирается по вопросу,
     expect(offlineKuzmichReply(withoutPlaceLead(sent)).text).toBe(offlineKuzmichReply(q).text);
   });
 
+  it('название со своими кавычками и длинное — вводная снимается целиком (ревью #5047)', () => {
+    const q = 'У друга перелом, что делать?';
+    expect(withoutPlaceLead(placeQuestionMessage('Природный парк «Налычево»', q))).toBe(q);
+    expect(withoutPlaceLead(placeQuestionMessage('Вулкан '.repeat(30).trim(), q))).toBe(q);
+  });
+
   it('без вводной текст не меняется', () => {
     expect(withoutPlaceLead('Погода на Горелом?')).toBe('Погода на Горелом?');
   });

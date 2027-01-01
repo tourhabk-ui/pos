@@ -99,7 +99,9 @@ export function placeCardFromResponse(body: unknown): PlaceCardForQuestions | nu
 }
 
 /** Вводная «О месте «Узон»: », которую ставит placeQuestionMessage. */
-const PLACE_LEAD = /^\s*О месте «[^»\n]{1,120}»:\s*/u;
+// До первого «»:», а не до первой «»»: в названии бывают свои кавычки
+// («Природный парк «Налычево»», ревью #5047). Без просмотра назад — Safari до 16.4.
+const PLACE_LEAD = /^\s*О месте «[^\n]*?»:\s*/u;
 
 /**
  * Вопрос без вводной — для ответа без связи (ревью безопасности PR 5047).
