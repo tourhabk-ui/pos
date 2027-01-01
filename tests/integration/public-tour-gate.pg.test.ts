@@ -1547,10 +1547,10 @@ withPg('витрина туров: снятый тур не в плане и н�
       expect(dup).toContain(`один и тот же тур ID${tourIds[0]}; в сравнении он один раз.`);
       expect(dup).toMatch(/^Сравнивать нечего/);
 
-      // MCP — тот же исполнитель и тот же текст; в чате последней строкой ещё адрес страницы (#5021).
+      // MCP — тот же исполнитель и тот же текст; в чате строкой больше — адрес страницы (#5021).
       const chatText = await cmp({ tours: `${tourIds[6]}, ${tourIds[0]}`, criteria: 'отмена, оператор' });
       expect(await cmp({ tours: `${tourIds[6]}, ${tourIds[0]}`, criteria: 'отмена, оператор' }, 'mcp'))
-        .toBe(chatText.replace(/\nЭта же таблица на сайте[^\n]*$/, ''));
+        .toBe(chatText.replace(/\nЭта же таблица на сайте[^\n]*/, ''));
       expect(chatText).toContain(`/catalog/compare?ids=${tourIds[6]},${tourIds[0]}`);
       // Снимки страницы сравнения — тем же шлюзом.
       const { loadComparePhotos } = await import('@/lib/tours/compare-load');

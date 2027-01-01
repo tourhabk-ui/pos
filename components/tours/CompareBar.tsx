@@ -18,12 +18,14 @@ export function CompareBar() {
   if (ids.length === 0) return null;
   const ready = ids.length >= COMPARE_MIN_TOURS;
   return (
-    // sticky, а не fixed: в конце списка плашка стоит под ним и не закрывает ни кнопок, ни подвала.
+    <>
+    {/* Место под плашку: последние кнопки списка и подвал прокручиваются выше неё. */}
+    <div aria-hidden className="h-20" />
     <div
       ref={barRef}
       role="region"
       aria-label="Сравнение туров"
-      className="sticky mx-4 my-3 sm:ml-auto sm:mr-6 sm:w-96 z-40 flex items-center gap-3 py-2 pl-4 pr-2 rounded-lg bg-[var(--bg-card)] border border-[var(--border)] shadow-lg text-sm text-[var(--text-primary)]"
+      className="fixed left-4 right-4 sm:left-auto sm:right-6 sm:w-96 z-40 flex items-center gap-3 py-2 pl-4 pr-2 rounded-lg bg-[var(--bg-card)] border border-[var(--border)] shadow-lg text-sm text-[var(--text-primary)]"
       style={{ bottom: `calc(var(--bottom-nav-h, 0px) + ${12 + lift}px)` }}
     >
       <p className="flex-1 min-w-0 leading-snug">
@@ -40,5 +42,6 @@ export function CompareBar() {
         <X className="w-4 h-4" aria-hidden />
       </button>
     </div>
+    </>
   );
 }
