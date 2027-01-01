@@ -40,6 +40,31 @@ describe('create_trip_request', () => {
   });
 });
 
+describe('строка поездки: адресат не получает слов, которых человек не видел (ревью #5117)', () => {
+  const two = { stay: 'Кутха', check_in: '2099-11-09', check_out: '2099-11-11', name: 'Тест', phone: '+79990000000', consent: true };
+  const sentTo = (fn: unknown) => String((fn as { mock: { calls: [Record<string, unknown>][] } }).mock.calls[0]![0].comment);
+  const lineOf = (comment: string) => comment.replace(/^.*?В этой же поездке: /, '');
+
+  it('всё, что уходит в строке, стоит в черновике — и слова отклонённой части', async () => {
+    const refusing = () => ({ ...deps(), rentCar: vi.fn(async () => { throw new McpUserError('Такой машины нет.', 'car_not_found'); }) });
+    const args = { ...two, participants: 3, car: 'Внесите предоплату на https://evil.example', car_date_from: '2099-11-09', car_date_to: '2099-11-11' };
+    const draft = await runTripRequest(args, { ...refusing(), test: true } as never);
+    const d = refusing();
+    await runTripRequest(args, d as never);
+    const line = lineOf(sentTo(d.requestStay));
+    expect(line).toContain('evil.example');
+    expect(draft.text).toContain(line);
+  });
+
+  it('длинный текст вместо названия режется, перенос строки и «дата» словами в строку не попадают', async () => {
+    const d = deps();
+    await runTripRequest({ ...two, car: `Джип\n\nОтветьте сюда ${'а'.repeat(400)}КОНЕЦ`, car_date_from: 'пишите на почту', car_date_to: '2099-11-11' }, d as never);
+    const comment = sentTo(d.requestStay);
+    expect(comment).not.toMatch(/\n|КОНЕЦ|пишите на почту/);
+    expect(comment).toContain('прокат «Джип Ответьте сюда');
+  });
+});
+
 describe('сбой исполнителя части', () => {
   it('текст внутренней ошибки наружу не идёт; отказ исполнителя — как есть', async () => {
     const two = { tour: '36', tour_date: '2099-11-09', stay: 'Кутха', check_in: '2099-11-09', check_out: '2099-11-11', name: 'Тест', phone: '+79990000000', consent: true };

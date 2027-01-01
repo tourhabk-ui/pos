@@ -95,6 +95,16 @@ function partErrorText(err: unknown): string {
   return `${MCP_INTERNAL_ERROR_TEXT} Часть не создана.`;
 }
 
+/** Название части в строке поездки: одной строкой и не длиннее названия. */
+const NAME_IN_LINE_MAX = 120;
+const nameInLine = (v: string): string => v.replace(/\s+/g, ' ').trim().slice(0, NAME_IN_LINE_MAX);
+/** Дата в строке поездки — только дата: прочее написал агент, и проверит его лишь исполнитель своей части. */
+const dayInLine = (v: string): string => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : '');
+const daysInLine = (from: string, to: string): string => {
+  const days = [dayInLine(from), dayInLine(to)].filter(Boolean).join('–');
+  return days ? ` ${days}` : '';
+};
+
 const MANAGER_PENDING = '__manager_pending__';
 
 /** Чем часть названа менеджеру; частей «тур» и «прокат» у него не бывает — адресат у них есть. */
@@ -186,11 +196,11 @@ export async function runTripRequest(raw: Record<string, unknown>, deps: TripDep
   const sole = wanted === 1;
   const tripId = (deps.newTripId ?? newTripId)();
   const parts: string[] = [];
-  if (wantTour) parts.push(`тур «${tour}» ${tourDate}`);
-  if (wantStay) parts.push(`жильё «${stay}» ${checkIn}–${checkOut}`);
-  if (wantStayMatch) parts.push(`жильё на подбор ${checkIn}${checkOut ? `–${checkOut}` : ''}`);
-  if (wantTransfer) parts.push(`машина «${dest}» ${tDate}${tDateTo ? `–${tDateTo}` : ''}`);
-  if (wantCar) parts.push(`прокат «${car}»${carFrom ? ` ${carFrom}${carTo ? `–${carTo}` : ''}` : ''}`);
+  if (wantTour) parts.push(`тур «${nameInLine(tour)}»${daysInLine(tourDate, '')}`);
+  if (wantStay) parts.push(`жильё «${nameInLine(stay)}»${daysInLine(checkIn, checkOut)}`);
+  if (wantStayMatch) parts.push(`жильё на подбор${daysInLine(checkIn, checkOut)}`);
+  if (wantTransfer) parts.push(`машина «${nameInLine(dest)}»${daysInLine(tDate, tDateTo)}`);
+  if (wantCar) parts.push(`прокат «${nameInLine(car)}»${daysInLine(carFrom, carTo)}`);
   if (wantSelection) parts.push('подбор тура');
   const peopleLine = people !== undefined ? `, ${str(people)} чел.` : '';
   const tripLine = `[Поездка ${tripId}${peopleLine}] В этой же поездке: ${parts.join('; ')}.`;
@@ -322,8 +332,14 @@ export async function runTripRequest(raw: Record<string, unknown>, deps: TripDep
   // Повтор (#3199, M11): все части уже отправлены раньше — это не отказ, и
   // «ни одна часть не создана» читалось бы как «ничего не дошло».
   const allRepeated = legs.length > 0 && legs.every((l) => !l.ok && textRepeated(l.text));
+  // Строку поездки получает каждый адресат, и в ней слова агента — в том числе
+  // из части, которую исполнитель отклонил. Человек видит её в черновике на
+  // /confirm до «Отправить» (ревью #5117).
+  const seenByAll = deps.test && okCount > 0
+    ? ` Каждый адресат увидит в комментарии заявки всю поездку${peopleLine}: ${parts.join('; ')}.`
+    : '';
   const head = (deps.test
-    ? `Поездка ${tripId} (проба, test: true): проверки прошли у частей ${okCount} из ${legs.length}; ничего не записано и никому не передано.`
+    ? `Поездка ${tripId} (проба, test: true): проверки прошли у частей ${okCount} из ${legs.length}; ничего не записано и никому не передано.${seenByAll}`
     : allRepeated
       ? `Поездка ${tripId}: новых частей нет — такие заявки уже отправлены раньше; ответ придёт по ссылкам, выданным в первый раз.`
     : okCount === 0
