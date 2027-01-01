@@ -98,3 +98,32 @@ export function isReplaceDayOutcome(v: unknown): v is ReplaceDayOutcome {
     && typeof o.note === 'string' && isStrings(o.plan_warnings)
     && !!day && typeof day.title === 'string' && isStrings(day.warnings);
 }
+
+/** За сколько дней до начала поездки страница плана показывает «Перед выездом» (#5033). */
+export const BEFORE_TRIP_DAYS = 3;
+
+/** День блока «Перед выездом» — факты на его дату. */
+export interface BeforeTripDay {
+  day: number;
+  date: string;
+  title: string;
+  /** Прогноз на дату; null — не получен (`no_point: false`) или спросить не о чем (`no_point: true`). */
+  weather: TripDayForecast | null;
+  /** Точка дня не записана: погода и вулканы рядом не сверены. */
+  no_point: boolean;
+  /** Закрытия парков, штормовые и паводковые предупреждения, сводки МЧС на этот день. */
+  warnings: string[];
+  /** Вулканы рядом с точкой дня, у которых код оранжевый или красный. */
+  volcanoes: string[];
+}
+
+export interface BeforeTrip {
+  checked_at: string;
+  /** Первый день поездки: с него блок сменяет «В поездке». */
+  starts: string;
+  days: BeforeTripDay[];
+  /** Сводка на весь план и то, что прочитать не удалось, — словами. */
+  notes: string[];
+  /** Все предупреждения и коды прочитаны: только тогда день без строк — «предупреждений нет». */
+  all_read: boolean;
+}

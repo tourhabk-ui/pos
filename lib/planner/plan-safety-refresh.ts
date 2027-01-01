@@ -55,7 +55,7 @@ export const DEFAULT_SAFETY_DEPS: SafetyRefreshDeps = {
 const isMchsNote = isOfferingNote;
 
 /** Строка парка на дне плана (parkNoteForDay). */
-function isParkNote(text: string): boolean {
+export function isParkNote(text: string): boolean {
   return text.startsWith('Закрытие парка по сводке от ')
     || text.startsWith('Статус парка на этот день не известен:')
     || text.endsWith('. Уточните у дирекции парка, открыты ли маршруты, до выхода.');
