@@ -615,6 +615,21 @@ withPg('витрина туров: снятый тур не в плане и н�
     const evening = firstOfferDay() > await day(0);
     expect(got[d]).toBe(evening ? null : await day(0));
 
+    // Дни поездки в каталоге (01.01.2027): та же занятость, одним запросом на витрину.
+    const { loadToursForTrip } = await import('@/lib/tours/trip-dates');
+    const trip = async (from: number, to: number) => {
+      const r = await loadToursForTrip({ from: await day(from), to: await day(to) });
+      if (r.state !== 'ok') throw new Error('туры на дни поездки не прочитаны');
+      return r.tours;
+    };
+    const wide = await trip(1, 9);
+    expect(wide[a]).toBe(await day(5));          // +1 отменена, +2 удалена, +3 занята
+    expect(b in wide).toBe(false);               // календарь есть, дат в эти дни нет
+    expect(wide[c]).toBeNull();                  // календаря нет — дату подтвердит оператор
+    expect(a in await trip(1, 3)).toBe(false);
+    expect(wide[id.live]).toBeNull();
+    for (const gone of hidden()) expect(gone in wide).toBe(false);
+
     // Каталог сайта судит «даты есть» тем же условием.
     const { hasAvailabilitySql } = await import('@/lib/search/tour-search');
     const has = (await pool.query<{ id: string; h: boolean }>(
