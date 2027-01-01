@@ -44,7 +44,7 @@ import { applyOverviewLandCover, overviewOceanId, type OverviewLandCoverMap } fr
 import { ON_ROUTE_FILTER } from '@/lib/places/on-route';
 import { maplibreWorkerUrl } from '@/lib/map/maplibre-worker';
 import { placeMarkerSvg, PLACE_MARKER_SIZE } from '@/lib/map/place-marker-icons';
-import { placeKindFilterExpr } from '@/lib/map/place-filter';
+import { placeLayerFilterExpr } from '@/lib/map/place-filter';
 import {
   PLACE_CLUSTER_CIRCLE_LAYER,
   PLACE_CLUSTER_COUNT_LAYER,
@@ -56,6 +56,7 @@ import {
   PLACE_HOVER_SOURCE,
   PLACE_HOVER_LAYER,
   filterPlaceCollection,
+  isFilteredPlaceLayer,
   isPlaceCollection,
   placeClusterLayers,
   placeHoverLayers,
@@ -240,6 +241,8 @@ interface VedarMapProps {
    * базовый слой и на все подложенные соседей, включая ещё не загруженные.
    */
   placesFilter?: string | null;
+  /** Только эти места, по `id` слоя (#4941); складывается с `placesFilter`. Список держать стабильным (useMemo). */
+  placesOnly?: readonly string[] | null;
   /**
    * Показывать ли слой мест платформы (у своего района и у соседей). По
    * умолчанию — да: прежние потребители карты этого поля не знают. Полевой
@@ -302,7 +305,7 @@ export interface VedarMapHandle {
  * (закрывала маркер на плотном зуме), но подстрока безопасна и без нужды
  * менять её на префикс.
  */
-function applyPlacesFilter(map: MLMap, filter: string | null | undefined): void {
+function applyPlacesFilter(map: MLMap, filter: string | null | undefined, only: readonly string[] | null): void {
   const layers = map.getStyle()?.layers ?? [];
   const onRoute = filter === ON_ROUTE_FILTER;
   // «С маршрутом» (29.09) — не род места, а признак из слоя: `on_route`
@@ -311,11 +314,9 @@ function applyPlacesFilter(map: MLMap, filter: string | null | undefined): void 
   // идут с самого нижнего зума, а обзорные точки не рисуются вовсе.
   // Чип — набор родов (lib/map/place-filter): «Леса и парки» — это и
   // природные парки, и заповедники, а не только `forest` (14.10).
-  const expr = onRoute
-    ? ['==', ['get', 'on_route'], true]
-    : filter ? placeKindFilterExpr(filter) : null;
+  const expr = placeLayerFilterExpr(filter, only);
   for (const l of layers) {
-    if (!l.id.includes('vedar-place')) continue;
+    if (!isFilteredPlaceLayer(l.id)) continue;
     const isDots = l.id.startsWith('vedar-places-dots');
     try {
       map.setFilter(l.id, (isDots && onRoute ? ['boolean', false] : expr) as never);
@@ -688,6 +689,7 @@ export default function VedarMap({
   onQuakeClick,
   pin = null,
   placesFilter = null,
+  placesOnly = null,
   placesVisible = true,
   onControls,
   clusterPlaces = false,
@@ -712,6 +714,8 @@ export default function VedarMap({
   quakesRef.current = quakes;
   const placesFilterRef = useRef(placesFilter);
   placesFilterRef.current = placesFilter;
+  const placesOnlyRef = useRef(placesOnly);
+  placesOnlyRef.current = placesOnly;
   const placesVisibleRef = useRef(placesVisible);
   placesVisibleRef.current = placesVisible;
   const placesFilterNowRef = useRef(placesFilter);
@@ -1239,8 +1243,8 @@ export default function VedarMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready) return;
-    applyPlacesFilter(map, placesFilter);
-  }, [ready, placesFilter]);
+    applyPlacesFilter(map, placesFilter, placesOnly);
+  }, [ready, placesFilter, placesOnly]);
 
   // Видимость мест — отдельным эффектом по той же причине: тумблер «Места»
   // обязан сработать сразу, а не со следующим перемещением карты.
@@ -1261,7 +1265,7 @@ export default function VedarMap({
     const install = (data: PlaceCollection) => {
       if (cancelled || !mapRef.current) return;
       placesDataRef.current = data;
-      const filtered = filterPlaceCollection(data, placesFilterNowRef.current);
+      const filtered = filterPlaceCollection(data, placesFilterNowRef.current, placesOnlyRef.current);
       try {
         const existing = map.getSource(PLACE_CLUSTER_SOURCE) as GeoJSONSource | undefined;
         if (existing) {
@@ -1323,7 +1327,7 @@ export default function VedarMap({
     if (!clusterPlaces || !map || !ready || !clusterDataReady) return;
     const data = placesDataRef.current;
     const src = map.getSource(PLACE_CLUSTER_SOURCE) as GeoJSONSource | undefined;
-    if (data && src) src.setData(filterPlaceCollection(data, placesFilter) as never);
+    if (data && src) src.setData(filterPlaceCollection(data, placesFilter, placesOnly) as never);
     // Ниже зума 8 места рисует источник кластеров: обзорные точки и значки
     // стиля (значки «С маршрутом» идут с нижнего зума) там прячем.
     for (const l of map.getStyle()?.layers ?? []) {
@@ -1368,7 +1372,7 @@ export default function VedarMap({
       map.off('moveend', reapply);
       map.off('sourcedata', reapply);
     };
-  }, [clusterPlaces, ready, clusterDataReady, placesFilter, placesVisible]);
+  }, [clusterPlaces, ready, clusterDataReady, placesFilter, placesOnly, placesVisible]);
 
   // ── Подсветка места при наведении (десктоп) ─────────────────────────────
   // Кольцо — отдельный источник из одной точки: карта не перерисовывает
@@ -1792,7 +1796,7 @@ export default function VedarMap({
             // Сосед мог принести свой слой мест — фильтр действующий на
             // экране применяется сразу, а не только со следующей сменой
             // фильтра (владелец 06.09, «нет точек мест»).
-            applyPlacesFilter(map, placesFilterRef.current);
+            applyPlacesFilter(map, placesFilterRef.current, placesOnlyRef.current);
             applyPlacesVisibility(map, placesVisibleRef.current);
           } catch (err) {
             // Не молчим: район, который не подложился, — это «не смог», а не

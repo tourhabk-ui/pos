@@ -23,6 +23,7 @@ import {
 import { MapCategoryOptions } from '@/components/map/MapCategoryOptions';
 import { FoundTitle, PlacesNotFound, SearchReadingNote } from '@/components/map/MapSearchText';
 import { MapSearchCatalog } from '@/components/map/MapSearchCatalog';
+import { MapToursToggle } from '@/components/map/MapToursToggle';
 import type { CatalogSearch } from '@/hooks/use-map-catalog-search';
 import type { QueryReading } from '@/lib/map/place-search';
 import { ON_ROUTE_FILTER } from '@/lib/places/on-route';
@@ -73,6 +74,10 @@ export interface MapDesktopPanelProps {
   onSearchChange: (q: string) => void;
   activeFilter: string;
   top16Active: boolean;
+  /** «С турами» (#4941): `places` приходят уже отобранными. */
+  withTours?: boolean;
+  toursCount?: number;
+  onWithTours?: (on: boolean) => void;
   onSelectPreset: (preset: 'on_route' | 'all' | 'top16') => void;
   onSelectCategory: (categoryId: string) => void;
   categoryOptions: readonly MapCategoryOption[];
@@ -95,6 +100,9 @@ export function MapDesktopPanel({
   onSearchChange,
   activeFilter,
   top16Active,
+  withTours = false,
+  toursCount = 0,
+  onWithTours,
   onSelectPreset,
   onSelectCategory,
   categoryOptions,
@@ -108,7 +116,7 @@ export function MapDesktopPanel({
   onHoverPlace,
   hoveredPlaceId = null,
 }: MapDesktopPanelProps) {
-  const filterKey = `${activeFilter}|${top16Active ? '1' : '0'}|${searchQuery}`;
+  const filterKey = `${activeFilter}|${top16Active ? '1' : '0'}|${withTours ? '1' : '0'}|${searchQuery}`;
   const [batchState, setBatchState] = useState<{ key: string; count: number }>({
     key: filterKey,
     count: MAP_LIST_BATCH_SIZE,
@@ -210,7 +218,7 @@ export function MapDesktopPanel({
                   type="button"
                   onClick={() => onSelectPreset('all')}
                   className={`min-h-[40px] px-1 py-1.5 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap tabular-nums border ${
-                    !top16Active && activeFilter === 'all'
+                    !top16Active && activeFilter === 'all' && !withTours
                       ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
                       : 'bg-[var(--bg-card)] text-[var(--text-primary)] border-[var(--border)] hover:bg-[var(--bg-hover)]'
                   }`}
@@ -245,6 +253,10 @@ export function MapDesktopPanel({
                   <MapCategoryOptions options={categoryOptions} loading={loading} />
                 </select>
               </div>
+
+              {onWithTours && (toursCount > 0 || withTours) && (
+                <MapToursToggle on={withTours} count={toursCount} onChange={onWithTours} />
+              )}
 
               {/* Кнопка «Спросить Кузьмича про этот район» */}
               <Link

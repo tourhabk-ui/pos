@@ -18,6 +18,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { placeLayerFilterExpr } from '@/lib/map/place-filter';
 import { placeOnLiveRouteSql, ON_ROUTE_FILTER } from '@/lib/places/on-route';
 
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
@@ -61,7 +62,7 @@ describe('карта: значки мест с маршрутом — с пер�
   const fn = map.slice(map.indexOf('function applyPlacesFilter'), map.indexOf('function applyPlacesVisibility'));
 
   it('фильтр on_route — по признаку слоя, не по роду места', () => {
-    expect(fn).toContain("['==', ['get', 'on_route'], true]");
+    expect(placeLayerFilterExpr(ON_ROUTE_FILTER, null)).toEqual(['==', ['get', 'on_route'], true]);
     expect(fn).toContain('filter === ON_ROUTE_FILTER');
   });
 
@@ -82,8 +83,5 @@ describe('страница /map', () => {
     expect(first).toBeLessThan(list.indexOf("{ id: 'all'"));
   });
 
-  it('признака нет (офлайн-кэш, пусто после загрузки) — «Все», а не пустая карта', () => {
-    expect(page).toMatch(/activeFilter === ON_ROUTE_FILTER && \(isOffline \|\| \(!loading && !onRouteKnown\)\)\s*\?\s*'all'/);
-    expect(page).toContain("placesFilter={filterNow !== 'all'");
-  });
+  // «Признака нет — „Все“, а не пустая карта» судит рендер: map-list-and-points.
 });
