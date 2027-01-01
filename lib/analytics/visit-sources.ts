@@ -95,7 +95,9 @@ export function sourceHostOf(referrer: string | null | undefined, utmSource: str
   if (fromRef) return fromRef;
   const mark = (utmSource ?? '').trim().toLowerCase().replace(/^www\./, '');
   if (!mark) return null;
-  if (UTM_WORD_HOST[mark]) return UTM_WORD_HOST[mark];
+  // Только свои ключи словаря: метка `constructor` или `__proto__` вернула бы
+  // унаследованное свойство вместо строки (ревью безопасности PR 4996).
+  if (Object.prototype.hasOwnProperty.call(UTM_WORD_HOST, mark)) return UTM_WORD_HOST[mark];
   return /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(mark) ? mark : null;
 }
 

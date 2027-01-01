@@ -9,7 +9,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { createTestDatabase, dropTestDatabase } from '../helpers/pg-schema';
 import { readSourceQuality, sourceQualityLine } from '@/lib/analytics/source-quality';
-import { sourceHostOf } from '@/lib/analytics/visit-sources';
+import { sourceGroup, sourceHostOf } from '@/lib/analytics/visit-sources';
 
 const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
 const withPg = PG_URL ? describe : describe.skip;
@@ -28,6 +28,14 @@ describe('хост источника', () => {
     expect(sourceHostOf('', 'dzen')).toBe('dzen.ru');
     expect(sourceHostOf(null, 'не хост')).toBeNull();
     expect(sourceHostOf(null, null)).toBeNull();
+  });
+
+  it('метка с именем свойства объекта — не источник и не падение', () => {
+    for (const mark of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+      const host = sourceHostOf(null, mark);
+      expect(host).toBeNull();
+      expect(sourceGroup(host)).toBe('direct');
+    }
   });
 });
 
