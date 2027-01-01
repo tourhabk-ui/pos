@@ -143,6 +143,20 @@ describe('пять чистых блоков', () => {
     expect(container.textContent).not.toMatch(/Что знать|Коротко|Безопасность и связь|Дальше/);
   });
 
+  it('туров Ведара в тексте нет — Tripster остаётся в колонке, выше «Рядом», с маркировкой', async () => {
+    const { container } = await card(PLACE, {
+      tripster: {
+        disclosure: 'Реклама. Пример. erid: TestErid123',
+        items: [{ id: 1, title: 'Облёт', durationHours: 1, priceText: null, rating: null, reviewCount: null, url: 'https://experience.tripster.ru/experience/1/?erid=TestErid123' }],
+      },
+    });
+    const trip = container.querySelector('[data-place-block="tripster"]')!;
+    const nearby = container.querySelector('[data-place-block="nearby"]')!;
+    expect(trip.textContent).toContain('Реклама');
+    expect(trip.textContent).toContain('erid: TestErid123');
+    expect(trip.compareDocumentPosition(nearby) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('строки маршрутов и «Рядом» не распирают страницу на 390 px: подпись длины сжимается и переносится', async () => {
     const long = { ...PLACE, routes: [
       { id: 'r9', slug: 'x', title: 'Вулкан Мутновский', activityType: 'hiking', difficulty: 'medium', distanceKm: null, distanceWithApproachKm: 11, durationHours: null, linkKind: 'waypoint' },

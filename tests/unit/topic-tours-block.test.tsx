@@ -2,6 +2,8 @@
  * Блок «Туры по теме» на тематических страницах (макет 01.01.2027, #4981).
  * Судится то, что видит читатель, и то, где чужих туров быть не должно.
  */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render } from '@testing-library/react';
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: () => undefined }) }));
@@ -147,5 +149,93 @@ describe('рыба: тур сам называет вид', () => {
 
   it('форель: зимой только летние туры — подпись о летних, а не о зимних', () => {
     expect(troutTours([fish(5, ['mikizha'], { season_start: '2027-06-18', season_end: '2027-07-25' })], 1, 'П.').note).toContain('летние туры на лососёвых');
+  });
+});
+
+describe('макет 01.01: срок и сезон отдельными строками (#4991)', () => {
+  it('видимая и скрытая строки не склеивают срок и сезон; стрелка акцентная, имя компании подчёркнуто', () => {
+    const row = (id: number): TopicTour => ({
+      ...topic(id),
+      price: '22 000 ₽ за чел./день',
+      facts: ['1 день', 'Сезон: 15 ноя — 15 янв'],
+      cover: '/api/images/s3/photos/k/a.jpg',
+    });
+    const { container } = render(
+      <TopicTours id="tury" heading="Туры" tours={[1, 2, 3, 4].map(row)} orderNote="Порядок." allHref="/catalog" allLabel="Все туры" />);
+    for (const li of container.querySelectorAll('[data-tour-id]')) {
+      expect([...li.querySelectorAll('[data-tour-fact]')].map((p) => p.textContent)).toEqual(['1 день', 'Сезон: 15 ноя — 15 янв']);
+      expect(li.textContent).not.toContain('·');
+      expect(li.querySelector('svg')!.getAttribute('class')).toContain('text-[var(--accent)]');
+      expect(li.querySelector('svg')!.getAttribute('class')).not.toContain('text-[var(--text-muted)]');
+      expect(li.querySelector('a[href="/operators/k"]')!.getAttribute('class')).toContain('underline');
+      const img = li.querySelector('img')!;
+      expect(img.getAttribute('class')).toContain('w-[48px]');
+      expect(img.getAttribute('class')).toContain('min-[360px]:w-[104px]');
+      expect(img.getAttribute('class')).toContain('sm:w-[132px]');
+    }
+    expect(container.querySelector('[data-tours-more] [data-tour-fact]')!.textContent).toBe('1 день');
+  });
+
+  it('общие подписи посадочных не меняются; тематический блок говорит своими словами', async () => {
+    const { landingDuration, landingSeason } = await import('@/lib/seo/query-landing-view');
+    const { topicDurationLine, topicSeasonLine, topicWhenLine, landingTopicTour } = await import('@/lib/tours/topic-tour');
+    const row = tour('1', 'Тур', { duration_hours: '24', season_start: '2026-11-15', season_end: '2027-01-15' });
+    expect(landingDuration(row, 'ru')).toBe('≈ 1 дн.');
+    expect(landingSeason(row, 'ru')).toBe('сезон: ноя–янв');
+    expect(topicDurationLine('24')).toBe('1 день');
+    expect(topicDurationLine(36)).toBe('2 дня');
+    expect(topicDurationLine(8)).toBe('8 ч');
+    expect(topicSeasonLine('2026-11-15', '2027-01-15')).toBe('Сезон: 15 ноя — 15 янв');
+    expect(topicSeasonLine('2024-11-15', '2027-01-15')).toBe('Сезон: 15 ноя 2024 — 15 янв 2027');
+    expect(topicWhenLine({ season_start: null, season_end: null, next_open_date: '2027-01-05' })).toBe('Ближайшая дата: 5 янв 2027');
+    expect(landingTopicTour(row).facts).toEqual(['1 день', 'Сезон: 15 ноя — 15 янв']);
+  });
+});
+
+describe('туры Ведара, затем Tripster (#4991)', () => {
+  it('на посадочной места Tripster с маркировкой стоит сразу после туров и раньше источников', () => {
+    const { container } = render(
+      <LandingContent
+        landing={landingBySlug('vulkan-mutnovskij-zakryt')}
+        tours={[tour('1', 'Облёт Горелого', { title: 'Облёт Горелого' })]}
+        showH1={false}
+        withJsonLd={false}
+        afterTours={<p data-place-block="tripster">Реклама. erid: TestErid123</p>}
+      />);
+    const tours = container.querySelector('[data-landing-tours]')!;
+    const trip = container.querySelector('[data-place-block="tripster"]')!;
+    const sources = [...container.querySelectorAll('h2')].find((h) => h.textContent === 'Источники')!;
+    expect(tours.textContent).toContain('Туры на Ведаре');
+    expect(tours.compareDocumentPosition(trip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(trip.compareDocumentPosition(sources) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(trip.textContent).toContain('Реклама');
+    expect(trip.textContent).toContain('erid: TestErid123');
+  });
+
+  it('туров в тексте нет — вставка после туров не рисуется', () => {
+    const { container } = render(
+      <LandingContent
+        landing={landingBySlug('vulkan-mutnovskij-zakryt')}
+        tours={[]}
+        showH1={false}
+        withJsonLd={false}
+        afterTours={<p data-place-block="tripster">Реклама</p>}
+      />);
+    expect(container.querySelector('[data-place-block="tripster"]')).toBeNull();
+    expect(container.querySelector('[data-landing-tours]')).toBeNull();
+  });
+
+  it('главная не рисует тематический блок', () => {
+    const home = readFileSync(join(process.cwd(), 'app/page.tsx'), 'utf8');
+    expect(home).not.toContain('TopicTours');
+    expect(home).not.toContain('topic-tour');
+  });
+
+  it('туры в тексте места есть — Tripster после них; нет — остаётся в колонке', async () => {
+    const { tripsterFollowsArticleTours } = await import('@/lib/places/place-tripster-order');
+    expect(tripsterFollowsArticleTours(2)).toBe(true);
+    expect(tripsterFollowsArticleTours(0)).toBe(false);
+    expect(tripsterFollowsArticleTours(null)).toBe(false);
+    expect(tripsterFollowsArticleTours(undefined)).toBe(false);
   });
 });
