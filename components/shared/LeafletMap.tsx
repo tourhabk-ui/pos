@@ -712,17 +712,21 @@ export default function LeafletMap({
       watchTilesBack(tileLayer, () => tilesBackRef.current?.());
       tileLayer.addTo(map);
       tileLayerRef.current = tileLayer;
+      let sourceAnswered = false;
+      tileLayer.on('tileload', () => { sourceAnswered = true; });
       tileLayer.on('tileerror', () => {
         tileErrors++;
         if (tileErrors < 4) return;
-        // Есть ещё непробованный источник — молча переключаемся на него
-        if (sourceIdx < TILE_URLS.length - 1) {
+        // Есть ещё непробованный источник — молча переключаемся на него. Но не
+        // без связи и не с источника, от которого что-то пришло: смена адреса
+        // снимает все тайлы, и сохранённые в телефоне пропали бы с карты.
+        if (sourceIdx < TILE_URLS.length - 1 && !sourceAnswered && isNetworkOnline()) {
           sourceIdx++;
           tileErrors = 0;
           tileLayer.setUrl(TILE_URLS[sourceIdx]);
           return;
         }
-        // Все источники исчерпаны — оверлей о ТАЙЛАХ.
+        // Источники исчерпаны или менять их нельзя — оверлей о ТАЙЛАХ.
         //
         // Он говорит только о том, что знает сам: подложка не пришла, а
         // точки и линии рисуются не из неё. Про GPS здесь не сказано ни
