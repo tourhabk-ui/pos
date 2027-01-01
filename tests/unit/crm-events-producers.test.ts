@@ -52,6 +52,9 @@ const KNOWN_WITHOUT_EVENT: Readonly<Record<string, Known>> = {
   'app/api/payments/tochka/webhook/route.ts': {
     reason: 'приёмник оплаты СБП (§7 НЕ ТРОГАТЬ); см. app/api/payments/webhook',
   },
+  'lib/requests/reschedule/sources.ts': {
+    reason: 'SQL переноса даты без своего вызова: событие «Дата выезда: было → стало» пишет исполнитель, lib/requests/reschedule/requests (confirmRequest)',
+  },
   'lib/account/erase.ts': {
     reason: 'удаление аккаунта по 152-ФЗ: состояние источника не меняется, стираются только ПД человека (контакты, заметки, пожелания)',
   },

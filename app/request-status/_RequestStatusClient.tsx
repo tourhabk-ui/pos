@@ -27,6 +27,7 @@ import Link from 'next/link';
 import { Loader2, CheckCircle2, XCircle, CalendarClock, Clock, AlertTriangle, ShieldCheck, PhoneCall } from 'lucide-react';
 import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import type { PdConsentPurpose } from '@/lib/legal/pd-consent';
+import { RequestReschedule } from '@/components/requests/RequestReschedule';
 import { RequestChat } from '@/components/requests/RequestChat';
 import { RequestOtherOffers, type OtherOffersBlock } from '@/components/requests/RequestOtherOffers';
 import { RequestOtherStays, type OtherStaysBlock } from '@/components/requests/RequestOtherStays';
@@ -402,6 +403,7 @@ export function RequestStatusClient() {
             </div>
           </div>
         )}
+        {view && view.kind !== 'stay_request' && view.consent_purpose === 'operator' && key && <RequestReschedule requestKey={key} />}
         {/* Переписка с адресатом заявки (1349, 1350): страница заявки и есть чат
             клиента. У запроса мест переписки нет — там свой ответ оператора. */}
         {view && (view.kind === 'stay_request' || view.kind === 'lead') && key && <RequestChat requestKey={key} />}

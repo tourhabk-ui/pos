@@ -47,6 +47,7 @@
 import { isOwnerPressPayload } from '@/lib/bookings/chat-owner-press';
 import { isTaskPressPayload } from '@/lib/crm/chat-task-press';
 import { isChatPressPayload } from '@/lib/requests/request-chat';
+import { isReschedulePress } from '@/lib/requests/reschedule/rules';
 import { isMyTripCancelPayload, isMyTripDatePayload, isMyTripWritePayload } from '@/lib/requests/my-trip-ask';
 import { isConvPayload } from '@/lib/chat/conversation-reply';
 import { isCabinetPayload } from '@/lib/chat-cabinet/payload';
@@ -137,6 +138,7 @@ export function pressActionOf(payload: string): MaxPressAction | null {
   // `mc:` / `mx:` — «Отменить заявку» и «Да» (lib/requests/my-trip-cancel, 1427):
   // заявку отменяет тот же чат клиента — та же полоса и право.
   if (isMyTripCancelPayload(payload)) return 'request_chat';
+  if (isReschedulePress(payload)) return 'request_chat';
   // `cv:` — ответ туристу в чате Ведара (lib/chat/conversation-reply): та же полоса.
   if (isConvPayload(payload)) return 'request_chat';
   // Кабинет в чате (lib/chat-cabinet): экраны с именами клиентов, звонок и

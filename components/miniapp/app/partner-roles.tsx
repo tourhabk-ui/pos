@@ -12,12 +12,13 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ChevronLeft, ChevronRight, MessageCircle, Phone, LogIn, ExternalLink } from 'lucide-react';
+import { CalendarDays, ChevronLeft, ChevronRight, MessageCircle, Phone, LogIn, ExternalLink } from 'lucide-react';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { miniAppLaunch } from '@/lib/miniapp/bridge';
 import { Screen, Skeleton, ruDay } from './ui';
 import { loadMe } from './me';
 import { BotLink, ExtLink } from './links';
+import { OperatorToday } from './operator-today';
 
 export type PartnerRole = 'guide' | 'operator' | 'stay' | 'carrier';
 type DayState = 'open' | 'closed' | 'busy' | 'trip' | 'booked';
@@ -104,7 +105,7 @@ let sessionReady: Promise<unknown> | null = null;
  * MAX на сессию. Поэтому экран роли сам один раз зовёт /api/miniapp/me
  * (POST с подписью выдаёт cookie vedar_miniapp на 4 часа), потом читает кабинет.
  */
-function ensureSession(): Promise<unknown> {
+export function ensureSession(): Promise<unknown> {
   if (!sessionReady) {
     sessionReady = (async () => {
       const t0 = Date.now();
@@ -357,6 +358,8 @@ export function PartnerRoleScreen({ role }: { role: PartnerRole }) {
   const [resource, setResource] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  /** На выезд есть предупреждение: главная кнопка экрана — «Перенести выезд». */
+  const [warned, setWarned] = useState(false);
 
   const seq = useRef(0);
   const reload = useCallback(async () => {
@@ -422,9 +425,11 @@ export function PartnerRoleScreen({ role }: { role: PartnerRole }) {
         <>
           <h1 className="t">Сегодня у оператора</h1>
           <Stats items={[[view.counts.waiting, 'Ждут ответа'], [view.counts.today, 'Выезды сегодня'], [view.counts.tomorrow, 'Выезды завтра']]} />
-          <BotLink className="btn p"><MessageCircle size={22} aria-hidden className="ic" /><span>Ответить на заявки в чате{view.counts.waiting ? ' · ' + view.counts.waiting : ''}</span></BotLink>
+          <OperatorToday onWarned={setWarned} />
+          <BotLink className={warned ? 'btn' : 'btn p'}><MessageCircle size={22} aria-hidden className="ic" /><span>Ответить на заявки в чате{view.counts.waiting ? ' · ' + view.counts.waiting : ''}</span></BotLink>
+          <a className="btn" href="#calendar" data-calendar-row><CalendarDays size={22} aria-hidden className="ic" /><span>Календарь занятости<small>все туры или выбранные, без повторного входа</small></span></a>
           <WaitingRequests role={role} items={view.waiting ?? []} own={ownIds} busy={saving} onClose={closeWaiting} />
-          <div className="card">
+          <div className="card" id="calendar">
             <h2>Календарь и стоп-продажи</h2>
             <Chips items={view.resources} selected={view.selected} allLabel="Все туры" onPick={setResource} />
             <p className="sm">Нажмите на день, чтобы поставить или снять стоп-продажи{view.selected ? ' у выбранного тура' : ' сразу по всем турам'}.</p>

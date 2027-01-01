@@ -49,6 +49,9 @@ import { cabinetPayload, type DigestMode, type RemindWhen, type TouchOutcome } f
 import { menuRows } from '@/lib/roles/chat-menu';
 import { MCHS_CHAT_BUTTON } from '@/lib/safety/mchs-chat';
 import type { LiveSeats } from '@/lib/operators/live-seats';
+import { situationWords, warningText, warningTitle, type DepartureCheck } from '@/lib/trips/departure-warnings';
+import { dayWords } from '@/lib/requests/reschedule/rules';
+import { shortStamp } from '@/lib/requests/reschedule/views';
 import { VEDAR_SEATS_OPERATOR_CHAT_NOTE, vedarSeatsChatTag } from '@/lib/tours/seats-origin';
 
 export type CabinetChannel = 'max' | 'telegram';
@@ -60,7 +63,9 @@ export type CabinetButton =
   | { text: string; payload: string; intent?: 'positive' | 'negative' }
   | { text: string; url: string }
   /** Скопировать в буфер — только MAX (кнопка `clipboard`). */
-  | { text: string; copy: string };
+  | { text: string; copy: string }
+  /** Открыть мини-приложение с параметром запуска — только MAX (кнопка `open_app`). */
+  | { text: string; app: string };
 
 export interface CabinetScreen {
   text: string;
@@ -333,16 +338,16 @@ function liveSeatsVedar(seats: { date: string; free: LiveSeats } | null | 'faile
 
 // ── Сегодня ─────────────────────────────────────────────────────────────────
 
-/**
- * Обстановка на день выезда (#2969) — записанная кроном `trip-reminders`
- * строка; null — для этого выезда не считалась.
- */
-export interface DepartureSituation { kind: 'calm' | 'risk' | 'unknown'; line: string; checkedAt: string }
-
+/** Выезд для «Сегодня» (#5013): с подтверждённой бронью или только с заявками. Числа людей нет. */
 export interface TodayDeparture {
-  date: string; title: string; people: number; bookings: number;
-  tourId?: number;
-  situation?: DepartureSituation | null;
+  date: string;
+  tourId: number;
+  title: string;
+  confirmed: boolean;
+  /** Проверка обстановки; null — не удалась. */
+  check: DepartureCheck | null;
+  /** Отправленное предложение переноса. */
+  offerId: string | null;
 }
 
 /**
@@ -365,28 +370,26 @@ export function todaySelect(items: readonly InboxItem[], today: string, tomorrow
   });
 }
 
-function checkedWhen(iso: string): string {
-  // timestamptz::text отдаёт «2026-11-03 05:00:00.123+00» — к ISO: «T» и «+00:00».
-  const t = new Date(iso.replace(' ', 'T').replace(/([+-]\d\d)$/, '$1:00'));
-  if (Number.isNaN(t.getTime())) return '';
-  const f = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Kamchatka', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).format(t);
-  return ` (проверено ${f.replace(',', '')} по Камчатке)`;
-}
-
-/** Строка обстановки выезда для «Сегодня»: факты Ведара, без решения за оператора. */
-export function departureSituationLine(d: TodayDeparture, failed: boolean): string {
-  const who = `— обстановка «${escapeLine(d.title)}»: `;
-  if (failed) return `${who}не прочиталась, это не «спокойно».`;
-  if (!d.situation) return `${who}не проверялась.`;
-  return `${who}${escapeLine(d.situation.line)}${checkedWhen(d.situation.checkedAt)}`;
+/** Строка обстановки выезда для «Сегодня»: факты источников, без решения за оператора. */
+export function departureSituationLine(d: TodayDeparture, named = true): string {
+  const who = named ? `— обстановка «${escapeLine(d.title)}»: ` : '— обстановка: ';
+  if (!d.check) return `${who}не прочиталась, это не «спокойно».`;
+  if (d.check.state !== 'warning') return `${who}${escapeLine(situationWords(d.check))}`;
+  const [w, ...rest] = d.check.warnings;
+  const title = warningTitle(w!);
+  const more = rest.length > 0 ? ` Ещё: ${rest.map((x) => escapeLine(warningTitle(x))).join('; ')}.` : '';
+  const holes = situationWords(d.check);
+  return `${who}<b>${escapeLine(title.charAt(0).toLowerCase() + title.slice(1))}</b>: ${escapeLine(warningText(w!, 300))}${more}`
+    + ` Источник: ${escapeLine(w!.sourceTitle)}, сводка Ведара ${shortStamp(d.check.checkedAt)}.${holes ? ` ${escapeLine(holes)}` : ''} Решение о выезде — за вами.`;
 }
 
 export function todayScreen(args: {
   inbox: Inbox; departures: TodayDeparture[] | 'failed' | null; today: string; tomorrow: string; nowMs: number;
   /** Открытые задачи: просрочено и на сегодня; null — не прочитались. */
   tasks?: { overdue: number; today: number; total: number } | null;
-  /** Обстановка на выезды не прочиталась (#2969): так и сказано, а не «спокойно». */
-  situationsFailed?: boolean;
+  /** Чат владельца: перенос и календарь — его решения, менеджеру кнопок нет. */
+  owner?: boolean;
+  channel?: CabinetChannel;
 }): CabinetScreen {
   const shown = todaySelect(args.inbox.items, args.today, args.tomorrow, args.nowMs).slice(0, INBOX_PAGE_SIZE);
   const lines: Array<string | null> = ['<b>Сегодня</b>'];
@@ -403,11 +406,11 @@ export function todayScreen(args: {
     for (const [day, label] of [[args.today, 'Сегодня'], [args.tomorrow, 'Завтра']] as const) {
       const deps = args.departures.filter((d) => d.date === day);
       lines.push(deps.length === 0
-        ? `${label} (${ruShort(day)}): подтверждённых выездов нет.`
-        : `${label} (${ruShort(day)}): ${deps.map((d) => `«${escapeLine(d.title)}» — выезд есть`).join('; ')}.`);
+        ? `${label} (${ruShort(day)}): выездов и заявок нет.`
+        : `${label} (${ruShort(day)}): ${deps.map((d) => `«${escapeLine(d.title)}» — ${d.confirmed ? 'выезд есть' : 'есть заявки'}`).join('; ')}.`);
       // Строка обстановки на каждый выезд — всегда, и «спокойно», и «не смог
       // проверить» (#2969). Решение о выезде — за оператором.
-      for (const d of deps) lines.push(departureSituationLine(d, args.situationsFailed === true));
+      for (const d of deps) lines.push(departureSituationLine(d, deps.length > 1));
     }
   }
   const rows: CabinetButton[][] = shown.map((item, i) => {
@@ -420,6 +423,17 @@ export function todayScreen(args: {
     const t = args.tasks;
     lines.push(t.total === 0 ? 'Открытых задач нет.'
       : `Задачи: просрочено ${t.overdue}, на сегодня ${t.today}, всего открытых ${t.total}.`);
+  }
+  if (Array.isArray(args.departures) && args.owner) {
+    const warned = args.departures.filter((d) => d.check?.state === 'warning').slice(0, 4);
+    for (const d of warned) {
+      const name = warned.length > 1 ? ` · ${d.title}` : '';
+      rows.push([{ text: clip(`Перенести выезд ${dayWords(d.date)}${name}`), payload: cabinetPayload.rescheduleStart(d.tourId, d.date) }]);
+    }
+    for (const d of args.departures.filter((x) => x.offerId).slice(0, 4)) {
+      rows.push([{ text: clip(`Ответы туристов: ${dayWords(d.date)} · ${d.title}`), payload: cabinetPayload.rescheduleAnswers(d.offerId!) }]);
+    }
+    if (args.channel === 'max') rows.push([{ text: 'Календарь в приложении', app: 'op_cal' }]);
   }
   rows.push([{ text: args.tasks && args.tasks.total > 0 ? `Задачи (${args.tasks.total})` : 'Задачи', payload: 'cb:t:0' }]); // не 'cb:t': строку из одной кнопки меню снял бы хвост MAX
   return screen(lines, rows);

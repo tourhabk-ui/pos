@@ -18,6 +18,7 @@ import { CRM_INBOX_API } from './api';
 import { formatSourceDate } from './labels';
 import { ContactPanel } from './ContactPanel';
 import { SeatRequestActions } from './SeatRequestActions';
+import { RescheduleActions } from './RescheduleActions';
 import { CharterRequestActions, type AnswerNotice } from './CharterRequestActions';
 import { CharterRideActions } from './CharterRideActions';
 
@@ -114,6 +115,7 @@ function ItemRow({ item, category, onOpenContact, onAnswered }: {
         <p className="text-xs text-[var(--text-muted)]">{action.hint}</p>
       )}
       {item.kind === 'seat_request' && <SeatRequestActions requestId={item.id} onAnswered={() => onAnswered()} />}
+      {item.kind === 'reschedule_request' && <RescheduleActions requestId={item.id} onAnswered={onAnswered} />}
       {item.kind === 'charter_request' && category === 'transfer' && <CharterRequestActions leadId={item.id} onAnswered={onAnswered} />}
       {item.kind === 'charter_ride' && category === 'transfer' && <CharterRideActions leadId={item.id} onAnswered={onAnswered} />}
     </li>

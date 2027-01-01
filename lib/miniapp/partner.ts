@@ -51,6 +51,15 @@ export const MINIAPP_PARTNER_CARDS_SQL = [
   "     OR ($3 = 'telegram' AND m.telegram_chat_id IN ($2::bigint)))",
 ].join('\n');
 
+/** Только карточки самого владельца — без членства в команде: решения владельца менеджеру не открыты. */
+export const MINIAPP_OWNER_CARDS_SQL = MINIAPP_PARTNER_CARDS_SQL.split('\nUNION\n')[0]!;
+
+/** Карточки продавца туров, которыми человек владеет сам (#5013: перенос, календарь). */
+export async function ownedTourCards(q: Query, who: Who): Promise<string[]> {
+  const { rows } = await q<PartnerCard>(MINIAPP_OWNER_CARDS_SQL, [who.userId, who.messengerId, who.platform]);
+  return rows.filter((r) => r.category === 'operator' || r.category === 'guide').map((r) => r.id);
+}
+
 const CATEGORIES: Record<PartnerRole, readonly string[]> = {
   guide: ['guide'],
   operator: ['operator', 'agent'],
@@ -330,8 +339,9 @@ async function operatorCounts(q: Query, cardIds: string[], today: string): Promi
     "SELECT COUNT(*)::int AS n FROM operator_bookings b JOIN operator_tours t ON t.id = b.operator_tour_id" +
     " WHERE t.operator_id = ANY($1::uuid[]) AND b.deleted_at IS NULL AND b.booking_status = 'new' AND b.booking_date >= $2::date",
     [cardIds, today]);
+  // Выезд — «тур + дата», а не бронь: плитка считает то же, что список под ней (#5013).
   const departures = async (day: string) => count(q,
-    'SELECT COUNT(*)::int AS n FROM operator_bookings b JOIN operator_tours t ON t.id = b.operator_tour_id' +
+    'SELECT COUNT(DISTINCT b.operator_tour_id)::int AS n FROM operator_bookings b JOIN operator_tours t ON t.id = b.operator_tour_id' +
     " WHERE t.operator_id = ANY($1::uuid[]) AND b.deleted_at IS NULL" +
     " AND b.booking_status NOT IN ('cancelled', 'rejected', 'no_show') AND b.booking_date = $2::date",
     [cardIds, day]);

@@ -147,3 +147,35 @@
 .vm .vrent th { font-weight: 600; color: var(--vm-ts); white-space: nowrap; text-align: left; }
 .vm .vrent th[scope="row"] { max-width: 110px; overflow: hidden; text-overflow: ellipsis; color: var(--vm-tp); position: sticky; left: 0; background: var(--vm-card); }
 .vm .vrent td button { width: 40px; height: 40px; border-radius: 6px; border: 1px solid var(--vm-bd); background: var(--vm-card); color: var(--vm-ts); font: inherit; cursor: pointer; }
+
+/* #5013: «Сегодня» оператора и перенос выезда. Клетка календаря — не меньше 44×44 и на 320 px. */
+.vm .vdep { padding: 12px 0; border-top: 1px solid var(--vm-bd); }
+.vm .vdep .btn:last-child { margin-bottom: 0; }
+.vm .vdep-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 0 4px; }
+.vm .vdep-h b { min-width: 0; overflow-wrap: anywhere; }
+.vm .vdep-h span { flex: none; max-width: 50%; font-size: 14px; color: var(--vm-ts); text-align: right; }
+.vm .vsteps { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 0 0 12px; padding: 0; list-style: none; font-size: 14px; color: var(--vm-ts); }
+.vm .vsteps .on { color: var(--vm-ac); font-weight: 700; }
+.vm .vnote { margin: 0 0 12px; padding: 10px 14px; border-left: 4px solid var(--vm-wn); border-radius: 8px; background: var(--vm-am); font-size: 15px; }
+.vm .vwhat { margin: 0; }
+.vm .vwhat div { padding: 8px 0; border-top: 1px solid var(--vm-bd); }
+.vm .vwhat div:first-child { border-top: 0; }
+.vm .vwhat dt { font-size: 13px; color: var(--vm-ts); }
+.vm .vwhat dd { margin: 0; font-size: 15px; }
+.vm .vmsg { background: var(--vm-in); border-radius: 8px; padding: 12px; }
+.vm .vmsg p { margin: 0 0 8px; }
+.vm .vmsg ul { margin: 0; padding: 0; list-style: none; }
+.vm .vmsg li { margin-top: 6px; padding: 8px; border: 1px solid var(--vm-bd); border-radius: 8px; background: var(--vm-card); font-size: 14px; text-align: center; }
+.vm .card.wide { padding: 14px 10px; }
+.vm .card.wide .vcal-grid { gap: 2px; }
+.vm .card.wide .vcal-d { min-height: 48px; overflow: hidden; }
+.vm .card.wide .vcal-d small { min-height: 10px; }
+.vm .vcal-d.s-pick { background: var(--vm-ac); border-color: var(--vm-ac); color: var(--vm-onac); }
+.vm .vcal-d.s-off { background: var(--vm-in); color: var(--vm-ts); }
+@media (max-width: 379px) { .vm .card.wide { margin-left: -11px; margin-right: -11px; } }
+@media (max-width: 351px) {
+  .vm .card.wide { padding-left: 0; padding-right: 0; }
+  .vm .card.wide > h2, .vm .card.wide > p, .vm .card.wide .vcal-nav, .vm .card.wide .vcal-legend { padding-left: 10px; padding-right: 10px; }
+  .vm .card.wide .vcal-grid { gap: 0; }
+  .vm .card.wide .vcal-d small { font-size: 9px; letter-spacing: -.02em; }
+}

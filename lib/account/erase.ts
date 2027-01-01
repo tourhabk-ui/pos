@@ -1245,6 +1245,17 @@ export async function eraseUser(
     ['chat_cabinet_waits', `DELETE FROM chat_cabinet_waits w
       USING (${HIS_MESSENGER_IDS}) his
       WHERE w.channel = 'max' AND w.chat_id = ANY(his.mx)`],
+    // Предложения перенести выезд (миграция 1670, lib/requests/reschedule): строка
+    // получателя ссылается на заявку, а не на него, но несёт id его диалога.
+    // Сам ответ — дата и номер заявки — остаётся партнёру без адреса. `u…` —
+    // его id в MAX без открытого диалога. ДО шагов tg_conversations и users.
+    ['departure_reschedule_recipients', `UPDATE departure_reschedule_recipients
+        SET chat_id = NULL, channel = NULL,
+            delivery = CASE WHEN delivery = 'sent' THEN 'sent' ELSE 'no_channel' END
+      FROM (${HIS_MESSENGER_IDS}) his
+      WHERE (departure_reschedule_recipients.channel = 'max'
+             AND departure_reschedule_recipients.chat_id = ANY(his.mx::text[] || ARRAY(SELECT 'u' || x FROM unnest(his.mu) AS x)))
+         OR (departure_reschedule_recipients.channel = 'telegram' AND departure_reschedule_recipients.chat_id = ANY(his.tg::text[]))`],
     // Черновики правки своего тура из чата кабинета (миграция 1357,
     // lib/guides/tour-edit): строка ссылается на карточку, а не на него, но
     // несёт id его диалога. Текст в ней — текст тура, не ПД; сохранённая
@@ -1491,6 +1502,12 @@ export const ERASE_KEEP: Readonly<Record<string, KeepEntry>> = {
   },
   'transfer_charter_price_edits.moderation_reason': {
     reason: 'ссылка moderated_by — на администратора, который решил правку прайса перевозчика (1355); текст — причина по строке прайса, а не данные этого человека',
+  },
+  'departure_reschedule_offers.reason': {
+    reason: 'ссылка created_by — на владельца кабинета, который предложил перенос; текст — причина по погоде («экстренное предупреждение МЧС на 2–4 января»), а не данные этого человека',
+  },
+  'departure_reschedule_offers.warning_snapshot': {
+    reason: 'ссылка created_by — на владельца кабинета; снимок предупреждений МЧС, KVERT и прогноза на день выезда — о погоде и месте, не о человеке',
   },
   'transfer_charter_price_edits.price_note': {
     reason: 'ссылка moderated_by — на администратора; примечание — к цене строки прайса («плюс переправы»), о машине и дороге, а не о человеке',

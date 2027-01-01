@@ -10,6 +10,9 @@
  * Повторного сообщения человеку по таймеру нет: срок наугад правило
  * владельца 11.11 запрещает.
  *
+ * Здесь же — добивка переноса выезда (#5013, lib/requests/reschedule): предложения
+ * туристам, подтверждения туристам и ответы партнёрам, которые не дошли.
+ *
  * Зовут два планировщика — супервизор start.js (SAFETY_JOBS) и шаг
  * cron-safety-heartbeat.yml; аренда окна 30 мин не даёт им прогнать одно и
  * то же дважды.
@@ -20,6 +23,8 @@ import { recordCronRun } from '@/lib/agents/cron-heartbeat';
 import { getCronSecret, diagnoseCronAuth } from '@/lib/auth/cron';
 import { claimCronWindow, shouldRun, leaseSkipBody } from '@/lib/agents/cron-lease';
 import { runAnswerNotices } from '@/lib/requests/answer-notice';
+import { retryUndelivered } from '@/lib/requests/reschedule/requests';
+import { logFail } from '@/lib/requests/reschedule/offers';
 
 export const dynamic = 'force-dynamic';
 /** Строки начинаются до 40-й секунды, худшая идёт 135 с (NOTICE_ROW_WORST_MS). */
@@ -35,11 +40,12 @@ export async function GET(req: Request) {
 
   const started = Date.now();
   const r = await runAnswerNotices();
-  if (r.status !== 'ok') {
+  const reschedule = await retryUndelivered().catch((err: unknown) => { logFail('добивка не выполнена', err); return null; });
+  if (r.status !== 'ok' || !reschedule) {
     // Причина и SQLSTATE — в логе модуля; прогон с отказом базы не «успех».
     recordCronRun('answer-notices', started, 'failed', { error: 'db_error' });
-    return Response.json({ success: false, duration_ms: Date.now() - started, ...r }, { status: 500 });
+    return Response.json({ success: false, duration_ms: Date.now() - started, ...r, reschedule }, { status: 500 });
   }
   recordCronRun('answer-notices', started, 'success', { items: r.picked });
-  return Response.json({ success: true, duration_ms: Date.now() - started, ...r });
+  return Response.json({ success: true, duration_ms: Date.now() - started, ...r, reschedule });
 }
