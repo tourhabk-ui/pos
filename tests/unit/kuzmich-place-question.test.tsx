@@ -60,8 +60,8 @@ describe('готовые вопросы — только при ответе в 
 });
 
 describe('крик о помощи после перехода с карточки места (ревью безопасности PR 5047)', () => {
-  it.each(['Помогите!', 'help', 'please help me', 'Нужна помощь', 'Помогите, пожалуйста'])('«%s» уходит без вводной и видно детектору', (cry) => {
-    expect(placeQuestionMessage('Узон', cry)).toBe(cry);
+  it.each(['Помогите!', 'help', 'please help me', 'Нужна помощь', 'Помогите, пожалуйста'])('«%s» с вводной и местом видно детектору', (cry) => {
+    expect(placeQuestionMessage('Узон', cry)).toBe(`О месте «Узон»: ${cry}`);
     expect(detectEmergency(placeQuestionMessage('Узон', cry)).detected).toBe(true);
   });
 
