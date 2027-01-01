@@ -215,8 +215,8 @@ curl -s https://vedarai.ru/api/mcp -H "$H" -H "$A" \
 | UI компонентов | 517 |
 | lib-модулей | 2163 |
 | SQL миграций | 1112 (последняя `1668`) |
-| Юнит-тестов | 41860 в 3432 файлах |
-| GitHub Actions | 209 workflow |
+| Юнит-тестов | 41862 в 3432 файлах |
+| GitHub Actions | 210 workflow |
 <!-- STATS:END -->
 
 <!-- CATALOG:START -->
