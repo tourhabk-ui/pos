@@ -99,6 +99,7 @@ import { lineCanCallBack, signalGap } from '@/lib/on-route/off-route-signal';
 import { fieldWaypointsFromRoute, trackFromRoute } from '@/lib/on-route/field-waypoints';
 import { photoSrc } from '@/lib/images/variant';
 import { RecoveryCard } from '@/components/field/RecoveryCard';
+import { ProtectedAreaHere } from '@/components/field/ProtectedAreaHere';
 import { recoveryState } from '@/lib/on-route/recovery';
 import { EmergencyAction } from '@/components/shared/EmergencyAction';
 import { FieldCompass } from '@/components/field/FieldCompass';
@@ -5364,6 +5365,9 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         {hasRoute && !calculatedPreview && track && track.length >= 2 && (
           <OffRouteSignalRow gap={signalGap(lineFidelity, navVerdict, approach?.dataConflict === true)} signal={offRouteSignal} />
         )}
+
+        {/* Вошёл в заповедник или парк (#5038). Потерянный сигнал места не называет. */}
+        <ProtectedAreaHere at={coords && fix.state !== 'dead' ? { lat: coords.lat, lng: coords.lng, accuracyM: fix.accuracyM ?? null } : null} />
 
         {/* Прогресс по маршруту — постоянный второй слой под главной задачей
             (макет FCN): компас отвечает «куда сейчас», этот блок — «сколько
