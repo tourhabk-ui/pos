@@ -489,6 +489,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
     }
     const phone = leadPhone(formData.tourist_phone);
     if (!phone) {
+      setPhoneLeft(true);
       setError({ message: LEAD_PHONE_INVALID, field: 'tourist_phone', kind: 'validation' });
       return;
     }
@@ -598,6 +599,7 @@ export default function BookingFormClient({ tourId, basePrice, maxParticipants, 
     if (asking || !pdConsent || !formData.booking_date) return;
     const phone = leadPhone(formData.tourist_phone);
     if (!phone) {
+      setPhoneLeft(true);
       setError({ message: LEAD_PHONE_INVALID, field: 'tourist_phone', kind: 'validation' });
       return;
     }

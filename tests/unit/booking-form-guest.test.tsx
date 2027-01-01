@@ -69,6 +69,9 @@ describe('гость на карточке тура', () => {
     fireEvent.submit(document.querySelector('form')!);
     expect(await screen.findByText(/Проверьте телефон/)).toBeInTheDocument();
     expect(calls).toHaveLength(0);
+    // Правка другого поля замечание не снимает: номер всё ещё неверный.
+    fireEvent.change(document.querySelector('#booking-name')!, { target: { value: 'Анна П.' } });
+    expect(document.querySelector('#booking-phone-hint')!.textContent).toMatch(/неполный/);
   });
 
   it('без даты, почты и входа: заявка уходит, на месте формы — подтверждение контакта', async () => {
