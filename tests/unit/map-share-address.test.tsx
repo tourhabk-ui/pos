@@ -171,6 +171,26 @@ describe('адрес карты', () => {
     expect(screen.queryByTestId('sheet')).toBeNull();
   });
 
+  it('«с турами» включается из адреса; вместе с видом «с маршрутом» не подменяет вид', async () => {
+    await open({ kind: 'volcano', tours: '1', route: '1' }, AVACH);
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: /С турами ·/ }).length).toBeGreaterThan(0);
+    });
+    const tours = screen.getAllByRole('button', { name: /С турами ·/ }) as HTMLButtonElement[];
+    expect(tours.some((b) => b.getAttribute('aria-pressed') === 'true')).toBe(true);
+    const routeBtns = screen.getAllByRole('button', { name: /С маршрутом ·/ }) as HTMLButtonElement[];
+    expect(routeBtns.every((b) => b.getAttribute('aria-pressed') !== 'true')).toBe(true);
+  });
+
+  it('«с маршрутом» включается из адреса, когда вида нет', async () => {
+    await open({ route: '1' });
+    await waitFor(() => {
+      const routeBtns = screen.getAllByRole('button', { name: /С маршрутом ·/ });
+      expect(routeBtns.some((b) => b.className.includes('bg-[var(--accent)]'))).toBe(true);
+    });
+    expect(new URLSearchParams(window.location.search).get('route')).toBe('1');
+  });
+
   it('видимая область и высота списка восстанавливаются из адреса', async () => {
     await open({ at: '53.1,158.65,10', sheet: 'half' });
     await waitFor(() => {
