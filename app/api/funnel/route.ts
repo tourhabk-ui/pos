@@ -15,7 +15,7 @@
  *
  * Без PII: тот же суточный visitorHash с секретной солью, что у page_views
  * (152-ФЗ), боты отсекаются тем же bot-detect, флуд — тем же rate-limiter.
- * Дедуп: посетитель+тур чаще раза в час не считается. Сбой — всегда 204:
+ * Дедуп: посетитель+тур (у контакта — и вид канала) чаще раза в час не считается. Сбой — всегда 204:
  * маяк не должен ломать витрину.
  */
 
@@ -26,6 +26,7 @@ import { createRateLimiter, getClientIp } from '@/lib/rate-limit';
 import { visitorHash, currentDay } from '@/lib/analytics/visitor-hash';
 import { isBotUserAgent } from '@/lib/analytics/bot-detect';
 import { FUNNEL_STEPS } from '@/lib/funnel/steps';
+import { CONTACT_CHANNELS } from '@/lib/funnel/contact-channel';
 import { isSelfVisit } from '@/lib/analytics/self-visit';
 
 export const dynamic = 'force-dynamic';
@@ -34,7 +35,10 @@ const BodySchema = z.object({
   // Шаги — из единого словаря: приёмник не может разойтись с маяком.
   step: z.enum(FUNNEL_STEPS),
   entity_id: z.string().max(64).nullish(),
-});
+  // Вид канала — слово из закрытого списка и только у нажатия на контакт:
+  // номер, ник и ссылка сюда не проходят. Закэшированная страница шлёт без него.
+  source: z.enum(CONTACT_CHANNELS).nullish(),
+}).refine((b) => !b.source || b.step === 'partner_contact', { path: ['source'] });
 
 const funnelLimiter = createRateLimiter({ windowMs: 10_000, max: 10 });
 
@@ -69,16 +73,17 @@ export async function POST(request: NextRequest) {
       // 839). Пустой catch делал этот отказ невидимым: витрине уходило 204,
       // таблица оставалась пустой, и «никто не трогал форму» звучало как
       // факт о туристах. Проба /api/cron/beacon-check 24.08 назвала SQLSTATE.
-      `INSERT INTO funnel_events (step, entity_id, visitor_hash, is_self)
-       SELECT $1::varchar, $2::text, $3::varchar, $4::boolean
+      `INSERT INTO funnel_events (step, entity_id, visitor_hash, is_self, source)
+       SELECT $1::varchar, $2::text, $3::varchar, $4::boolean, $5::varchar
         WHERE NOT EXISTS (
           SELECT 1 FROM funnel_events
            WHERE step = $1::varchar
              AND entity_id IS NOT DISTINCT FROM $2::text
              AND visitor_hash = $3::varchar
+             AND source IS NOT DISTINCT FROM $5::varchar
              AND created_at > NOW() - INTERVAL '60 minutes'
         )`,
-      [parsed.step, parsed.entity_id ?? null, hash, isSelf],
+      [parsed.step, parsed.entity_id ?? null, hash, isSelf, parsed.source ?? null],
     );
   } catch (err) {
     // Витрине по-прежнему 204: маяк не должен ронять страницу. Но МОЛЧАТЬ

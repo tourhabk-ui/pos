@@ -31,7 +31,7 @@ describe('extractContacts: обе формы JSONB', () => {
     const out = extractContacts(RAFTING_CONTACTS);
     expect(out).toContainEqual({ name: 'Катерина', phone: '+79147817114' });
     expect(out).toContainEqual({ name: 'Ярослав', phone: '+79247901911' });
-    expect(out).toContainEqual({ label: 'Telegram-канал', href: 'https://t.me/+GCy5EVOotCE1NDMy' });
+    expect(out).toContainEqual({ label: 'Telegram-канал', href: 'https://t.me/+GCy5EVOotCE1NDMy', channel: 'telegram_channel' });
     // Пустые website/telegram не рождают строк
     expect(out.some(c => c.label === 'Сайт оператора')).toBe(false);
   });

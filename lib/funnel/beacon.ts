@@ -11,12 +11,16 @@
  */
 
 import type { FunnelStep } from '@/lib/funnel/steps';
+import type { ContactChannel } from '@/lib/funnel/contact-channel';
 
 export type { FunnelStep };
 
-export function funnelBeacon(step: FunnelStep, entityId?: string): void {
+/** `channel` — только у `partner_contact`: чем связались, без номера и ссылки. */
+export function funnelBeacon(step: Exclude<FunnelStep, 'partner_contact'>, entityId?: string): void;
+export function funnelBeacon(step: 'partner_contact', entityId: string, channel: ContactChannel): void;
+export function funnelBeacon(step: FunnelStep, entityId?: string, channel?: ContactChannel): void {
   try {
-    const body = JSON.stringify({ step, entity_id: entityId ?? null });
+    const body = JSON.stringify({ step, entity_id: entityId ?? null, ...(channel ? { source: channel } : {}) });
     if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
       navigator.sendBeacon('/api/funnel', new Blob([body], { type: 'application/json' }));
       return;
