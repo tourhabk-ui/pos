@@ -34,7 +34,7 @@ describe('микижа: проходная форма в Красной книг
     expect(blob).not.toMatch(/штраф/i);
     expect(blob).not.toMatch(/лов запрещён/i);
     expect(m.season).toBe('Круглогодично (пик — май–июнь)');
-    expect(m.seasonMonths).toEqual([5, 6, 7, 8]);
+    expect(m.seasonMonths).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
     expect(m.name).toBe('Микижа');
     expect(m.nameLatin).toBe('Oncorhynchus mykiss');
     expect(m.shortDesc).not.toMatch(/Красн/);
