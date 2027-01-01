@@ -20,7 +20,7 @@ import { curatedTourFaq } from '@/lib/tours/tour-faq-curated';
 import { withoutGroupSize } from '@/lib/tours/client-tour';
 import { buildTourStructuredData } from '@/lib/seo/tour-structured-data';
 import { tourHeroImage } from '@/lib/tours/hero-image';
-import { tourPhotoCaptions } from '@/lib/tours/photo-credits';
+import { tourPhotoCaptions, tourPhotoCreditLine } from '@/lib/tours/photo-credits';
 import { countTourDates, offerAvailability } from '@/lib/tours/open-dates';
 import { acceptsAnyDate, datesOnRequestLine, formSeasonNote, requestWindow, seasonWindowView } from '@/lib/tours/request-window';
 import { tourKeepsSchedule } from '@/lib/seat-requests/service';
@@ -277,7 +277,7 @@ export default async function CatalogTourDetailPage({ params }: Props) {
   })();
 
   const recentPhoto = tourHeroImage(tour.photos, tour.tour_image) ?? null;
-  const recentCaption = recentPhoto ? tourPhotoCaptions([recentPhoto], tour.operator_photo_credits)[0] : null;
+  const recentCaption = recentPhoto ? tourPhotoCreditLine(tourPhotoCaptions([recentPhoto], tour.operator_photo_credits)) : null;
   const recentPhotoAuthor = recentCaption ? recentCaption.slice('Фото: '.length) : null;
 
   const clientTour = {
