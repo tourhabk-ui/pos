@@ -11,7 +11,7 @@
  *   — ссылка на объект открывает форму брони с датами, гостями (не больше
  *     вместимости номера) и номером, и форма говорит, сколько номеров в плане.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor, within } from '@testing-library/react';
 import React from 'react';
 
@@ -40,7 +40,11 @@ vi.mock('@/components/transfers/CharterCard', () => ({ CharterCard: () => null }
 vi.mock('@/components/marketplace/SbpQrPayment', () => ({ default: () => null }));
 
 import { PlannerClient } from '@/app/planner/_PlannerClient';
+import { loadDayDragKit } from '@/components/planner/day-drag-kit';
 import { StayBookingForm } from '@/components/booking/StayBookingForm';
+
+// Перетаскивание дней грузится отдельно (planner-lazy-weight): здесь — заранее.
+beforeAll(async () => { await loadDayDragKit(); });
 
 const text = (el: Element | null) => (el?.textContent ?? '').replace(/\s/g, ' ');
 

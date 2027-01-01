@@ -79,8 +79,8 @@ describe('Seodar 27.11: доступность и ориентиры', () => {
     expect(route).toContain('width={800}');
     expect(route).toContain('height={500}');
     const hero = read('components/homepage/desk/DeskHero.tsx');
-    expect(hero).toContain('width={2400}');
-    expect(hero).toContain('height={1600}');
+    expect(hero).toContain('width={1920}');
+    expect(hero).toContain('height={1280}');
   });
 });
 

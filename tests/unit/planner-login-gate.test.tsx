@@ -81,7 +81,7 @@ describe('страница /planner', () => {
     cookie.v = 'tok';
     verifyMock.mockResolvedValue({ status: 'valid', payload: { userId: 'u-7', email: 'x', role: 'tourist' } });
     await page();
-    expect(screen.getByTestId('planner').textContent).toBe('планер для u-7');
+    expect((await screen.findByTestId('planner')).textContent).toBe('планер для u-7');
     expect(screen.queryByRole('link', { name: /Войти/ })).toBeNull();
   });
 

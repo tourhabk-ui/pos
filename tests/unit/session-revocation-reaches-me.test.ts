@@ -52,8 +52,8 @@ vi.mock('next/navigation', () => ({
 
 // Тяжёлые клиентские части страниц — заглушками: проверяется гейт, а не они.
 vi.mock('@/components/layout/Header', () => ({ Header: () => null }));
-vi.mock('@/app/planner/_PlannerClient', () => ({
-  PlannerClient: ({ initialUserId }: { initialUserId?: string | null }) =>
+vi.mock('@/app/planner/PlannerLazy', () => ({
+  PlannerLazy: ({ initialUserId }: { initialUserId?: string | null }) =>
     createElement('span', { 'data-user': initialUserId ?? 'guest' }),
 }));
 vi.mock('@/app/hub/admin/safety/SafetyDashboardClient', () => ({

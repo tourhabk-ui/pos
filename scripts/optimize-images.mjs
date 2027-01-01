@@ -88,14 +88,24 @@ const QUALITY = { 320: 70, 640: 72, 768: 73, 1280: 74 };
 const NATIVE_WIDTH_FOR = new Set([
   '/images/hero/hero-light.jpeg', '/images/hero/hero-dark.jpeg',
   '/images/hero/vulkan-osenyu.jpg', '/images/gallery/sunset-clouds.jpg',
+  '/images/hero/vulkan-kronotskij.jpg', '/images/hero/vulkan-kronotskij-portret.jpg',
 ]);
+/**
+ * Широкий кадр первого экрана главной (01.01): кроме 1280 — и родные 1920.
+ * Он растянут на всю ширину окна, и 1280 на мониторе снова был бы мягким.
+ */
+const WIDE_NATIVE_FOR = new Set(['/images/hero/vulkan-kronotskij.jpg']);
 const HERO_MID_WIDTH = 768;
 /**
  * Качество под отдельный снимок: на `vulkan-osenyu` много мелкой фактуры
  * (камни, трава), при 74 он в полтора раза тяжелее прежнего героя. Поверх него
  * лежит затемнение, потери не видны.
  */
-const QUALITY_FOR = { '/images/hero/vulkan-osenyu.jpg': 52 };
+const QUALITY_FOR = {
+  '/images/hero/vulkan-osenyu.jpg': 52,
+  '/images/hero/vulkan-kronotskij.jpg': 52,
+  '/images/hero/vulkan-kronotskij-portret.jpg': 52,
+};
 
 /** Наши же сгенерированные варианты — не входы. */
 const VARIANT_RE = /\.(320|640|1280)\.webp$/;
@@ -205,7 +215,7 @@ for (const { file, st } of queue) {
         made++;
       }
     }
-    if (!entry.widths.includes(1280)) {
+    if (!entry.widths.includes(1280) || WIDE_NATIVE_FOR.has(entry.src)) {
       const out = file.replace(SOURCE_EXT_RE, `.${native}.webp`);
       entry.widths.push(native);
       if (existsSync(out) && statSync(out).mtimeMs >= st.mtimeMs) kept++;

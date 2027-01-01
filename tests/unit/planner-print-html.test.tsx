@@ -8,7 +8,7 @@
  * значениях и экран целиком — рендер планера, нажатие «Скачать PDF», перехват
  * записанного документа.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { readFileSync } from 'node:fs';
 import React from 'react';
@@ -25,6 +25,10 @@ vi.mock('@/hooks/useMyReferralCode', () => ({ useMyReferralCode: () => null }));
 vi.mock('@/lib/funnel/beacon', () => ({ funnelBeacon: vi.fn() }));
 
 import { PlannerClient } from '@/app/planner/_PlannerClient';
+import { loadDayDragKit } from '@/components/planner/day-drag-kit';
+
+// Перетаскивание дней грузится отдельно (planner-lazy-weight): здесь — заранее.
+beforeAll(async () => { await loadDayDragKit(); });
 
 const HOSTILE_TITLE = 'Тур <img src=x onerror="window.top.__x=1">';
 const HOSTILE_DESC = '<script>window.__y=1</script>Описание';
