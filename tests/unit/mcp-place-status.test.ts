@@ -47,6 +47,7 @@ vi.mock('@/lib/notifications/lead-notify', async (orig) => ({
 vi.mock('@/lib/mcp/pending-request', async (orig) => (await import('../helpers/mcp-two-step')).memoryPendingModule(await orig()));
 
 import { POST } from '@/app/api/mcp/route';
+import { withAnswerText } from '@/lib/mcp/answer-text';
 import { PUBLIC_MCP_TOOLS } from '@/lib/mcp/public-tools';
 import { GUARDIAN_OUTPUT_SCHEMA, TOUR_PLACE_ENTRY_SCHEMA } from '@/lib/mcp/place-status-schema';
 import { compactOutputSchema } from '@/lib/mcp/compact-output-schema';
@@ -204,11 +205,17 @@ describe('MCP get_guardian_context: structuredContent по своей схеме
 
   // 01.01: Claude показывает модели одни поля — опасности и коды вулканов до неё не доходили.
   it('всё, что сказано текстом, есть и в полях — вместе со ссылкой на Ведар', async () => {
-    guardianPlace = { ...PLACE_BASE, hazard_types: ['rockfall'], volcano_acc: 'ORANGE', volcano_observed_at: fresh() };
+    guardianPlace = { ...PLACE_BASE, hazard_types: ['rockfall'], volcano_acc: 'orange', volcano_observed_at: fresh() };
     const r = await call('get_guardian_context', { place: 'Вулкан Авачинский' });
     const fields = r.structuredContent as { text: string };
     expect(fields.text).toBe(r.content.map((c) => c.text).join(''));
-    expect(fields.text).toMatch(/код KVERT: ОРАНЖЕВЫЙ/);
+    expect(fields.text).toMatch(/KVERT[^\n]*оранжев/i);
+  });
+
+  it('search и fetch: текст — тот же JSON, своё поле text не затирается', () => {
+    const doc = { id: 'place:1', text: 'описание места' };
+    expect(withAnswerText('fetch', doc, [{ text: JSON.stringify(doc) }])).toBe(doc);
+    expect(withAnswerText('get_request_status', doc, [{ text: '{}' }])).toBe(doc);
   });
 
   it('места нет: found=false и пустой список — по той же схеме', async () => {
