@@ -1915,7 +1915,7 @@ export function titleFromText(text: string): string {
   const noGreeting = stripGreeting(raw).trim();
   const clean = noGreeting.length >= 10 && !isWellWishPost(noGreeting) ? noGreeting : raw;
   const sentence = (sentencesOf(clean)[0] ?? clean).replace(/[.!?]+$/u, '').trim();
-  const first = headingLine(body) ?? (sentence.length >= 10 ? sentence : clean);
+  const first = tidyAlertTitle(headingLine(body) ?? (sentence.length >= 10 ? sentence : clean));
   if (first.length <= ALERT_TITLE_MAX) return first;
   // Место под многоточие; последнее слово, не влезшее целиком, и висящая
   // пунктуация перед ним уходят.
@@ -1923,6 +1923,43 @@ export function titleFromText(text: string): string {
   const space = room.lastIndexOf(' ');
   const head = (space > ALERT_TITLE_MAX / 2 ? room.slice(0, space) : room).replace(/[\s,;:—–-]+$/u, '');
   return `${head}…`;
+}
+
+/**
+ * Вводное слово продолжения в начале заголовка. Уже, чем
+ * `CONTINUATION_START_RE`: «так» — только с запятой («Так называемый…» и «Так
+ * как…» — не вводные), а «Кроме того, что …» — придаточное, его не трогаем.
+ */
+const TITLE_LEAD_IN_RE = /^(?:так,|(?:также|кроме\s+того|помимо\s+этого|при\s+этом),?)\s+(?!что(?![а-яё]))/iu;
+
+/**
+ * Заголовок без следов соседней строки (#4942, 31.12).
+ *
+ * Пункт сводки, ставший своим предупреждением, нёс в заголовке знаки того, что
+ * он часть списка. Лента 30–31.12 дословно:
+ *   - «Природный парк «Южно-Камчатский», маршруты закрыты,» — пункт списка
+ *     кончается запятой или точкой с запятой (так пишет турпортал: «„Налычево“,»
+ *     в сводке 19.12), а первая фраза теряла только `. ! ?`;
+ *   - «Кроме того, лавинная опасность объявлена на территориях Кроноцкого
+ *     заповедника и Ключевской группы вулканов» — строка законно осталась своим
+ *     пунктом (`glueContinuations`: она называет вулкан), но её заголовок
+ *     начинался со слов, которые отсылают к строке выше. На карточке места
+ *     строки выше нет.
+ * Такая строка стояла причиной красного статуса на 17 местах и читалась как
+ * сбой ленты.
+ *
+ * Правится только заголовок. Текст пункта (описание) и отпечаток поста
+ * (`titleKeyFromText`) прежние: иначе уже записанный пост лёг бы второй
+ * строкой. Остаток короче 10 знаков заголовком не служит — тогда вводное
+ * слово остаётся на месте.
+ */
+export function tidyAlertTitle(title: string): string {
+  const trimmed = title.replace(/[\s,;]+$/u, '');
+  const lead = TITLE_LEAD_IN_RE.exec(trimmed);
+  if (!lead) return trimmed;
+  const rest = trimmed.slice(lead[0].length);
+  if (rest.length < 10) return trimmed;
+  return rest.charAt(0).toLocaleUpperCase('ru-RU') + rest.slice(1);
 }
 
 /**

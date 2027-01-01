@@ -35,7 +35,7 @@
  * глаголов пополняется в одном месте, и хранилище догоняет само.
  */
 
-import { isDailyBulletin, isRescueOperationReport, isServiceStatistics, isServiceDuties, isRetrospectivePost, isPublicOutreachPost, isWellWishPost, titleFromText } from '@/lib/services/safety/seismic-parser';
+import { isDailyBulletin, isRescueOperationReport, isServiceStatistics, isServiceDuties, isRetrospectivePost, isPublicOutreachPost, isWellWishPost, tidyAlertTitle, titleFromText } from '@/lib/services/safety/seismic-parser';
 import { isPastForecast, isWarningEnded } from '@/lib/safety/resolution-notice';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { alertLineIsTitleSql } from '@/lib/safety/alert-line';
@@ -154,13 +154,29 @@ export function wishTitleReplacement(title: string, description: string): string
   return next === '' || next === title.trim() || isWellWishPost(next) ? null : next;
 }
 
+/**
+ * Новый заголовок записи, у которой он — обрывок списка или начинается с
+ * вводного слова продолжения (#4942). `null` — менять нечего.
+ *
+ * Правило то же, что у приёма (`tidyAlertTitle`): записи, принятые до правки,
+ * получают тот заголовок, который дал бы сегодняшний приём. Без этого строки
+ * «…маршруты закрыты,» и «Кроме того, лавинная опасность…» стояли бы на
+ * местах до конца своего срока, а повтор того же текста новым постом лёг бы
+ * второй строкой: сверка повтора идёт по заголовку (`saveEvent`).
+ */
+export function fragmentTitleReplacement(title: string): string | null {
+  const head = title.trim();
+  const next = tidyAlertTitle(head).slice(0, 200).trim();
+  return next === '' || next === head ? null : next;
+}
+
 export type QueryFn = <T>(sql: string, params: unknown[]) => Promise<{ rows: T[] }>;
 
 export interface PruneResult {
   /** Сколько живых записей просмотрено. */
   checked: number;
   removed: number;
-  /** Сколько записей получили заголовок предупреждения вместо пожелания (#4625). */
+  /** Сколько записей получили новый заголовок: предупреждение вместо пожелания (#4625), целый вместо обрывка (#4942). */
   retitled: number;
   /** Сколько точек потеряло протухший алерт из своего массива. */
   places_cleaned: number;
@@ -196,7 +212,7 @@ export async function pruneRejectedGenres(query: QueryFn): Promise<PruneResult> 
     const published = row.created_at == null ? null : new Date(row.created_at);
     const genre = rejectedGenre(title, description, published && !Number.isNaN(published.getTime()) ? published : null);
     if (!genre) {
-      const next = wishTitleReplacement(title, description);
+      const next = wishTitleReplacement(title, description) ?? fragmentTitleReplacement(title);
       if (next) {
         renamed.push({ id: row.id, title: next });
         // Прежняя строка уходит с мест; новую ставит пересчёт статуса того же прогона.

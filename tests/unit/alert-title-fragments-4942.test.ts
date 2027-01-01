@@ -1,0 +1,164 @@
+/**
+ * #4942 (31.12): заголовок предупреждения — обрывок списка.
+ *
+ * Лента 30–31.12 дословно (safety_status и get_guardian_context):
+ *   - «Природный парк «Южно-Камчатский», маршруты закрыты,» — с запятой на
+ *     конце, причиной красного статуса у Горелого, Мутновского и ещё пяти мест;
+ *   - «Кроме того, лавинная опасность объявлена на территориях Кроноцкого
+ *     заповедника и Ключевской группы вулканов» — без строки, к которой
+ *     относится «кроме того», на десяти местах.
+ *
+ * Сами посты 30.12 снять не удалось: каналы из песочницы закрыты. Тексты ниже
+ * собраны по образцу сводок 19.12 и 24.12 (`park-bulletin-list.test.ts`, где
+ * пункты списка кончаются запятой и точкой с запятой) так, чтобы разбор дал
+ * ровно те заголовки, что стояли в ленте.
+ *
+ * Судит поведение: разбор поста, заголовок события, чистку уже записанного.
+ */
+import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('@/lib/database', () => ({ query: vi.fn() }));
+
+import {
+  classifyMchsItems, tidyAlertTitle, titleFingerprint, titleFromText, titleKeyFromText,
+} from '@/lib/services/safety/seismic-parser';
+import { fragmentTitleReplacement, pruneRejectedGenres, type QueryFn } from '@/lib/services/safety/alert-prune';
+import { roadAlertNamesRoute } from '@/lib/safety/road-route-alert';
+
+const PUB = '2026-12-30T05:00:00Z';
+
+const SUMMARY_TITLE = 'Еженедельная сводка о доступности туристических объектов';
+const SUMMARY_30 = [
+  'На большинстве рек Камчатского края сохраняются процессы ледообразования, выход на лёд опасен для жизни.',
+  'Природные парки:',
+  '🔴 «Южно-Камчатский», маршруты закрыты,',
+  '🔴 «Ключевской» — маршруты закрыты, передвижение в районах вулканов крайне опасно.',
+  '🌋 Не рекомендуется приближаться к вулканам Мутновский, Безымянный, Ключевской, Крашенинникова. Шивелуч — разрешено приближение радиусе не более, чем на 10 км от вершины.',
+].join('\n');
+
+const AVALANCHE_EXTRA = 'Кроме того, лавинная опасность объявлена на территориях Кроноцкого заповедника и Ключевской группы вулканов.';
+const AVALANCHE_POST = [
+  'Со 2 по 5 января на территории края будет действовать лавинная опасность в горных районах Елизовского и Мильковского округов.',
+  AVALANCHE_EXTRA,
+  'В Петропавловске-Камчатском ожидается снег и метель, видимость ухудшится до 500 метров.',
+].join('\n');
+
+const LEAD_IN = /^(?:так,|также|кроме\s+того|помимо\s+этого|при\s+этом)[,\s]/iu;
+
+describe('сводка парков: пункт списка с запятой на конце', () => {
+  const events = classifyMchsItems('tg/5100', SUMMARY_TITLE, SUMMARY_30, PUB, 'https://t.me/visitkamchatka41/5100', 'visitkamchatka');
+  const closures = events.filter((e) => e.alert_type === 'park_closure');
+
+  it('оба парка закрыты, у каждого целый заголовок', () => {
+    expect(closures.map((e) => e.title).sort()).toEqual([
+      'Природный парк «Ключевской» — маршруты закрыты, передвижение в районах вулканов крайне опасно',
+      'Природный парк «Южно-Камчатский», маршруты закрыты',
+    ]);
+    expect(closures.flatMap((e) => e.affected_parks ?? []).sort()).toEqual(['klyuchevskoy', 'yuzhno-kamchatsky']);
+  });
+
+  it('ни один заголовок сводки не кончается знаком списка', () => {
+    expect(events.length).toBeGreaterThan(0);
+    for (const e of events) expect(e.title, e.title).not.toMatch(/[,;]\s*$/u);
+  });
+});
+
+describe('строка «Кроме того, …», оставшаяся своим пунктом', () => {
+  const events = classifyMchsItems('vk.com/wall-1_9', '', AVALANCHE_POST, PUB, 'https://vk.com/wall-1_9', 'vk_mchs');
+  // Описание открывается сроком из всего поста («Срок по сообщению МЧС: …»), текст пункта — за ним.
+  const extra = events.find((e) => e.description.includes('Кроме того'));
+
+  it('остаётся своим предупреждением о лавинах', () => {
+    expect(extra?.alert_type).toBe('avalanche');
+    expect(events.filter((e) => e.alert_type === 'avalanche')).toHaveLength(2);
+  });
+
+  it('заголовок читается без строки выше', () => {
+    expect(extra?.title).toBe('Лавинная опасность объявлена на территориях Кроноцкого заповедника и Ключевской группы вулканов');
+    for (const e of events) expect(e.title, e.title).not.toMatch(LEAD_IN);
+  });
+
+  it('текст пункта и id поста прежние: уже записанный пост второй строкой не ляжет', () => {
+    expect(extra?.description).toContain(AVALANCHE_EXTRA);
+    expect(extra?.source_id).toBe(`vk_mchs/2026-12-30/t${titleFingerprint(titleKeyFromText(AVALANCHE_EXTRA))}`);
+  });
+});
+
+describe('tidyAlertTitle: что правится и что нет', () => {
+  it('знак списка на конце уходит, многоточие обрезки остаётся', () => {
+    expect(tidyAlertTitle('Природный парк «Южно-Камчатский», маршруты закрыты,')).toBe('Природный парк «Южно-Камчатский», маршруты закрыты');
+    expect(tidyAlertTitle('Закрыт проезд по автодороге Мильково — Ключи;')).toBe('Закрыт проезд по автодороге Мильково — Ключи');
+    expect(tidyAlertTitle('Уровень воды растёт до 40 сантиметров в сутки…')).toBe('Уровень воды растёт до 40 сантиметров в сутки…');
+  });
+
+  it('вводное слово продолжения уходит, остаток — с заглавной', () => {
+    expect(tidyAlertTitle('Также закрыт проезд по автозимнику Анавгай — Тигиль из-за метели')).toBe('Закрыт проезд по автозимнику Анавгай — Тигиль из-за метели');
+    expect(tidyAlertTitle('При этом в селе Соболево замечен медведь')).toBe('В селе Соболево замечен медведь');
+    expect(tidyAlertTitle('Так, в районе 11280 ожидается ветер до 30 метров в секунду')).toBe('В районе 11280 ожидается ветер до 30 метров в секунду');
+  });
+
+  it('не вводное слово не трогается', () => {
+    for (const t of [
+      'Так называемый «зимник» закрыт до весны',
+      'Так как перевал закрыт, проезд идёт в объезд',
+      'Кроме того, что дорога закрыта, ожидается метель',
+      'Также, метель',
+      'На Камчатке объявлена лавинная опасность',
+    ]) expect(tidyAlertTitle(t), t).toBe(t);
+  });
+
+  it('заголовок поста из одной строки правится тем же правилом', () => {
+    expect(titleFromText(AVALANCHE_EXTRA)).toBe('Лавинная опасность объявлена на территориях Кроноцкого заповедника и Ключевской группы вулканов');
+  });
+
+  it('маршрут узнаёт закрытие своей дороги и по заголовку без «Также»', () => {
+    const title = tidyAlertTitle('Также закрыт проезд по автозимнику Анавгай — Тигиль из-за метели');
+    expect(roadAlertNamesRoute('Зимник Анавгай - Тигиль', 'road_closure', title)).toBe(true);
+  });
+});
+
+describe('уже записанные обрывки правит следующий прогон чистки', () => {
+  const COMMA = 'Природный парк «Южно-Камчатский», маршруты закрыты,';
+  const EXTRA = 'Кроме того, лавинная опасность объявлена на территориях Кроноцкого заповедника и Ключевской группы вулканов';
+  const WHOLE = 'Природный парк «Ключевской» — маршруты закрыты, передвижение в районах вулканов крайне опасно';
+
+  it('обрывок получает целый заголовок, целый — ничего', () => {
+    expect(fragmentTitleReplacement(COMMA)).toBe('Природный парк «Южно-Камчатский», маршруты закрыты');
+    expect(fragmentTitleReplacement(EXTRA)).toBe('Лавинная опасность объявлена на территориях Кроноцкого заповедника и Ключевской группы вулканов');
+    expect(fragmentTitleReplacement(WHOLE)).toBeNull();
+  });
+
+  it('запись остаётся той же, прежняя строка уходит с мест, целые записи не тронуты', async () => {
+    const calls: Array<{ sql: string; params: unknown[] }> = [];
+    const q: QueryFn = async <T,>(sql: string, params: unknown[]) => {
+      calls.push({ sql, params });
+      if (/SELECT[\s\S]*FROM external_alerts/i.test(sql)) {
+        return {
+          rows: [
+            { id: 'a1', title: COMMA, description: '«Южно-Камчатский», маршруты закрыты,', created_at: PUB },
+            { id: 'a2', title: EXTRA, description: `${EXTRA}.`, created_at: PUB },
+            { id: 'a3', title: WHOLE, description: WHOLE, created_at: PUB },
+          ] as T[],
+        };
+      }
+      if (/UPDATE location_real_time_status/i.test(sql)) return { rows: [{ id: 'p1' }, { id: 'p2' }] as T[] };
+      return { rows: [] as T[] };
+    };
+    const r = await pruneRejectedGenres(q);
+    expect(r.checked).toBe(3);
+    expect(r.removed).toBe(0);
+    expect(r.retitled).toBe(2);
+    expect(calls.some((c) => /DELETE FROM external_alerts/i.test(c.sql))).toBe(false);
+    const upd = calls.find((c) => /UPDATE external_alerts/i.test(c.sql));
+    expect(upd?.params).toEqual([
+      ['a1', 'a2'],
+      [
+        'Природный парк «Южно-Камчатский», маршруты закрыты',
+        'Лавинная опасность объявлена на территориях Кроноцкого заповедника и Ключевской группы вулканов',
+      ],
+    ]);
+    const places = calls.find((c) => /UPDATE location_real_time_status/i.test(c.sql));
+    expect(places?.params[0]).toEqual([COMMA, EXTRA]);
+    expect(r.places_cleaned).toBe(2);
+  });
+});
