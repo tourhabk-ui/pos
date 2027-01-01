@@ -219,6 +219,10 @@ function humanUtmSql(sourceExpr: string): string {
  * параметра или NOW() минус часы), порог повтора — номер параметра.
  * Колонки наружу: всё из page_views + suspected_bot + suspected_reason.
  * ip_hash наружу не отдаётся. Порог — SUSPECTED_MIN_REPEATS.
+ * Признаки сессии (несколько страниц, источник, долгое чтение) считаются в
+ * пределах суток по Камчатке: вкладка, открытая за полночь, не меняет уже
+ * закрытые сутки, и «вчера» одинаково во воронке, сводке и дайджесте
+ * (Bugbot на PR 4956).
  * Конец окна `untilExpr` — для закрытого окна (вчера, прошлая дата): без него
  * признаки сессии считались бы и по поздним просмотрам, и прошедший день
  * менял бы свои числа задним числом (Bugbot на PR 4956).
@@ -235,9 +239,13 @@ export function suspectedCte(fromExpr: string, thresholdParam: string, untilExpr
            (p.created_at AT TIME ZONE 'Asia/Kamchatka')::date AS kday,
            to_jsonb(p) ->> 'utm_source' AS link_mark,
            COALESCE((to_jsonb(p) ->> 'via_offline_sos')::boolean, FALSE) AS offline_sos,
-           COUNT(*) OVER (PARTITION BY COALESCE(p.session_id, 'id:' || p.id::text)) AS session_views,
            COUNT(*) OVER (
              PARTITION BY COALESCE(p.session_id, 'id:' || p.id::text),
+                          (p.created_at AT TIME ZONE 'Asia/Kamchatka')::date
+           ) AS session_views,
+           COUNT(*) OVER (
+             PARTITION BY COALESCE(p.session_id, 'id:' || p.id::text),
+                          (p.created_at AT TIME ZONE 'Asia/Kamchatka')::date,
                           split_part(split_part(p.path, '?', 1), '#', 1)
            ) AS session_same_path
       FROM page_views p
@@ -247,9 +255,9 @@ export function suspectedCte(fromExpr: string, thresholdParam: string, untilExpr
   marked AS (
     SELECT w.*,
            (w.session_views > w.session_same_path) AS multi_page,
-           BOOL_OR(${humanReferrerSql('w.referrer')} OR ${humanUtmSql('w.link_mark')}) OVER (PARTITION BY w.session_key) AS human_source,
-           BOOL_OR(${seoToolSql('w.referrer', 'w.link_mark')}) OVER (PARTITION BY w.session_key) AS seo_source,
-           COALESCE(MAX(w.dwell_ms) OVER (PARTITION BY w.session_key), 0) >= ${LONG_READ_MS} AS long_read
+           BOOL_OR(${humanReferrerSql('w.referrer')} OR ${humanUtmSql('w.link_mark')}) OVER (PARTITION BY w.session_key, w.kday) AS human_source,
+           BOOL_OR(${seoToolSql('w.referrer', 'w.link_mark')}) OVER (PARTITION BY w.session_key, w.kday) AS seo_source,
+           COALESCE(MAX(w.dwell_ms) OVER (PARTITION BY w.session_key, w.kday), 0) >= ${LONG_READ_MS} AS long_read
       FROM win w
   ),
   flagged AS (

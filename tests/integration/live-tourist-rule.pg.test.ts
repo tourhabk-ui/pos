@@ -136,4 +136,35 @@ withPg('одно правило «живой турист»', () => {
     expect(sos[0].offline_sos).toBe(true);
     expect(rows.filter((r) => r.path !== '/sos').every((r) => r.offline_sos === false)).toBe(true);
   });
+
+  it('вкладка за полночь: закрытые сутки одинаковы в сводке и дайджесте и не меняются', async () => {
+    // Bugbot на PR 4956: признаки сессии брались и из просмотров следующих
+    // суток. Полночь по Камчатке (UTC+12, без перехода) — позавчерашняя, чтобы
+    // обе строки лежали в прошлом при любом часе прогона.
+    const DAY = 86_400_000, KMT = 12 * 3_600_000;
+    const todayStart = Math.floor((now.getTime() + KMT) / DAY) * DAY - KMT;
+    const split = todayStart - DAY;
+    const at = (ms: number) => new Date(ms).toISOString();
+    await pool.query(
+      `INSERT INTO page_views (path, referrer, visitor_hash, session_id, is_bot, is_self, client_beacon, created_at)
+       VALUES ('/',        NULL,                                    'midnight', 'sess-midnight', FALSE, FALSE, TRUE, $1),
+              ('/catalog', 'https://www.keys.so/ru/domain/vedarai.ru', 'midnight', 'sess-midnight', FALSE, FALSE, TRUE, $2)`,
+      [at(split - 10 * 60_000), at(split + 5 * 60_000)],
+    );
+    try {
+      const { rows } = await pool.query<{ d: string; visitors: number; bot_views: number }>(
+        PEOPLE_DAY_SQL, [at(split - DAY), at(split), at(todayStart), SUSPECTED_MIN_REPEATS],
+      );
+      const byDay = Object.fromEntries(rows.map((r) => [r.d, r]));
+      expect(byDay.yesterday).toMatchObject({ visitors: 1, bot_views: 0 });
+      expect(byDay.today).toMatchObject({ visitors: 0, bot_views: 1 });
+
+      const { rows: [digest] } = await pool.query<{ people: number; robot_views: number }>(
+        VISITS_IN_PERIOD_SQL, [96, SUSPECTED_MIN_REPEATS, at(split - DAY), at(split)],
+      );
+      expect(digest).toMatchObject({ people: 1, robot_views: 0 });
+    } finally {
+      await pool.query(`DELETE FROM page_views WHERE session_id = 'sess-midnight'`);
+    }
+  });
 });
