@@ -239,3 +239,11 @@ export const EXECUTION_STEPS: readonly FunnelStep[] = [
   'mchs_registration_start',
   'offline_bundle_download',
 ];
+
+/** Полезные действия за окно — ответ отчёта. Лежит здесь, а не у запроса: экран не тянет серверный модуль. */
+export interface ToolActions {
+  /** Человеко-дней, в которые сделано хотя бы одно полезное действие. */
+  visitor_days: number;
+  /** Все шаги словаря, и с нулями: пропавшая строка читалась бы как «шага нет». */
+  by_step: Array<{ step: ToolStep; visitor_days: number; events: number }>;
+}

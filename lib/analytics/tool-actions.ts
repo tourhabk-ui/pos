@@ -6,15 +6,8 @@
  * день — новый. В «активированные поездки» эти шаги не входят.
  */
 import { pool } from '@/lib/db-pool';
-import { TOOL_STEPS, type ToolStep } from '@/lib/funnel/steps';
+import { TOOL_STEPS, type ToolStep, type ToolActions } from '@/lib/funnel/steps';
 import { WINDOW_SQL, measure, windowParams, type FunnelExecutor, type FunnelWindow } from '@/lib/analytics/funnel-window';
-
-export interface ToolActions {
-  /** Человеко-дней, в которые сделано хотя бы одно полезное действие. */
-  visitor_days: number;
-  /** Все шаги словаря, и с нулями: пропавшая строка читалась бы как «шага нет». */
-  by_step: Array<{ step: ToolStep; visitor_days: number; events: number }>;
-}
 
 /** null — замер не удался. */
 export async function loadToolActions(w: FunnelWindow, exec: FunnelExecutor = pool): Promise<ToolActions | null> {
