@@ -26,9 +26,51 @@ async function cachedPaths(views: readonly RecentView[]): Promise<Set<string>> {
   return out;
 }
 
+function RecentPhoto({ view, offline }: { view: RecentView; offline: boolean }) {
+  const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
+  const author = typeof view.photoAuthor === 'string' ? view.photoAuthor.trim() : '';
+
+  const failed = Boolean(view.photo && failedPhoto === view.photo);
+  const shown = Boolean(view.photo && author && !failed);
+  const offlineCaption = offline && Boolean(view.photo) && !shown;
+
+  return (
+    <>
+      <span
+        data-testid={shown ? undefined : 'recent-photo-placeholder'}
+        className={'flex aspect-[4/3] items-center justify-center bg-[var(--bg-hover)] ' + (shown ? '' : 'px-2 text-center')}
+      >
+        {shown && view.photo ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={photoSrc(view.photo, 320)}
+            alt=""
+            loading="lazy"
+            className="h-full w-full object-cover"
+            onError={() => setFailedPhoto(view.photo)}
+          />
+        ) : offlineCaption ? (
+          <span className="text-[13px] leading-snug text-[var(--text-secondary)]">Фото без сети недоступно</span>
+        ) : null}
+      </span>
+      {shown && (
+        <span
+          data-testid="recent-photo-credit"
+          className="block px-2 pt-1"
+          style={{ fontSize: 12, color: '#5A6B72', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+          title={'Фото: ' + author}
+        >
+          Фото: {author}
+        </span>
+      )}
+    </>
+  );
+}
+
 export function RecentViews({ className = '' }: { className?: string }) {
   const [views, setViews] = useState<RecentView[] | null>(null);
   const [offline, setOffline] = useState(false);
+  const [onlineCount, setOnlineCount] = useState(0);
   const [cached, setCached] = useState<Set<string>>(new Set());
   const compare = useCompareTours();
 
@@ -36,7 +78,7 @@ export function RecentViews({ className = '' }: { className?: string }) {
     const load = () => setViews(readRecentViews());
     load();
     setOffline(navigator.onLine === false);
-    const on = () => setOffline(false);
+    const on = () => { setOffline(false); setOnlineCount((n) => n + 1); };
     const off = () => setOffline(true);
     window.addEventListener('online', on);
     window.addEventListener('offline', off);
@@ -72,12 +114,7 @@ export function RecentViews({ className = '' }: { className?: string }) {
           return (
             <li key={`${v.kind}:${v.id}`} className="relative shrink-0 w-40 snap-start rounded-lg border border-[var(--border)] bg-[var(--bg-card)] overflow-hidden">
               <Link href={v.href} className="block">
-                <span className="block aspect-[4/3] bg-[var(--bg-hover)]">
-                  {v.photo && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={photoSrc(v.photo, 320)} alt="" loading="lazy" className="h-full w-full object-cover" />
-                  )}
-                </span>
+                <RecentPhoto key={onlineCount} view={v} offline={offline} />
                 <span className="block px-2 pt-2 text-xs text-[var(--text-secondary)]">{v.kind === 'tour' ? 'Тур' : 'Место'}</span>
                 <span className="block px-2 text-sm font-semibold leading-snug text-[var(--text-primary)] line-clamp-3">{v.title}</span>
                 <span className="block px-2 pb-2 pt-1 text-xs text-[var(--text-secondary)]">
@@ -98,7 +135,7 @@ export function RecentViews({ className = '' }: { className?: string }) {
                   onClick={() => toggleCompareTour(tourId)}
                   aria-pressed={on}
                   disabled={full}
-                  aria-label={on ? `Убрать из сравнения: ${v.title}` : `Добавить к сравнению: ${v.title}`}
+                  aria-label={on ? 'Убрать из сравнения' : 'Добавить к сравнению'}
                   className="absolute right-1 top-1 grid h-11 w-11 place-items-center rounded-full border border-[var(--border)] bg-[var(--bg-card)] text-[var(--accent)] disabled:opacity-50"
                 >
                   {on ? <Check className="w-4 h-4" aria-hidden /> : <Scale className="w-4 h-4" aria-hidden />}
