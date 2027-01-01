@@ -63,10 +63,11 @@ function startsSame(about: string | null | undefined, description: string): bool
 }
 
 /**
- * Телефон качал копию 1280 на 306 КБ для кадра в 358 точек (01.01). С md кадр
- * стоит колонкой высотой от 400: снимок 16:10 под неё шире самой колонки.
+ * Телефон качал копию 1280 на 306 КБ для кадра в 358 точек (01.01). С lg кадр
+ * тянется по высоте соседнего списка (до 760), и снимок 16:10 под неё шириной
+ * до 1220 точек при колонке в 300–520: меньшая копия размылась бы (ревью #4993).
  */
-const FEATURED_SIZES = '(max-width: 767px) calc(100vw - 32px), 800px';
+const FEATURED_SIZES = '(max-width: 767px) calc(100vw - 32px), (max-width: 1023px) 800px, 1280px';
 
 function Featured({ p }: { p: Plate }) {
   const f = plateFacts(p);
