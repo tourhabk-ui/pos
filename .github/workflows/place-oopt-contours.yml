@@ -18,7 +18,7 @@ name: Места × охраняемые территории OSM — конту
 on:
   workflow_dispatch:
   push:
-    branches: [main, 'claude/oopt-borders-179880433019258']
+    branches: [main]
     paths:
       - '.github/triggers/place-oopt-contours.json'
 
@@ -77,16 +77,3 @@ jobs:
             cat /tmp/oopt-report.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-
-      # Границы для слоя карты (#5038): упрощённый GeoJSON, сжатый и построчно,
-      # в лог — его человек кладёт в public/map/protected-areas.json.
-      - name: Границы для карты
-        run: |
-          set -euo pipefail
-          AS_OF=$(osmium fileinfo -g header.option.osmosis_replication_timestamp /tmp/fe.osm.pbf | cut -c1-10)
-          npx tsx scripts/oopt-map-layer.ts /tmp/oopt.geojsonseq /tmp/protected-areas.json "$AS_OF"
-          ls -l /tmp/protected-areas.json
-          sha256sum /tmp/protected-areas.json
-          echo 'LAYER-BEGIN'
-          gzip -9n -c /tmp/protected-areas.json | base64 -w 3000 | sed 's/^/LAYER /'
-          echo 'LAYER-END'
