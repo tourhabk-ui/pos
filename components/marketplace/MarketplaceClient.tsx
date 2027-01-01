@@ -1,4 +1,5 @@
 'use client';
+import { RecentViews } from '@/components/recent/RecentViews';
 
 import { CATALOG_SEARCH_FORM_TOOL, isAgentInvokedSubmit, toolParam } from '@/lib/webmcp/form-attrs';
 import { useEffect, useState, useCallback, useRef, useMemo } from 'react';
@@ -1087,6 +1088,9 @@ export default function MarketplaceClient({
               state={facetState}
               onChange={updateFacetState}
             />
+
+            {/* «Недавно смотрели» — под быстрыми фильтрами (Эскиз, 01.01.2027). */}
+            <RecentViews />
 
             {/* Строка управления: мобильная кнопка «Фильтры · N» + единая сортировка */}
             <div className="flex items-center justify-between gap-2 mb-3">

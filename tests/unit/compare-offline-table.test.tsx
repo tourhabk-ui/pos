@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 /** Снимки сравнения на устройстве и таблица из них без сети. */
 import { afterEach, describe, expect, it } from 'vitest';
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: () => undefined, push: () => undefined }) }));
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import {
   COMPARE_SNAPSHOTS_KEY, readCompareSnapshots, saveCompareTable, tableFromSnapshots,

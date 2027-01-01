@@ -19,6 +19,7 @@
  * чистая lib/tours/compare-render.
  */
 
+import { isPublicTourOutput } from '@/lib/mcp/public-tour-output';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { getPublicBaseUrl } from '@/lib/config';
 import {
@@ -141,6 +142,7 @@ export async function compareToursForKuzmich(args: CompareToursArgs): Promise<st
   const base = getPublicBaseUrl();
 
   return renderComparison({
+    ...(isPublicTourOutput() ? { hideGroupSize: true } : {}),
     rows, criteria: criteria.keys, people, today, base,
     notes, unknown: criteria.unknown, defaulted: criteria.defaulted,
     ...(args.pageLink ? { pageUrl: `${base}${comparePath(kept.map((o) => o.id))}` } : {}),

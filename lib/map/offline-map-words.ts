@@ -43,5 +43,5 @@ export function mapStatusWords(diag: string, isOffline: boolean): MapStatusWords
   return { words: diag, details: null };
 }
 
-/** Слова о непришедшей подложке — одни на карту и на экран вокруг неё. */
-export const TILES_MISSING_RU = 'Подложка не загрузилась, точки и линии на месте';
+/** Слова о подложке, пришедшей не вся или никак, — одни на карту и на экран вокруг неё. */
+export const TILES_MISSING_RU = 'Подложка загрузилась не полностью, точки и линии на месте';

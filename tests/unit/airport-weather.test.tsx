@@ -10,6 +10,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import {
+  airportMetarInTime, METAR_COLD_PATIENCE_MS, METAR_PATIENCE_MS,
   loadAirportMetar, resetMetarCache, parseMetar, AWC_METAR_URL, type MetarRead,
 } from '@/lib/flights/metar';
 import { AirportWeather, METAR_ATTRIBUTION } from '@/components/flights/AirportWeather';
@@ -109,6 +110,41 @@ describe('loadAirportMetar', () => {
     expect(gone).toMatchObject({ kind: 'none', tooOld: true });
     if (gone.kind !== 'none') throw new Error('ожидался отказ от слишком старой сводки');
     expect(gone.reason).toMatch(/старше 3 часов/);
+  });
+});
+
+/** 01.01.2027: /flights отвечал 8 с — страницу держал медленный сервис сводок. */
+describe('airportMetarInTime — погода страницу не держит', () => {
+  beforeEach(() => { resetMetarCache(); vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+  const at = (min: number) => new Date(NOW.getTime() + min * 60_000);
+  function slowFetch() {
+    let release: (r: Response) => void = () => {};
+    const f = vi.fn(() => new Promise<Response>((r) => { release = r; })) as unknown as typeof fetch & ReturnType<typeof vi.fn>;
+    return { f, answer: (text: string) => release(new Response(text, { status: 200 })) };
+  }
+
+  it('медлит — прошлая сводка со своим временем, новая достаётся следующему без второго запроса', async () => {
+    await loadAirportMetar(NOW, textResponse(OLDER));
+    const { f, answer } = slowFetch();
+    const first = airportMetarInTime(at(10), f);
+    await vi.advanceTimersByTimeAsync(METAR_PATIENCE_MS);
+    expect(await first).toMatchObject({ kind: 'ok', stale: false, metar: { observedAt: '2026-10-29T01:00:00.000Z' } });
+    answer(NEWER);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await airportMetarInTime(at(11), f)).toMatchObject({ kind: 'ok', metar: { observedAt: '2026-10-29T01:30:00.000Z' } });
+    expect(f).toHaveBeenCalledTimes(1);
+  });
+
+  it('показать нечего или прошлая сводка уже стара — «отвечает медленно», а не старая под видом новой', async () => {
+    const cold = airportMetarInTime(NOW, slowFetch().f);
+    await vi.advanceTimersByTimeAsync(METAR_COLD_PATIENCE_MS);
+    expect(await cold).toEqual({ kind: 'failed', reason: 'сервис сводок отвечает медленно' });
+    resetMetarCache();
+    await loadAirportMetar(NOW, textResponse(NEWER));
+    const old = airportMetarInTime(at(100), slowFetch().f);
+    await vi.advanceTimersByTimeAsync(METAR_COLD_PATIENCE_MS);
+    expect((await old).kind).toBe('failed');
   });
 });
 

@@ -8,6 +8,7 @@
  *  - Проактивное предложение бронирования после AI-ответа
  */
 
+import { isPublicTourOutput, withPublicTourOutput } from '@/lib/mcp/public-tour-output';
 import { travelFactsBlock } from '@/lib/kuzmich/travel-facts';
 import { KUZMICH_WRITING_STYLE } from '@/lib/kuzmich/writing-style';
 import { toolSource } from '@/lib/kuzmich/answer-sources';
@@ -333,6 +334,8 @@ interface TourContextRow {
 /** Тур каталога: строка, как её видят агент и модель, и указатель слов его полей. */
 export interface CatalogTourEntry extends TourMatchEntry {
   line: string;
+  /** Строка публичного MCP: без размера группы и числа мест. */
+  publicLine?: string;
   /** Та же цена, что в строке, — сумма, единица и оценка на человека. Ею сверяется цена в ответе (lib/kuzmich/tour-price). */
   price: TourPrice | null;
   /** Сезон тура (season_start/season_end) — для отбора по месяцу (21.11). */
@@ -831,9 +834,15 @@ export async function loadTourCatalogEntries(): Promise<TourCatalog | null> {
       const brief = r.short_description ? ` — ${untrustedField(r.short_description, SHORT_DESCRIPTION_MAX)}` : '';
       const details = r.has_details ? ' [есть детали: вызови get_tour_details]' : '';
       const line = `ID${r.id}: "${untrustedField(r.title, TITLE_MAX)}"${loc} ${cat} ${dur} ${price}${op}${seller}${slots}${nextDate}${brief}${details}`;
+      const publicSlots = slots === ` | Мест: ${r.available_slots}` && r.available_slots != null && r.available_slots > 0
+        ? ' | Есть места'
+        : slots === ' | Мест: нет свободных'
+          ? ' | Нет мест'
+          : slots;
+      const publicLine = `ID${r.id}: "${untrustedField(r.title, TITLE_MAX)}"${loc} ${cat} ${dur} ${priceForAgentOrSay(r.base_price, r.price_unit)}${op}${seller}${publicSlots}${nextDate}${brief}${details}`;
       // Указатель — из полей той же строки базы, не из напечатанной строки:
       // в ней имя компании и служебный текст (lib/search/tour-match).
-      entries.set(String(r.id), { line, price: tourPrice(r), ...tourMatchEntry(r), order: orderKey(r), seasonStart: r.season_start ?? null, seasonEnd: r.season_end ?? null,
+      entries.set(String(r.id), { line, publicLine, price: tourPrice(r), ...tourMatchEntry(r), order: orderKey(r), seasonStart: r.season_start ?? null, seasonEnd: r.season_end ?? null,
         activityType: r.activity_type ?? null, hasSchedule: r.has_schedule,
         days: tourDays({ ...r, duration_type: r.duration_type ?? null, duration_hours: r.duration_hours ?? null }) });
       return line;
@@ -1790,8 +1799,9 @@ export async function getTourDetails(query: string, opts: { context?: string } =
     // Здесь проверка на null уже была, но формат теперь общий с каталогом:
     // два написания одной цены разъезжаются так же, как два предиката.
     const priceLine = priceForAgent(t.base_price, t.price_unit);
-    const groupNote = groupPriceNote(t.base_price, t.price_unit, t.max_participants, t.group_size_unlimited)
-      ?? groupSizeNote(t.price_unit, t.max_participants, t.group_size_unlimited, t.min_participants);
+    const groupNote = isPublicTourOutput() ? null
+      : groupPriceNote(t.base_price, t.price_unit, t.max_participants, t.group_size_unlimited)
+        ?? groupSizeNote(t.price_unit, t.max_participants, t.group_size_unlimited, t.min_participants);
     if (priceLine) parts.push(`Цена (${FULL_BASE_PRICE_LABEL}, не акционная скидка): ${priceLine}${groupNote ? ` (${groupNote})` : ''}`);
     else parts.push('Цена: не указана — уточняется у оператора, не называй числа.');
     // Длительность и сезон — теми же функциями, что карточка тура (#3487):
@@ -1803,11 +1813,11 @@ export async function getTourDetails(query: string, opts: { context?: string } =
     // «до 12» как предел гида (слово владельца 29.10). У прочих — молчание,
     // как до 1342: max_participants бывает заглушкой автора миграции (1176),
     // и «Группа до 15» стала бы для агента фактом о туре (§4.0).
-    const group = groupSentenceIfUnlimited(t);
+    const group = isPublicTourOutput() ? null : groupSentenceIfUnlimited(t);
     if (group) parts.push(group);
     // Описание спорит с записью о размере группы (#3487): число не
     // выбираем за оператора, а называем расхождение.
-    const groupConflict = t.group_size_unlimited === true ? null : groupClaimConflictLine(
+    const groupConflict = isPublicTourOutput() || t.group_size_unlimited === true ? null : groupClaimConflictLine(
       groupClaimConflicts(`${t.short_description ?? ''}\n${t.description ?? ''}`, t.min_participants, t.max_participants),
     );
     if (groupConflict) parts.push(groupConflict);
@@ -2767,7 +2777,7 @@ async function toursMentioningPlace(place: string | undefined): Promise<string> 
   const all = [...catalog.entries.values()];
   const byPlace = all.filter((e) => matchTourPlace(e, query));
   const byText = all.filter((e) => !byPlace.includes(e) && matchTour(e, query) === 'near');
-  const hits = [...byPlace, ...byText].slice(0, 3).map((e) => e.line);
+  const hits = [...byPlace, ...byText].slice(0, 3).map((e) => isPublicTourOutput() ? (e.publicLine ?? e.line) : e.line);
   if (hits.length === 0) return '';
   return 'ТУРЫ С ЭТИМ МЕСТОМ (это туры операторов, не машина под заказ и не прокат; детали — get_tour_details):\n'
     + hits.map((l) => l.replace(/\s*\[есть детали[^\]]*\]/, '').slice(0, 220)).join('\n');
@@ -2839,6 +2849,9 @@ export const AGENT_NO_WEB_SEARCH =
  * вызова get_guardian_context. Одна дверь — чат, MCP и A2A.
  */
 async function executeTool(name: string, args: Record<string, string>, opts: ToolSurface = {}): Promise<string> {
+  if (opts.surface === 'mcp' && !isPublicTourOutput()) {
+    return withPublicTourOutput(() => executeTool(name, args, opts));
+  }
   const text = await runTool(name, args, opts);
   return TOUR_PLACES_NOTE_TOOLS.has(name) && text !== TOOL_EXECUTION_FAILED ? withTourPlaces(text) : text;
 }
@@ -2895,6 +2908,14 @@ async function runTool(name: string, args: Record<string, string>, opts: ToolSur
       if (months.length > 0) {
         const seasons = new Map([...catalog.entries].map(([id, e]) => [id, { seasonStart: e.seasonStart ?? null, seasonEnd: e.seasonEnd ?? null }]));
         text = filterToursByMonth(text, seasons, months).text;
+      }
+      if (isPublicTourOutput()) {
+        // Заменяем только целые строки, собранные каталогом, — слова оператора остаются.
+        const publicLines = new Map<string, string>();
+        for (const entry of catalog.entries.values()) {
+          if (entry.publicLine !== undefined) publicLines.set(entry.line, entry.publicLine);
+        }
+        text = text.split('\n').map((l) => publicLines.get(l) ?? l).join('\n');
       }
       if (wholeInChat) return text;
       return paginateTourText(text, askedPage ? page : 1);

@@ -119,6 +119,8 @@ export interface CompareRenderInput {
   defaulted: boolean;
   /** Адрес этой же таблицы для человека; нет — строки о ней нет (MCP). */
   pageUrl?: string;
+  /** Публичный ответ MCP: без размера группы и числа мест. */
+  hideGroupSize?: boolean;
 }
 
 /** Клетка: текст и ключ сравнения; null — значения нет, `gap` говорит, чего. */
@@ -203,7 +205,8 @@ function durationCell(f: CompareTourFacts): Cell {
  * Слово «не ограничена» — только по признаку 1342; потолок одной заявки на
  * сайте назван всегда, когда он есть.
  */
-function groupCell(f: CompareTourFacts): Cell {
+function groupCell(f: CompareTourFacts, hideGroupSize = false): Cell {
+  if (hideGroupSize) return { text: 'размер группы не публикуется', key: null, gap: 'размер группы не публикуется' };
   if (isGroupSizeUnlimited(f)) {
     return { text: unlimitedGroupSentence(f.max_participants).replace(/\.$/, ''), key: `unlimited|${bookingRequestCeiling(f.max_participants, true) ?? ''}` };
   }
@@ -297,7 +300,7 @@ function operatorCell(f: CompareTourFacts, base: string): Cell {
   };
 }
 
-function nearestCell(row: CompareRow, people: number | null, today: string): Cell {
+function nearestCell(row: CompareRow, people: number | null, today: string, hideGroupSize = false): Cell {
   const f = row.facts;
   if (people !== null && f.keeps_schedule === true) {
     const s = row.groupSlot;
@@ -309,7 +312,7 @@ function nearestCell(row: CompareRow, people: number | null, today: string): Cel
         key: s.date,
       };
     }
-    if (s?.state === 'found') return { text: `${longDay(s.date)}, свободно ${s.remaining} — мест хватит на ${people} чел.`, key: s.date };
+    if (s?.state === 'found') return { text: hideGroupSize ? `${longDay(s.date)}, есть места` : `${longDay(s.date)}, свободно ${s.remaining} — мест хватит на ${people} чел.`, key: s.date };
     if (s?.state === 'none') {
       return { text: `в пределах года нет даты, где мест хватит на ${people} чел.; не обещай места`, key: null, gap: `нет даты на ${people} чел.`, page: `в пределах года нет даты, где мест хватит на ${people} чел.` };
     }
@@ -361,7 +364,7 @@ function line(criterion: Criterion, cells: ComparisonLine['cells'], kind: MarkKi
 /** Строка одного критерия по всем турам. */
 export function comparisonLine(
   criterion: Criterion,
-  input: Pick<CompareRenderInput, 'rows' | 'people' | 'today' | 'base'>,
+  input: Pick<CompareRenderInput, 'rows' | 'people' | 'today' | 'base' | 'hideGroupSize'>,
 ): ComparisonLine {
   const { rows, people, today, base } = input;
   const cells = (fn: (r: CompareRow) => Cell) => rows.map((r) => ({ id: r.facts.id, cell: fn(r) }));
@@ -391,7 +394,7 @@ export function comparisonLine(
         : {});
     }
     case 'duration': return line(criterion, cells((r) => durationCell(r.facts)), 'value');
-    case 'group': return line(criterion, cells((r) => groupCell(r.facts)), 'value');
+    case 'group': return line(criterion, cells((r) => groupCell(r.facts, input.hideGroupSize)), 'value');
     case 'difficulty': return line(criterion, cells((r) => difficultyCell(r.facts)), 'value');
     case 'season': return line(criterion, cells((r) => seasonCell(r.facts, today)), 'value');
     case 'program': return line(criterion, cells((r) => programCell(r.facts)), 'record');
@@ -401,7 +404,7 @@ export function comparisonLine(
     case 'pickup': return line(criterion, cells((r) => pickupCell(r.facts)), 'record');
     case 'operator': return line(criterion, cells((r) => operatorCell(r.facts, base)), 'operator');
     case 'nearest_date':
-      return line(criterion, cells((r) => nearestCell(r, people, today)), 'value', people === null ? {} : {
+      return line(criterion, cells((r) => nearestCell(r, people, today, input.hideGroupSize)), 'value', people === null ? {} : {
         // Дата с меткой (1543) в столбце — заголовок без «мест хватит».
         heading: rows.some((r) => r.groupSlot?.state === 'found' && r.groupSlot.vedar === true)
           ? `Ближайшая дата для заявки на ${people} чел.`

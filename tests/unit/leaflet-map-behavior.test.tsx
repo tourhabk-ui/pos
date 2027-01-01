@@ -45,10 +45,12 @@ const h = vi.hoisted(() => {
     roCallbacks: [] as Array<() => void>,
     /** Слои подложки по порядку появления; событие — как его сообщил бы Leaflet. */
     tileLayers: [] as Array<(type: string, tile?: number) => void>,
+    /** Адреса, на которые карта перевела подложку. */
+    setUrls: [] as string[],
     /** Где точка ляжет на экране карты после подгонки (подменяется в тесте). */
     toPixel: ((p: [number, number]) => ({ x: 600 + (p[1] - 158) * 10, y: 400 })) as (p: [number, number]) => { x: number; y: number },
   };
-  const layer = () => ({ addTo() { return this; }, remove() {}, on() { return this; }, setUrl() {} });
+  const layer = () => ({ addTo() { return this; }, remove() {}, on() { return this; }, setUrl(url: string) { state.setUrls.push(url); } });
   const tiles = () => {
     const on: Array<[string, (e: { tile: unknown }) => void]> = [];
     state.tileLayers.push((type, tile) => { for (const [t, cb] of on) if (t === type) cb({ tile }); });
@@ -296,7 +298,7 @@ describe('подложка не пришла', () => {
     const { container } = await mounted(<LeafletMap markers={MARKERS} height="600px" onTilesMissing={told} />);
     noTiles();
     const note = container.querySelector('[data-tiles-missing]') as HTMLElement | null;
-    expect(note?.textContent).toMatch(/Подложка не загрузилась, точки и линии на месте/);
+    expect(note?.textContent).toMatch(/Подложка загрузилась не полностью, точки и линии на месте/);
     expect(container.querySelectorAll('[data-tiles-missing]')).toHaveLength(1);
     // Не на всю карту, не под панелями верха (легенда планера, приборы на
     // маршруте) и не на точке «вы здесь» в центре.
@@ -316,6 +318,34 @@ describe('подложка не пришла', () => {
     expect(container.querySelector('[data-tiles-missing]')).toBeNull();
     expect(host.style.background).toBe('');
     expect(told.mock.calls).toEqual([[true], [false]]);
+  });
+
+  describe('запасной сервер карт', () => {
+    beforeEach(() => { h.state.setUrls.length = 0; });
+    afterEach(() => { vi.restoreAllMocks(); });
+
+    it('связь есть, основной молчит — карта уходит на запасной', async () => {
+      const { container } = await mounted(<LeafletMap markers={MARKERS} height="600px" />);
+      tiles(0, 0, 4, 'tileerror');
+      expect(h.state.setUrls).toEqual([expect.stringContaining('opentopomap')]);
+      expect(container.querySelector('[data-tiles-missing]')).toBeNull();
+    });
+
+    it('часть тайлов уже на карте — не уходит: они бы пропали', async () => {
+      const { container } = await mounted(<LeafletMap markers={MARKERS} height="600px" />);
+      tiles(0, 0, 2, 'tileload');
+      tiles(0, 2, 12, 'tileerror');
+      expect(h.state.setUrls).toEqual([]);
+      expect(container.querySelector('[data-tiles-missing]')).toBeTruthy();
+    });
+
+    it('связи нет — не уходит, даже если отказы пришли раньше сохранённых', async () => {
+      vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      const { container } = await mounted(<LeafletMap markers={MARKERS} height="600px" />);
+      tiles(0, 0, 10, 'tileerror');
+      expect(h.state.setUrls).toEqual([]);
+      expect(container.querySelector('[data-tiles-missing]')).toBeTruthy();
+    });
   });
 
   it('основу переключили — слова снимает и новый слой', async () => {

@@ -93,26 +93,6 @@ async function matchPack(cache, requestUrl) {
 // событию fetch) — не bulk-скачивание и остаётся: это ровно то использование,
 // для которого сервис существует.
 
-// Прозрачный 1×1 PNG как fallback при отсутствии тайла офлайн
-const TRANSPARENT_PNG_B64 =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==';
-
-function base64ToUint8Array(base64) {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i);
-  }
-  return bytes;
-}
-
-function makeTransparentPngResponse() {
-  return new Response(base64ToUint8Array(TRANSPARENT_PNG_B64), {
-    status: 200,
-    headers: { 'Content-Type': 'image/png' },
-  });
-}
-
 // КРИТИЧНЫЕ ресурсы — без них теряется смысл safety-приложения офлайн.
 // Кэшируются с ретраем; их успех определяет, поднялся ли offline вообще.
 // /emergency, /sos, /safety/offline — не должны зависеть от сети НИКОГДА.
@@ -1060,9 +1040,10 @@ async function handleTileRequest(request) {
     }
     return response;
   } catch {
-    // Офлайн и тайла нет в кэше (массовая предзакачка отключена, M0) —
-    // прозрачный PNG fallback честнее, чем пустой прямоугольник.
-    return makeTransparentPngResponse();
+    // Тайла нет — так и отвечаем, ошибкой (01.01.2027). До этого дня здесь
+    // отдавался прозрачный PNG: карта считала тайл пришедшим и на пустом
+    // месте молчала, что подложки нет (§4.0).
+    return Response.error();
   }
 }
 
@@ -1581,7 +1562,7 @@ self.addEventListener('fetch', (event) => {
   // Остальные API — не кэшируем
   if (url.pathname.startsWith('/api/')) return;
 
-  // Тайлы OpenStreetMap — cache-first c прозрачным PNG fallback
+  // Тайлы OpenStreetMap — cache-first; нет тайла — ошибка, а не пустая картинка
   if (url.hostname === TILE_HOST) {
     event.respondWith(handleTileRequest(request));
     return;

@@ -158,7 +158,7 @@ describe('«На маршруте»', () => {
     h.reason = 'webgl';
     await open(route);
     await screen.findByTestId('LeafletMap', undefined, { timeout: 10_000 });
-    const words = 'Подложка не загрузилась, точки и линии на месте.';
+    const words = 'Подложка загрузилась не полностью, точки и линии на месте.';
     expect(screen.queryByText(words)).toBeNull();
     act(() => h.tiles(true));
     expect(screen.getByText(words).getAttribute('role')).toBe('status');

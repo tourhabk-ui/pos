@@ -1,11 +1,13 @@
+import { Suspense } from 'react';
 import type { Metadata } from 'next';
 import { Header } from '@/components/layout/Header';
 import BottomNav from '@/components/shared/BottomNav';
 import { FlightBoardView } from '@/components/flights/FlightBoardView';
+import { AirportWeather, AirportWeatherLoading } from '@/components/flights/AirportWeather';
 import { MaxPromoCard } from '@/components/shared/MaxPromoCard';
 import { LandingCrossLink } from '@/components/landings/LandingCrossLink';
 import { kamchatkaStamp, loadPkcBoard } from '@/lib/flights/pkc-board';
-import { loadAirportMetar } from '@/lib/flights/metar';
+import { airportMetarInTime, type MetarRead } from '@/lib/flights/metar';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { FLIGHTS_PAGE_DESCRIPTION, FLIGHTS_PAGE_TITLE } from '@/lib/seo/flights-meta';
 import { BreadcrumbJsonLd, JsonLd } from '@/components/seo/JsonLd';
@@ -19,8 +21,8 @@ import { flightsAirportJsonLd, flightsBoardWebPageJsonLd } from '@/lib/seo/fligh
  * минуты (lib/flights/pkc-board.ts).
  *
  * Рядом — сводка погоды аэродрома (METAR, lib/flights/metar.ts, 29.10): табло
- * причину задержки не называет, а погоду у полосы показать можно. Обе загрузки
- * идут параллельно и не ждут друг друга.
+ * причину задержки не называет, а погоду у полосы показать можно. Табло погоду
+ * не ждёт: блок сводки досылается в ту же страницу, когда она придёт.
  */
 export const dynamic = 'force-dynamic';
 
@@ -44,8 +46,14 @@ export const metadata: Metadata = {
   },
 };
 
+async function WeatherWhenReady({ read }: { read: Promise<MetarRead> }) {
+  return <AirportWeather read={await read} />;
+}
+
 export default async function FlightsPage() {
-  const [board, metar] = await Promise.all([loadPkcBoard(), loadAirportMetar()]);
+  // Запрос погоды уходит сразу, вместе с табло. Загрузчик не бросает: отказ — значение.
+  const metar = airportMetarInTime(undefined, undefined, { untilAnswer: true });
+  const board = await loadPkcBoard();
   const hasSnapshot = board.departures.kind === 'ok' || board.arrivals.kind === 'ok';
   const dateModified = hasSnapshot ? kamchatkaStamp(board.fetchedAt).datetime : null;
   return (
@@ -58,7 +66,10 @@ export default async function FlightsPage() {
       ]} />
       <Header />
       <main className="flights-page">
-        <FlightBoardView board={board} metar={metar} />
+        <FlightBoardView
+          board={board}
+          weather={<Suspense fallback={<AirportWeatherLoading />}><WeatherWhenReady read={metar} /></Suspense>}
+        />
         {/* Карточка MAX — ниже всего табло, само табло не тронуто (одобрено владельцем 21.12). */}
         <div className="mx-auto w-full max-w-[1120px] px-4 pb-6">
           <MaxPromoCard section="flights" />

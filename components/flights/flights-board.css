@@ -277,6 +277,7 @@
   padding: 8px 12px;
   margin: 0 0 10px;
 }
+.flights-board .wx-loading { min-height: 144px; }
 .flights-board .wx-top {
   display: flex;
   align-items: baseline;
@@ -735,6 +736,7 @@
     padding: 10px 18px;
     margin-bottom: 12px;
   }
+  .flights-board .wx-loading { min-height: 103px; }
   .flights-board .wx-grid {
     display: grid;
     grid-template-columns: 168px minmax(280px, 1.15fr) minmax(0, 1fr);

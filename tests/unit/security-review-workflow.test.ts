@@ -631,7 +631,8 @@ describe('срок ревью — свой, и работа его пережи�
     const jobMinutes = Number((job as { 'timeout-minutes'?: number })['timeout-minutes']);
     expect(jobMinutes * 60 - deadline).toBeGreaterThanOrEqual(300);
     // Срыв срока виден итогу: выход шага ревью доходит до «Ревью состоялось».
-    expect(stepByName(job, 'Ревью состоялось').env?.TIMED_OUT).toBe('${{ steps.review.outputs.timed_out }}');
+    const timed = String(stepByName(job, 'Ревью состоялось').env?.TIMED_OUT);
+    expect(evalTemplate(timed, { steps: { review: { outputs: { timed_out: 'true' } } } })).toBe('true');
   });
 });
 
@@ -693,7 +694,7 @@ describe('расход ревью — в книги под вендором deep
     expect(step.env).toMatchObject({
       CRON_SECRET: '${{ secrets.CRON_SECRET }}',
       AGENT_ID: 'security-review',
-      HAND_VENDOR: 'deepseek',
+      
       HAND_EXECUTION_FILE: '${{ needs.review.outputs.usage_file }}',
     });
     expect(step.run).toBe('node scripts/hands-usage.mjs --run');
@@ -807,7 +808,7 @@ describe('платное ревью — только где ошибка сто�
       'routes', 'routing', 'transport', 'weather',
     ],
     'витрина туров, планер, подборки': [
-      'collections', 'explain', 'gear', 'home', 'planner', 'plans', 'search', 'svodka', 'tours', 'travel-apps',
+      'collections', 'explain', 'gear', 'recent', 'home', 'planner', 'plans', 'search', 'svodka', 'tours', 'travel-apps',
       'trending', 'trip', 'webmcp', 'wishlist', 'fish-species.ts', 'planner-constants.ts',
     ],
     'тексты, страницы, переводы, оформление': [
@@ -953,5 +954,251 @@ describe('не больше двух ревью на PR (слово владел
     const group = (action: string, name = '') => evalTemplate(c.group, { github: { ref: 'refs/pull/42/merge', run_id: 777, event: { action, label: { name } } } });
     expect(group('opened')).toBe(group('labeled', 'security-review'));
     expect(group('labeled', 'triaged')).not.toBe(group('opened'));
+  });
+});
+
+describe('02.01: запасной путь на подписку Claude — только когда DeepSeek недоступен', () => {
+  const TOKEN = 'subscription-test-token-4a';
+  const primary = stepByName(job, 'Ревью');
+  const fallback = stepByName(job, 'Запасное ревью — подписка Claude');
+  const balance = stepByName(job, 'Баланс DeepSeek');
+  const secrets = { ...SECRETS, CLAUDE_CODE_OAUTH_TOKEN: TOKEN };
+  const c = () => ({ secrets, runner: { temp: dir } });
+  const envOn = { DEEPSEEK_KEY: KEY, SUBSCRIPTION_AVAILABLE: 'yes' };
+
+  function runBalance(state: string, http = '200', deepseek = KEY, available = 'yes') {
+    mkdirSync(join(dir, 'work', 'scripts'), { recursive: true });
+    writeFileSync(join(dir, 'work', 'scripts', 'deepseek-balance.sh'), 'echo "state=' + state + '"; echo "http=' + http + '"\n');
+    rmSync(join(dir, 'github-output'), { force: true });
+    return runStep(balance, c(), { DEEPSEEK_KEY: deepseek, SUBSCRIPTION_AVAILABLE: available });
+  }
+
+  it.each([
+    ['пустой баланс', 'empty', '200', KEY],
+    ['HTTP 402 при проверке баланса', 'unknown', '402', KEY],
+    ['ключа DeepSeek нет', 'no_key', '', ''],
+  ])('%s — включается запасной путь', (_n, state, http, key) => {
+    const r = runBalance(state, http, key);
+    expect(r.code, r.out).toBe(0);
+    expect(outputs().fallback).toBe('true');
+    expect(outputs().empty).toBeUndefined();
+    expect(r.out).toContain('::warning::');
+    expect(r.out).not.toContain(TOKEN);
+  });
+
+  it.each([['ok'], ['low'], ['unknown']])('баланс %s — основной путь DeepSeek', (state) => {
+    const r = runBalance(state);
+    expect(r.code, r.out).toBe(0);
+    expect(outputs().fallback).toBeUndefined();
+  });
+
+  it('пустой баланс и нет токена подписки — прежняя ошибка', () => {
+    const r = runBalance('empty', '200', KEY, '');
+    expect(r.code).toBe(1);
+    expect(outputs().empty).toBe('true');
+    expect(outputs().fallback).toBeUndefined();
+  });
+
+  it('шаги: основной получает только DeepSeek, запасной — только токен подписки', () => {
+    const at = (o: { key?: string; sub?: string; run?: string; pre?: string; mid?: string; tampered?: string }) => ({
+      env: { DEEPSEEK_KEY: o.key ?? KEY, SUBSCRIPTION_AVAILABLE: o.sub ?? 'yes' },
+      steps: {
+        scope: { outputs: { run: o.run ?? 'true' } },
+        balance: { outputs: { fallback: o.pre ?? '' } },
+        review: { outputs: { fallback: o.mid ?? 'false', tampered: o.tampered ?? 'false' } },
+      },
+    });
+    expect(evalIf(primary.if, at({}))).toBe(true);
+    expect(evalIf(fallback.if, at({}))).toBe(false);
+    expect(evalIf(primary.if, at({ pre: 'true' }))).toBe(false);
+    expect(evalIf(fallback.if, at({ pre: 'true' }))).toBe(true);
+    expect(evalIf(fallback.if, at({ key: '', pre: 'true' }))).toBe(true);
+    expect(evalIf(fallback.if, at({ mid: 'true' }))).toBe(true);
+    expect(evalIf(fallback.if, at({ mid: 'true', tampered: 'true' }))).toBe(false);
+    expect(evalIf(fallback.if, at({ pre: 'true', run: 'false' }))).toBe(false);
+    expect(evalIf(fallback.if, at({ pre: 'true', sub: '' }))).toBe(false);
+    expect(evalIf(stepByName(job, 'Нужно ли ревью').if, at({ key: '' }))).toBe(true);
+    expect(evalIf(stepByName(job, 'Ключ не задан — пропуск').if, at({ key: '' }))).toBe(false);
+    expect(JSON.stringify(primary.env)).not.toContain('CLAUDE_CODE_OAUTH_TOKEN');
+    expect(JSON.stringify(job.env)).toContain("secrets.CLAUDE_CODE_OAUTH_TOKEN != ''");
+    expect(JSON.stringify(job.env)).not.toMatch(/"\S*CLAUDE_CODE_OAUTH_TOKEN\s*\}\}"/);
+    const holders = (job.steps ?? []).filter((s) => JSON.stringify(s).includes('CLAUDE_CODE_OAUTH_TOKEN')).map((s) => s.name);
+    expect(holders).toEqual(['Запасное ревью — подписка Claude']);
+    expect(stepByName(job, 'Сколько ревью уже было').env?.MAX_REVIEWS).toBe('2');
+  });
+
+  it.each([
+    ['402', 'API Error: 402 Insufficient Balance', true, 'true'],
+    ['успешный отчёт упоминает 402', 'Проверено: обработчик возвращает API Error: 402', false, 'false'],
+    ['другая ошибка', 'API Error: 500 Internal Server Error', true, 'false'],
+    ['отказ ключа', 'API Error: 401 Authentication Fails', true, 'false'],
+  ])('основной прогон: %s → запасной путь %s', (_n, result, isError, want) => {
+    writeFileSync(join(dir, 'reply'), JSON.stringify({ type: 'result', is_error: isError, result }) + '\n');
+    stub('claude', 'env > "$FAKE_DIR/claude.env"; cat "$FAKE_DIR/reply"');
+    const r = runStep(primary, c());
+    expect(r.code, r.out).toBe(0);
+    expect(outputs().fallback).toBe(want);
+    const env = readFileSync(join(dir, 'claude.env'), 'utf-8');
+    expect(env).toContain('ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic');
+    expect(env).not.toContain(TOKEN);
+  });
+
+  it.each([[false], [true]])('запасной прогон на Sonnet 5.6 без адреса DeepSeek (посреди ревью: %s)', (mid) => {
+    stub('claude', 'env > "$FAKE_DIR/claude.env"; printf "%s\\n" "$@" > "$FAKE_DIR/claude.args"; echo \'{"type":"result","is_error":false,"result":"ok"}\'');
+    stub('npm', 'printf "%s\\n" "$@" > "$FAKE_DIR/npm.args"; env > "$FAKE_DIR/npm.env"');
+    if (mid) {
+      mkdirSync(join(dir, 'claude-subscription', 'bin'), { recursive: true });
+      const bin = join(dir, 'claude-subscription', 'bin', 'claude');
+      writeFileSync(bin, readFileSync(join(fake, 'claude'), 'utf-8'));
+      chmodSync(bin, 0o755);
+      stub('claude', 'echo wrong-client >&2; exit 9');
+      writeFileSync(join(dir, 'transcript.jsonl'), JSON.stringify({ type: 'result', is_error: true, result: 'API Error: 402' }));
+    }
+    const r = runStep(fallback, c(), { MID_RUN: mid ? 'true' : '', PREVIOUS_SECONDS: mid ? '10' : '' });
+    expect(r.code, r.out).toBe(0);
+    expect(outputs()).toMatchObject({ model: 'claude-sonnet-5-6', rc: '0', tampered: 'false' });
+    const envText = readFileSync(join(dir, 'claude.env'), 'utf-8');
+    const env = Object.fromEntries(envText.split('\n').filter((l) => l.includes('=')).map((l) => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1)]));
+    expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe(TOKEN);
+    expect(env.ANTHROPIC_BASE_URL).toBeUndefined();
+    expect(env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
+    expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(env.DEEPSEEK_KEY).toBeUndefined();
+    expect(env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB).toBe('1');
+    expect(envText).not.toContain(KEY);
+    expect(r.out).not.toContain(TOKEN);
+    expect(existsSync(join(dir, 'npm.args'))).toBe(false);
+    expect(fallback.env?.CLAUDE_CODE_OAUTH_TOKEN).toBe('${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}');
+    expect(existsSync(join(dir, 'transcript-deepseek.jsonl'))).toBe(mid);
+    if (mid) expect(readFileSync(join(dir, 'transcript-deepseek.jsonl'), 'utf-8')).toContain('API Error: 402');
+    const args = readFileSync(join(dir, 'claude.args'), 'utf-8').split('\n');
+    expect(args[args.indexOf('--model') + 1]).toBe('claude-sonnet-5-6');
+    expect(args[args.indexOf('--disallowedTools') + 1]).toContain('Read(//proc/**)');
+  });
+
+  it('итог и учёт берут запасной шаг, если он был', () => {
+    const verdict = stepByName(job, 'Ревью состоялось');
+    const primaryOnly = { steps: { review: { outcome: 'success', outputs: { model: 'deepseek-flash', rc: '0' } }, review_fb: { outcome: 'skipped', outputs: {} } } };
+    const withFallback = { steps: { review: { outcome: 'success', outputs: { model: 'deepseek-flash', rc: '1' } }, review_fb: { outcome: 'success', outputs: { model: 'claude-sonnet-5-6', rc: '0' } } } };
+    expect(evalTemplate(String(verdict.env?.MODEL), primaryOnly)).toBe('deepseek-flash');
+    expect(evalTemplate(String(verdict.env?.RC), primaryOnly)).toBe('0');
+    expect(evalTemplate(String(verdict.env?.MODEL), withFallback)).toBe('claude-sonnet-5-6');
+    expect(evalTemplate(String(verdict.env?.RC), withFallback)).toBe('0');
+    expect(evalTemplate(String(job.outputs?.vendor), primaryOnly)).toBe('deepseek');
+    expect(evalTemplate(String(job.outputs?.vendor), withFallback)).toBe('anthropic');
+    const booksStep = stepByName(books, 'Расход ревью — в книги');
+    expect(evalTemplate(String(booksStep.env?.HAND_VENDOR), { needs: { review: { outputs: { vendor: 'anthropic' } } } })).toBe('anthropic');
+    expect(evalTemplate(String(booksStep.env?.HAND_VENDOR), { needs: { review: { outputs: { vendor: 'deepseek' } } } })).toBe('deepseek');
+  });
+});
+
+describe('02.01: исправления запасного ревью по замечаниям к #5096', () => {
+  const primary = stepByName(job, 'Ревью');
+  const fallback = stepByName(job, 'Запасное ревью — подписка Claude');
+  const usage = stepByName(job, 'Выжимка расхода — одни счётчики');
+  const TOKEN = 'subscription-test-token-4a';
+  const c = () => ({ secrets: { ...SECRETS, CLAUDE_CODE_OAUTH_TOKEN: TOKEN }, runner: { temp: dir } });
+  const NL = String.fromCharCode(10);
+  const jsonl = (events: object[]) => events.map((e) => JSON.stringify(e)).join(NL) + NL;
+
+  it.each([
+    ['402, затем ответ подзадачи', [{ type: 'result', is_error: true, result: 'API Error: 402 Insufficient Balance' }, { type: 'result', is_error: false, result: 'Таймер остановлен' }], 'true'],
+    ['статус 402, затем другая ошибка', [{ type: 'result', is_error: true, api_error_status: 402, result: '' }, { type: 'result', is_error: true, result: 'API Error: 500' }], 'true'],
+    ['сначала другая ошибка', [{ type: 'result', is_error: true, result: 'API Error: 500' }, { type: 'result', is_error: true, result: 'API Error: 402' }], 'false'],
+    ['успешные итоги', [{ type: 'result', is_error: false, result: 'API Error: 402' }, { type: 'result', is_error: false, result: 'готово' }], 'false'],
+  ])('несколько итогов: %s', (_n, events, want) => {
+    writeFileSync(join(dir, 'reply'), jsonl(events as object[]));
+    stub('claude', 'cat "$FAKE_DIR/reply"');
+    const r = runStep(primary, c());
+    expect(r.code, r.out).toBe(0);
+    expect(outputs().fallback).toBe(want);
+  });
+
+  it.each([
+    ['DeepSeek и подписка', '', 'yes', ['2.1.319', '2.1.358']],
+    ['сразу подписка', 'true', 'yes', ['2.1.358']],
+    ['только DeepSeek', '', '', ['2.1.319']],
+  ])('установка заранее: %s', (_n, pre, available, versions) => {
+    stub('claude', 'echo claude-global');
+    stub('npm', [
+      'echo "$*" >> "$FAKE_DIR/npm.args"',
+      'env >> "$FAKE_DIR/npm.env"',
+      'prefix=""; while [ $# -gt 0 ]; do if [ "$1" = --prefix ]; then prefix="$2"; fi; shift; done',
+      'if [ -n "$prefix" ]; then mkdir -p "$prefix/bin"; cp "$FAKE_DIR/bin/claude" "$prefix/bin/claude"; fi',
+    ].join(NL));
+    const r = runStep(stepByName(job, 'Claude Code'), { ...c(), steps: { balance: { outputs: { fallback: pre } } } }, { SUBSCRIPTION_AVAILABLE: available as string });
+    expect(r.code, r.out).toBe(0);
+    const calls = readFileSync(join(dir, 'npm.args'), 'utf-8');
+    expect([...calls.matchAll(/claude-code@([0-9.]+)/g)].map((m) => m[1])).toEqual(versions);
+    const env = readFileSync(join(dir, 'npm.env'), 'utf-8');
+    expect(env).not.toContain(TOKEN);
+    expect(env).not.toContain(KEY);
+    expect(fallback.run).not.toContain('npm');
+  });
+
+  it('запасной клиент не установился — основной путь продолжается, запасной краснеет и сохраняет расход', () => {
+    stub('claude', 'echo claude');
+    stub('npm', 'case "$*" in *--prefix*) exit 1 ;; esac; exit 0');
+    const r = runStep(stepByName(job, 'Claude Code'), c());
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain('::warning::');
+    writeFileSync(join(dir, 'transcript.jsonl'), 'deepseek transcript');
+    const f = runStep(fallback, c(), { MID_RUN: 'true' });
+    expect(f.code).toBe(1);
+    expect(readFileSync(join(dir, 'transcript-deepseek.jsonl'), 'utf-8')).toBe('deepseek transcript');
+  });
+
+  it('общий срок учитывает время между DeepSeek и запасным ревью', () => {
+    mkdirSync(join(dir, 'claude-subscription', 'bin'), { recursive: true });
+    const bin = join(dir, 'claude-subscription', 'bin', 'claude');
+    writeFileSync(bin, ['#!/usr/bin/env bash', 'touch "$FAKE_DIR/called"', ''].join(NL));
+    chmodSync(bin, 0o755);
+    const r = runStep(fallback, c(), { MID_RUN: 'true', PREVIOUS_SECONDS: '1', PREVIOUS_START: String(Math.floor(Date.now() / 1000) - 2401) });
+    expect(r.code, r.out).toBe(0);
+    expect(outputs().timed_out).toBe('true');
+    expect(existsSync(join(dir, 'called'))).toBe(false);
+  });
+
+  it.each([[false], [true]])('расход DeepSeek до перехода записывается отдельно (нулевой ошибочный итог: %s)', (zero) => {
+    writeFileSync(join(dir, 'transcript-deepseek.jsonl'), jsonl([
+      { type: 'assistant', message: { id: 'ds1', model: 'deepseek-flash', content: [{ type: 'text', text: 'private-ds-text' }], usage: { input_tokens: 100, output_tokens: 20 } } },
+      { type: 'result', is_error: true, result: 'API Error: 402', modelUsage: { 'deepseek-flash': { inputTokens: zero ? 0 : 100, outputTokens: zero ? 0 : 20 } } },
+    ]));
+    writeFileSync(join(dir, 'transcript.jsonl'), jsonl([
+      { type: 'result', is_error: false, modelUsage: { 'claude-sonnet-5-6': { inputTokens: 300, outputTokens: 40 } } },
+    ]));
+    const r = runStep(usage, { ...c(), steps: { review_fb: { outputs: { model: 'claude-sonnet-5-6' } } } });
+    expect(r.code, r.out).toBe(0);
+    const o = outputs();
+    expect(o.vendor).toBe('anthropic');
+    const dsText = readFileSync(o.deepseek_file, 'utf-8');
+    expect(dsText).not.toContain('private-ds-text');
+    const d = parseExecution(JSON.parse(dsText), 'deepseek:');
+    expect(d.rows.map((row) => [row.model, row.prompt_tokens, row.completion_tokens])).toEqual([['deepseek:deepseek-flash', 100, 20]]);
+    const a = parseExecution(JSON.parse(readFileSync(o.file, 'utf-8')), 'anthropic:');
+    expect(a.rows.map((row) => [row.model, row.prompt_tokens, row.completion_tokens])).toEqual([['anthropic:claude-sonnet-5-6', 300, 40]]);
+
+    const send = stepByName(books, 'Расход DeepSeek до перехода — в книги');
+    expect(send.env?.HAND_VENDOR).toBe('deepseek');
+    expect(send.run).toBe('node scripts/hands-usage.mjs --run');
+    expect(evalIf(send.if, { needs: { review: { outputs: { deepseek_usage_file: o.deepseek_file } } } })).toBe(true);
+    expect(evalIf(send.if, { needs: { review: { outputs: { deepseek_usage_file: '' } } } })).toBe(false);
+    expect(evalTemplate(String(send.env?.EXECUTION_FILE), c())).toBe(join(dir, 'hand-deepseek', 'hand-usage-deepseek.json'));
+    type WithStep = WorkflowStep & { with?: Record<string, string> };
+    const up = stepByName(job, 'Счётчики DeepSeek до перехода — к учёту') as WithStep;
+    const down = stepByName(books, 'Счётчики DeepSeek до перехода — из работы ревью') as WithStep;
+    expect(up.with?.name).toBe(down.with?.name);
+    expect(evalTemplate(String(up.with?.path), c())).toBe(o.deepseek_file);
+  });
+
+  it('запасной прогон не оставил файла — расход DeepSeek всё равно уходит в учёт', () => {
+    writeFileSync(join(dir, 'transcript-deepseek.jsonl'), jsonl([
+      { type: 'assistant', message: { id: 'ds1', model: 'deepseek-flash', usage: { input_tokens: 5, output_tokens: 1 } } },
+    ]));
+    const r = runStep(usage, c());
+    expect(r.code, r.out).toBe(0);
+    expect(outputs().deepseek_file).toBeTruthy();
+    expect(outputs().file).toBeUndefined();
+    expect(outputs().vendor).toBe('anthropic');
   });
 });

@@ -38,6 +38,8 @@ import { loadRelatedTours } from '@/lib/tours/related-tours';
 import { LandingCrossLink } from '@/components/landings/LandingCrossLink';
 import { RelatedTours } from '@/components/tours/RelatedTours';
 import { CompareSnapshotSave } from '@/components/tours/CompareSnapshotSave';
+import { RecentViewRecorder } from '@/components/recent/RecentViewRecorder';
+import { priceSum } from '@/lib/tours/price-label';
 import { compareRowsOf, loadCompareFacts, loadComparePhotos } from '@/lib/tours/compare-load';
 import { compareTable } from '@/lib/tours/compare-page';
 import { snapshotsOfTable, type CompareSnapshot } from '@/lib/tours/compare-snapshots';
@@ -288,6 +290,15 @@ export default async function CatalogTourDetailPage({ params }: Props) {
         />
       )}
       <CompareSnapshotSave snapshot={compareSnapshot} />
+      <RecentViewRecorder view={Number(tour.id) > 0 ? {
+        kind: 'tour',
+        id: String(tour.id),
+        tourId: Number(tour.id),
+        href: tourPath({ id: Number(tour.id), slug: (tour as { slug?: string | null }).slug ?? null }),
+        title: tour.title,
+        photo: tourHeroImage(tour.photos, tour.tour_image) ?? null,
+        meta: [cardDuration(tour as Parameters<typeof cardDuration>[0]), priceSum(tour.base_price)].filter(Boolean).join(' · ') || null,
+      } : null} />
       <TourDetailClient guidePerformer={guidePerformer} compactDates={compactDates} footer={<Footer newsChannel={newsChannel} />} prefill={prefill} tour={clientTour} safetyToday={<><TourParkVisitNote parks={safetyToday.federalParks} />{showSafetyToday && <TourSafetyToday data={safetyToday} />}</>} curatedFaq={curatedTourFaq({ id: tour.id, slug: (tour as { slug?: string | null }).slug ?? null })} reviews={reviews} askSeatsFirst={askSeatsFirst} seasonWindow={seasonWindow} seasonNote={seasonNote} anyDate={anyDate} datesOnRequest={datesOnRequest} placeOffers={placeOffers} calendarRange={calendarRangeOf(dates?.first, dates?.last)} promotions={promotions} closure={await closureWithNow(tourClosure((tour as { slug?: string | null }).slug))} relatedTours={<RelatedTours items={related} />} crossLink={(tour as { slug?: string | null }).slug ? <LandingCrossLink path={`/catalog/tours/${(tour as { slug?: string | null }).slug}`} /> : null} />
     </>
   );

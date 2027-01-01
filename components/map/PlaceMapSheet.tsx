@@ -78,7 +78,7 @@ interface Props {
   isOffline: boolean;
   onClose: () => void;
   distLabel: string | null;
-  /** Число действующих предупреждений МЧС по краю (для строки статуса). */
+  /** Число действующих предупреждений МЧС по краю (для строки статуса); null — не знаем. */
   regionalAlertCount?: number | null;
 }
 
@@ -219,6 +219,7 @@ export function PlaceMapSheet({
     source: null,
     updatedAt: detail?.statusUpdatedAt ?? initialData.restrictionsAt ?? null,
     regionalAlertCount,
+    checked: isOffline ? 'offline' : detailState,
   });
 
   async function handleShare() {
