@@ -19,6 +19,7 @@ import { NOTIFY_URL_PROPERTY, NOTIFY_TOOL_PHRASE } from '@/lib/mcp/request-notif
 import { IDEMPOTENCY_MIN_CHARS, IDEMPOTENCY_MAX_CHARS } from '@/lib/mcp/idempotency';
 import { WRITE_OUTPUT_SCHEMA, WRITE_NO_TOUR_OUTPUT_SCHEMA } from '@/lib/mcp/test-run';
 import { GUARDIAN_OUTPUT_SCHEMA } from '@/lib/mcp/place-status-schema';
+import { TOURS_OUTPUT_SCHEMA } from '@/lib/mcp/tours-structured';
 import { compactOutputSchema } from '@/lib/mcp/compact-output-schema';
 
 /**
@@ -846,6 +847,9 @@ function withAnnotations(tool: { name: string; description: string; inputSchema:
  */
 const REGISTRY_OUTPUT_SCHEMAS: Readonly<Record<string, unknown>> = {
   get_guardian_context: GUARDIAN_OUTPUT_SCHEMA,
+  // Туры страницы полями и текст целиком (#5017, после #5011: клиент,
+  // читающий одни поля, не теряет ни список, ни оговорки).
+  get_tours: TOURS_OUTPUT_SCHEMA,
 };
 
 type SourceTool = { name: string; description: string; inputSchema: unknown; outputSchema?: unknown };
