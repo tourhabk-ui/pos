@@ -20,7 +20,7 @@ import { hasVolcanoCamera, VOLCANO_CAMERAS_URL, VOLCANO_CAMERAS_SOURCE } from '@
 import { isMchsTop16Slug, mchsTop16PlaceLine, MCHS_TOP16_SOURCE_DATE, MCHS_TOP16_SOURCE_HOST, MCHS_TOP16_SOURCE_URL } from '@/lib/mchs-top16';
 import PlaceCoordSource from '@/components/places/PlaceCoordSource';
 import PlaceWithdrawnNote from '@/components/places/PlaceWithdrawnNote';
-import { distanceToCity } from '@/lib/places/distance-to-city';
+import { straightLineFromPetropavlovsk } from '@/lib/places/distance-to-city';
 import { useCatalogReturnHref } from '@/hooks/use-catalog-return';
 import { composeAccessText } from '@/lib/places/access-text';
 import { placeFactLead } from '@/lib/places/fact-lead';
@@ -338,10 +338,11 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
   }
 
   // Строка фактов под H1: высота и расстояние до города — что известно.
-  const toCity = distanceToCity(place.lat, place.lng);
+  // Та же функция, что у списка мест без геолокации: одна подпись на оба экрана.
+  const fromCity = straightLineFromPetropavlovsk(place.lat, place.lng);
   const factLine = [
     place.safety.altitudeM != null ? `${place.safety.altitudeM.toLocaleString('ru-RU')} м` : null,
-    toCity ? `${toCity.label} от Петропавловска` : null,
+    fromCity,
   ].filter((x): x is string => Boolean(x));
   const firstFacts = placeFirstFacts(place);
 

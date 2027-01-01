@@ -35,6 +35,7 @@ vi.mock('@/components/safety/SafetyReportPrompt', () => ({ SafetyReportPrompt: (
 
 
 import MapPageClient from '@/app/map/_MapPageClient';
+import { straightLineFromPetropavlovsk } from '@/lib/places/distance-to-city';
 
 const place = (id: string, title: string, locationType: string, lat: number, extra: Record<string, unknown> = {}) => ({
   id, title, locationType, activityType: null, lat, lng: 158.6, description: '', onRoute: false, urlSlug: id, placeTours: 0, ...extra,
@@ -143,10 +144,50 @@ describe('шторка списка мест', () => {
     fireEvent.click(screen.getByRole('button', { name: /местоположение/i }));
     fireEvent.click(screen.getByTestId('mobile-list-pill'));
     const s = within(screen.getByTestId('mobile-places-sheet'));
+    expect(s.queryByRole('button', { name: 'Ближе к аэропорту Елизово' })).toBeNull();
     fireEvent.click(s.getByRole('button', { name: 'Ближе ко мне' }));
     const rows = s.getAllByRole('button', { name: /км/ }).map((b) => b.textContent ?? '');
     expect(rows[0]).toMatch(/^Курильское озеро.*5,6 км/);
     expect(rows[1]).toMatch(/^Мутновский/);
+    // Своя точка — расстояние от туриста, не подпись города.
+    expect(rows[0]).not.toContain('от Петропавловска');
+  });
+
+  it('без геолокации строка — по прямой от Петропавловска, и порядок к городу по возрастанию', async () => {
+    const s = await openSheet();
+    expect(s.queryByRole('button', { name: 'Ближе ко мне' })).toBeNull();
+    expect(s.getByRole('button', { name: 'Ближе к Петропавловску' })).toBeTruthy();
+    expect(s.getByRole('button', { name: 'Ближе к аэропорту Елизово' })).toBeTruthy();
+
+    const avacha = s.getByRole('button', { name: /^Авачинский вулкан/ });
+    const sameAsPlacePage = straightLineFromPetropavlovsk(53.25, 158.6);
+    expect(sameAsPlacePage).toContain('по прямой от Петропавловска');
+    expect(avacha.textContent).toContain(sameAsPlacePage);
+
+    fireEvent.click(s.getByRole('button', { name: 'Ближе к Петропавловску' }));
+    const rows = s.getAllByRole('button', { name: /по прямой от Петропавловска/ }).map((b) => b.textContent ?? '');
+    expect(rows[0]).toMatch(/^Авачинский вулкан/);
+    expect(rows[1]).toMatch(/^Мутновский вулкан/);
+    expect(rows[2]).toMatch(/^Курильское озеро/);
+    expect(s.getByText('Ближе к Петропавловску по прямой — первыми. Место в списке не продаётся.')).toBeTruthy();
+    expect(s.getByRole('button', { name: 'Ближе к Петропавловску' }).getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(s.getByRole('button', { name: 'Ближе к аэропорту Елизово' }));
+    const byAirport = s.getAllByRole('button', { name: /по прямой от аэропорта Елизово/ }).map((b) => b.textContent ?? '');
+    expect(byAirport[0]).toMatch(/^Авачинский вулкан/);
+    expect(byAirport[2]).toMatch(/^Курильское озеро/);
+    expect(s.getByText('Ближе к аэропорту Елизово по прямой — первыми. Место в списке не продаётся.')).toBeTruthy();
+    expect(s.queryByRole('button', { name: 'Ближе ко мне' })).toBeNull();
+  });
+
+  it('подсказка поиска без своей точки называет ту же прямую от Петропавловска', async () => {
+    render(<MapPageClient mapPackBaseUrl={null} />);
+    await waitFor(() => expect(screen.getByTestId('mobile-list-pill').textContent).toContain('Список · 3'));
+    const field = screen.getAllByLabelText<HTMLInputElement>('Поиск места на карте')
+      .find((el) => el.placeholder === 'Место или вулкан')!;
+    fireEvent.change(field, { target: { value: 'авач' } });
+    const row = within(screen.getByTestId('map-search-results')).getByRole('button', { name: /Авачинский/ });
+    expect(row.textContent).toContain(straightLineFromPetropavlovsk(53.25, 158.6));
   });
 
   it('сводка о толчках не загрузилась — так и сказано, а не «на карте толчки»', async () => {

@@ -32,10 +32,19 @@ import { distanceKm } from '@/lib/geo/kamchatka';
 
 /**
  * Петропавловск-Камчатский, центр. Тот же ориентир, от которого считает
- * планер (`PKC_COORDS` в lib/planner/engine.ts) — второй точки отсчёта в
- * платформе заводить нельзя, иначе одно место получит два разных расстояния.
+ * планер (`PKC_COORDS` в lib/planner/engine.ts). Второй точки «центра города»
+ * заводить нельзя: одно место получит два разных расстояния до Петропавловска.
+ * Аэропорт Елизово — другая названная точка, не второй центр города.
  */
 export const PKC = { lat: 53.01, lng: 158.65 } as const;
+
+/**
+ * Аэродром Елизово (UHPP), не догадка о том, где турист живёт.
+ * 53°10′04″ с.ш., 158°27′12″ в.д. — Википедия, «Елизово (аэропорт)», тот же
+ * источник, что у блока про аэропорт (`lib/seo/flights-about.ts`).
+ * «29 км» на той странице — не эта прямая: дорога длиннее, и число другое.
+ */
+export const YELIZOVO_AIRPORT = { lat: 53.167778, lng: 158.453333 } as const;
 
 export interface CityDistance {
   km: number;
@@ -65,7 +74,107 @@ export function distanceToCity(
   // про север края. А если координата сломана, большое число это и покажет —
   // молчание спрятало бы улику.
 
-  return { km, label: `${cityKmRounded(km).toLocaleString('ru-RU')} км по прямой` };
+  return { km, label: formatStraightKm(km) };
+}
+
+/** «N км по прямой» — одно округление и одни слова на все подписи. */
+export function formatStraightKm(km: number): string {
+  return `${cityKmRounded(km).toLocaleString('ru-RU')} км по прямой`;
+}
+
+/**
+ * «N км по прямой от Петропавловска» — та же строка, что под заголовком
+ * карточки места. Нет координат — нет строки.
+ */
+export function straightLineFromPetropavlovsk(
+  lat: number | null | undefined,
+  lng: number | null | undefined,
+): string | null {
+  const d = distanceToCity(lat, lng);
+  return d ? `${d.label} от Петропавловска` : null;
+}
+
+export interface NamedAnchor {
+  id: 'petropavlovsk' | 'yelizovo-airport';
+  /** Пункт переключателя порядка. */
+  closer: string;
+  /** «от …» в подписи расстояния. У города — как на карточке места. */
+  from: string;
+  point: { readonly lat: number; readonly lng: number };
+  /** Аэропорт нужен до поездки, когда своей точки нет. Со своей точкой порядок «ко мне» уже есть. */
+  onlyWithoutOwnPosition?: boolean;
+}
+
+export const PETROPAVLOVSK_ANCHOR: NamedAnchor = {
+  id: 'petropavlovsk',
+  closer: 'Ближе к Петропавловску',
+  from: 'Петропавловска',
+  point: PKC,
+};
+
+export const YELIZOVO_AIRPORT_ANCHOR: NamedAnchor = {
+  id: 'yelizovo-airport',
+  closer: 'Ближе к аэропорту Елизово',
+  from: 'аэропорта Елизово',
+  point: YELIZOVO_AIRPORT,
+  onlyWithoutOwnPosition: true,
+};
+
+export const PLACE_DISTANCE_ANCHORS: readonly NamedAnchor[] = [PETROPAVLOVSK_ANCHOR, YELIZOVO_AIRPORT_ANCHOR];
+
+/** Какие опорные точки предлагать. Своя точка туриста — не опорная: её нет, пока человек сам не включил геолокацию. */
+export function distanceAnchors(hasOwnPosition: boolean): readonly NamedAnchor[] {
+  return hasOwnPosition
+    ? PLACE_DISTANCE_ANCHORS.filter((a) => !a.onlyWithoutOwnPosition)
+    : PLACE_DISTANCE_ANCHORS;
+}
+
+/** Подпись порядка у строки счётчика: одно правило для всех мест, названное словами. */
+export function closerOrderNote(anchor: NamedAnchor): string {
+  return `${anchor.closer} по прямой — первыми. Место в списке не продаётся.`;
+}
+
+/** Километры по прямой до названной точки. null — считать не от чего. */
+export function straightKmTo(
+  lat: number | null | undefined,
+  lng: number | null | undefined,
+  point: { lat: number; lng: number },
+): number | null {
+  if (typeof lat !== 'number' || typeof lng !== 'number') return null;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  const km = distanceKm({ lat, lng }, point);
+  return Number.isFinite(km) ? km : null;
+}
+
+/**
+ * «N км по прямой от …». Для Петропавловска — ровно строка карточки места,
+ * не отдельная формула.
+ */
+export function straightLineFromAnchor(
+  anchor: NamedAnchor,
+  lat: number | null | undefined,
+  lng: number | null | undefined,
+): string | null {
+  if (anchor.id === 'petropavlovsk') return straightLineFromPetropavlovsk(lat, lng);
+  const km = straightKmTo(lat, lng, anchor.point);
+  if (km === null) return null;
+  return `${formatStraightKm(km)} от ${anchor.from}`;
+}
+
+/** Ближе к точке — раньше. Неизвестное расстояние — в конец, не как ноль. */
+export function sortCloserTo<T extends { lat: number; lng: number }>(
+  places: readonly T[],
+  point: { lat: number; lng: number },
+): T[] {
+  return places
+    .map((p) => ({ p, d: straightKmTo(p.lat, p.lng, point) }))
+    .sort((a, b) => {
+      if (a.d === null && b.d === null) return 0;
+      if (a.d === null) return 1;
+      if (b.d === null) return -1;
+      return a.d - b.d;
+    })
+    .map((x) => x.p);
 }
 
 /**

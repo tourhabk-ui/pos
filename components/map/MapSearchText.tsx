@@ -11,6 +11,7 @@ import { matchedParts, type QueryReading } from '@/lib/map/place-search';
 import type { MapSearchState } from '@/components/map/MapDesktopPanel';
 import type { SheetPlace } from '@/components/map/MobilePlacesSheet';
 import { buildKuzmichAreaHref, formatDistanceLabel, mapCategoryLabel } from '@/lib/map/v2-helpers';
+import { straightLineFromPetropavlovsk } from '@/lib/places/distance-to-city';
 import { placeToursShort } from '@/lib/places/place-tours-line';
 
 const TYPED_IN: Record<'en' | 'ru', string> = { en: 'английской', ru: 'русской' };
@@ -64,8 +65,23 @@ export function FoundTitle({ title, foundAs, query }: { title: string; foundAs?:
   );
 }
 
-/** Вид места и записанные о нём факты одной строкой, ниже — предупреждение. */
-export function PlaceFacts({ place, metres }: { place: SheetPlace; metres: number | null }) {
+/**
+ * Вид места и записанные о нём факты одной строкой, ниже — предупреждение.
+ * Без своей точки — «N км по прямой от Петропавловска», та же функция, что на
+ * карточке места. Со своей точкой — метры до туриста, как раньше.
+ * `straightLine` — подпись выбранной опорной точки; null значит «не знаем»,
+ * и городскую строку вместо неё не подставляем.
+ */
+export function PlaceFacts({ place, metres, straightLine }: {
+  place: SheetPlace;
+  metres: number | null;
+  straightLine?: string | null;
+}) {
+  const distance = straightLine !== undefined
+    ? straightLine
+    : metres === null
+      ? straightLineFromPetropavlovsk(place.lat, place.lng)
+      : formatDistanceLabel(metres);
   return (
     <>
       <span className="block text-xs text-[var(--text-muted)]">
@@ -73,7 +89,7 @@ export function PlaceFacts({ place, metres }: { place: SheetPlace; metres: numbe
           mapCategoryLabel(place.locationType),
           place.onRoute ? 'есть маршрут' : null,
           placeToursShort(place.placeTours),
-          metres === null ? null : formatDistanceLabel(metres),
+          distance,
         ].filter(Boolean).join(' · ')}
       </span>
       {place.notice && <span className="block text-xs font-semibold text-[var(--warning)]">{place.notice}</span>}

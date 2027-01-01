@@ -17,6 +17,7 @@ import {
   buildKuzmichAreaHref,
   formatAllPlacesAnchorLabel,
   formatPresetLabels,
+  formatDistanceLabel,
   formatShowMoreLabel,
   mapCategoryLabel,
 } from '@/lib/map/v2-helpers';
@@ -27,6 +28,7 @@ import { MapSearchCatalog } from '@/components/map/MapSearchCatalog';
 import { MapToursToggle } from '@/components/map/MapToursToggle';
 import type { CatalogSearch } from '@/hooks/use-map-catalog-search';
 import type { QueryReading } from '@/lib/map/place-search';
+import { straightLineFromPetropavlovsk } from '@/lib/places/distance-to-city';
 import { ON_ROUTE_FILTER } from '@/lib/places/on-route';
 
 export interface MapPanelPlace {
@@ -94,6 +96,8 @@ export interface MapDesktopPanelProps {
   onHoverPlace?: (placeId: string | null) => void;
   /** Место, на маркер которого навели курсор на карте, — подсветка его карточки. */
   hoveredPlaceId?: string | null;
+  /** Метры до места; null — своей точки нет, строка считает прямую от Петропавловска. */
+  distanceTo?: ((p: MapPanelPlace) => number) | null;
 }
 
 export function MapDesktopPanel({
@@ -119,6 +123,7 @@ export function MapDesktopPanel({
   onFocusPlace,
   onHoverPlace,
   hoveredPlaceId = null,
+  distanceTo = null,
 }: MapDesktopPanelProps) {
   const filterKey = `${activeFilter}|${top16Active ? '1' : '0'}|${withTours ? '1' : '0'}|${searchQuery}|${area?.on ? places.length : ''}`;
   const [batchState, setBatchState] = useState<{ key: string; count: number }>({
@@ -325,7 +330,12 @@ export function MapDesktopPanel({
                             <FoundTitle title={place.title} foundAs={place.foundAs} query={search.mark} />
                           </div>
                           <div className="text-xs text-[var(--text-muted)] mt-0.5 truncate">
-                            {mapCategoryLabel(place.locationType)}
+                            {[
+                              mapCategoryLabel(place.locationType),
+                              distanceTo
+                                ? formatDistanceLabel(distanceTo(place))
+                                : straightLineFromPetropavlovsk(place.lat, place.lng),
+                            ].filter(Boolean).join(' · ')}
                           </div>
                         </Link>
                         <button

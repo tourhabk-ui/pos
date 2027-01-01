@@ -7,7 +7,9 @@
  * «Фильтры», а что из них действует, по ней не было видно.
  *
  * Запрос и фильтр — те же, что у карты: набрал здесь — видно там. «С турами»
- * — тоже (#4941); «Ближе ко мне» — порядок списка, карту он не меняет.
+ * — тоже (#4941). Порядок «ближе к…» — только список, карту он не меняет:
+ * к себе (если своя точка есть), к Петропавловску и, без своей точки, к
+ * аэропорту Елизово. Точки — константы с подписью, не догадка о жилье.
  * Нажатие на строку ведёт карту к месту и открывает его карточку, страница
  * не меняется.
  *
@@ -28,6 +30,9 @@ import { FoundTitle, PlaceFacts, PlacesNotFound, SearchReadingNote } from '@/com
 import { useOverlayEscape } from '@/hooks/use-modal-dialog';
 import { plural } from '@/lib/home/data-freshness';
 import { hasTours, offersFirst } from '@/lib/map/place-list-order';
+import {
+  closerOrderNote, distanceAnchors, sortCloserTo, straightLineFromAnchor,
+} from '@/lib/places/distance-to-city';
 import {
   MAP_LIST_BATCH_SIZE, MCHS_TOP16_CAPTION,
   buildKuzmichAreaHref, formatPresetLabels, formatShowMoreLabel,
@@ -103,6 +108,12 @@ function chipClass(on: boolean): string {
   }`;
 }
 
+function orderBtn(on: boolean): string {
+  return `shrink-0 inline-flex items-center gap-1 min-h-[44px] px-2 rounded-lg text-xs font-semibold whitespace-nowrap ${
+    on ? 'text-[var(--accent)] bg-[var(--bg-secondary)]' : 'text-[var(--text-secondary)]'
+  }`;
+}
+
 export function MobilePlacesSheet({
   places, allCount, onRouteCount, loading, search, start, onSearchFocus, routesKnown, anyWidth = false, searchQuery, onSearchChange, activeFilter, top16Active, withTours, onWithTours,
   area, categoryOptions, onSelectPreset, onSelectCategory, distanceTo, onPick, onClose, size, onSize, onHeight,
@@ -142,26 +153,38 @@ export function MobilePlacesSheet({
   useEffect(() => { if (canTakeArea && chipsRef.current) chipsRef.current.scrollLeft = 0; }, [canTakeArea]);
   // Курсор в пустом поле: вместо списка — недавние, виды и ближайшие.
   const [starting, setStarting] = useState(false);
-  const [nearest, setNearest] = useState(false);
+  // null — порядок по умолчанию. «me» есть только со своей точкой; аэропорт — только без неё.
+  const [anchorId, setAnchorId] = useState<string | null>(null);
 
   const query = searchQuery.trim();
   const category = query ? null : categoryOptions.find((c) => c.id === activeFilter && !top16Active) ?? null;
-  const sortNear = nearest && distanceTo !== null;
-  const listKey = `${query}|${activeFilter}|${top16Active}|${withTours}|${sortNear}|${area.on ? places.length : ''}`;
+  const hasGeo = distanceTo !== null;
+  const anchors = distanceAnchors(hasGeo);
+  const chosen = anchors.find((a) => a.id === anchorId) ?? null;
+  const sortMe = anchorId === 'me' && hasGeo;
+  const listKey = `${query}|${activeFilter}|${top16Active}|${withTours}|${sortMe ? 'me' : chosen?.id ?? ''}|${area.on ? places.length : ''}`;
   const [batch, setBatch] = useState({ key: listKey, count: MAP_LIST_BATCH_SIZE });
   const shown = batch.key === listKey ? batch.count : MAP_LIST_BATCH_SIZE;
 
   const toursCount = useMemo(() => places.filter(hasTours).length, [places]);
+  const pickAnchor = (id: string) => {
+    setStarting(false);
+    setAnchorId((v) => (v === id ? null : id));
+  };
   const { list, order } = useMemo<{ list: readonly SheetPlace[]; order: string }>(() => {
     const kept = withTours ? places.filter(hasTours) : places;
-    if (sortNear && distanceTo) {
+    if (sortMe && distanceTo) {
       return { list: kept.map((p) => ({ p, d: distanceTo(p) })).sort((a, b) => a.d - b.d).map((x) => x.p), order: 'Ближайшие к вам — первыми' };
+    }
+    const named = distanceAnchors(hasGeo).find((a) => a.id === anchorId);
+    if (named) {
+      return { list: sortCloserTo(kept, named.point), order: closerOrderNote(named) };
     }
     if (query) return { list: kept, order: 'По совпадению с запросом' };
     if (top16Active) return { list: kept, order: 'В порядке отчёта МЧС' };
     const { list: ordered, note } = offersFirst(kept);
     return { list: ordered, order: note };
-  }, [places, withTours, sortNear, distanceTo, query, top16Active]);
+  }, [places, withTours, sortMe, distanceTo, hasGeo, anchorId, query, top16Active]);
 
   const presets = formatPresetLabels({ onRoute: onRouteCount, all: allCount, loading });
   // При запросе фильтр не действует: поиск идёт по всем местам. Нажатый фильтр
@@ -198,6 +221,7 @@ export function MobilePlacesSheet({
   const reset = () => {
     setMoreOpen(false);
     setStarting(false);
+    setAnchorId(null);
     onSearchChange('');
     onWithTours(false);
     onSelectPreset('all');
@@ -311,25 +335,29 @@ export function MobilePlacesSheet({
             <button type="button" aria-expanded={moreOpen} onClick={() => { if (!moreOpen && size === 'low') onSize('half'); setMoreOpen((v) => !v); }} className={chipClass(false)}>Ещё</button>
           )}
         </div>
-        <div className="flex items-center gap-1 min-h-[44px] pl-4 pr-1 border-b border-[var(--border)]">
-          <div role="status" className="flex-1 min-w-0 py-1">
-            <h2 id="mobile-places-title" className="text-sm font-semibold text-[var(--text-primary)] tabular-nums">
-              {loading && allCount === 0 ? 'Места на карте' : active ? `${active} · ${placesWord}` : placesWord}
-            </h2>
-            {list.length > 1 && <p className="text-xs text-[var(--text-secondary)]">{order}</p>}
+        <div className="border-b border-[var(--border)]">
+          <div className="flex items-center gap-1 min-h-[44px] pl-4 pr-1">
+            <div role="status" className="flex-1 min-w-0 py-1">
+              <h2 id="mobile-places-title" className="text-sm font-semibold text-[var(--text-primary)] tabular-nums">
+                {loading && allCount === 0 ? 'Места на карте' : active ? `${active} · ${placesWord}` : placesWord}
+              </h2>
+              {list.length > 1 && <p className="text-xs text-[var(--text-secondary)]">{order}</p>}
+            </div>
+            {active && <button type="button" onClick={reset} className="shrink-0 min-h-[44px] px-2 text-xs font-semibold text-[var(--accent)]">Сбросить</button>}
           </div>
-          {active && <button type="button" onClick={reset} className="shrink-0 min-h-[44px] px-2 text-xs font-semibold text-[var(--accent)]">Сбросить</button>}
-          {distanceTo !== null && (
-            <button
-              type="button"
-              aria-pressed={sortNear}
-              onClick={() => { setStarting(false); setNearest((v) => !v); }}
-              className={`shrink-0 inline-flex items-center gap-1 min-h-[44px] px-2 rounded-lg text-xs font-semibold ${sortNear ? 'text-[var(--accent)] bg-[var(--bg-secondary)]' : 'text-[var(--text-secondary)]'}`}
-            >
-              <Navigation className="w-3.5 h-3.5" aria-hidden="true" />
-              Ближе ко мне
-            </button>
-          )}
+          <div role="group" aria-label="Порядок списка" className="flex gap-1 overflow-x-auto scrollbar-hide px-3 pb-1">
+            {hasGeo && (
+              <button type="button" aria-pressed={sortMe} onClick={() => pickAnchor('me')} className={orderBtn(sortMe)}>
+                <Navigation className="w-3.5 h-3.5" aria-hidden="true" />
+                Ближе ко мне
+              </button>
+            )}
+            {anchors.map((a) => (
+              <button key={a.id} type="button" aria-pressed={chosen?.id === a.id} onClick={() => pickAnchor(a.id)} className={orderBtn(chosen?.id === a.id)}>
+                {a.closer}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -358,7 +386,11 @@ export function MobilePlacesSheet({
               <PlaceThumb src={routesKnown ? place.thumbUrl ?? null : null} kind={place.locationType} />
               <span className="min-w-0">
                 <span className="block text-sm font-semibold text-[var(--text-primary)]"><FoundTitle title={place.title} foundAs={place.foundAs} query={search.mark} /></span>
-                <PlaceFacts place={place} metres={distanceTo ? distanceTo(place) : null} />
+                <PlaceFacts
+                  place={place}
+                  metres={distanceTo ? distanceTo(place) : null}
+                  straightLine={chosen ? straightLineFromAnchor(chosen, place.lat, place.lng) : undefined}
+                />
               </span>
             </button>
             {query && i === Math.min(PLACES_BEFORE_CATALOG, list.length) - 1 && <MapSearchCatalog catalog={search.catalog} />}

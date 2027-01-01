@@ -1500,6 +1500,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               onFocusPlace={handlePickFound}
               onHoverPlace={handlePlaceHover}
               hoveredPlaceId={hoveredPlaceId}
+              distanceTo={distanceTo}
             />
 
             {/* Область карты */}
