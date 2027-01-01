@@ -350,9 +350,19 @@ export function detectEmergency(text: string): EmergencyDetection {
   // Порог 2 — голое «SOS» (3 знака) и «救命» (2 знака) обязаны проходить.
   // До 23.11 порог был 3, и китайское «спасите» отбрасывалось до проверки.
   if (!text || text.trim().length < 2) return { detected: false, categories: [] };
+  // Чат с карточки места добавляет «О месте «…»: » перед первым вопросом.
+  // Проверяем и сам вопрос: иначе голая просьба о помощи («Помогите!») теряется.
+  const candidates = [text];
+  const trimmed = text.trimStart();
+  if (trimmed.startsWith('О месте «')) {
+    for (const m of trimmed.matchAll(/»:\s*/g)) {
+      const rest = trimmed.slice(m.index! + m[0].length).trim();
+      if (rest.length >= 2) candidates.push(rest);
+    }
+  }
   const categories: EmergencyCategory[] = [];
   for (const [category, patterns] of Object.entries(CATEGORY_PATTERNS) as [EmergencyCategory, RegExp[]][]) {
-    if (patterns.some((re) => re.test(text))) categories.push(category);
+    if (patterns.some((re) => candidates.some((candidate) => re.test(candidate)))) categories.push(category);
   }
   return { detected: categories.length > 0, categories };
 }
