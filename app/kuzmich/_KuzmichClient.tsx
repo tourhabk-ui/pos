@@ -26,6 +26,7 @@ import SpeakButton from '@/components/kuzmich/SpeakButton';
 import { tourPath } from '@/lib/tours/tour-url';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { ASK_PARAM, sanitizeAsk } from '@/lib/kuzmich/ask-link';
+import { sharedPostWaiting, takeSharedPost } from '@/lib/kuzmich/shared-post';
 import { TURN_STOPPED_TEXT, isAbortError } from '@/lib/kuzmich/turn-control';
 import { StopTurnButton, RetryTurnButton, TurnSteps } from '@/components/kuzmich/TurnControls';
 import { readChatAnswer } from '@/lib/kuzmich/turn-steps';
@@ -490,7 +491,8 @@ export default function KuzmichClient() {
     if (!sessionId || askSentRef.current || typeof window === 'undefined') return;
     const url = new URL(window.location.href);
     const q = sanitizeAsk(url.searchParams.get(ASK_PARAM));
-    if (!q) return;
+    // Пост из «Поделиться» ждёт в памяти вкладки, а не в адресе (#5023).
+    if (!q && !sharedPostWaiting()) return;
     // После коммита рендера: sendRef к этому моменту держит send с новым
     // sessionId. Флаг и чистка адреса — внутри таймера, чтобы двойной запуск
     // эффекта (StrictMode) не съел вопрос.
@@ -499,7 +501,8 @@ export default function KuzmichClient() {
       askSentRef.current = true;
       url.searchParams.delete(ASK_PARAM);
       window.history.replaceState(null, '', url.pathname + url.search + url.hash);
-      void sendRef.current(q);
+      const text = q || takeSharedPost();
+      if (text) void sendRef.current(text);
     }, 0);
     return () => clearTimeout(t);
   }, [sessionId]);

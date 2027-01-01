@@ -155,6 +155,17 @@ const PRIVATE = [
   '/trip-request/1', '/seat-request/answer/1',
 ];
 
+describe('«Поделиться» без связи (#5023)', () => {
+  it('пост с текстом в адресе открывает копию /share, а не экран SOS, и в память с текстом не ложится', async () => {
+    const off = loadWorker({ net: drop, onLine: false, stored: { '/share': html('передаю'), '/emergency': html('sos') } });
+    const { value } = await off.open('/share?title=&text=%D0%9F%D0%BE%D1%81%D1%82');
+    expect(await value!.text()).toContain('передаю');
+    const on = loadWorker({ net: () => html('свежая'), onLine: true });
+    await on.open('/share?title=&text=%D0%9F%D0%BE%D1%81%D1%82');
+    expect([...on.stored.keys()].filter((u) => u.includes('text='))).toEqual([]);
+  });
+});
+
 describe('открытое при связи открывается без сети', () => {
   for (const path of PUBLIC) {
     it(`${path}: копия ложится в память и отдаётся без сети`, async () => {

@@ -142,6 +142,8 @@ const OPTIONAL_URLS = [
   // сети показывали «Связи нет».
   '/catalog',
   '/kuzmich',
+  // Сюда система приносит пост из «Поделиться» (#5023): дальше — чат выше.
+  '/share',
   '/safety',
   // `/planning` переехал в FIELD_URLS выше (13.09): он стал стартовым экраном
   // приложения, а здесь лежал без повторов — сеть моргнула при установке, и
@@ -1712,8 +1714,9 @@ const SOS_FALLBACK = { '/sos': '/emergency' };
 function cachedCopy(request) {
   const { pathname, search } = new URL(request.url);
   // Каталог с фильтром в адресе (28.12): фильтр читает и считает сам телефон,
-  // поэтому копия голого /catalog покажет ровно то, что просили.
-  const alt = SOS_FALLBACK[pathname] || (search && pathname === '/catalog' ? '/catalog' : undefined);
+  // поэтому копия голого /catalog покажет ровно то, что просили. Так же
+  // /share: присланный текст читает из адреса сам телефон.
+  const alt = SOS_FALLBACK[pathname] || (search && (pathname === '/catalog' || pathname === '/share') ? pathname : undefined);
   return caches.match(request).then((hit) => {
     if (hit || !alt) return hit;
     return caches.match(alt);
