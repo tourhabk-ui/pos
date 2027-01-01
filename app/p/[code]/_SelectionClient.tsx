@@ -8,6 +8,7 @@ import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
 import { bookingFormToken } from '@/lib/bookings/form-token-client';
 import { photoSrc } from '@/lib/images/variant';
 import { PhoneInput } from '@/components/shared/PhoneInput';
+import { leadPhoneProblem } from '@/lib/leads/lead-phone';
 
 interface TourItem {
   item_id: string;
@@ -240,6 +241,8 @@ export default function SelectionClient({ code }: { code: string }) {
       setBookErr('Отметьте согласие на обработку персональных данных — без него заявку не передать оператору.');
       return;
     }
+    const phoneProblem = leadPhoneProblem(phone);
+    if (phoneProblem) { setBookErr(phoneProblem); return; }
     setSending(true);
     setBookErr(null);
     try {

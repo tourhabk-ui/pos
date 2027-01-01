@@ -264,7 +264,7 @@ export function StayRequestForm({ accommodationId, phoneLabel, ownerOnMax }: {
       </label>
       <div>
         <label htmlFor="stay-request-phone" className="ds-label">Телефон</label>
-        <PhoneInput id="stay-request-phone" type="tel" name="phone" {...toolParam('Телефон для связи с хозяином, например +7 900 000 00 00')} required minLength={10} maxLength={20} autoComplete="tel" inputMode="tel"
+        <PhoneInput id="stay-request-phone" type="tel" name="phone" {...toolParam('Телефон для связи с хозяином, например +7 900 000 00 00')} required minLength={10} maxLength={30} autoComplete="tel" inputMode="tel"
                placeholder="+7 900 000-00-00" value={phone}
                onChange={e => setPhone(e.target.value)} className="ds-input w-full" />
       </div>

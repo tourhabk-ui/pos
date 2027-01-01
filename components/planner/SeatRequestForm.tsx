@@ -25,6 +25,7 @@ import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
 import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
 import { PhoneInput } from '@/components/shared/PhoneInput';
+import { leadPhoneProblem } from '@/lib/leads/lead-phone';
 
 type ReplyChannel = 'telegram' | 'max' | 'whatsapp' | 'phone';
 
@@ -146,6 +147,8 @@ export function SeatRequestForm({
       setError(countCap === 1 ? 'Одним запросом — только 1 человек' : `Укажите число человек от 1 до ${countCap}`);
       return;
     }
+    const phoneProblem = leadPhoneProblem(phone);
+    if (phoneProblem) { setError(phoneProblem); return; }
     if (!consent) { setError('Нужно согласие на обработку персональных данных'); return; }
     setSending(true);
     try {
@@ -298,7 +301,7 @@ export function SeatRequestForm({
             </label>
             <div>
               <label htmlFor="seat-request-phone" className="ds-label">Телефон</label>
-              <PhoneInput id="seat-request-phone" required type="tel" inputMode="tel" minLength={10} maxLength={20} value={phone} onChange={e => setPhone(e.target.value)} className="ds-input w-full" autoComplete="tel" placeholder="+7 900 000-00-00" />
+              <PhoneInput id="seat-request-phone" required type="tel" inputMode="tel" minLength={10} maxLength={30} value={phone} onChange={e => setPhone(e.target.value)} className="ds-input w-full" autoComplete="tel" placeholder="+7 900 000-00-00" />
             </div>
             <fieldset>
               <legend className="ds-label">Где получить ответ</legend>
