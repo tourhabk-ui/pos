@@ -570,6 +570,15 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
     rememberCatalogReturn(listUrl(page), window.scrollY);
   }, [listUrl, page]);
 
+  // Включённый тип виден сразу: лента подкручивается к его кнопке, страница стоит.
+  const typeStripRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const strip = typeStripRef.current;
+    if (!strip || !(kind === 'place' ? locationType : activityType)) return;
+    const on = strip.querySelector<HTMLElement>('button[aria-pressed="true"]:not([data-testid="filter-has-tours"])');
+    if (on) strip.scrollLeft = Math.max(0, on.offsetLeft - (strip.clientWidth - on.offsetWidth) / 2);
+  }, [kind, locationType, activityType]);
+
   const resetFilters = () => { setDifficulty(''); setPriceRange(''); setNearRadius(''); setHasTours(false); setParty({ selfGuided: false, kids: false, access: [] }); setPage(1); };
 
   const retryFetch = () => {
@@ -625,6 +634,23 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
   const flat = clean || cleanRoutes;
   const ctlH = cleanRoutes ? 'h-11' : 'h-9';
 
+  // Число под заголовком — итог выборки. Пока включён тип, подпись «55 природных
+  // мест и достопримечательностей» читалась как весь каталог, а кнопка типа была
+  // за краем ленты (владелец 01.01: «а почему мест всего 55 и туры для 9?»).
+  const filterName = kind === 'place'
+    ? (locationType ? PLACE_TYPES.find(t => t.value === locationType)?.label ?? 'тип места' : null)
+    : (activityType ? ACTIVITIES.find(a => a.value === activityType)?.label ?? 'занятие' : null);
+  const showAllButton = filterName ? (
+    <button
+      type="button"
+      onClick={() => { setLocationType(''); setActivityType(''); setPage(1); }}
+      className="mt-1 inline-flex h-11 items-center gap-1.5 text-sm font-semibold text-[var(--accent)]"
+    >
+      <X className="h-4 w-4" aria-hidden="true" />
+      {kind === 'place' ? 'Показать все места' : 'Показать все маршруты'}
+    </button>
+  ) : null;
+
   return (
     <>
       <Header flat={flat} />
@@ -648,9 +674,12 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
               {KIND_TABS.find(t => t.value === 'route')?.heading}
             </h1>
             <p className="mt-1.5 text-sm leading-[1.45] text-[var(--text-secondary)] tabular-nums">
-              {meta.total.toLocaleString('ru-RU')} {KIND_TABS.find(t => t.value === 'route')?.desc}
+              {filterName
+                ? <>Включён фильтр «{filterName}»: {meta.total.toLocaleString('ru-RU')}</>
+                : <>{meta.total.toLocaleString('ru-RU')} {KIND_TABS.find(t => t.value === 'route')?.desc}</>}
               {meta.withToursCount > 0 && <> · для {meta.withToursCount.toLocaleString('ru-RU')} есть туры</>}
             </p>
+            {showAllButton}
           </div>
         </div>
       )}
@@ -755,9 +784,12 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
           {/* На телефоне заголовок в две строки, а не в четыре (22.11). */}
           <h1 className="ds-h1 mb-1 text-[1.75rem] leading-tight sm:text-[2.5rem]">{KIND_TABS.find(t => t.value === kind)?.heading ?? 'Маршруты и места Камчатки'}</h1>
           <p className="text-[var(--text-secondary)] text-sm md:text-base tabular-nums">
-            {meta.total.toLocaleString('ru-RU')} {KIND_TABS.find(t => t.value === kind)?.desc}
+            {filterName
+              ? <>Включён фильтр «{filterName}»: {meta.total.toLocaleString('ru-RU')}</>
+              : <>{meta.total.toLocaleString('ru-RU')} {KIND_TABS.find(t => t.value === kind)?.desc}</>}
             {meta.withToursCount > 0 && <> · для {meta.withToursCount.toLocaleString('ru-RU')} есть туры</>}
           </p>
+          {showAllButton}
         </div>
         )}
         {flat && <div className="h-3" />}
@@ -938,7 +970,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
 
         {/* ── Location type pills (места) ───────────────────── */}
         {kind === 'place' && !clean && !searching && (
-          <div className="flex gap-2 overflow-x-auto pb-2 mb-4 scrollbar-hide">
+          <div ref={typeStripRef} className="relative flex gap-2 overflow-x-auto pb-2 mb-4 scrollbar-hide">
             {PLACE_TYPES.map(({ value, label, Icon }, idx) => (
               <span key={value || 'all'} className="contents">
                 <button
@@ -981,7 +1013,7 @@ export default function RoutesPageClient({ initialItems, initialMeta, initialErr
         {/* ── Activity pills (маршруты) ─────────────────────── */}
         {kind === 'route' && !searching && (
           <div className="relative mb-4">
-          <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-hide" role="group" aria-label="Занятие">
+          <div ref={typeStripRef} className="relative flex gap-2 overflow-x-auto pb-2 scrollbar-hide" role="group" aria-label="Занятие">
             {ACTIVITIES.map((act, idx) => (
               <span key={act.value || 'all'} className="contents">
                 <button
