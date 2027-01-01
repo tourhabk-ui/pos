@@ -93,7 +93,8 @@ describe('суточный прогон включает уборку', () => {
   const wf = load(readFileSync('.github/workflows/cron-client-errors.yml', 'utf8')) as { jobs: Record<string, { steps: Step[] }> };
   const step = Object.values(wf.jobs).flatMap((j) => j.steps).find((s) => String(s.run ?? '').includes('/api/cron/retention-purge'));
 
-  function runStep(body: Record<string, unknown>, code = '200') {
+  function runStep(answer: Record<string, unknown>, code = '200') {
+    const body = { agent_clients: { state: 'done', counted: 1, failed: [] }, ...answer };
     const dir = mkdtempSync(join(tmpdir(), 'retention-purge-step-'));
     try {
       const out = join(dir, 'purge.json');
@@ -136,6 +137,12 @@ printf '%s' "$FAKE_CODE"
   it('таблица не убралась — красный; уборка не ответила — красный', () => {
     expect(runStep({ ok: true, apply: true, total: 0, failed: 1, rows: [{ table: 'a', state: 'failed', reason: 'SQLSTATE 57014' }] }).status).toBe(1);
     expect(runStep({ error: 'Unauthorized' }, '401').status).toBe(1);
+  });
+
+  it('итог ИИ-программ не досчитан — красный, даже когда журналы убраны (#4947)', () => {
+    const r = runStep({ ok: false, apply: true, total: 2, failed: 0, rows: [row('a')], agent_clients: { state: 'failed', reason: '42P01' } });
+    expect(r.status).toBe(1);
+    expect(r.out).toContain('Итог ИИ-программ');
   });
 
   it('остаток сверх потолка пачек — предупреждение, а не красный', () => {

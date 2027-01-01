@@ -1138,4 +1138,79 @@ withPg('числа суток в админке', () => {
     await run(1, { vona: { latest: null, read: 0, newer: 0, applied: [], failed: [], error: 'лента VONA не ответила' } });
     expect((await loadVonaFeed())?.error).toBe('лента VONA не ответила');
   });
+
+  it('итог ИИ-программ: имя без хэша, проверки и свои мимо, A2A-вызов один раз, упавшие сутки — «не посчитано» (#4947)', async () => {
+    const { rollupAgentClients, loadAgentClients, ROLLUP_BACK_DAYS } = await import('@/lib/mcp/agent-clients');
+    await pool.query('TRUNCATE mcp_tool_calls, mcp_clients, a2a_requests, mcp_pending_daily, mcp_pending_requests, mcp_handoffs, agent_clients_daily, agent_clients_days CASCADE');
+    const now = new Date('2026-12-10T00:00:00Z'); // 10.12, полдень по Камчатке
+    const call = (at: string, hash: string, tool: string, o: { ok?: boolean; code?: string; self?: boolean } = {}) => pool.query(
+      `INSERT INTO mcp_tool_calls (tool, ok, caller_hash, created_at, is_self, error_code) VALUES ($1, $2, $3, $4, $5, $6)`,
+      [tool, o.ok ?? true, hash, at, o.self ?? false, o.code ?? null]);
+    const client = (at: string, hash: string, name: string | null, ua: string | null = null) => pool.query(
+      `INSERT INTO mcp_clients (caller_hash, day, client_name, ua_family) VALUES ($1, $2::timestamptz::date, $3, $4)`, [hash, at, name, ua]);
+    const a2a = (at: string, agent: string, hash: string, o: { tool?: string; op?: string; state?: string; code?: string } = {}) => pool.query(
+      `INSERT INTO a2a_requests (created_at, binding, op, version, ok, input, tool, state, error_code, agent, ua_family, caller_hash)
+       VALUES ($1, 'jsonrpc', $2, '1.0', TRUE, $3, $4, $5, $6, $7, 'other', $8)`,
+      [at, o.op ?? 'SendMessage', o.tool ? 'tool' : 'text', o.tool ?? null, o.state ?? 'completed', o.code ?? null, agent, hash]);
+
+    await call('2026-12-07T01:00:00Z', 'h1', 'get_tours');                                // пустых ещё не различали
+    await client('2026-12-07T01:00:00Z', 'h1', 'claude-ai');
+    await call('2026-12-08T01:00:00Z', 'h2', 'get_place_info', { code: 'nothing_found' });
+    await client('2026-12-08T01:00:00Z', 'h2', 'claude-ai');
+    await call('2026-12-09T01:00:00Z', 'h3', 'get_tours', { code: 'nothing_found' });
+    await call('2026-12-09T01:05:00Z', 'h3', 'get_tours');
+    await call('2026-12-09T01:06:00Z', 'h3', 'get_weather', { ok: false });
+    await client('2026-12-09T01:00:00Z', 'h3', 'claude-ai');
+    await call('2026-12-09T02:00:00Z', 'h4', 'get_tours');                                // не представился
+    await call('2026-12-09T02:00:00Z', 'h5', 'get_tours', { self: true });
+    await call('2026-12-09T02:00:00Z', 'h6', 'get_tours');
+    await client('2026-12-09T02:00:00Z', 'h6', 'verifymcp-probe');
+    await call('2026-12-09T02:00:00Z', 'h7', 'get_tours');
+    await client('2026-12-09T02:00:00Z', 'h7', null, 'curl');
+    await call('2026-12-09T13:00:00Z', 'h8', 'get_tours');                                // уже 10.12 по Камчатке
+    await call('2026-12-09T03:00:00Z', 'hA', 'get_tours');                                // тот же вызов пишет и A2A
+    await a2a('2026-12-09T03:00:01Z', 'TravelBot', 'hA', { tool: 'get_tours' });
+    await a2a('2026-12-09T03:10:00Z', 'TravelBot', 'hA', { state: 'failed' });
+    await a2a('2026-12-09T03:10:00Z', 'TravelBot', 'hA', { op: 'card' });
+    await a2a('2026-12-09T03:10:00Z', 'TravelBot', 'hA', { code: 'ClientBlocked' });
+    await a2a('2026-12-09T03:10:00Z', 'A2A-Registry-Smoke', 'hR');
+    await a2a('2026-12-09T03:10:00Z', 'браузер', 'hB');
+    await pool.query(`INSERT INTO mcp_handoffs (token_hash, tool_name, target_path, target_type, created_at, expires_at, first_opened_at)
+      VALUES ('t1', 'get_tours', '/catalog', 'tour', '2026-12-08T00:00:00Z', '2026-12-09T00:00:00Z', '2026-12-08T01:00:00Z'),
+             ('t2', 'get_tours', '/catalog', 'tour', '2026-12-08T00:00:00Z', '2026-12-09T00:00:00Z', NULL),
+             ('t3', 'get_tours', '/catalog', 'tour', '2026-10-08T00:00:00Z', '2026-10-09T00:00:00Z', NULL)`);
+    await pool.query(`INSERT INTO mcp_handoff_events (handoff_id, event_type) SELECT id, 'attributed_action' FROM mcp_handoffs WHERE token_hash = 't1'`);
+    await pool.query(`INSERT INTO mcp_pending_daily (day, tool, via, is_self, created, opened, sent) VALUES
+      ('2026-12-08', 'create_lead', 'mcp', FALSE, 3, 2, 1), ('2026-12-08', 'create_lead', 'mcp', TRUE, 9, 9, 9)`);
+
+    // Одни сутки упали — остальные посчитаны, эти остаются непосчитанными.
+    await pool.query(`ALTER TABLE agent_clients_days ADD CONSTRAINT scene_bad_day CHECK (day <> '2026-12-01')`);
+    const first = await rollupAgentClients(now, pool);
+    expect(first.counted).toBe(ROLLUP_BACK_DAYS - 1);
+    expect(first.failed.map((f) => f.day)).toEqual(['2026-12-01']);
+    await pool.query('ALTER TABLE agent_clients_days DROP CONSTRAINT scene_bad_day');
+
+    const rows = (await pool.query(`SELECT to_char(day, 'MM-DD') AS day, via, client, tool, calls, ok_calls, empty_calls FROM agent_clients_daily ORDER BY day, via, client, tool`)).rows
+      .map((r) => [r.day, r.via, r.client, r.tool, r.calls, r.ok_calls, r.empty_calls]);
+    expect(rows).toEqual([
+      ['12-07', 'mcp', 'claude-ai', 'get_tours', 1, 1, null],
+      ['12-08', 'mcp', 'claude-ai', 'get_place_info', 1, 1, null],
+      ['12-09', 'a2a', '', 'вопрос словами', 1, 1, null],
+      ['12-09', 'a2a', 'TravelBot', 'get_tours', 1, 1, null],
+      ['12-09', 'a2a', 'TravelBot', 'вопрос словами', 1, 0, null],
+      ['12-09', 'mcp', '', 'get_tours', 1, 1, 0],
+      ['12-09', 'mcp', 'claude-ai', 'get_tours', 2, 2, 1],
+      ['12-09', 'mcp', 'claude-ai', 'get_weather', 1, 0, null],
+    ]);
+    const report = await loadAgentClients(now, pool);
+    expect([report.days_counted, report.named, report.returned]).toEqual([29, 2, 1]);
+    expect(report.bridge).toEqual({ links: 2, links_opened: 1, links_acted: 1, drafts: 3, drafts_opened: 2, drafts_sent: 1 });
+
+    // Повтор досчитывает только пропущенное; сменилось правило отсева — сутки считаются заново.
+    expect(await rollupAgentClients(now, pool)).toEqual({ counted: 1, failed: [] });
+    expect(await rollupAgentClients(now, pool)).toEqual({ counted: 0, failed: [] });
+    await pool.query(`UPDATE agent_clients_days SET rule_id = 'old' WHERE day = '2026-12-09'`);
+    expect(await rollupAgentClients(now, pool)).toEqual({ counted: 1, failed: [] });
+    expect((await pool.query(`SELECT COUNT(*)::int AS n FROM agent_clients_daily`)).rows[0].n).toBe(8);
+  });
 });
