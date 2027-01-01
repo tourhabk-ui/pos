@@ -1,4 +1,4 @@
--- 1663: чем едут и к чему относятся часы — по официальным паспортам маршрутов.
+-- 1669: чем едут и к чему относятся часы — по официальным паспортам маршрутов.
 --
 -- «Центральный–Таловские источники» показывал «12 км в одну сторону · 1 ч» и
 -- стоял в фильтре «Треккинг». В паспорте строка «время» — «1-2 (снегоход)»:
@@ -142,7 +142,7 @@ BEGIN
       LEFT JOIN kamchatka_routes kr ON kr.slug = v.slug AND kr.merged_into_id IS NULL
      WHERE kr.id IS NULL OR COALESCE(kr.description, '') NOT LIKE '%на машине или снегоходе: 76 км%'
   LOOP
-    RAISE WARNING '1663: % не изменён — %', r.slug, r.state;
+    RAISE WARNING '1669: % не изменён — %', r.slug, r.state;
   END LOOP;
 END $$;
 

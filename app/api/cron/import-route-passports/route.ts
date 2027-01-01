@@ -130,7 +130,7 @@ export async function GET(request: NextRequest) {
          distance_km           = CASE WHEN distance_note IS NOT NULL OR passport_verified_at IS NOT NULL
                                       THEN distance_km ELSE COALESCE($3::numeric, distance_km) END,
          elevation_gain_m      = COALESCE($4::int,      elevation_gain_m),
-         -- Часы — тем же правилом: «1-2 (снегоход)» приходит голой единицей (1663).
+         -- Часы — тем же правилом: «1-2 (снегоход)» приходит голой единицей (1669).
          duration_hours        = CASE WHEN distance_note IS NOT NULL OR passport_verified_at IS NOT NULL
                                       THEN duration_hours ELSE COALESCE($5::numeric, duration_hours) END,
          duration_days         = COALESCE($6::int,      duration_days),

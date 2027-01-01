@@ -1550,8 +1550,8 @@ describe('очередь Editor', () => {
       }
     });
 
-    it('1663: часы снегохода сняты, способ дописан к длине, «треккинг» — только там, где идут', async () => {
-      const sql = readFileSync(join(process.cwd(), 'migrations/1663_route_travel_mode_by_passport.sql'), 'utf-8');
+    it('1669: часы снегохода сняты, способ дописан к длине, «треккинг» — только там, где идут', async () => {
+      const sql = readFileSync(join(process.cwd(), 'migrations/1669_route_travel_mode_by_passport.sql'), 'utf-8');
       const V = 'visitkamchatka-';
       const seed: Array<[string, number, string | null, number | null]> = [
         ['talovsk-centre', 12, 'в одну сторону', 1], ['lake-topolov-winter', 14, 'в одну сторону', 3],
