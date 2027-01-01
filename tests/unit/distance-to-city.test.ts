@@ -26,7 +26,10 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { distanceToCity, PKC } from '@/lib/places/distance-to-city';
+import {
+  distanceAnchors, distanceToCity, PKC, sortCloserTo, straightLineFromAnchor,
+  straightLineFromPetropavlovsk, YELIZOVO_AIRPORT, YELIZOVO_AIRPORT_ANCHOR,
+} from '@/lib/places/distance-to-city';
 
 describe('расстояние до города', () => {
   it('подпись всегда называет способ подсчёта', () => {
@@ -84,13 +87,44 @@ describe('карточка места показывает строку', () => 
     'utf-8',
   );
 
-  it('факт собирается для строки под H1 (карточка v2)', () => {
-    expect(CLIENT).toMatch(/distanceToCity\(place\.lat, place\.lng\)/);
-    expect(CLIENT).toMatch(/\$\{toCity\.label\} от Петропавловска/);
+  it('строка под H1 зовёт ту же функцию, что список мест', () => {
+    expect(CLIENT).toMatch(/straightLineFromPetropavlovsk\(place\.lat, place\.lng\)/);
+    expect(CLIENT).not.toMatch(/\$\{toCity\.label\} от Петропавловска/);
+  });
+});
+
+describe('прямая от названной точки', () => {
+  it('до Петропавловска — ровно подпись карточки, со способом подсчёта', () => {
+    const label = straightLineFromPetropavlovsk(53.288365, 158.350074);
+    expect(label).toBe(`${distanceToCity(53.288365, 158.350074)!.label} от Петропавловска`);
+    expect(label).toContain('по прямой от Петропавловска');
   });
 
-  it('строки нет, когда считать не от чего', () => {
-    // `if (toCity)` — а не подстановка прочерка.
-    expect(CLIENT).toMatch(/toCity \? `\$\{toCity\.label\} от Петропавловска` : null/);
+  it('нет координат — нет строки', () => {
+    expect(straightLineFromPetropavlovsk(null, null)).toBeNull();
+    expect(straightLineFromAnchor(YELIZOVO_AIRPORT_ANCHOR, Number.NaN, 158)).toBeNull();
+  });
+
+  it('аэропорт — другая точка, не центр города и не догадка о жилье', () => {
+    expect(YELIZOVO_AIRPORT.lat).not.toBe(PKC.lat);
+    expect(straightLineFromAnchor(YELIZOVO_AIRPORT_ANCHOR, PKC.lat, PKC.lng)).toContain('по прямой от аэропорта Елизово');
+  });
+
+  it('без своей точки есть аэропорт, со своей — нет', () => {
+    expect(distanceAnchors(false).map((a) => a.closer)).toEqual(['Ближе к Петропавловску', 'Ближе к аэропорту Елизово']);
+    expect(distanceAnchors(true).map((a) => a.closer)).toEqual(['Ближе к Петропавловску']);
+  });
+
+  it('ближе к городу и ближе к аэропорту — разные порядки', () => {
+    const nearCity = { id: 'city', lat: 53.05, lng: 158.65 };
+    const nearAirport = { id: 'air', lat: 53.16, lng: 158.46 };
+    expect(sortCloserTo([nearAirport, nearCity], PKC).map((p) => p.id)).toEqual(['city', 'air']);
+    expect(sortCloserTo([nearCity, nearAirport], YELIZOVO_AIRPORT).map((p) => p.id)).toEqual(['air', 'city']);
+  });
+
+  it('неизвестное расстояние не становится нулём и не встаёт первым', () => {
+    const known = { id: 'known', lat: 54, lng: 159 };
+    const unknown = { id: 'unknown', lat: Number.NaN, lng: 158 };
+    expect(sortCloserTo([unknown, known], PKC).map((p) => p.id)).toEqual(['known', 'unknown']);
   });
 });
