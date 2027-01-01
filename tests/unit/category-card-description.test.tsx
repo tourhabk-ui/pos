@@ -26,6 +26,7 @@ vi.mock('@/hooks/use-wishlist', () => ({
 }));
 
 import CategoryPage from '@/components/routes/CategoryPage';
+import { pageContainer } from '@/lib/layout/page-width';
 
 const LONG = 'Кальдера Узон — древний провал диаметром около десяти километров, '
   + 'где на одном пятачке собраны горячие источники, грязевые котлы, '
@@ -128,5 +129,14 @@ describe('страница вида: у маршрута — цифры пути
     } finally {
       ROWS.splice(0, ROWS.length, ...before);
     }
+  });
+});
+
+describe('страница вида: поля по краям — как у каталога', () => {
+  it('заголовок и карточки стоят в общей ширине витрины, а не вплотную к краю экрана', async () => {
+    render(await CategoryPage({ category: 'eco' }));
+    const box = screen.getByRole('heading', { level: 1 }).closest('.ds-page');
+    expect(box?.className).toContain(pageContainer('showcase'));
+    expect(box?.contains(card('Кальдера Узон'))).toBe(true);
   });
 });
