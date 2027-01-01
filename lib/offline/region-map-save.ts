@@ -11,10 +11,10 @@
 import { REGIONS, type RegionId } from '@/lib/geo/regions';
 import { builtRegionPacks } from '@/lib/map/field-base-map';
 import { MAP_PACK_PROXY_BASE } from '@/lib/map/pack-source';
-import { missingFromCache } from '@/lib/offline/map-freshness';
-import { downloadPackFiles, measurePackFiles, totalMb } from '@/lib/offline/pack-download';
+import { measurePackFiles } from '@/lib/offline/pack-download';
 import { planPackFiles, type PackFile } from '@/lib/offline/pack-files';
-import { preparePackStorage, type RouteMapProgress } from '@/lib/offline/route-map-save';
+import { topUpPacks } from '@/lib/offline/pack-topup';
+import type { RouteMapProgress } from '@/lib/offline/route-map-save';
 
 export interface RegionMapSaved {
   ok: true;
@@ -46,27 +46,9 @@ export async function saveRegionMap(
   const files = sized.filter((f) => !(f.kind === 'glyphs' && (f.status === 403 || f.status === 404)));
   if (files.every((f) => f.status === null)) return { ok: false, error: 'Сервер карты не ответил — проверьте связь и повторите' };
 
-  const probe = await missingFromCache(files);
-  // Кэш не ответил по части файлов — качаем всё: «не знаю» не равно «лежит».
-  const gone = new Set((!probe || probe.unchecked > 0 ? files : probe.missing).map((f) => f.url));
-  const todo = files.filter((f) => gone.has(f.url));
-  const { mb } = totalMb(todo);
-  const room = await preparePackStorage(mb);
-  if (!room.ok) return room;
-
   const urls = files.map((f) => f.url);
   const bytes = files.reduce((sum, f) => sum + (f.bytes ?? 0), 0);
-  await onPlan(urls, todo.length);
-  const show = (done: number, filesDone: number) => onProgress(mb > 0
-    ? { done: Math.min(mb, done), total: mb, unit: 'МБ' }
-    : { done: filesDone, total: todo.length, unit: 'файлов' });
-  show(0, 0);
-  const res = await downloadPackFiles(todo, (p) => show(Math.floor(p.bytesDone / 1e6), p.done));
-  if (res.failed.length > 0) {
-    console.error('[offline] не легли файлы карты региона', regionId, res.failed.map((f) => `${f.kind}: ${f.why}`).join('; '));
-  }
-  if (todo.length > 0 && res.saved === 0) {
-    return { ok: false, error: `Карта не сохранилась: ${res.failed[0]?.why ?? 'причина неизвестна'}` };
-  }
+  const res = await topUpPacks(files, (missing) => onPlan(urls, missing), onProgress);
+  if (!res.ok) return res;
   return { ok: true, urls, bytes, failed: res.failed.length };
 }

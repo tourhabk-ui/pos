@@ -44,8 +44,8 @@ import {
 import { addCrumb, parseCrumbs, serializeCrumbs, crumbsKey, isLegacyCrumbsKey, type Crumb } from '@/lib/offline/breadcrumbs';
 import { connectorLine, CONNECTOR_TITLES, TRAIL_TITLE, trackLine, calculatedLine } from '@/lib/map/line-standard';
 import { builtRegionPacks, chooseFieldBaseMap, fieldMapStartCenter } from '@/lib/map/field-base-map';
-import type { PackFile } from '@/lib/offline/pack-files';
-import { planRouteMap, saveRouteMap } from '@/lib/offline/route-map-save';
+import { SAVED_MAP_EVENT } from '@/lib/offline/auto-maps';
+import { planRouteMap, saveRouteMap, type RouteMapPlan } from '@/lib/offline/route-map-save';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { coverageNotice, parsePackManifest } from '@/lib/map/pack-manifest';
 import { VedarZoomButtons, VEDAR_ATTRIBUTION, type VedarMapHandle, type VedarMapLine, type VedarMapPoint } from '@/components/shared/VedarMap';
@@ -957,14 +957,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
   /** Массовая закачка карты отключена (M0, владелец 28.08) — причина словами. */
   const [saveMapError, setSaveMapError] = useState<string | null>(null);
   /** План скачивания: сколько это будет весить, пока не скачано. */
-  const [mapPlan, setMapPlan] = useState<{
-    tiles: number; mb: number; zooms: number[]; dropped: number[];
-    coverage: 'corridor' | 'bbox' | 'packs'; bufferKm: number | null; urls: string[];
-    /** Файлы своих пакетов (24.09) — то, что кнопка кладёт в телефон. */
-    files: PackFile[];
-    /** Сколько файлов сервер не назвал по весу: МБ на кнопке — нижняя граница. */
-    unknownSize: number;
-  } | null>(null);
+  const [mapPlan, setMapPlan] = useState<RouteMapPlan | null>(null);
   /**
    * Почему плана НЕТ — третье состояние (§4.0).
    *
@@ -1249,6 +1242,17 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     // условий — один шаг, а не три разных «сохранить».
     void assemblePack(routeId, res.failed.length, res.persisted);
   }, [mapPlan, assemblePack]);
+
+  // Карта маршрута легла сама (#5022) или её стёрли — строка «Карта не сохранена» не должна врать.
+  useEffect(() => {
+    const reread = (e: Event) => {
+      const routeId = (e as CustomEvent<string>).detail;
+      if (crumbsRouteRef.current !== routeId) return;
+      try { setSavedMap(parseSavedMap(localStorage.getItem(savedMapKey(routeId)))); } catch (err) { logSwallowedFailure('trail', 'read saved map', err); }
+    };
+    window.addEventListener(SAVED_MAP_EVENT, reread);
+    return () => window.removeEventListener(SAVED_MAP_EVENT, reread);
+  }, []);
 
   // Shared route loader. Точки маршрута нужны в поле без связи, поэтому:
   // сперва поднимаем из localStorage-кэша (офлайн-стойко), затем обновляем из

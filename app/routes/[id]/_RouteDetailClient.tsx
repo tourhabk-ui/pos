@@ -48,6 +48,8 @@ import type { RouteTourPhoto } from '@/lib/routes/tour-photos';
 import { RecordModified } from '@/components/seo/RecordModified';
 import { planRouteMap, saveRouteMap, type RouteMapProgress } from '@/lib/offline/route-map-save';
 import { parseSavedMap, savedMapKey } from '@/lib/offline/saved-map';
+import { autoSaveRouteMap, SAVED_MAP_EVENT } from '@/lib/offline/auto-maps';
+import { RouteAutoMap } from '@/components/Offline/RouteAutoMap';
 import { probeCoverage } from '@/lib/offline/coverage';
 import { routeMapReadiness } from '@/lib/offline/route-map-readiness';
 import { checkRouteMapFreshness } from '@/lib/offline/map-freshness';
@@ -609,6 +611,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   const [dlProgress, setDlProgress] = useState<RouteMapProgress>({ done: 0, total: 0, unit: 'МБ' });
   /** Итог закачки словами: причина отказа, недокачанное или вес сохранённого. */
   const [dlNote, setDlNote] = useState<string | null>(null);
+  const [savedTick, setSavedTick] = useState(0);
   const regionPacks = useMemo(() => builtRegionPacks(mapPackBaseUrl), [mapPackBaseUrl]);
 
   // Карта уже в телефоне (с этой кнопки или с полевого экрана — запись одна).
@@ -640,7 +643,13 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
       setDlNote(fresh.note);
     });
     return () => { alive = false; };
-  }, [id, regionPacks]);
+  }, [id, regionPacks, savedTick]);
+  // Карта легла сама (#5022) — перечитать запись, не трогая идущую закачку.
+  useEffect(() => {
+    const bump = (e: Event) => { if ((e as CustomEvent).detail === id) setSavedTick((n) => n + 1); };
+    window.addEventListener(SAVED_MAP_EVENT, bump);
+    return () => window.removeEventListener(SAVED_MAP_EVENT, bump);
+  }, [id]);
 
   /**
    * «Скачать для похода» — свои пакеты карты тем же правилом, что полевой
@@ -719,8 +728,9 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
     if (!route) return;
     try { localStorage.setItem('active_trail_route_id', route.id); } catch { /* ignore */ }
     funnelBeacon('tool_route_start', route.id);
+    void autoSaveRouteMap(id, regionPacks); // само проверит, разрешено ли
     router.push('/planning?mode=trail');
-  }, [route, router]);
+  }, [route, router, id, regionPacks]);
 
   /**
    * Точки ПУТИ и места РЯДОМ — разные вещи, и с 874 это записано в данных.
@@ -1850,6 +1860,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                   {dlNote && (
                     <p className="text-xs" style={{ color: dlState === 'error' ? 'var(--danger)' : 'var(--text-muted)' }}>{dlNote}</p>
                   )}
+                  <RouteAutoMap routeId={id} regionPacks={regionPacks} />
                 </div>
               </section>
             )}
