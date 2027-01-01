@@ -110,15 +110,16 @@ describe('вход: туры', () => {
     expect(splitTourList('Горелый; Мутновский')).toEqual(['Горелый', 'Мутновский']);
   });
 
-  it('схема: 2 и 4 тура — да, 1 и 5 — отказ словами; массив и tour_ids принимаются', () => {
+  it('схема: 2 и 3 тура — да, 1, 4 и 5 — отказ словами; массив и tour_ids принимаются', () => {
     expect(validateToolArgs('compare_tours', { tours: '61, 70' })).toEqual({ ok: true, args: { tours: '61, 70' } });
-    expect(validateToolArgs('compare_tours', { tours: '1, 2, 3, 4' }).ok).toBe(true);
+    expect(validateToolArgs('compare_tours', { tours: '1, 2, 3' }).ok).toBe(true);
+    expect(validateToolArgs('compare_tours', { tours: '1, 2, 3, 4' }).ok).toBe(false);
     const one = validateToolArgs('compare_tours', { tours: '61' });
     expect(one.ok).toBe(false);
-    if (!one.ok) expect(one.error).toMatch(/назван один тур — для сравнения нужно 2–4/);
+    if (!one.ok) expect(one.error).toMatch(/назван один тур — для сравнения нужно 2–3/);
     const five = validateToolArgs('compare_tours', { tours: '1,2,3,4,5' });
     expect(five.ok).toBe(false);
-    if (!five.ok) expect(five.error).toMatch(/не больше 4 туров/);
+    if (!five.ok) expect(five.error).toMatch(/не больше 3 туров/);
     expect(validateToolArgs('compare_tours', { tours: [61, 70] } as unknown as Record<string, string>))
       .toEqual({ ok: true, args: { tours: '61; 70' } });
     expect(validateToolArgs('compare_tours', { tour_ids: '61,70', people: 2 } as unknown as Record<string, string>))
@@ -531,7 +532,7 @@ describe('исполнитель: резолвер, витрина, повтор
   });
 
   it('пять туров и один — отказ, без запроса в базу', async () => {
-    expect(await compareToursForKuzmich({ tours: '1,2,3,4,5' })).toMatch(/не больше 4 туров/);
+    expect(await compareToursForKuzmich({ tours: '1,2,3,4,5' })).toMatch(/не больше 3 туров/);
     expect(await compareToursForKuzmich({ tours: '901' })).toMatch(/назван один тур/);
     expect(resolveMock).not.toHaveBeenCalled();
   });

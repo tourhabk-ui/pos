@@ -1,4 +1,5 @@
 'use client';
+import { RecentViews } from '@/components/recent/RecentViews';
 
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
@@ -391,6 +392,9 @@ export default function PlacesPageClient({
                   )}
                 </form>
               </div>
+
+              {/* «Недавно смотрели» — под поиском (Эскиз, 01.01.2027). */}
+              <RecentViews />
 
               {/* Быстрые пресеты */}
               <QuickPresetStrip

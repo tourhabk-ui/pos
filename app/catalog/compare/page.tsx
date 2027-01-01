@@ -14,7 +14,6 @@ import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { Header } from '@/components/layout/Header';
 import BottomNav from '@/components/shared/BottomNav';
-import { CompareForget } from '@/components/tours/CompareForget';
 import { CompareTable } from '@/components/tours/CompareTable';
 import { pageContainer } from '@/lib/layout/page-width';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
@@ -23,6 +22,9 @@ import { compareRowsOf, loadCompareFacts, loadComparePhotos } from '@/lib/tours/
 import { compareTable, parseCompareIds, type CompareTableData } from '@/lib/tours/compare-page';
 import { CompareSaved } from '@/components/tours/CompareSaved';
 import { CompareOffline } from '@/components/tours/CompareOffline';
+import { CompareOne } from '@/components/tours/CompareOne';
+import { CompareForget } from '@/components/tours/CompareForget';
+import { RecentViews } from '@/components/recent/RecentViews';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 
 export const dynamic = 'force-dynamic';
@@ -111,12 +113,17 @@ export default async function CompareToursPage(props: {
         ) : loaded !== null && loaded.data.columns.length === 1 ? (
           <>
           <CompareSaved data={loaded.data} />
-          <Empty>
-            Остался один тур: «{loaded.data.columns[0].title}». Откройте в каталоге ещё один и нажмите на его странице «Добавить к сравнению».
-          </Empty>
+          <CompareOne data={loaded.data} />
           </>
         ) : (
-          <Empty>Сравнить можно от двух до четырёх туров. Откройте тур в каталоге и нажмите «Добавить к сравнению», потом ещё один.</Empty>
+          <>
+            <div className="ds-card p-6 max-w-2xl space-y-4">
+              <p className="font-semibold text-[var(--text-primary)]">Пока нечего сравнивать.</p>
+              <p className="text-[var(--text-primary)]">Откройте тур и нажмите «Сравнить» под ценой. Потом откройте второй тур и нажмите там же. Рядом помещается до трёх туров.</p>
+              <Link href="/catalog" className="ds-btn ds-btn-primary">Открыть каталог</Link>
+            </div>
+            <RecentViews />
+          </>
         )}
         </div>
       </main>

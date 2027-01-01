@@ -6,6 +6,8 @@
  * назван; выбор живёт на устройстве и не больше четырёх.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: () => undefined, push: () => undefined }) }));
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { CompareTourFacts } from '@/lib/tours/compare-render';
 
@@ -64,10 +66,11 @@ describe('страница сравнения', () => {
     const names = screen.getAllByRole('columnheader').slice(1).map((h) => h.textContent ?? '');
     expect(names[0]).toContain('Мутновский пешком');
     expect(names[1]).toContain('Мутновский на джипе');
-    expect(cells('price')[0]).toBe('цена не указана — назовёт оператор');
+    expect(cells('price')[0]).toBe('—не записано');
     expect(cells('price')[1]).toMatch(/15\s000 ₽/);
-    expect(cells('duration')[0]).toBe('не записана');
-    expect(cells('cancellation')[0]).toMatch(/уточнит оператор/);
+    expect(cells('duration')[0]).toBe('—не записано');
+    fireEvent.click(screen.getByRole('button', { name: /Как попасть, программа и условия отмены/ }));
+    expect(cells('cancellation')[0]).toBe('—не записано');
     expect(cells('cancellation')[1]).toBe('Бесплатно за 3 дня.');
     for (const t of document.querySelectorAll('[role="cell"]')) expect(t.textContent).not.toMatch(/(^|[^\d\s])\s?0 ₽|^1 день$|null/);
     expect(metadata.robots).toMatchObject({ index: false });
@@ -109,6 +112,8 @@ describe('страница сравнения', () => {
     fireEvent.click(screen.getByLabelText('Только отличия'));
     expect(row('duration')).toBeNull();
     expect(row('price').textContent).toContain('отличается');
+    // Условия отмены — под раскрытием.
+    fireEvent.click(screen.getByRole('button', { name: /Как попасть, программа и условия отмены/ }));
     expect(row('cancellation')).not.toBeNull();
   });
 
@@ -151,10 +156,12 @@ describe('страница сравнения', () => {
 
   it('один тур, ни одного и отказ базы — разные слова', async () => {
     await open({ ids: '61' });
-    expect(document.body.textContent).toContain('Остался один тур: «Мутновский на джипе»');
+    expect(document.body.textContent).toContain('Пока выбран один тур');
+    expect(document.body.textContent).toContain('Место для второго тура');
+    expect(document.body.textContent).toContain('Мутновский на джипе');
     cleanup();
     await open({ ids: 'abc,-5' });
-    expect(document.body.textContent).toContain('от двух до четырёх туров');
+    expect(document.body.textContent).toContain('Пока нечего сравнивать');
     cleanup();
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     poolQuery.mockRejectedValue(Object.assign(new Error('нет связи'), { code: '57P01' }));
@@ -191,13 +198,13 @@ describe('выбор туров', () => {
     expect(screen.queryByRole('region')).toBeNull();
   });
 
-  it('пятый тур не вытесняет первый: кнопка закрыта и говорит почему', () => {
-    [1, 2, 3, 4].forEach(toggleCompareTour);
-    render(<CompareToggle tourId={5} />);
+  it('четвёртый тур не вытесняет первый: кнопка закрыта и говорит почему', () => {
+    [1, 2, 3].forEach(toggleCompareTour);
+    render(<CompareToggle tourId={4} />);
     expect((screen.getByRole('button') as HTMLButtonElement).disabled).toBe(true);
-    expect(document.body.textContent).toContain('В сравнении уже 4 тура');
-    toggleCompareTour(5);
-    expect(compareSelection()).toEqual([1, 2, 3, 4]);
+    expect(document.body.textContent).toContain('В сравнении уже 3 тура');
+    toggleCompareTour(4);
+    expect(compareSelection()).toEqual([1, 2, 3]);
   });
 });
 
