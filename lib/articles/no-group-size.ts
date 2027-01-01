@@ -1,0 +1,96 @@
+/**
+ * Публичные статьи и посадочные не называют размер группы и остаток мест.
+ * Работает при чтении: статья, сохранённая в базе, тоже не отдаёт эти числа.
+ * Тексты операторов в базе не меняются.
+ */
+
+// В JS граница слова \b не работает с кириллицей, поэтому границы — явные.
+const START = '(?<![а-яёa-z0-9])';
+const END = '(?![а-яёa-z])';
+const WORD = '(?:один|одного|два|двух|двое|три|тр[её]х|четыре|четыр[её]х|пять|пяти|шесть|шести|семь|восьми|восемь|девять|девяти|десять|десяти|двенадцати|четырнадцати|пятнадцати|двадцати)';
+const N = '(?:\\d{1,3}(?!\\d)(?![ \\u00a0]\\d{3})|' + WORD + ')';
+const RANGE = N + '(?:\\s*[-–—]\\s*' + N + '|\\s+до\\s+' + N + ')?';
+const WHO = '(?:человек(?:а)?|чел\\.?|участник(?:а|ов)?|турист(?:а|ов)?|гост(?:ей|я)|пассажир(?:а|ов)?|персон(?:ы)?|рыбак(?:а|ов)?|гребц(?:а|ов))(?![а-яё])';
+const LIMIT = '(?:до|от|не\\s+более|не\\s+больше|не\\s+менее|максимум|минимум|меньше|больше)';
+
+const PATTERNS = [
+  // «Группа — до 14 человек», «в группе не больше 12 человек», «минимальная группа — 5 человек»
+  START + 'групп(?:а|ы|е|у|ой|ами|ам|ах)?[^.!?;\\n|,]{0,25}?' + START + '(?:' + LIMIT + '|из|по)\\s+' + RANGE + '(?![а-яё])(?!\\s*(?:лет|года|год\\b|дн|день|сут|час|мин|км|м' + END + '|руб|тыс|%|₽|январ|феврал|март|апрел|ма[яй]|июн|июл|август|сентябр|октябр|ноябр|декабр))',
+  START + 'групп(?:а|ы|е|у|ой|ами)?\\s*[—–:-]?\\s*(?:из\\s+)?' + RANGE + '\\s+' + WHO,
+  START + RANGE + '\\s+' + WHO + '\\s+(?:в|на)\\s+(?:одной\\s+)?групп',
+  // «до 10 человек», «не более 8 участников»
+  START + LIMIT + '\\s+' + RANGE + '\\s+' + WHO,
+  // «Осталось 3 места», «мест осталось 3», «3 свободных места»
+  START + 'остал(?:ось|ся|ась|ись)\\s+(?:всего\\s+)?(?:только\\s+)?(?:\\d+\\s+)?(?:свободн[а-яёa-z0-9_]*\\s+)?мест(?:[а-яёa-z0-9_]*)\\s*[:—–-]?\\s*\\d*',
+  START + '(?:свободн[а-яёa-z0-9_]*\\s+)?мест(?:а|о)?\\s+осталось\\s*[:—–-]?\\s*\\d*',
+  START + '\\d+\\s+свободн[а-яёa-z0-9_]*\\s+мест',
+  START + 'свободн[а-яёa-z0-9_]*\\s+(?:мест[а-яёa-z0-9_]*\\s*[:—–-]?\\s*)?\\d+\\s*(?:мест[а-яёa-z0-9_]*)',
+  '\\bup to\\s+\\d+\\s+(?:people|persons|participants|guests|travelers|travellers|passengers)\\b',
+  '\\b(?:groups?|party)\\s+(?:of\\s+)?(?:up to\\s+)?\\d+(?:\\s*[-–]\\s*\\d+)?\\b',
+  '\\b\\d+\\s+(?:seats?|spots?)\\s+(?:left|remaining)\\b',
+  '(?:最多|不超过)\\s*\\d+\\s*[人名]',
+].map((p) => new RegExp(p, 'i'));
+
+/** Названы ли в предложении размер группы или количество свободных мест. */
+export function hasGroupSizeText(text: string): boolean {
+  return PATTERNS.some((p) => p.test(text));
+}
+
+/** Известные обороты, где соседняя часть предложения полезна и остаётся. */
+const REWRITES: Array<[RegExp, string]> = [
+  [/Группы\s*[—–-]\s*от\s+\d+\s+до\s+\d+\s+человек,\s*продолжительность/gi, 'Продолжительность'],
+  [/,\s*(?:в лодке до \d+ человек|группа \d+\s*[–—-]\s*\d+ человек)(?=\s*[,;])/gi, ''],
+  [/(Стоимость[^.\n]*?),\s*в группе до \d+ человек/gi, '$1'],
+  [/на рафтах, которые берут до \d+ человек/gi, 'на рафтах'],
+  [/Рафт берёт до \d+ человек с учётом снаряжения и удобнее/gi, 'Рафт удобнее'],
+  [/,\s*принимает до \d+ туристов летом и до \d+ зимой/gi, ''],
+];
+
+function cleanSegment(segment: string): string {
+  if (!hasGroupSizeText(segment)) return segment;
+
+  // Сохраняем разметку списка и заголовка.
+  const prefix = /^\s*(?:(?:[-*+]|\d+\.)\s+|#{1,6}\s+|>\s*)?/.exec(segment)?.[0] ?? '';
+  let body = segment.slice(prefix.length);
+
+  for (const [p, replacement] of REWRITES) body = body.replace(p, replacement);
+
+  // Граница предложения — после знака конца и необязательных ссылок на источники.
+  const parts = body.match(/(?:[^.!?\n]|[.!?](?=\S))+(?:[.!?]+(?:\s*\[\d+\])*)?[ \t]*|[.!?]+[ \t]*/g) ?? [body];
+  const kept = parts.filter((p) => !hasGroupSizeText(p));
+  body = kept.join('').trimEnd();
+
+  if (!body.trim()) return '';
+  return prefix + body;
+}
+
+/** Убирает из markdown статей предложения о размере группы и остатке мест. */
+export function withoutGroupSize(text: string): string;
+export function withoutGroupSize(text: string | null): string | null;
+export function withoutGroupSize(text: string | null): string | null {
+  if (!text || !hasGroupSizeText(text)) return text;
+  const lines = text.split('\n');
+  const out: string[] = [];
+  for (const line of lines) {
+    if (!hasGroupSizeText(line)) {
+      out.push(line);
+      continue;
+    }
+    if (/^\s*\|.*\|\s*$/.test(line)) {
+      out.push(line.split('|').map((cell) => {
+        if (!hasGroupSizeText(cell)) return cell;
+        const cleaned = cleanSegment(cell.trim());
+        return ' ' + (cleaned || '—') + ' ';
+      }).join('|'));
+      continue;
+    }
+    const cleaned = cleanSegment(line);
+    if (cleaned) {
+      out.push(cleaned);
+    } else if (out.length && out[out.length - 1] !== '' ) {
+      // Пустая строка вместо удалённого абзаца разделит соседние абзацы.
+      out.push('');
+    }
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n');
+}

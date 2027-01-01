@@ -24,6 +24,7 @@
 import { pool } from '@/lib/db-pool';
 import { isRedirectedArticle } from '@/lib/articles/article-redirects';
 import { STATIC_SECTION_ARTICLES, getStaticArticle } from '@/lib/articles/static-articles';
+import { withoutGroupSize } from '@/lib/articles/no-group-size';
 
 export interface Article {
   id: string;
@@ -53,6 +54,17 @@ interface Row {
   rewritten_at?: string | Date | null;
   meta_title?: string | null;
   meta_description?: string | null;
+}
+
+/** Публичная статья без размера группы и остатка мест; исходная запись не меняется. */
+function publicArticle<T extends Article>(a: T): T {
+  return {
+    ...a,
+    title: withoutGroupSize(a.title),
+    body: withoutGroupSize(a.body),
+    metaTitle: withoutGroupSize(a.metaTitle),
+    metaDescription: withoutGroupSize(a.metaDescription),
+  };
 }
 
 const iso = (v: string | Date | null | undefined): string | null =>
@@ -88,7 +100,7 @@ export async function listArticles(): Promise<Article[]> {
       WHERE is_visible = TRUE
       ORDER BY topic NULLS LAST, title`,
   );
-  return withStaticArticles(rows.map(toArticle));
+  return withStaticArticles(rows.map(toArticle)).map(publicArticle);
 }
 
 /**
@@ -140,9 +152,10 @@ export async function getArticle(slug: string): Promise<Article | null> {
       LIMIT 1`,
     [slug],
   );
-  if (rows[0]) return toArticle(rows[0]);
+  if (rows[0]) return publicArticle(toArticle(rows[0]));
   // Статическая статья из кода — только если в базе такой нет.
-  return getStaticArticle(slug);
+  const fixed = getStaticArticle(slug);
+  return fixed ? publicArticle(fixed) : null;
 }
 
 /**
