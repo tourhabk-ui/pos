@@ -21,14 +21,22 @@
  * Сеть идёт первой и соединение пула не держит.
  *
  * Отказ — код, а не пустой список (§4.0): «правок с заявкой нет» и «не смог
- * прочитать» — разные ответы. Список читается постранично, не дальше
- * EDIT_LIST_PAGES_MAX страниц; окно 60 дней не кончилось, а страницы вышли —
- * `page_full`: счёт по неполному списку был бы занижен молча.
+ * прочитать» — разные ответы.
+ *
+ * 02.01: 60 дней — уже 18 страниц, и вместе с остальным Пульсом чтение
+ * исчерпывало 60 запросов в час. Читаются только изменения после сохранённой
+ * истории; после выкладки её начало — снимок в репозитории. Основной список —
+ * не больше двух страниц; если истории нет или изменений больше, старые заявки
+ * ищутся поиском GitHub с отдельным лимитом. Подсказка шаблона может попасть в
+ * поиск, но заявкой считается только строка, разобранная parsePulseClaim.
+ * Неполный поиск — отказ, а не заниженный счёт.
  *
  * Кэш модуля 30 минут — и на удачу, и на отказ: поиск GitHub ограничен по
  * частоте строже остального API. Выключатель общий — `VEDAR_PULSE_GITHUB=off`.
  */
 import { pool } from '@/lib/db-pool';
+import { PULSE_CLAIMS_BASELINE } from '@/lib/agents/pulse/pulse-edits-baseline';
+import { pulseGitHubFailure, pulseLimitBlocked, clearPulseGitHubLimit, pulseRateRetryAt } from '@/lib/agents/pulse/pulse-github-limit';
 import { githubFetch } from '@/lib/agents/evo/github-fetch';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { PULSE_STATEMENT_TIMEOUT_MS } from '@/lib/agents/pulse/pulse';
@@ -51,11 +59,6 @@ const PAGE = 100;
  * люди открывают PR под своими именами — их правки самоулучшением не считаются.
  */
 export const HAND_LOGIN = 'claude[bot]';
-/**
- * Сколько страниц списка закрытых PR читается; дальше — `page_full`.
- * Замер 01.01: 60 дней — около 15 страниц по 100 (страница 10 кончалась 23.11).
- */
-export const EDIT_LIST_PAGES_MAX = 30;
 const DAY_MS = 86_400_000;
 
 /**
@@ -120,6 +123,8 @@ export function claimedFromList(body: unknown, sinceMs: number): { claimed: Clai
 }
 
 async function fetchPage(url: string): Promise<unknown | { code: string }> {
+  const blocked = pulseLimitBlocked(url);
+  if (blocked) return { code: blocked };
   let res: Response;
   try {
     res = await githubFetch(url, {
@@ -130,7 +135,7 @@ async function fetchPage(url: string): Promise<unknown | { code: string }> {
     const name = err instanceof Error ? err.name : '';
     return { code: name === 'TimeoutError' || name === 'AbortError' ? 'github_timeout' : 'github_network' };
   }
-  if (!res.ok) return { code: `github_http_${res.status}` };
+  if (!res.ok) return { code: await pulseGitHubFailure(url, res) };
   try {
     return { json: await res.json() };
   } catch {
@@ -138,23 +143,161 @@ async function fetchPage(url: string): Promise<unknown | { code: string }> {
   }
 }
 
-async function fetchClaimed(nowMs: number): Promise<ClaimedPr[] | { code: string }> {
-  const sinceMs = nowMs - EDIT_LOOKBACK_DAYS * DAY_MS;
-  const all = new Map<number, ClaimedPr>();
-  for (let page = 1; page <= EDIT_LIST_PAGES_MAX; page++) {
-    const r = await fetchPage(editsListUrl(page));
+const SEARCH_API = 'https://api.github.com/search/issues';
+/** Столько страниц основного списка читается за раз; дальше — поиск с отдельным лимитом. */
+const EDIT_CORE_PAGES = 2;
+/** Поиск GitHub отдаёт не больше 1000 записей. */
+const EDIT_SEARCH_PAGES_MAX = 10;
+
+interface StoredClaim {
+  number: number;
+  merged_at: string;
+  keys: ClaimedPr['keys'];
+  unknown: string[];
+  by_hand: boolean;
+}
+
+/** Полностью прочитанная история заявок: только разобранные ключи, без описаний и логинов. */
+export interface PulseClaimsState {
+  as_of: string;
+  from: string;
+  claims: StoredClaim[];
+}
+
+let history: PulseClaimsState | null = null;
+
+export function editsSearchUrl(since: string, page = 1): string {
+  const q = 'repo:' + REPO + ' is:pr is:merged in:body Пульс merged:>=' + since;
+  return SEARCH_API + '?q=' + encodeURIComponent(q) + '&per_page=' + PAGE + '&sort=created&order=desc&page=' + page;
+}
+
+function storedClaims(items: unknown[], sinceMs: number): StoredClaim[] {
+  const out: StoredClaim[] = [];
+  for (const raw of items) {
+    const it = raw as Record<string, unknown>;
+    const claim = parsePulseClaim(typeof it.body === 'string' ? it.body : '');
+    if (claim.keys.length === 0 && claim.unknown.length === 0) continue;
+    if (typeof it.merged_at !== 'string') continue;
+    const merged = Date.parse(it.merged_at);
+    if (!Number.isFinite(merged)) throw coded('github_bad_json');
+    if (merged < sinceMs) continue;
+    const user = it.user as Record<string, unknown> | null | undefined;
+    out.push({
+      number: it.number as number,
+      merged_at: new Date(merged).toISOString(),
+      ...claim,
+      by_hand: typeof user === 'object' && user !== null && user.login === HAND_LOGIN,
+    });
+  }
+  return out;
+}
+
+function usableHistory(s: PulseClaimsState | null, nowMs: number, sinceMs: number): s is PulseClaimsState {
+  if (!s) return false;
+  const at = Date.parse(s.as_of);
+  const from = Date.parse(s.from);
+  return Number.isFinite(at) && Number.isFinite(from) && at <= nowMs && at >= sinceMs && from <= sinceMs;
+}
+
+async function searchClaims(sinceMs: number): Promise<StoredClaim[] | { code: string }> {
+  const since = new Date(sinceMs).toISOString().slice(0, 10);
+  const all = new Map<number, StoredClaim>();
+  const seen = new Set<number>();
+  for (let page = 1; page <= EDIT_SEARCH_PAGES_MAX; page++) {
+    const r = await fetchPage(editsSearchUrl(since, page));
     if (typeof r === 'object' && r !== null && 'code' in r) return { code: (r as { code: string }).code };
-    let parsed: ReturnType<typeof claimedFromList>;
     try {
-      parsed = claimedFromList((r as { json: unknown }).json, sinceMs);
+      const body = (r as { json: unknown }).json;
+      if (typeof body !== 'object' || body === null) throw coded('github_bad_json');
+      const b = body as Record<string, unknown>;
+      if (b.incomplete_results === true) throw coded('search_incomplete');
+      if (!Array.isArray(b.items) || typeof b.total_count !== 'number') throw coded('github_bad_json');
+      if (b.total_count > PAGE * EDIT_SEARCH_PAGES_MAX) return { code: 'page_full' };
+      const normalized = b.items.map((raw: unknown) => {
+        if (typeof raw !== 'object' || raw === null) throw coded('github_bad_json');
+        const it = raw as Record<string, unknown>;
+        if (typeof it.number !== 'number' || !Number.isInteger(it.number)) throw coded('github_bad_json');
+        seen.add(it.number);
+        const pr = it.pull_request as Record<string, unknown> | null | undefined;
+        const claim = parsePulseClaim(typeof it.body === 'string' ? it.body : '');
+        if (claim.keys.length || claim.unknown.length) {
+          if (!pr || typeof pr.merged_at !== 'string' || !Number.isFinite(Date.parse(pr.merged_at))) {
+            throw coded('github_bad_json');
+          }
+        }
+        return { ...it, merged_at: pr?.merged_at ?? null };
+      });
+      for (const c of storedClaims(normalized, sinceMs)) if (!all.has(c.number)) all.set(c.number, c);
+      if (seen.size >= b.total_count) return [...all.values()];
+      if (b.items.length === 0) return { code: 'search_incomplete' };
     } catch (err) {
       return { code: sqlstateOf(err) === 'нет SQLSTATE' ? 'compute_error' : sqlstateOf(err) };
     }
-    for (const c of parsed.claimed) if (!all.has(c.number)) all.set(c.number, c);
-    // Дошли до записей старше окна или до конца списка — окно прочитано целиком.
-    if (parsed.beforeWindow || parsed.size < PAGE) return [...all.values()];
   }
   return { code: 'page_full' };
+}
+
+async function fetchClaimed(nowMs: number): Promise<ClaimedPr[] | { code: string }> {
+  const sinceMs = nowMs - EDIT_LOOKBACK_DAYS * DAY_MS;
+  const base = usableHistory(history, nowMs, sinceMs)
+    ? history
+    : usableHistory(PULSE_CLAIMS_BASELINE, nowMs, sinceMs)
+      ? PULSE_CLAIMS_BASELINE
+      : null;
+  const recent = new Map<number, StoredClaim | null>();
+
+  const finish = (older: readonly StoredClaim[]): ClaimedPr[] => {
+    // Свежий список важнее истории и поиска: снятая из описания заявка исчезает.
+    const all = new Map<number, StoredClaim>();
+    for (const c of older) if (Date.parse(c.merged_at) >= sinceMs) all.set(c.number, c);
+    for (const [n, c] of recent) {
+      if (c) all.set(n, c);
+      else all.delete(n);
+    }
+    // Минута запаса — на расхождение часов и изменения во время чтения страниц.
+    let asOf = nowMs - 60_000;
+    if (base) asOf = Math.max(asOf, Date.parse(base.as_of));
+    history = {
+      as_of: new Date(asOf).toISOString(),
+      from: new Date(sinceMs).toISOString(),
+      claims: [...all.values()],
+    };
+    return history.claims.map((c) => ({
+      number: c.number,
+      merged_date: kamchatkaToday(Date.parse(c.merged_at)),
+      keys: c.keys,
+      unknown: c.unknown,
+      by_hand: c.by_hand,
+    }));
+  };
+
+  for (let page = 1; page <= EDIT_CORE_PAGES; page++) {
+    const r = await fetchPage(editsListUrl(page));
+    if (typeof r === 'object' && r !== null && 'code' in r) return { code: (r as { code: string }).code };
+    try {
+      const body = (r as { json: unknown }).json;
+      const parsed = claimedFromList(body, sinceMs);
+      const items = body as Array<Record<string, unknown>>;
+      const claims = new Map(storedClaims(items, sinceMs).map((c) => [c.number, c]));
+      for (const it of items) {
+        const n = it.number as number;
+        // Страницы могли сдвинуться: первая (более свежая) запись важнее.
+        if (!recent.has(n)) recent.set(n, claims.get(n) ?? null);
+      }
+      if (parsed.beforeWindow || parsed.size < PAGE) return finish([]);
+      if (base && items.some((it) => Date.parse(it.updated_at as string) < Date.parse(base.as_of))) {
+        return finish(base.claims);
+      }
+    } catch (err) {
+      return { code: sqlstateOf(err) === 'нет SQLSTATE' ? 'compute_error' : sqlstateOf(err) };
+    }
+  }
+
+  // Истории нет либо она слишком старая. Поиск GitHub имеет отдельный лимит
+  // (x-ratelimit-resource: search) и не расходует основной лимит Пульса.
+  const found = await searchClaims(sinceMs);
+  if (!Array.isArray(found)) return found;
+  return finish(found);
 }
 
 async function readSnapshots(days: string[]): Promise<Map<string, unknown> | { code: string }> {
@@ -221,22 +364,27 @@ export async function fetchPulseEdits(nowMs: number): Promise<PulseEditsRead> {
   return judgeClaimed(claimed, nowMs);
 }
 
-let cache: { at: number; value: PulseEditsRead } | null = null;
+let cache: { at: number; value: PulseEditsRead; retryAt?: number | null } | null = null;
 let inflight: Promise<PulseEditsRead> | null = null;
 
 /** Сброс кэша — только для тестов. */
 export function resetPulseEditsCache(): void {
   cache = null;
   inflight = null;
+  history = null;
+  clearPulseGitHubLimit();
 }
 
 /** С кэшем 30 минут — и удача, и отказ. */
 export async function readPulseEdits(nowMs: number = Date.now()): Promise<PulseEditsRead> {
-  if (cache && nowMs - cache.at >= 0 && nowMs - cache.at < PULSE_GITHUB_CACHE_MS) return cache.value;
+  const retryDue = cache?.retryAt != null && Date.now() >= cache.retryAt;
+  if (!retryDue && cache && nowMs - cache.at >= 0 && nowMs - cache.at < PULSE_GITHUB_CACHE_MS) return cache.value;
   if (!inflight) {
     inflight = fetchPulseEdits(nowMs)
       .then((value) => {
-        cache = { at: nowMs, value };
+        const limited = value.state === 'failed' && 'code' in value &&
+          (value.code === 'github_http_403' || value.code === 'github_http_429');
+        cache = { at: nowMs, value, retryAt: pulseRateRetryAt(limited) };
         return value;
       })
       .finally(() => { inflight = null; });

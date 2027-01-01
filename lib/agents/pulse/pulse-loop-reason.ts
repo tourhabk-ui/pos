@@ -7,6 +7,7 @@
  * Кэш 30 минут, как у остальных чтений «Пульса»; выключатель общий.
  */
 import { githubFetch } from '@/lib/agents/evo/github-fetch';
+import { pulseGitHubFailure, pulseLimitBlocked } from '@/lib/agents/pulse/pulse-github-limit';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 
 const API = 'https://api.github.com/repos/tourhabk-ui/pos';
@@ -95,9 +96,13 @@ async function get(url: string, text = false): Promise<unknown | null> {
     const hit = shared.get(url.slice(API.length));
     if (hit && Date.now() - hit.at >= 0 && Date.now() - hit.at < CACHE_MS) return hit.body;
   }
+  if (pulseLimitBlocked(url)) return null;
   try {
     const res = await githubFetch(url, { headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(5000) });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      await pulseGitHubFailure(url, res);
+      return null;
+    }
     return text ? await res.text() : await res.json();
   } catch {
     return null;
