@@ -32,6 +32,8 @@ import { labelPinHtml, labelPinBox } from '@/lib/map/label-pin';
 import { fitDecision, fitPaddingTop, cornerRefitTop } from '@/lib/map/fit-when-sized';
 import { geolocationWatch } from '@/lib/geo/current-position';
 
+interface TileEvents { on: (ev: 'loading' | 'tileload' | 'tileerror' | 'load', cb: () => void) => unknown }
+
 interface LeafletMapProps {
   markers?: MapMarker[];
   center?: [number, number];
@@ -291,6 +293,8 @@ export default function LeafletMap({
   const onQuakeClickRef = useRef(onQuakeClick);
   onQuakeClickRef.current = onQuakeClick;
   const tileLayerRef = useRef<unknown>(null);
+  /** Ждёт, что слой подложки придёт целиком: слой меняет и переключатель основы. */
+  const watchTilesBackRef = useRef<((layer: TileEvents) => void) | null>(null);
   const overlaysDrawnRef = useRef<Array<{ remove: () => void }>>([]);
   const clusterVariantRef = useRef(clusterVariant);
   clusterVariantRef.current = clusterVariant;
@@ -530,6 +534,21 @@ export default function LeafletMap({
       errorOverlay = null;
       onTilesMissingRef.current?.(false);
     };
+    // «Вернулась» — это круг загрузки без единого отказа: один тайл из кэша
+    // среди пустых подложкой не считается.
+    let tileErrors = 0;
+    watchTilesBackRef.current = (layer) => {
+      let came = 0;
+      let failed = 0;
+      layer.on('loading', () => { came = 0; failed = 0; });
+      layer.on('tileload', () => { came++; });
+      layer.on('tileerror', () => { failed++; });
+      layer.on('load', () => {
+        if (!errorOverlay || came === 0 || failed > 0) return;
+        tileErrors = 0;
+        clearTilesMissing();
+      });
+    };
     // ResizeObserver — вынесен наверх, чтобы cleanup его отключил
     let resizeObserver: ResizeObserver | null = null;
 
@@ -689,7 +708,6 @@ export default function LeafletMap({
         'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
       ];
       let sourceIdx = 0;
-      let tileErrors = 0;
       const initialBase = baseLayerRef.current;
       const initialUrl =
         initialBase === 'relief' ? RELIEF_TILE_URL : TILE_URLS[0];
@@ -702,11 +720,7 @@ export default function LeafletMap({
         attribution: initialAttrib,
       }).addTo(map);
       tileLayerRef.current = tileLayer;
-      tileLayer.on('tileload', () => {
-        if (!errorOverlay) return;
-        tileErrors = 0;
-        clearTilesMissing();
-      });
+      watchTilesBackRef.current?.(tileLayer);
       tileLayer.on('tileerror', () => {
         tileErrors++;
         if (tileErrors < 4) return;
@@ -1346,6 +1360,7 @@ export default function LeafletMap({
         attribution: attribution !== false ? opts.attributionHtml : '',
       }).addTo(map);
       tileLayerRef.current = nextLayer;
+      watchTilesBackRef.current?.(nextLayer);
 
       if (opts.isSatellite) {
         let loaded = false;
