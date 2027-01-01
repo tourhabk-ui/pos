@@ -1322,7 +1322,7 @@ ${KUZMICH_CHANNEL_VOICE}`;
     return { ok: false, error: `Публикация отменена: ${guardedTip.issue}` };
   }
   // Подпись автора — последней строкой под текстом, если кадр с названным автором.
-  const captioned = picked.credit ? `${text}\n\n<i>Фото: ${picked.credit}</i>` : text;
+  const captioned = picked.credit ? `${guardedTip.text}\n\n<i>Фото: ${picked.credit}</i>` : guardedTip.text;
   const result = await postToAllChannels({ channelId, postType: 'kuzmich_tip', text: captioned, photoUrl: `${appUrl}${picked.photo}` });
 
   if (result.ok) {

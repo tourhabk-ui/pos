@@ -16,7 +16,6 @@ const FENCE = /^\x60{3}\s*(?:html|markdown|md|text)?\s*$/iu;
 
 /** «Вот, держи.» отдельной репликой; «Держите дистанцию» сюда не попадает. */
 const HERE_YOU_GO = /^вот\s*,?\s*(?:держи(?:те)?|возьми(?:те)?\s+(?:пост|текст))\s*(?:[.!,:;—–-]+\s*|$)/iu;
-const HERE_COLON = /^(?:вот\s+)?(?:держи(?:те)?)\s*[:!]\s*/iu;
 
 function visible(s: string): string {
   return stripTags(s).replace(/^\*+|\*+$/g, '').trim();
@@ -27,12 +26,14 @@ function isMetaSentence(sentence: string): boolean {
   const s = visible(sentence);
   if (!s) return false;
   if (/^вот\s*,?\s*(?:держи(?:те)?|возьми(?:те)?\s+(?:пост|текст))\s*[.!,:;—–-]*$/iu.test(s)) return true;
-  if (/^(?:(?:я\s+)?(?:сам|сама)\s+бы|я\s+бы)\s+(?:так\s+)?(?:и\s+)?(?:объяснил|объяснила|рассказал|рассказала|написал|написала)(?:[\s.!]|$)/iu.test(s)) {
-    // Только реплика о самом тексте, а не любой совет внутри поста.
-    return true;
+  const selfRemark = /^(?:(?:я\s+)?(?:сам|сама)\s+бы\s+(?:так\s+)?(?:и\s+)?|я\s+бы\s+(?:так\s+(?:и\s+)?|и\s+)|(?:я\s+)?(?:так\s+бы|бы\s+так)\s+(?:и\s+)?|так\s+(?:я\s+)?(?:бы\s+)?(?:и\s+)?)(?:объяснил|рассказал|написал)(?:а)?(?![\p{L}])([^,.!?;:]*?)[.!…]*$/iu.exec(s);
+  if (selfRemark) {
+    const tail = selfRemark[1].trim();
+    // Только короткая реплика о самом тексте: «Сам бы так и объяснил знакомому на берегу».
+    if (!tail || /^(?:(?:это|этот\s+пост|этот\s+текст|свой\s+совет)\s+)?(?:знакомому|знакомой|другу|подруге|соседу|туристу|читателю)(?:\s+(?:на|у|за|в)\s+\p{L}+)?$/iu.test(tail)
+      || /^(?:это|этот\s+пост|этот\s+текст|на\s+берегу)$/iu.test(tail)) return true;
+    return false;
   }
-  if (/^(?:я\s+)?(?:так\s+бы|бы\s+так)\s+(?:и\s+)?(?:объяснил|рассказал|написал)(?:а)?(?:[\s.!]|$)/iu.test(s)) return true;
-  if (/^(?:так|вот так)\s+(?:я\s+)?(?:и\s+)?объяснил(?:а| бы)?\s+(?:бы\s+)?(?:это\s+)?знакомому/iu.test(s)) return true;
   if (/^(?:конечно|разумеется|хорошо|отлично|окей|ок)[\s,!.—-]+(?=вот|ниже|держ)/iu.test(s) && isMetaSentence(s.replace(/^(?:конечно|разумеется|хорошо|отлично|окей|ок)[\s,!.—-]+/iu, ''))) return true;
   if (/^(?:вот\s+(?:и\s+)?(?:(?:ваш|твой|готовый|сам|новый|итоговый)\s+)*(?:текст(?:\s+поста)?|пост|вариант(?:\s+поста)?)(?:\s+(?:для\s+)?(?:поста|канала|публикации|телеграм\p{L}*|telegram|max|макс))?|(?:готовый\s+)?(?:текст(?:\s+(?:для\s+)?поста)?|пост\s+для\s+(?:канала|публикации)))\s*[:.!]?\s*$/iu.test(s)) {
     // Одиночное «Текст» без пояснения не считаем, «Текст поста:» считаем.
@@ -40,6 +41,15 @@ function isMetaSentence(sentence: string): boolean {
   }
   if (/^ниже\s+(?:(?:готовый|ваш|твой)\s+)?(?:текст|пост)(?:\s+(?:для\s+)?(?:поста|канала|публикации))?\s*[:.!]?\s*$/iu.test(s)) return true;
   return false;
+}
+
+/** Строка целиком состоит из служебных реплик; если в ней есть текст поста, строку целиком не снимаем. */
+function isMetaLine(line: string): boolean {
+  const s = visible(line);
+  if (!s) return false;
+  if (isMetaSentence(s)) return true;
+  const parts = s.split(/(?<=[.!?…])\s+/u).map((x) => x.trim()).filter(Boolean);
+  return parts.length > 1 && parts.every((x) => isMetaSentence(x));
 }
 
 /** Снять начальные служебные реплики; остальной текст остаётся без изменений. */
@@ -60,7 +70,7 @@ function stripLeading(input: string): { text: string; changed: boolean } {
       continue;
     }
 
-    if (isMetaSentence(line)) {
+    if (isMetaLine(line)) {
       text = rest;
       changed = true;
       continue;
@@ -71,12 +81,32 @@ function stripLeading(input: string): { text: string; changed: boolean } {
     // Снимаем только строку без HTML либо целиком обёрнутую одним тегом.
     const wrapped = line.match(/^\s*<(b|i|strong|em|u)>([\s\S]*)<\/(b|i|strong|em|u)>\s*$/iu);
     const inner = wrapped && wrapped[1].toLowerCase() === wrapped[3].toLowerCase() ? wrapped[2] : line;
+    // Служебная фраза в той же строке, что и разметка поста:
+    // «<b>Вот, держи.</b> <b>Заголовок</b>» или «Вот, держи. <b>Заголовок</b>».
+    let prefixLength = 0;
+    const tagged = line.match(/^<(b|i|strong|em|u)>([^<]*)<\/\1>\s*/iu);
+    if (tagged && isMetaLine(tagged[2])) {
+      prefixLength = tagged[0].length;
+    } else if (/<[^>]+>/u.test(line) && !line.startsWith('<')) {
+      const beforeTag = line.slice(0, line.indexOf('<'));
+      if (isMetaLine(beforeTag)) prefixLength = beforeTag.length;
+    }
+    if (prefixLength > 0) {
+      const remainder = line.slice(prefixLength);
+      changed = true;
+      if (!remainder.trim()) {
+        text = rest;
+        continue;
+      }
+      text = remainder + (nl === -1 ? '' : '\n' + rest);
+      continue;
+    }
     if (/<[^>]+>/u.test(inner)) break;
 
     let left = inner.replace(/^\s+/u, '');
     let removed = false;
     for (;;) {
-      const intro = left.match(HERE_YOU_GO) ?? left.match(HERE_COLON);
+      const intro = left.match(HERE_YOU_GO);
       if (intro && intro[0].length > 0) {
         left = left.slice(intro[0].length);
         removed = true;
@@ -133,13 +163,16 @@ const PAST = '(?:был|была|бывал|бывала|ходил|ходила
   + 'искупался|ошибся|ошиблась|убедился|убедилась|проверил|проверила|'
   + 'работал|работала|работал|водил|водила|пережил|пережила|чуть)';
 
+/** Между «сам» и глаголом стоят только наречия, а не другое подлежащее («сама река была…»). */
+const SELF_ADVERB = '(?:однажды|как-то|раньше|недавно|вчера|тогда|там|тут|здесь|уже|тоже|также|не|много|часто|так|лично|впервые|летом|зимой|давно|ещё|еще|когда-то)';
+
 const PERSONAL: RegExp[] = [
   // «Я так тридцать лет хожу и цел», «Я живу здесь 20 лет»
   phrase('я\\s+(?:так\\s+|уже\\s+|здесь\\s+)?(?:(?:хожу|живу|работаю|вожу|рыбачу|езжу|поднимаюсь)\\s+)?(?:\\d+|один|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять|двадцать|тридцать|сорок|пятьдесят|много|многие|несколько|десятки|целую)\\s+(?:лет|года|год|сезонов|сезона|десятилетий)'),
   phrase('я\\s+(?:так\\s+|уже\\s+)?(?:\\d+|десять|двадцать|тридцать|сорок|пятьдесят|много|многие|десятки)\\s+(?:лет|года|сезонов)\\s+(?:я\\s+)?(?:уже\\s+)?(?:хожу|живу|работаю|вожу|рыбачу|езжу|поднимаюсь)'),
   // «сам однажды вышел», «однажды я поехал», «я вчера видел»
-  phrase('(?:я\\s+(?:так\\s+)?сам|я\\s+(?:так\\s+)?сама|как\\s+сам|как\\s+сама|сам\\s+однажды|сама\\s+однажды|однажды\\s+сам|однажды\\s+сама)\\s+(?:' + W + '\\s+){0,3}?' + PAST),
-  new RegExp('^(?:сам|сама)\\s+(?:' + W + '\\s+){0,3}?' + PAST + END, 'iu'),
+  phrase('(?:я\\s+(?:так\\s+)?сам|я\\s+(?:так\\s+)?сама|как\\s+сам|как\\s+сама|сам\\s+однажды|сама\\s+однажды|однажды\\s+сам|однажды\\s+сама)\\s+(?:' + SELF_ADVERB + '\\s+){0,3}?' + PAST),
+  new RegExp('^(?:сам|сама)\\s+(?:' + SELF_ADVERB + '\\s+){0,3}?' + PAST + END, 'iu'),
   phrase('однажды\\s+(?:' + W + '\\s+){0,2}?я'),
   phrase('однажды\\s+я'),
   phrase('я\\s+(?:' + W + '\\s+){0,4}?' + PAST),
@@ -199,7 +232,7 @@ export function guardGeneratedChannelPost(input: string): ChannelContentGuardRes
     const lines = text.split('\n');
     let k = lines.length - 1;
     while (k >= 0 && !lines[k].trim()) k--;
-    if (k < 0 || !isMetaSentence(lines[k])) break;
+    if (k < 0 || !isMetaLine(lines[k])) break;
     removed.push(visible(lines[k]));
     text = lines.slice(0, k).join('\n').trimEnd();
   }
