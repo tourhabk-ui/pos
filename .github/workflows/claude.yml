@@ -648,31 +648,49 @@ jobs:
           exit 1
 
   # Задача, на которой рука упёрлась в лимит ходов, велика для одного прогона.
-  # Ей ставится size-L и needs-owner, снимается agent-proposal — рука не берёт
+  # Ей ставится size-L, needs-owner и «разбить», снимается agent-proposal — рука не берёт
   # её целиком снова, а ночной разбор и владелец видят «разбить».
   split-oversized:
     needs: claude
-    if: always() && needs.claude.outputs.failure_kind == 'max_turns' && (github.event.issue.number || github.event.pull_request.number)
+    if: always() && !cancelled() && needs.claude.outputs.hand_outcome == 'failure' && github.event.issue.number && !github.event.issue.pull_request
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read
+      checks: read
       issues: write
-      pull-requests: write
     steps:
       - name: Пометить крупную задачу
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TARGET: ${{ github.event.issue.number || github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          ATTEMPT: ${{ github.run_attempt }}
+          TARGET: ${{ github.event.issue.number }}
         run: |
+          set -uo pipefail
+          [[ "$TARGET" =~ ^[0-9]+$ ]] || exit 0
+          hit=0
+          for try in 1 2 3; do
+            if job=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" --jq '[.jobs[] | select(.name == "claude")][0].id // empty') && [ -n "$job" ]               && notes=$(gh api "repos/$REPO/check-runs/$job/annotations?per_page=100" --jq '.[] | select(.annotation_level == "failure") | .message') && [ -n "$notes" ]; then
+              if grep -qE '^Execution failed: Reached maximum number of turns \([0-9]+\)$' <<< "$notes"; then hit=1; fi
+              break
+            fi
+            sleep 5
+          done
+          [ "$hit" = 1 ] || exit 0
+          echo "::warning title=hand-max-turns::задача #$TARGET упёрлась в лимит ходов — её стоит разбить"
           gh label create size-L --color B60205 --description "Крупная задача" 2>/dev/null || true
           gh label create needs-owner --color D93F0B --description "Решение за владельцем (safety/деньги/крупное)" 2>/dev/null || true
-          gh issue edit "$TARGET" --add-label "size-L,needs-owner"
-          gh issue edit "$TARGET" --remove-label agent-proposal 2>/dev/null || true
-          gh issue comment "$TARGET" --body "Рука упёрлась в лимит ходов на этой задаче (прогон ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}). Задачу стоит разбить на части: поставлены size-L и needs-owner, agent-proposal снят."
-          echo "::warning title=hand-max-turns::задача #${TARGET} упёрлась в лимит ходов: size-L, needs-owner, разбить"
+          gh label create 'разбить' --color B60205 --description "Задачу нужно разбить на части, рука не берёт целиком" 2>/dev/null || true
+          gh api -X POST "repos/$REPO/issues/$TARGET/labels" -f 'labels[]=size-L' -f 'labels[]=needs-owner' -f 'labels[]=разбить' >/dev/null
+          for l in size-M size-S agent-proposal; do
+            gh api -X DELETE "repos/$REPO/issues/$TARGET/labels/$l" >/dev/null 2>&1 || true
+          done
+          gh issue comment "$TARGET" --body "Рука упёрлась в лимит ходов на этой задаче (прогон $GITHUB_SERVER_URL/$REPO/actions/runs/$RUN_ID). Задачу нужно разбить на части: поставлены size-L, needs-owner и «разбить», agent-proposal снят."
 
   # ── Расход руки — в книги llm_usage_log (аудит 15.10, AC-1) ─────────────
   #

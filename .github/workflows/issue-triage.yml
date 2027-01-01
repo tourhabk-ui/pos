@@ -496,6 +496,69 @@ jobs:
             [ -z "$comment" ] || gh issue comment "$n" --body "$comment"
           done < "$RUNNER_TEMP/rows.jsonl"
 
+  # ── Задачи, на которых рука упёрлась в лимит ходов (01.01) ──────────────
+  # Отдельная работа без агента: идёт и тогда, когда у провайдера нет кредитов.
+  # Причина — аннотации экшена; номер задачи — артефакт hand-handoff-<номер>.
+  triage-oversized:
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      issues: write
+    steps:
+      - name: Задачи выше лимита ходов — разбить
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          since=$(date -u -d '7 days ago' +%Y-%m-%d)
+          runs=$(gh api "repos/$REPO/actions/workflows/claude.yml/runs?status=failure&created=%3E%3D$since&per_page=100" \
+            --jq '.workflow_runs[] | select(.event != "push") | .id') || {
+            echo "::warning::Прогоны руки не прочитаны — крупные задачи не проверены"; exit 0; }
+          seen=" "
+          gh label create 'разбить' --color B60205 --description "Задачу нужно разбить на части, рука не берёт целиком" 2>/dev/null || true
+          gh label create size-L --color B60205 --description "Крупная задача" 2>/dev/null || true
+          gh label create needs-owner --color D93F0B --description "Решение за владельцем (safety/деньги/крупное)" 2>/dev/null || true
+          for run in $runs; do
+            job=$(gh api "repos/$REPO/actions/runs/$run/jobs?per_page=100" --jq '[.jobs[] | select(.name == "claude")][0].id // empty') || continue
+            [ -n "$job" ] || continue
+            hit=$(gh api "repos/$REPO/check-runs/$job/annotations?per_page=100" \
+              --jq '[.[] | select(.message | test("^Execution failed: Reached maximum number of turns \\([0-9]+\\)$"))] | length') || continue
+            [ "$hit" != "0" ] || continue
+            n=$(gh api "repos/$REPO/actions/runs/$run/artifacts?per_page=100" \
+              --jq '[.artifacts[].name | select(test("^hand-handoff-[0-9]+$")) | sub("^hand-handoff-"; "")][0] // empty') || continue
+            if ! [[ "$n" =~ ^[0-9]+$ ]]; then
+              echo "::warning::Прогон руки $run упёрся в лимит ходов, номер задачи не найден"
+              continue
+            fi
+            case "$seen" in *" $n "*) continue;; esac
+            seen="$seen$n "
+            echo "::warning title=hand-max-turns::задача #$n упёрлась в лимит ходов (прогон руки $run)"
+            info=$(gh api "repos/$REPO/issues/$n") || continue
+            [ "$(jq -r '.state' <<<"$info")" = open ] || continue
+            [ "$(jq -r '.pull_request == null' <<<"$info")" = true ] || continue
+            # Уже размечена — повторно не трогаем: владелец мог вернуть задачу руке.
+            if jq -e '[.labels[].name] | index("разбить") != null' <<<"$info" >/dev/null; then
+              # Метку сняли? Нет метки — только если её никогда не было.
+              continue
+            fi
+            if gh api --paginate "repos/$REPO/issues/$n/events?per_page=100" \
+                --jq '.[] | select(.event == "labeled") | .label.name' 2>/dev/null | grep -qx 'разбить'; then
+              continue
+            fi
+            gh api -X POST "repos/$REPO/issues/$n/labels" -f 'labels[]=size-L' -f 'labels[]=needs-owner' -f 'labels[]=разбить' >/dev/null || continue
+            for l in size-M size-S agent-proposal; do
+              gh api -X DELETE "repos/$REPO/issues/$n/labels/$l" >/dev/null 2>&1 || true
+            done
+            gh issue comment "$n" --body "Рука упёрлась в лимит ходов на этой задаче (прогон $GITHUB_SERVER_URL/$REPO/actions/runs/$run). Задачу нужно разбить на части: поставлены size-L, needs-owner и «разбить», agent-proposal снят." || true
+          done
+
   # ── Расход руки — в книги llm_usage_log (аудит 15.10, AC-1) ─────────────
   #
   # Руки считают ключом Anthropic мимо logLLMUsage, и их расход до книг не

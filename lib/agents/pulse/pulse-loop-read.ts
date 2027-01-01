@@ -22,7 +22,7 @@ import { PULSE_AGENT_ID } from '@/lib/agents/pulse/pulse-memory';
 import { readPulseGitHub } from '@/lib/agents/pulse/pulse-github';
 import { readPulseEdits } from '@/lib/agents/pulse/pulse-edits-read';
 import { EDIT_LOOKBACK_DAYS, selfImprovementsOf } from '@/lib/agents/pulse/pulse-edits';
-import { readStepReason, reasonWords, jobStepRan } from '@/lib/agents/pulse/pulse-loop-reason';
+import { readStepReason, reasonWords } from '@/lib/agents/pulse/pulse-loop-reason';
 import { judgeLoop, type LoopInput, type LoopSelf, type PulseLoop } from '@/lib/agents/pulse/pulse-loop';
 
 /** День последнего снимка «Пульса». Без снимков — одна строка с NULL. $1 — agent_id. */
@@ -70,8 +70,8 @@ export async function readPulseLoopFull(nowMs: number = Date.now()): Promise<Pul
     ? { window_days: EDIT_LOOKBACK_DAYS, ...selfImprovementsOf(edits.edits) }
     : { code: edits.code };
   const [triageReason, handReason] = await Promise.all([
-    readStepReason('issue-triage.yml', (id) => jobStepRan(id, 'Run Claude triage')).catch(() => null),
-    readStepReason('claude.yml', (id) => jobStepRan(id, 'Run Claude')).catch(() => null),
+    readStepReason('issue-triage.yml', 'Run Claude triage').catch(() => null),
+    readStepReason('claude.yml', 'Run Claude').catch(() => null),
   ]);
   const loop = judgeLoop({
     today: kamchatkaToday(nowMs),
