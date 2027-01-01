@@ -68,13 +68,17 @@ function topicDayMonth(d: { day: number; month: number }): string {
   return `${d.day} ${TOPIC_MONTHS[d.month - 1]}`;
 }
 
-/** «1 день», «10 ч». От суток — дни с тем же округлением, что у посадочных, но словами макета. */
+/** «1 день», «1,5 дня», «10 ч». Неполные сутки не округляются до целого числа дней. */
 export function topicDurationLine(hours: number | string | null | undefined): string | null {
   const h = typeof hours === 'number' ? hours : Number(hours);
   if (!Number.isFinite(h) || h <= 0) return null;
   if (h >= 24) {
-    const days = Math.round(h / 24);
-    return `${days} ${plural(days, 'день', 'дня', 'дней')}`;
+    const days = h / 24;
+    if (Number.isInteger(days)) return `${days} ${plural(days, 'день', 'дня', 'дней')}`;
+    const half = Math.round(h / 12) / 2;
+    if (!Number.isInteger(half)) return `${String(half).replace('.', ',')} дня`;
+    const shown = Number.isInteger(h) ? String(h) : String(Math.round(h * 10) / 10).replace('.', ',');
+    return `≈ ${shown} ч`;
   }
   const shown = Number.isInteger(h) ? String(h) : String(Math.round(h * 10) / 10).replace('.', ',');
   return `${shown} ч`;

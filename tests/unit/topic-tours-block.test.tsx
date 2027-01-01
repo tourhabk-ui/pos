@@ -169,11 +169,24 @@ describe('макет 01.01: срок и сезон отдельными стро
       expect(li.querySelector('svg')!.getAttribute('class')).not.toContain('text-[var(--text-muted)]');
       expect(li.querySelector('a[href="/operators/k"]')!.getAttribute('class')).toContain('underline');
       const img = li.querySelector('img')!;
-      expect(img.getAttribute('class')).toContain('w-[48px]');
+      expect(img.getAttribute('class')).toContain('w-[72px]');
+      expect(img.getAttribute('class')).toContain('h-[58px]');
       expect(img.getAttribute('class')).toContain('min-[360px]:w-[104px]');
       expect(img.getAttribute('class')).toContain('sm:w-[132px]');
     }
     expect(container.querySelector('[data-tours-more] [data-tour-fact]')!.textContent).toBe('1 день');
+  });
+
+  it('неполные сутки показываются дробными днями или часами', async () => {
+    const { topicDurationLine } = await import('@/lib/tours/topic-tour');
+    for (let h = 30; h <= 40; h++) expect(topicDurationLine(h), String(h)).toBe('1,5 дня');
+    expect(topicDurationLine('36')).toBe('1,5 дня');
+    expect(topicDurationLine(25)).toBe('≈ 25 ч');
+    expect(topicDurationLine(47)).toBe('≈ 47 ч');
+    expect(topicDurationLine(60)).toBe('2,5 дня');
+    expect(topicDurationLine(24)).toBe('1 день');
+    expect(topicDurationLine(48)).toBe('2 дня');
+    expect(topicDurationLine(120)).toBe('5 дней');
   });
 
   it('общие подписи посадочных не меняются; тематический блок говорит своими словами', async () => {
@@ -183,7 +196,7 @@ describe('макет 01.01: срок и сезон отдельными стро
     expect(landingDuration(row, 'ru')).toBe('≈ 1 дн.');
     expect(landingSeason(row, 'ru')).toBe('сезон: ноя–янв');
     expect(topicDurationLine('24')).toBe('1 день');
-    expect(topicDurationLine(36)).toBe('2 дня');
+    expect(topicDurationLine(36)).toBe('1,5 дня');
     expect(topicDurationLine(8)).toBe('8 ч');
     expect(topicSeasonLine('2026-11-15', '2027-01-15')).toBe('Сезон: 15 ноя — 15 янв');
     expect(topicSeasonLine('2024-11-15', '2027-01-15')).toBe('Сезон: 15 ноя 2024 — 15 янв 2027');

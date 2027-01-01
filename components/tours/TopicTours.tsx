@@ -33,7 +33,7 @@ function TourRow({ t, eager }: { t: TopicTour; eager: boolean }) {
           height={96}
           {...(eager ? { fetchPriority: 'high' as const } : { loading: 'lazy' as const })}
           decoding="async"
-          className="h-[39px] w-[48px] shrink-0 rounded-lg bg-[var(--bg-hover)] object-cover min-[360px]:h-[84px] min-[360px]:w-[104px] sm:h-24 sm:w-[132px]"
+          className="h-[58px] w-[72px] shrink-0 rounded-lg bg-[var(--bg-hover)] object-cover min-[360px]:h-[84px] min-[360px]:w-[104px] sm:h-24 sm:w-[132px]"
           style={{ objectPosition: tourPhotoPosition(t.cover) }}
         />
       )}
