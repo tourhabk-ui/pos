@@ -771,7 +771,7 @@ export default function KuzmichClient() {
             <div className="flex flex-wrap justify-center gap-2">
               {CHIPS.map((chip, i) => (
                 <button key={chip.text} type="button" onClick={() => send(chip.text)}
-                  className={`${i >= 4 ? 'hidden sm:flex' : 'flex'} items-center gap-1.5 text-xs text-[var(--text-secondary)] border border-[var(--border)] rounded-full px-4 py-2 hover:border-[var(--accent)] hover:text-[var(--accent)] transition-all`}>
+                  className={`${i >= 4 ? 'hidden sm:flex' : 'flex'} items-center gap-1.5 text-xs text-[var(--text-secondary)] border border-[var(--border)] rounded-full min-h-[44px] px-4 py-2 hover:border-[var(--accent)] hover:text-[var(--accent)] transition-all`}>
                   <chip.icon size={13} />
                   {chip.text}
                 </button>
@@ -813,7 +813,7 @@ export default function KuzmichClient() {
             type="button"
             onClick={() => fileInputRef.current?.click()}
             disabled={preparingImage}
-            className="p-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--accent)]/10 transition-colors shrink-0 disabled:opacity-50"
+            className="w-11 h-11 -ml-2 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--accent)] hover:bg-[var(--accent)]/10 transition-colors shrink-0 disabled:opacity-50"
             title={preparingImage ? 'Готовим фото...' : 'Отправить фото'}
             aria-label={preparingImage ? 'Готовим фото' : 'Прикрепить фото'}
           >
@@ -832,7 +832,7 @@ export default function KuzmichClient() {
           />
           <button type="button" onClick={() => send(input)} disabled={!input.trim() && !imageFile}
             aria-label="Отправить"
-            className="p-2 rounded-lg bg-[var(--accent)] text-white disabled:opacity-40 transition-opacity hover:opacity-90">
+            className="w-11 h-11 shrink-0 flex items-center justify-center rounded-lg bg-[var(--accent)] text-white disabled:opacity-40 transition-opacity hover:opacity-90">
             <Send size={16} aria-hidden="true" />
           </button>
         </div>

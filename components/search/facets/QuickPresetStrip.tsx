@@ -24,7 +24,7 @@ export function QuickPresetStrip({ presets, state, onChange }: QuickPresetStripP
             type="button"
             aria-pressed={active}
             onClick={() => onChange(preset.toggle(state))}
-            className={`shrink-0 min-h-[38px] rounded-full border px-3.5 text-sm font-medium transition-colors whitespace-nowrap ${
+            className={`shrink-0 min-h-[44px] rounded-full border px-3.5 text-sm font-medium transition-colors whitespace-nowrap ${
               active
                 ? 'bg-[var(--accent)] text-[var(--on-accent)] border-[var(--accent)]'
                 : 'bg-[var(--bg-card)] text-[var(--text-primary)] border-[var(--border)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-hover)]'

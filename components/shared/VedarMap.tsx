@@ -87,6 +87,7 @@ import { Minus, Plus } from 'lucide-react';
  * своя карта была картинкой, а не картой.
  */
 import 'maplibre-gl/dist/maplibre-gl.css';
+import { MapStatusNote } from '@/components/map/MapStatusNote';
 import { geolocationWatch } from '@/lib/geo/current-position';
 
 export interface VedarMapLine {
@@ -1995,10 +1996,10 @@ export default function VedarMap({
           style={{
             position: 'absolute', left: 12, right: 12, top: 12, zIndex: 5,
             padding: '8px 12px', borderRadius: 10,
-            background: 'rgba(13,17,23,0.9)', color: '#fff', fontSize: 11,
+            background: 'rgba(13,17,23,0.9)', color: '#fff', fontSize: 12,
             lineHeight: 1.4,
           }}>
-          {mapError ?? diag}
+          <MapStatusNote diag={mapError ?? diag ?? ''} isOffline={false} />
           {/* Имя файла пакета — чтобы отчёт из поля называл, ЧТО не пришло,
               а не только что «не пришло». Один взгляд вместо переписки. */}
           {!mapError && diag && (

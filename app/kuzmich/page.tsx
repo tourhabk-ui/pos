@@ -37,7 +37,7 @@ export default function KuzmichPage() {
       {/* Порядок в DOM = порядок на экране: заголовок, чат на первом экране,
           затем компактный SSR-блок (20.12, SEO/GEO под «ИИ-гид по Камчатке»).
           Полное описание — на /o-kuzmiche. */}
-      <main className="flex-1 flex flex-col max-w-3xl w-full mx-auto px-2 sm:px-4 pb-6 pt-16">
+      <main className="flex-1 flex flex-col max-w-3xl w-full mx-auto px-2 sm:px-4 pb-6 pt-[72px]">
         <KuzmichIntro />
         <KuzmichClient />
         <KuzmichBelowChat />
