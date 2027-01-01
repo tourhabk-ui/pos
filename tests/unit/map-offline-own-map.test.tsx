@@ -176,7 +176,7 @@ describe('/map без связи', () => {
 
       // GPS пропал: координаты прежние, и это сказано; второй плашки от карты нет.
       await act(async () => { gps.no(); });
-      expect(plate().textContent).toMatch(/^Место на .*\d{2}:\d{2}, сейчас не определено53\.0300, 158\.6600$/);
+      expect(plate().textContent).toMatch(/^Место на \d{2}\.\d{2}, \d{2}:\d{2} по Камчатке, сейчас не определено53\.0300, 158\.6600$/);
       expect(h.own.at(-1)!.positionNoteOutside).toBe(true);
       await act(async () => { gps.ok(fix); });
       expect(plate().textContent).toContain('Вы здесь');
@@ -185,6 +185,43 @@ describe('/map без связи', () => {
       await act(async () => { screen.getByText('GPS ON').closest('button')!.click(); });
       await act(async () => { screen.getByText('GPS').closest('button')!.click(); });
       expect(plate().textContent).toContain('сейчас не определено');
+    });
+
+    it('экстренная панель и SMS на 112 называют, когда определено место', async () => {
+      let gps = { ok: (_: unknown) => undefined as void, no: () => undefined as void };
+      vi.stubGlobal('navigator', Object.assign(Object.create(navigator), {
+        geolocation: { watchPosition: (ok: (p: unknown) => void, no: () => void) => { gps = { ok, no }; return 1; }, clearWatch: () => undefined },
+      }));
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2027, 0, 1, 19, 32, 40));
+      phoneHas(AVACHA);
+      await open();
+      await waitFor(() => expect(h.own.length).toBeGreaterThan(0));
+      await act(async () => { screen.getByText(/SOS/).closest('a,button')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); });
+      const calls = () => [...document.querySelectorAll('a[href="tel:112"]')].length;
+      const sms = () => document.querySelector('a[href^="sms:112"]');
+      expect(calls()).toBeGreaterThan(0);
+
+      await act(async () => { screen.getByText('GPS').closest('button')!.click(); });
+      await act(async () => { gps.ok({ coords: { latitude: 53.03, longitude: 158.66 } }); });
+      expect(document.body.textContent).toContain('Определены 02.01, 07:32 по Камчатке');
+      expect(decodeURIComponent(sms()!.getAttribute('href')!)).toContain('53.03000, 158.66000 на 02.01, 07:32 по Камчатке — ');
+
+      // Человек стоит на месте: координаты те же, время обновляется.
+      clock.mockReturnValue(Date.UTC(2027, 0, 1, 19, 50));
+      await act(async () => { gps.ok({ coords: { latitude: 53.03, longitude: 158.66 } }); });
+      expect(decodeURIComponent(sms()!.getAttribute('href')!)).toContain('07:50 по Камчатке');
+
+      // GPS пропал через час: время прежнее, звонок и SMS на месте.
+      clock.mockReturnValue(Date.UTC(2027, 0, 1, 20, 50));
+      await act(async () => { gps.no(); });
+      expect(document.body.textContent).toContain('Определены 02.01, 07:50 по Камчатке. Сейчас GPS места не даёт');
+      expect(decodeURIComponent(sms()!.getAttribute('href')!)).toContain('07:50 по Камчатке, сейчас GPS нет');
+      expect(calls()).toBeGreaterThan(0);
+
+      // GPS выключили: координаты остались, и нынешними не названы.
+      await act(async () => { gps.ok({ coords: { latitude: 53.03, longitude: 158.66 } }); });
+      await act(async () => { screen.getByText('GPS ON').closest('button')!.click(); });
+      expect(document.body.textContent).toContain('Сейчас GPS места не даёт');
     });
 
     it('и на запасной карте', async () => {
