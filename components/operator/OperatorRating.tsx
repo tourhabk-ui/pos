@@ -1,12 +1,12 @@
 'use client';
 
 import { Star, TrendingUp } from 'lucide-react';
+import { plural } from '@/lib/home/data-freshness';
 
 interface OperatorRatingProps {
   rating: number;
   reviewCount: number;
   size?: 'sm' | 'md' | 'lg';
-  showDistribution?: boolean;
   trend?: 'up' | 'down' | 'stable' | null;
 }
 
@@ -14,7 +14,6 @@ export function OperatorRating({
   rating,
   reviewCount,
   size = 'md',
-  showDistribution = false,
   trend,
 }: OperatorRatingProps) {
   // Размеры звёзд и шрифта по вариантам
@@ -36,6 +35,11 @@ export function OperatorRating({
         : rating >= 3.5
           ? 'var(--warning)'
           : 'var(--danger)';
+
+  // Отзывов нет — нет и оценки (§0): пять пустых звёзд читаются как «ноль из пяти».
+  if (reviewCount <= 0) {
+    return <p className={`text-[var(--text-muted)] ${s.label}`}>Отзывов пока нет</p>;
+  }
 
   return (
     <div className="space-y-2">
@@ -70,9 +74,7 @@ export function OperatorRating({
         {/* Review count + trend */}
         <div className="flex items-center gap-1">
           <span className={`text-[var(--text-muted)] ${s.label}`}>
-            {reviewCount > 0
-              ? `${reviewCount} ${reviewCount === 1 ? 'отзыв' : reviewCount < 5 ? 'отзыва' : 'отзывов'}`
-              : 'нет отзывов'}
+            {reviewCount} {plural(reviewCount, 'отзыв', 'отзыва', 'отзывов')}
           </span>
           {trend === 'up' && (
             <TrendingUp className="w-3.5 h-3.5 text-[var(--success)]" />
@@ -90,27 +92,6 @@ export function OperatorRating({
               backgroundColor: ratingColor,
             }}
           />
-        </div>
-      )}
-
-      {/* Star distribution (optional) */}
-      {showDistribution && hasRating && (
-        <div className="text-xs text-[var(--text-muted)] space-y-1 mt-3 pl-1">
-          {[5, 4, 3, 2, 1].map(stars => {
-            // Примерное распределение (в реальности нужно из БД)
-            const percent = Math.round((rating / 5 - 0.1) * 30 + (5 - stars) * 15);
-            return (
-              <div key={stars} className="flex items-center gap-2">
-                <span className="w-4 font-medium">{stars}★</span>
-                <div className="flex-1 h-1.5 bg-[var(--bg-hover)] rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-[var(--accent)]/50"
-                    style={{ width: `${Math.max(0, Math.min(100, percent))}%` }}
-                  />
-                </div>
-              </div>
-            );
-          })}
         </div>
       )}
     </div>

@@ -96,6 +96,11 @@ function toursWord(n: number): string {
   return `${n} ${plural(n, 'тур', 'тура', 'туров')}`;
 }
 
+/** «3 января» — для экранного диктора: в клетке стоят одни числа. */
+function dayLabel(iso: string): string {
+  return new Date(iso + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
+}
+
 function toISO(y: number, m: number, d: number) {
   return `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
 }
@@ -150,13 +155,13 @@ function TourCard({
           </h3>
           <div className="flex items-center gap-1.5 mt-1 flex-wrap">
             {tour.activityLabel && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded font-medium"
+              <span className="text-xs px-1.5 py-0.5 rounded font-medium"
                 style={{ background: 'var(--bg-hover)', color: 'var(--text-secondary)' }}>
                 {tour.activityLabel}
               </span>
             )}
             {tour.locationName && (
-              <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+              <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
                 {tour.locationName}
               </span>
             )}
@@ -166,7 +171,7 @@ function TourCard({
           <div className="font-bold text-base" style={{ color: 'var(--accent)' }}>
             {RUB(tour.price)}
           </div>
-          <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>за чел.</div>
+          <div className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>за чел.</div>
         </div>
       </div>
 
@@ -209,14 +214,14 @@ function TourCard({
               <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
                 {tour.operator.rating.toFixed(1)}
               </span>
-              <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+              <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
                 · {reviewsWord(tour.operator.reviewCount ?? 0)}
               </span>
             </div>
           )}
         </div>
         {badge && (
-          <span className="text-[10px] px-2 py-0.5 rounded-full font-medium"
+          <span className="text-xs px-2 py-0.5 rounded-full font-medium"
             style={{ background: `color-mix(in srgb, ${badge.color} 12%, transparent)`, color: badge.color }}>
             {badge.label}
           </span>
@@ -396,12 +401,12 @@ export default function CalendarClient() {
 
           {/* ── Фильтры + сводка ────────────────────────────────────────── */}
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-            <div className="flex items-center gap-2 flex-wrap">
-              <SlidersHorizontal className="w-4 h-4" style={{ color: 'var(--text-muted)' }} />
+            <div className="flex items-center gap-2 max-w-full overflow-x-auto scrollbar-hide sm:flex-wrap sm:overflow-visible">
+              <SlidersHorizontal className="w-4 h-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
               {[{ value: '', label: 'Все типы' }, ...chips].map(a => (
                 <button key={a.value}
                   onClick={() => setActivity(a.value)}
-                  className="text-xs px-3 py-1.5 rounded-full border transition-all"
+                  className="text-sm min-h-[44px] px-4 rounded-full border transition-all shrink-0 whitespace-nowrap"
                   style={{
                     borderColor: activity === a.value ? 'var(--accent)' : 'var(--border)',
                     background:  activity === a.value ? 'var(--accent)' : 'transparent',
@@ -452,7 +457,7 @@ export default function CalendarClient() {
                 {/* Заголовки дней недели */}
                 <div className="grid grid-cols-7 gap-1.5 mb-2">
                   {WEEKDAYS.map(w => (
-                    <div key={w} className="text-center text-[11px] font-bold uppercase py-1"
+                    <div key={w} className="text-center text-xs font-bold uppercase py-1"
                       style={{ color: 'var(--text-muted)' }}>{w}</div>
                   ))}
                 </div>
@@ -490,7 +495,8 @@ export default function CalendarClient() {
                           key={iso}
                           onClick={() => { if (!isPast) selectDay(iso); }}
                           disabled={isPast}
-                          title={count > 0 ? `${count} туров` : undefined}
+                          title={count > 0 ? toursWord(count) : undefined}
+                          aria-label={`${dayLabel(iso)}${count > 0 ? `, ${toursWord(count)}` : ''}`}
                           className={[
                             'relative aspect-square lg:aspect-[2/1] rounded-lg flex flex-col items-center justify-center transition-all text-sm font-semibold',
                             !isPast && count > 0 ? 'cursor-pointer hover:scale-105 hover:shadow-md' : '',
@@ -503,16 +509,12 @@ export default function CalendarClient() {
                             color:      isSel ? 'var(--on-accent)' : count > 0 ? 'var(--text-primary)' : 'var(--text-muted)',
                           }}
                         >
-                          <span>{day}</span>
-                          {count > 0 && !isSel && (
-                            <span className="text-[8px] font-bold leading-none mt-0.5"
-                              style={{ color: count >= 4 ? 'var(--accent)' : 'var(--ocean)' }}>
-                              {toursWord(count)}
-                            </span>
-                          )}
-                          {isSel && count > 0 && (
-                            <span className="text-[8px] font-bold leading-none mt-0.5" style={{ color: 'var(--on-accent)' }}>
-                              {toursWord(count)}
+                          <span className="leading-tight">{day}</span>
+                          {count > 0 && (
+                            <span className="text-xs font-semibold leading-none mt-0.5"
+                              style={{ color: isSel ? 'var(--on-accent)' : count >= 4 ? 'var(--accent)' : 'var(--ocean)' }}>
+                              <span className="lg:hidden">{count}</span>
+                              <span className="hidden lg:inline">{toursWord(count)}</span>
                             </span>
                           )}
                         </button>
@@ -523,8 +525,9 @@ export default function CalendarClient() {
 
                 {/* Легенда */}
                 {!loadingMonth && !monthFailed && (
-                  <div className="flex flex-wrap gap-3 mt-4 pt-3 border-t text-[10px]"
+                  <div className="flex flex-wrap gap-3 mt-4 pt-3 border-t text-xs"
                     style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
+                    <span className="basis-full lg:hidden">Под датой — сколько туров в этот день</span>
                     <span className="flex items-center gap-1">
                       <span className="w-3 h-3 rounded"
                         style={{ background: dayBg(2, false) }} />
@@ -607,7 +610,7 @@ export default function CalendarClient() {
                   ) : (
                     <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
                       {/* Правило порядка — словами на самой странице (CLAUDE.md §0, правило 1в). */}
-                      <p className="text-[11px] leading-snug" style={{ color: 'var(--text-muted)' }}>
+                      <p className="text-xs leading-snug" style={{ color: 'var(--text-muted)' }}>
                         {OFFER_ORDER_NOTE_DAY_RU}
                       </p>
                       {dayTours.map(tour => (

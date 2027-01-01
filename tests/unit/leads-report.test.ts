@@ -9,7 +9,7 @@
  *     Оператор назначается только детерминированно.
  *  3. ПД туристов в отчёте: партнёру нужны счётчики, не телефоны.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LEAD_CHANNELS, normalizeLeadChannel } from '@/lib/leads/channel';
@@ -57,11 +57,18 @@ describe('канал лида: один нормализатор', () => {
 });
 
 describe('атрибуция оператора — только детерминированная', () => {
-  it('назначение по маршруту требует ровно одного владельца туров', () => {
-    // LIMIT 2 + проверка length === 1: два оператора на маршруте — лид ничей.
-    expect(CREATE).toMatch(/DISTINCT operator_id FROM operator_tours/);
-    expect(CREATE).toMatch(/LIMIT 2/);
-    expect(CREATE).toMatch(/owners\.rows\.length === 1/);
+  it('по маршруту — только единственная компания; две или ни одной — без адресата', async () => {
+    const { pool } = await import('@/lib/db-pool');
+    const { soleRouteOperator } = await import('@/lib/leads/route-operator');
+    const spy = vi.spyOn(pool, 'query');
+    const answer = (...ids: string[]) => spy.mockResolvedValueOnce({ rows: ids.map((operator_id) => ({ operator_id })) } as never);
+    answer('op-1');
+    expect(await soleRouteOperator('r')).toBe('op-1');
+    answer('op-1', 'op-2');
+    expect(await soleRouteOperator('r')).toBeNull();
+    answer();
+    expect(await soleRouteOperator('r')).toBeNull();
+    spy.mockRestore();
   });
 
   it('случайный матч lead-processor атрибуцией не является', () => {
