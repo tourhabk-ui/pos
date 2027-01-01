@@ -101,6 +101,23 @@ const PINNED_XAI = 'grok-4.7';
  * Лёгкие роли и основная модель разметки идут на ней; код пишет grok-4.7.
  */
 const PINNED_XAI_LIGHT = 'grok-4.3';
+/**
+ * 02.01 (слово владельца «у нас подписка почему мы пишем grok?»): четвёртый
+ * провайдер — AGENTS_PROVIDER=subscription. Токен подписки Claude из секрета
+ * CLAUDE_CODE_OAUTH_TOKEN (вход claude_code_oauth_token), ключ API пуст, адрес
+ * API пуст (умолчание Anthropic), переходника нет. Модели — текущие Claude,
+ * id сверены с platform.claude.com/docs/en/models/overview и с Claude Code
+ * 2.1.358, который ставит пин экшена. Код пишет Opus 5.6; свипер и летописец —
+ * Sonnet 5.6; разметка — Haiku 5.5. Подагенты poisk и razbor-vyvoda (model:
+ * sonnet) идут на Sonnet 5.6.
+ */
+const PINNED_SUB: Record<string, string> = {
+  '.github/workflows/claude.yml': 'claude-opus-5-6',
+  '.github/workflows/issue-triage.yml': 'claude-haiku-5-5',
+  '.github/workflows/weekly-chronicle.yml': 'claude-sonnet-5-6',
+  '.github/workflows/ci-sweeper.yml': 'claude-sonnet-5-6',
+};
+const SUB_ROLES = { haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-6', opus: 'claude-opus-5-6' } as const;
 const CHEAPER_XAI_HANDS: readonly string[] = [
   '.github/workflows/claude.yml',
   '.github/workflows/issue-triage.yml',
@@ -118,7 +135,7 @@ describe('модель руки задана явно', () => {
       // Anthropic, `claude-opus-5-5`; при AGENTS_PROVIDER=openrouter — та же
       // голова `anthropic/claude-opus-5.5`. Строка замороженная целиком.
       expect(src).toContain(
-        `--model \${{ vars.AGENTS_PROVIDER == 'openrouter' && '${PINNED_OPENROUTER}' || vars.AGENTS_PROVIDER == 'xai' && '${xaiMain}' || '${PINNED}' }}`,
+        `--model \${{ vars.AGENTS_PROVIDER == 'subscription' && '${PINNED_SUB[wf]}' || vars.AGENTS_PROVIDER == 'openrouter' && '${PINNED_OPENROUTER}' || vars.AGENTS_PROVIDER == 'xai' && '${xaiMain}' || '${PINNED}' }}`,
       );
     });
 
@@ -128,10 +145,10 @@ describe('модель руки задана явно', () => {
       // antropic». При AGENTS_PROVIDER=openrouter — OPENROUTER_API_KEY, как
       // было с 03.11. Адрес API переключается тем же условием.
       expect(src).toContain(
-        "anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'openrouter' && secrets.OPENROUTER_API_KEY || vars.AGENTS_PROVIDER == 'xai' && (secrets.XAI_API_KEY || 'XAI_API_KEY-не-задан') || secrets.ANTHROPIC_API_KEY }}",
+        "anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'subscription' && '' || vars.AGENTS_PROVIDER == 'openrouter' && secrets.OPENROUTER_API_KEY || vars.AGENTS_PROVIDER == 'xai' && (secrets.XAI_API_KEY || 'XAI_API_KEY-не-задан') || secrets.ANTHROPIC_API_KEY }}",
       );
       expect(src).toContain(
-        "ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com' }}",
+        "ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'subscription' && '' || vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com' }}",
       );
     });
 
@@ -162,7 +179,7 @@ describe('модель руки задана явно', () => {
       const jobs = (load(src) as { jobs: Record<string, { steps: St[] }> }).jobs;
       // Работа руки — та, что выбирает переходник; шаги считаются в ней одной.
       const all = (Object.values(jobs).find((j) => j.steps.some((st) => st.with?.['sparse-checkout'] === SHIM)) ?? { steps: [] as St[] }).steps;
-      const checkoutAt = all.findIndex((st) => st.with?.['sparse-checkout'] === SHIM);
+      const checkoutAt = all.findIndex((st) => st.with?.['sparse-checkout'] === SHIM && st.with?.path === '.xai-shim');
       expect(checkoutAt, 'нет отдельной выборки переходника').toBeGreaterThanOrEqual(0);
       const co = all[checkoutAt];
       expect(co.uses ?? '').toMatch(/^actions\/checkout@/);
@@ -170,7 +187,7 @@ describe('модель руки задана явно', () => {
       expect(co.with?.repository, 'выборка из чужого репозитория').toBeUndefined();
       expect(co.if ?? '').toMatch(/(^|&& )vars\.AGENTS_PROVIDER == 'xai'$/);
 
-      const runAts = all.flatMap((st, i) => (/xai-anthropic-shim\.mjs/.test(st.run ?? '') ? [i] : []));
+      const runAts = all.flatMap((st, i) => (/node \.xai-shim\/scripts\/xai-anthropic-shim\.mjs/.test(st.run ?? '') ? [i] : []));
       expect(runAts.length, 'переходник должен запускаться ровно одним шагом').toBe(1);
       const launch = all[runAts[0]];
       expect(runAts[0]).toBeGreaterThan(checkoutAt);
@@ -197,17 +214,54 @@ describe('модель руки задана явно', () => {
     });
 
 
-    it(`${wf} — токен подписки рядом с ключом не задан`, () => {
-      // Незакомментированная строка `claude_code_oauth_token:` — второй
-      // источник авторизации; при отказе нельзя было бы сказать, который из двух.
-      expect(src).not.toMatch(/^\s*claude_code_oauth_token:/m);
+    it(`${wf} — токен подписки только при AGENTS_PROVIDER=subscription, и тогда без ключа`, () => {
+      // 02.01: токен подписки задан, но лишь в ветке subscription; при любом
+      // другом провайдере он пуст, а при subscription пуст ключ API — ключ
+      // старше токена, и рядом они снова сделали бы отказ нечитаемым.
+      const lines = src.match(/^\s*claude_code_oauth_token:.*$/gm) ?? [];
+      expect(lines).toEqual(["          claude_code_oauth_token: ${{ vars.AGENTS_PROVIDER == 'subscription' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}"]);
+      expect(src).toContain("anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'subscription' && '' ||");
+    });
+
+    it(`${wf} — при подписке роли моделей Claude закреплены явно`, () => {
+      for (const [v, role] of [['ANTHROPIC_DEFAULT_HAIKU_MODEL', 'haiku'], ['ANTHROPIC_DEFAULT_SONNET_MODEL', 'sonnet'], ['ANTHROPIC_DEFAULT_OPUS_MODEL', 'opus']] as const) {
+        expect(src).toContain(`${v}: \${{ vars.AGENTS_PROVIDER == 'subscription' && '${SUB_ROLES[role]}' ||`);
+      }
+      const sub = wf === '.github/workflows/issue-triage.yml' ? SUB_ROLES.haiku : SUB_ROLES.sonnet;
+      expect(src).toContain(`CLAUDE_CODE_SUBAGENT_MODEL: \${{ vars.AGENTS_PROVIDER == 'subscription' && '${sub}' ||`);
+    });
+
+    it(`${wf} — лимит подписки один раз повторяет шаг на xAI, запасной шаг без токена подписки`, () => {
+      type St = { name?: string; uses?: string; if?: string; id?: string; env?: Record<string, unknown>; with?: Record<string, unknown>; 'continue-on-error'?: boolean };
+      const jobs = (load(src) as { jobs: Record<string, { steps: St[] }> }).jobs;
+      const all = (Object.values(jobs).find((j) => j.steps.some((st) => st.id === 'hand')) ?? { steps: [] as St[] }).steps;
+      const handAt = all.findIndex((st) => st.id === 'hand');
+      const limitAt = all.findIndex((st) => st.id === 'sub_limit');
+      const fbAt = all.findIndex((st) => st.id === 'hand_fb');
+      expect(limitAt).toBeGreaterThan(handAt);
+      expect(fbAt).toBeGreaterThan(limitAt);
+      expect(all[limitAt].if ?? '').toContain("vars.AGENTS_PROVIDER == 'subscription' && steps.hand.outcome == 'failure'");
+      expect(all[fbAt].if ?? '').toContain("steps.sub_limit.outputs.retry == 'true'");
+      expect(all[fbAt].uses).toBe(all[handAt].uses);
+      expect(all[fbAt].with?.claude_code_oauth_token).toBeUndefined();
+      expect(String(all[fbAt].with?.anthropic_api_key)).toContain('secrets.XAI_API_KEY');
+      expect(all[fbAt].env?.ANTHROPIC_BASE_URL).toBe('http://127.0.0.1:8787');
+      // Тот же промпт и те же инструменты, что у основного шага.
+      expect(all[fbAt].with?.prompt).toBe(all[handAt].with?.prompt);
+      // Запасной переходник — из main, между проверкой лимита и запасным шагом.
+      const shimAt = all.findIndex((st) => st.with?.path === '.xai-shim-fb');
+      expect(shimAt).toBeGreaterThan(limitAt);
+      expect(shimAt).toBeLessThan(fbAt);
+      expect(all[shimAt].with).toMatchObject({ ref: 'main', 'persist-credentials': false });
     });
 
     it(`${wf} — модель одна на весь файл, второй головы нет`, () => {
       // Комментарии не в счёт: у свипера «--model» стоит и в пояснении,
       // почему модель прибита. Судится код, а не слово.
       const code = src.replace(/^[ \t]*#.*$/gm, '');
-      expect(code.match(/--model /g) ?? []).toHaveLength(1);
+      // Второй `--model` — только у запасного шага xAI (02.01).
+      expect(code.match(/--model /g) ?? []).toHaveLength(2);
+      expect(code).toMatch(/id: hand_fb[\s\S]*--model grok-4\.[37]\n/);
     });
   }
 });
@@ -225,7 +279,8 @@ describe('экшен рук — один пин на всех', () => {
       const src = readFileSync(join(process.cwd(), wf), 'utf-8');
       return [...src.matchAll(/uses: anthropics\/claude-code-action@([0-9a-f]{40})\b/g)].map((m) => m[1]);
     });
-    for (const p of pins) expect(p).toHaveLength(1);
+    // Два шага экшена на руку: основной и запасной xAI после лимита подписки (02.01).
+    for (const p of pins) expect(p).toHaveLength(2);
     expect(new Set(pins.flat()).size).toBe(1);
   });
 });

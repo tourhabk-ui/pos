@@ -47,6 +47,11 @@ concurrency:
 # «переключи на antropic»: по умолчанию руки снова идут в Anthropic (ключ
 # Console ANTHROPIC_API_KEY, модель claude-opus-5-5). Вернуть OpenRouter без
 # правки кода: переменная репозитория AGENTS_PROVIDER=openrouter.
+# 02.01 (слово владельца «у нас подписка почему мы пишем grok?»): AGENTS_PROVIDER=subscription —
+# руки идут по токену подписки Claude (секрет CLAUDE_CODE_OAUTH_TOKEN, вход
+# claude_code_oauth_token), без ключа API, без ANTHROPIC_BASE_URL и без переходника.
+# Упёрлась подписка в лимит (429 / usage limit) — тот же шаг один раз повторяется
+# на xAI. Вернуть xAI без правки кода: AGENTS_PROVIDER=xai.
 # Сторож: tests/unit/issue-hand-model-pinned.test.ts.
 jobs:
   sweep:
@@ -77,8 +82,8 @@ jobs:
     # AC-1): ей нужен исход шага руки и путь файла выполнения, названный
     # самим экшеном, — чтобы отличить «рука не дошла до модели» от потери.
     outputs:
-      hand_outcome: ${{ steps.hand.outcome }}
-      execution_file: ${{ steps.hand.outputs.execution_file }}
+      hand_outcome: ${{ (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outcome || steps.hand.outcome) }}
+      execution_file: ${{ (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outputs.execution_file || steps.hand.outputs.execution_file) }}
       # Коммит, на котором агент чинил; записан ДО агента.
       base: ${{ steps.log.outputs.base }}
       ready: ${{ steps.result.outputs.ready }}
@@ -560,6 +565,7 @@ jobs:
 
       - name: Run Claude sweeper
         id: hand
+        continue-on-error: true
         if: steps.branch.outputs.exists == 'true' && steps.dedup.outputs.sweep != 'false'
         uses: anthropics/claude-code-action@a1c1ca95b1c7d4bc259239f197fef687e3c00ebf # v1, ставит Claude Code 2.1.358
         # У агента нет токена GitHub с правом записи (22.12, слово владельца
@@ -574,14 +580,14 @@ jobs:
         # Сторожа: tests/unit/loop-agents-no-token.test.ts,
         # tests/unit/agent-write-jobs.test.ts.
         env:
-          ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com' }}
-          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-haiku-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.3' || '' }}
+          ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER == 'subscription' && '' || vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com' }}
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-haiku-5-5' || vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-haiku-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.3' || '' }}
           # AGENTS_PROVIDER=xai: Claude Code сам зовёт лёгкую и среднюю модели
           # (подагенты, служебные запросы) по своим именам claude-*; на api.x.ai
           # таких нет, поэтому все роли ведут на grok-4.3 (02.01): свипер готовит патч по известному логу, отправляет его человек. Вне xai пусто — как было.
-          ANTHROPIC_DEFAULT_SONNET_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.3' || '' }}
-          ANTHROPIC_DEFAULT_OPUS_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.3' || '' }}
-          CLAUDE_CODE_SUBAGENT_MODEL: ${{ vars.AGENTS_PROVIDER == 'xai' && 'grok-4.3' || '' }}
+          ANTHROPIC_DEFAULT_SONNET_MODEL: ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-sonnet-5-6' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.3' || '' }}
+          ANTHROPIC_DEFAULT_OPUS_MODEL: ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-opus-5-6' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.3' || '' }}
+          CLAUDE_CODE_SUBAGENT_MODEL: ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-sonnet-5-6' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.3' || '' }}
           # Без FORCE подагент с model: sonnet (poisk, razbor-vyvoda) остаётся на grok-4.7.
           CLAUDE_CODE_SUBAGENT_MODEL_FORCE: ${{ vars.AGENTS_PROVIDER == 'xai' && '1' || '' }}
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
@@ -604,7 +610,11 @@ jobs:
           # xai: пустой XAI_API_KEY НЕ падает на ключ Anthropic (он ушёл бы на api.x.ai) —
           # вместо него идёт заведомо негодная строка, и xAI ответит 401; шаг запуска
           # переходника ещё раньше останавливает прогон с понятной ошибкой.
-          anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'openrouter' && secrets.OPENROUTER_API_KEY || vars.AGENTS_PROVIDER == 'xai' && (secrets.XAI_API_KEY || 'XAI_API_KEY-не-задан') || secrets.ANTHROPIC_API_KEY }}
+          anthropic_api_key: ${{ vars.AGENTS_PROVIDER == 'subscription' && '' || vars.AGENTS_PROVIDER == 'openrouter' && secrets.OPENROUTER_API_KEY || vars.AGENTS_PROVIDER == 'xai' && (secrets.XAI_API_KEY || 'XAI_API_KEY-не-задан') || secrets.ANTHROPIC_API_KEY }}
+          # Подписка Claude (02.01, слово владельца «у нас подписка почему мы пишем grok?»):
+          # токен из `claude setup-token`, без ключа API и без ANTHROPIC_BASE_URL — иначе
+          # ключ старше токена, а адрес мог бы увести запрос мимо Anthropic.
+          claude_code_oauth_token: ${{ vars.AGENTS_PROVIDER == 'subscription' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           # Модель ПРИБИТА, потолок ходов снижен (разбор расходов 06.09).
           #
           # Без --model цену определяет умолчание экшена: обновили пин экшена —
@@ -628,7 +638,216 @@ jobs:
           # экшен выпускает себе токен приложения с правом записи.
           github_token: ${{ github.token }}
           claude_args: |
-            --model ${{ vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-opus-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.3' || 'claude-opus-5-5' }}
+            --model ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-sonnet-5-6' || vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-opus-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.3' || 'claude-opus-5-5' }}
+            --allowedTools "Bash,Read,Write,Edit,Glob,Grep"
+            --max-turns 40
+          show_full_output: true
+          prompt: |
+            Ты — CI Sweeper кодовой базы Ведар (Next.js 15, TypeScript strict,
+            PostgreSQL). Упал CI, твоя задача — починить его за одну попытку.
+
+            ══ КОНТЕКСТ ПАДЕНИЯ ══
+            Ветка: ${{ github.event.workflow_run.head_branch }}
+            Ран: ${{ github.event.workflow_run.id }}
+            Коммит: ${{ github.event.workflow_run.head_sha }}
+
+            ПЕРВЫМ ДЕЛОМ прочитай лог падения: .agent-out/failed.log
+            (последние 4000 строк `gh run view --log-failed`). Доступа к
+            GitHub у тебя нет — ни gh, ни git push работать не будут, и это
+            нарочно: твою правку прочтёт и отправит человек.
+
+            Затем прочитай файлы вокруг места падения (CLAUDE.md уже в контексте —
+            целиком не перечитывай) — не угадывай
+            паттерны. Почини корень падения минимальным диффом.
+
+            ПРОВЕРКИ — ЦЕЛЕВЫЕ, НЕ ВЕСЬ НАБОР:
+            Перед коммитом прогони npx tsc --noEmit и ТОЛЬКО те тест-файлы, которые
+            падали в логе: npx vitest run tests/unit/<файл>.
+            Полный `npx vitest run` здесь ЗАПРЕЩЁН: это десятки тысяч тестов,
+            весь их вывод оседает в твоём контексте и оплачивается как
+            запись кэша — а ровно то же самое CI прогонит, когда правку отправит
+            человек, и без расхода на модель. Ты чинишь известное падение по логу, а
+            не ищешь неизвестное.
+
+            У тебя не больше 40 ходов — это потолок прогона. Не успеваешь
+            починить — исход diagnose с тем, что успел выяснить.
+            Читай только нужные файлы и фрагменты, объединяй независимые чтения
+            и поиски в одном ходе. Готовую правку сразу закоммить локально и
+            запиши .agent-out/sweep.json.
+
+            ══ ЧЕМ ЗАКОНЧИТЬ ══
+            Ровно один исход, записанный в .agent-out/sweep.json:
+            {"action": "fix" | "rerun" | "diagnose", "summary": "<одна строка>"}
+              fix      — починил: закоммить ЛОКАЛЬНО в текущую ветку (без
+                         push, без новых веток). Правка ляжет патчем к этому
+                         прогону, а человек увидит твой summary, прочтёт
+                         патч и отправит его сам. В summary — что сломалось
+                         и чем починил.
+              rerun    — падение флаки (сеть, таймаут раннера), код не
+                         виноват: ничего не коммить, ран перезапустят за тебя.
+              diagnose — чинить нельзя по границам ниже: ничего не коммить,
+                         в summary — диагноз; он уйдёт комментарием в PR
+                         (или issue для main).
+
+            ══ ГРАНИЦЫ (нарушение = остановись и позови человека) ══
+            Если для починки нужно менять защищённую зону (реестр путей —
+            scripts/protected-zones.mjs: вход, оплата, SOS, middleware.ts и
+            другие), CLAUDE.md, AGENTS.md или что-то с точки в имени (.github/,
+            .claude/, .husky/, .mcp.json…) — НЕ чини, исход diagnose.
+
+            ЗАПРЕЩЕНО В КОДЕ (правила репозитория):
+            ${{ steps.ctx.outputs.RULES }}
+            ${{ steps.handoff.outputs.block }}
+
+      # ── Расход руки — в книги (аудит 15.10, AC-1) ──────────────────────
+      # К работе учёта usage-books уезжают ОДНИ СЧЁТЧИКИ, а не файл выполнения.
+      # Файл выполнения — полный транскрипт агента: выводы Bash и Read, тексты
+      # чужих issues, логи CI. Репозиторий публичный, артефакт скачивает любой
+      # пользователь GitHub, а маски секретов в файлах артефакта нет — она есть
+      # только в логе. Поэтому выжимка собирается здесь, белым списком полей:
+      # тип сообщения, total_cost_usd, modelUsage (четыре счётчика на модель),
+      # у ответа модели — id, модель и четыре счётчика usage. Текста, content и
+      # tool_use в ней нет; не число на месте числа и не имя на месте имени —
+      # null, и учёт назовёт расход неразобранным. Агент может переписать
+      # числа — сервер проверит их схемой. Секрета учёта (CRON_SECRET) в этой
+      # работе нет и быть не должно: у агента Bash на этом раннере. Отказ
+      # выжимки или загрузки не красит руку — потерю назовёт учёт.
+
+      # Лимит подписки? Смотрим только итоговый result файла выполнения (тексты
+      # задач и вывод инструментов не в счёт). Скрипт — встроенный, без файлов
+      # рабочей копии, которые агент мог переписать.
+      - name: Лимит подписки Claude — нужен ли запасной xAI
+        id: sub_limit
+        if: ${{ !cancelled() && vars.AGENTS_PROVIDER == 'subscription' && steps.hand.outcome == 'failure' }}
+        continue-on-error: true
+        env:
+          HAND_EXECUTION_FILE: ${{ steps.hand.outputs.execution_file }}
+        run: |
+          src="${HAND_EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}"
+          retry=false
+          if [ -f "$src" ] && node -e '
+            const fs = require("fs");
+            let t = ""; try { t = fs.readFileSync(process.argv[1], "utf8"); } catch { process.exit(1); }
+            let p; try { p = JSON.parse(t); } catch { try { p = t.split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l)); } catch { p = null; } }
+            const list = (Array.isArray(p) ? p : p ? [p] : []).filter((e) => e && typeof e === "object");
+            const r = [...list].reverse().find((e) => e.type === "result");
+            let msgs = [];
+            let status = null;
+            if (r) {
+              if (r.is_error !== true && r.subtype === "success") process.exit(1);
+              status = r.api_error_status ?? null;
+              msgs = [r.result, ...(Array.isArray(r.errors) ? r.errors : [])];
+            } else {
+              const last = [...list].reverse().find((e) => e.is_api_error_message === true);
+              if (last) { status = last.api_error_status ?? null; const c = last.message && last.message.content; msgs = typeof c === "string" ? [c] : Array.isArray(c) ? c.map((x) => x && x.text) : []; }
+              else if (!list.length) msgs = [t];
+            }
+            const text = msgs.filter((x) => typeof x === "string").join("\n");
+            const limit = status === 429 || /\b429\b|usage limit|hit your [a-z ]*limit|rate[- _]?limit|limit reached|out of extra usage/i.test(text);
+            process.exit(limit ? 0 : 1);
+          ' "$src"; then retry=true; fi
+          echo "retry=$retry" >> "$GITHUB_OUTPUT"
+          if [ "" = true ]; then echo "::warning title=subscription-limit::подписка Claude упёрлась в лимит — один повтор на xAI"; else echo "Отказ подписки не похож на лимит — запасной xAI не запускается"; fi
+
+      - name: Переходник xAI для запасного пути — из main
+        if: ${{ !cancelled() && steps.sub_limit.outputs.retry == 'true' }}
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 1
+          sparse-checkout: scripts/xai-anthropic-shim.mjs
+          sparse-checkout-cone-mode: false
+          path: .xai-shim-fb
+          persist-credentials: false
+
+      - name: Запуск переходника xAI для запасного пути
+        if: ${{ !cancelled() && steps.sub_limit.outputs.retry == 'true' }}
+        env:
+          XAI_KEY_SET: ${{ secrets.XAI_API_KEY != '' && 'yes' || '' }}
+        run: |
+          if [ -z "$XAI_KEY_SET" ]; then echo "::error::запасной путь xAI, а секрета XAI_API_KEY нет"; exit 1; fi
+          nohup node .xai-shim-fb/scripts/xai-anthropic-shim.mjs > "$RUNNER_TEMP/xai-shim.log" 2>&1 &
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            curl -fsS http://127.0.0.1:8787/__health > /dev/null 2>&1 && exit 0
+            sleep 1
+          done
+          echo "::error::Переходник xAI не поднялся"; cat "$RUNNER_TEMP/xai-shim.log"; exit 1
+
+      # Запасной путь (02.01): подписка Claude упёрлась в лимит (429 / «usage limit») —
+      # тот же шаг один раз на xAI, с теми же настройками, что при AGENTS_PROVIDER=xai.
+      # Другой отказ подписки сюда не уходит: его видно как есть.
+      - name: Запасной xAI — Run Claude sweeper
+        id: hand_fb
+        continue-on-error: true
+        if: ${{ !cancelled() && steps.sub_limit.outputs.retry == 'true' && steps.branch.outputs.exists == 'true' && steps.dedup.outputs.sweep != 'false' }}
+        uses: anthropics/claude-code-action@a1c1ca95b1c7d4bc259239f197fef687e3c00ebf # v1, ставит Claude Code 2.1.358
+        # У агента нет токена GitHub с правом записи (22.12, слово владельца
+        # «го»). Экшен сам пишет токен в .git/config (configureGitAuth: origin
+        # становится https://x-access-token:…@github.com/…), и агент его видит:
+        # persist-credentials и SUBPROCESS_ENV_SCRUB от этого не защищают. До
+        # 22.12 там лежал токен приложения Claude с правом записи, а ветка main
+        # не защищена. Теперь у работы права только на чтение, id-token нет, и
+        # экшену отдан токен этой же работы (github_token ниже). Данные агент
+        # получает файлами из шагов ДО, запись делает отдельная работа на
+        # чистом раннере по его выводу.
+        # Сторожа: tests/unit/loop-agents-no-token.test.ts,
+        # tests/unit/agent-write-jobs.test.ts.
+        env:
+          ANTHROPIC_BASE_URL: http://127.0.0.1:8787
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: 'grok-4.3'
+          # AGENTS_PROVIDER=xai: Claude Code сам зовёт лёгкую и среднюю модели
+          # (подагенты, служебные запросы) по своим именам claude-*; на api.x.ai
+          # таких нет, поэтому все роли ведут на grok-4.3 (02.01): свипер готовит патч по известному логу, отправляет его человек. Вне xai пусто — как было.
+          ANTHROPIC_DEFAULT_SONNET_MODEL: 'grok-4.3'
+          ANTHROPIC_DEFAULT_OPUS_MODEL: 'grok-4.3'
+          CLAUDE_CODE_SUBAGENT_MODEL: 'grok-4.3'
+          # Без FORCE подагент с model: sonnet (poisk, razbor-vyvoda) остаётся на grok-4.7.
+          CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1'
+          CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
+        with:
+          # Ключ Console из репозиторного секрета — решение владельца 13.10:
+          # «я пополню лучше баланс», после того как выпуск токена подписки
+          # (claude setup-token) с компьютера упёрся в гео-блок claude.ai.
+          # Что известно (#2396, пробы 19–22 и документация Anthropic,
+          # api-credits-for-subscribers): 238 $ на счету Console — месячные
+          # кредиты плана Max, они покрывают API, Agent SDK и playground, но НЕ
+          # Claude Code; любой запрос с подписью Claude Code (бета-заголовок
+          # claude-code-20250219 или user-agent claude-cli) получал 400 «credit
+          # balance is too low», потому что купленного баланса было 0. Купленные
+          # кредиты эту дыру закрывают: Claude Code списывает с них, обычные
+          # запросы — по-прежнему с месячных. Руки оживают в момент пополнения,
+          # без правок; пока баланс не куплен, отказ тот же 400, читать его как
+          # «не пополнено», а не «ключ сломан». Токен подписки рядом НЕ держать:
+          # отказ должен читаться как «ключ», а не «какой из двух».
+          # Сторож: tests/unit/issue-hand-model-pinned.test.ts.
+          # xai: пустой XAI_API_KEY НЕ падает на ключ Anthropic (он ушёл бы на api.x.ai) —
+          # вместо него идёт заведомо негодная строка, и xAI ответит 401; шаг запуска
+          # переходника ещё раньше останавливает прогон с понятной ошибкой.
+          anthropic_api_key: ${{ secrets.XAI_API_KEY || 'XAI_API_KEY-не-задан' }}
+          # Модель ПРИБИТА, потолок ходов снижен (разбор расходов 06.09).
+          #
+          # Без --model цену определяет умолчание экшена: обновили пин экшена —
+          # молча сменилась модель и счёт. У руки и летописца модель названа,
+          # у свипера её не было.
+          #
+          # ЧЕСТНО О ЭФФЕКТЕ: сверка выгрузок 06-07.09 показывает, что
+          # умолчание и так было Opus 5 (строка `opus-5` заморозилась ровно
+          # тогда, когда свипер перестал запускаться). Значит пин НЕ
+          # удешевляет прогон — он лишь лишает цену возможности смениться
+          # молча при следующем обновлении экшена. Экономию здесь дают две
+          # другие правки: потолок ходов и запрет полного набора тестов.
+          #
+          # 80 ходов свипер не выбирал ни разу: работа тут ограничена одним
+          # логом и минимальным диффом. Потолок — граница на случай, когда
+          # агент закружился, а не бюджет, который надо освоить.
+          #
+          # Комментарии ТОЛЬКО снаружи блока: содержимое claude_args уходит в
+          # CLI как аргументы, и строка с решёткой стала бы аргументом «#».
+          # Токен работы — только на чтение (permissions выше). Без этого входа
+          # экшен выпускает себе токен приложения с правом записи.
+          github_token: ${{ github.token }}
+          claude_args: |
+            --model grok-4.3
             --allowedTools "Bash,Read,Write,Edit,Glob,Grep"
             --max-turns 40
           show_full_output: true
@@ -703,10 +922,10 @@ jobs:
       # работе нет и быть не должно: у агента Bash на этом раннере. Отказ
       # выжимки или загрузки не красит руку — потерю назовёт учёт.
       - name: Выжимка расхода руки — одни счётчики
-        if: always() && steps.hand.outcome != 'skipped'
+        if: always() && (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outcome || steps.hand.outcome) != 'skipped'
         continue-on-error: true
         env:
-          HAND_EXECUTION_FILE: ${{ steps.hand.outputs.execution_file }}
+          HAND_EXECUTION_FILE: ${{ (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outputs.execution_file || steps.hand.outputs.execution_file) }}
         run: |
           src="${HAND_EXECUTION_FILE:-$RUNNER_TEMP/claude-execution-output.json}"
           dst="$RUNNER_TEMP/hand-usage/hand-usage.json"
@@ -736,7 +955,7 @@ jobs:
           mv "$dst.tmp" "$dst"
 
       - name: Счётчики расхода руки — к учёту
-        if: always() && steps.hand.outcome != 'skipped'
+        if: always() && (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outcome || steps.hand.outcome) != 'skipped'
         continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
@@ -750,12 +969,12 @@ jobs:
       # Заметка и diff незаконченной правки. Не пишет в репозиторий.
       # Отмена и пропуск агента заметку не оставляют.
       - name: Скрипт заметки продолжения — убрать копию, которую мог трогать агент
-        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.branch.outputs.exists == 'true' }}
+        if: ${{ !cancelled() && (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outcome || steps.hand.outcome) != 'skipped' && steps.branch.outputs.exists == 'true' }}
         continue-on-error: true
         run: rm -rf .handoff-src
 
       - name: Скрипт заметки продолжения — заново из main перед сохранением
-        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.branch.outputs.exists == 'true' }}
+        if: ${{ !cancelled() && (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outcome || steps.hand.outcome) != 'skipped' && steps.branch.outputs.exists == 'true' }}
         continue-on-error: true
         uses: actions/checkout@v7
         with:
@@ -770,7 +989,7 @@ jobs:
 
       - name: Скрипт заметки продолжения — свежая копия вне рабочей копии
         id: handoff_fresh
-        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.branch.outputs.exists == 'true' }}
+        if: ${{ !cancelled() && (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outcome || steps.hand.outcome) != 'skipped' && steps.branch.outputs.exists == 'true' }}
         continue-on-error: true
         run: |
           set +e
@@ -786,14 +1005,14 @@ jobs:
 
       - name: Заметка незаконченного свипа — сохранить
         id: handoff_save
-        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' && steps.branch.outputs.exists == 'true' && steps.handoff_fresh.outcome == 'success' }}
+        if: ${{ !cancelled() && (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outcome || steps.hand.outcome) != 'skipped' && steps.branch.outputs.exists == 'true' && steps.handoff_fresh.outcome == 'success' }}
         continue-on-error: true
         env:
           BRANCH: ${{ github.event.workflow_run.head_branch }}
           FAILED_SHA: ${{ github.event.workflow_run.head_sha }}
           RUN_ID: ${{ github.run_id }}
-          HAND_OUTCOME: ${{ steps.hand.outcome }}
-          HAND_EXECUTION_FILE: ${{ steps.hand.outputs.execution_file }}
+          HAND_OUTCOME: ${{ (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outcome || steps.hand.outcome) }}
+          HAND_EXECUTION_FILE: ${{ (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outputs.execution_file || steps.hand.outputs.execution_file) }}
           BASE: ${{ steps.log.outputs.base }}
           OUT_DIR: ${{ runner.temp }}/sweep-handoff-out
         run: |
@@ -825,7 +1044,7 @@ jobs:
       # с 50 (решение владельца 06.09) до 40 ради экономии. Отменённый свип (его заменил более свежий) не пишет.
       - name: Вывод агента — к записи
         id: result
-        if: ${{ !cancelled() && steps.hand.outcome != 'skipped' }}
+        if: ${{ !cancelled() && (steps.hand_fb.outcome != 'skipped' && steps.hand_fb.outcome || steps.hand.outcome) != 'skipped' }}
         env:
           BASE: ${{ steps.log.outputs.base }}
         run: |
@@ -897,6 +1116,15 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
           overwrite: true
+
+      # Рука и запасной шаг не красят прогон сами (continue-on-error), чтобы после
+      # лимита подписки успел отработать запасной xAI. Красный итог возвращает этот шаг:
+      # отказ руки без удачного запасного прогона — красный, как раньше.
+      - name: Итог руки
+        if: ${{ !cancelled() && steps.hand.outcome == 'failure' && steps.hand_fb.outcome != 'success' }}
+        run: |
+          echo "::error::Рука не закончила работу — причина в шаге руки"
+          exit 1
 
   # ── Сказать человеку — отдельной работой (22.12, слово владельца «го») ───
   # Чистый раннер: рабочей копии, .git, хуков и процессов агента здесь нет. От
