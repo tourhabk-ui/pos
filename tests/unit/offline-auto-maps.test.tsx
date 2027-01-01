@@ -38,7 +38,8 @@ beforeEach(() => {
   const cache = {
     put: async (u: string, r: Response) => { await r.arrayBuffer(); cached.add(abs(u)); },
     match: async (u: string | Request) => (cached.has(abs(typeof u === 'string' ? u : u.url)) ? new Response('x') : undefined),
-    delete: async (u: string) => cached.delete(abs(u)),
+    delete: async (u: string | Request) => cached.delete(abs(typeof u === 'string' ? u : u.url)),
+    keys: async () => [...cached].map((url) => ({ url })),
   };
   vi.stubGlobal('caches', { open: async () => cache, match: cache.match });
   const Real = Request;

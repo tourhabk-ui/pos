@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { PlanningClient } from './_PlanningClient';
 import { PlanningIntro } from './PlanningIntro';
-import { MAP_PACK_BASE_URL_ENV, MAP_PACK_PROXY_BASE } from '@/lib/map/pack-source';
+import { savedMapPackBase } from '@/lib/map/saved-pack-base';
 
 export const metadata: Metadata = {
   alternates: { canonical: '/planning' },
@@ -28,7 +28,7 @@ export default function PlanningPage() {
   // s3.twcstorage.ru: скрин владельца 20.12 с телефона через VPN — страница
   // открылась, а оба файла пакета «нет ответа за 10.0 с». Признак «хранилище
   // настроено» остаётся прежним: пустая переменная — по-прежнему null.
-  const mapPackBaseUrl = process.env[MAP_PACK_BASE_URL_ENV] ? MAP_PACK_PROXY_BASE : null;
+  const mapPackBaseUrl = savedMapPackBase();
   // Видимый H1 и вводный текст — серверной разметкой во вкладке «Подготовка»
   // (22.11): до этого H1 был только для экранного диктора, а имя страницы
   // («Планирование похода») путалось с /planner.

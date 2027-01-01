@@ -44,6 +44,8 @@
  * проверить» не означает ничего и обязано так и называться.
  */
 
+import { savedInPhone } from '@/lib/offline/pack-cache';
+
 /**
  * `covered`      — всё, что проверяли, на месте;
  * `partial`      — часть тайлов не отдаётся: карта с дырами;
@@ -188,19 +190,7 @@ export async function probeCoverage(
 
   let checked = 0;
   let present = 0;
-  // Request объектом, не строкой: `x.match(строка)` неотличимо от
-  // String.prototype.match, и анализатор читает URL как регулярное выражение
-  // (CodeQL js/incomplete-hostname-regexp). Тот же приём, что в
-  // `sampleTilesPresent`.
-  const hits = await Promise.all(
-    probe.map(async (u) => {
-      try {
-        return (await caches.match(new Request(u))) !== undefined;
-      } catch {
-        return null;
-      }
-    }),
-  );
+  const hits = await savedInPhone(probe, caches);
   for (const h of hits) {
     if (h === null) continue;
     checked++;

@@ -11,11 +11,13 @@
  * Это тот же урок, что §12 и §4.0 вместе: чего нет — о том говорим прямо, а
  * запасной путь не деградация, а штатный ход.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { chooseFieldBaseMap, regionForPoint, regionsForPoint, regionCenter } from '@/lib/map/field-base-map';
-import { BUILT_PACK_REGIONS } from '@/lib/map/pack-source';
+import { BUILT_PACK_REGIONS, MAP_PACK_BASE_URL_ENV } from '@/lib/map/pack-source';
+
+vi.mock('@/app/planning/_PlanningClient', () => ({ PlanningClient: () => null }));
 
 describe('выбор подложки полевого экрана', () => {
   it('без собранного пакета — Leaflet, и причина названа', () => {
@@ -166,11 +168,15 @@ describe('адрес хранилища приходит с сервера, а �
     expect(SRC).toMatch(/baseUrl: string \| null/);
   });
 
-  it('страница читает переменную на сервере и рендерится по запросу', () => {
+  it('страница читает переменную на сервере в момент запроса', async () => {
+    const page = await import('@/app/planning/page');
     // Статическая страница прочитала бы env на сборке — та же ошибка.
-    expect(PAGE).toContain("export const dynamic = 'force-dynamic'");
-    expect(PAGE).toMatch(/process\.env\[MAP_PACK_BASE_URL_ENV\]/);
-    expect(PAGE).toContain('mapPackBaseUrl={mapPackBaseUrl}');
+    expect(page.dynamic).toBe('force-dynamic');
+    vi.stubEnv(MAP_PACK_BASE_URL_ENV, '');
+    expect(page.default().props.mapPackBaseUrl).toBeNull();
+    vi.stubEnv(MAP_PACK_BASE_URL_ENV, 'https://s3.example/bucket');
+    expect(page.default().props.mapPackBaseUrl).toBe('/');
+    vi.unstubAllEnvs();
   });
 
   it('клиент берёт адрес из пропа, а не из окружения', () => {

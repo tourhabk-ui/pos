@@ -9,7 +9,8 @@ import { useState, useEffect, useCallback } from 'react';
 import type { RegionId } from '@/lib/geo/regions';
 import { REGIONS } from '@/lib/geo/regions';
 import { probeCoverage, type CoverageReport } from '@/lib/offline/coverage';
-import { deletePackUrls, otherPackHolders, releasablePackUrls } from '@/lib/offline/pack-ownership';
+import { deletePackUrls } from '@/lib/offline/pack-cache';
+import { otherPackHolders, releasablePackUrls } from '@/lib/offline/pack-ownership';
 import {
   saveRegion,
   getRegion,

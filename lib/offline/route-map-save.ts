@@ -20,6 +20,7 @@
  * «сохранилось» (§4.0).
  */
 import { planPackFiles, type PackFile } from '@/lib/offline/pack-files';
+import { filesToFetch } from '@/lib/offline/pack-cache';
 import { measurePackFiles, downloadPackFiles, totalMb, type PackDownloadResult } from '@/lib/offline/pack-download';
 import { savedMapKey, requestPersistentStorage, SAVED_PROBE_SIZE, type SavedMapRecord } from '@/lib/offline/saved-map';
 import { packSample } from '@/lib/offline/pack-ownership';
@@ -223,30 +224,33 @@ export async function saveRouteMap(
   plan: RouteMapPlan,
   onProgress: (p: RouteMapProgress) => void,
 ): Promise<RouteMapSaveResult> {
-  const room = await preparePackStorage(plan.mb);
+  // Клетка весит до 120 МБ: соседний маршрут и скачанный регион за неё уже заплатили.
+  const todo = await filesToFetch(plan.files);
+  const { mb } = totalMb(todo.map((f) => ({ ...f, status: null })));
+  const room = await preparePackStorage(mb);
   if (!room.ok) return room;
   const { persisted } = room;
   try {
-    const byMb = plan.mb > 0;
-    onProgress(byMb ? { done: 0, total: plan.mb, unit: 'МБ' } : { done: 0, total: plan.tiles, unit: 'файлов' });
-    const res = await downloadPackFiles(plan.files, (p) => {
+    const byMb = mb > 0;
+    onProgress(byMb ? { done: 0, total: mb, unit: 'МБ' } : { done: 0, total: todo.length, unit: 'файлов' });
+    const res = await downloadPackFiles(todo, (p) => {
       onProgress(byMb
-        ? { done: Math.min(plan.mb, Math.floor(p.bytesDone / 1e6)), total: plan.mb, unit: 'МБ' }
+        ? { done: Math.min(mb, Math.floor(p.bytesDone / 1e6)), total: mb, unit: 'МБ' }
         : { done: p.done, total: p.total, unit: 'файлов' });
     });
     if (res.failed.length > 0) {
       console.error('[field-pack] не легли файлы карты, маршрут', routeId,
         res.failed.map(f => `${f.kind}: ${f.why}`).join('; '));
     }
-    if (res.saved === 0) {
+    if (todo.length > 0 && res.saved === 0) {
       return { ok: false, error: `Карта не сохранилась: ${res.failed[0]?.why ?? 'причина неизвестна'}` };
     }
     const warning = res.failed.length > 0
-      ? `Сохранено ${res.saved} из ${plan.tiles} файлов карты — не легли: `
+      ? `Сохранено ${plan.tiles - res.failed.length} из ${plan.tiles} файлов карты — не легли: `
         + res.failed.map(f => f.kind).join(', ') + '. Повторите, пока есть связь'
       : null;
     const rec: SavedMapRecord = {
-      at: Date.now(), tiles: plan.tiles, mb: Math.round(res.bytes / 1e6) || plan.mb,
+      at: Date.now(), tiles: plan.tiles, mb: (todo.length === plan.files.length && Math.round(res.bytes / 1e6)) || plan.mb,
       zooms: plan.zooms, droppedZooms: plan.dropped,
       coverage: plan.coverage, bufferKm: plan.bufferKm, persisted,
       sampleUrls: packSample(plan.urls, SAVED_PROBE_SIZE),
