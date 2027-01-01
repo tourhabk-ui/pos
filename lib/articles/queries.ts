@@ -22,6 +22,7 @@
  */
 
 import { pool } from '@/lib/db-pool';
+import { isRedirectedArticle } from '@/lib/articles/article-redirects';
 import { STATIC_SECTION_ARTICLES, getStaticArticle } from '@/lib/articles/static-articles';
 
 export interface Article {
@@ -97,7 +98,9 @@ export async function listArticles(): Promise<Article[]> {
  */
 function withStaticArticles(articles: Article[]): Article[] {
   const seen = new Set(articles.map((a) => a.slug));
-  return [...articles, ...STATIC_SECTION_ARTICLES.filter((a) => !seen.has(a.slug))];
+  // Перенесённые статьи (301) не выводятся отдельными карточками.
+  return [...articles, ...STATIC_SECTION_ARTICLES.filter((a) => !seen.has(a.slug))]
+    .filter((item) => !isRedirectedArticle(item.slug));
 }
 
 export interface ArticleLink {
@@ -120,12 +123,12 @@ export async function listArticleLinks(): Promise<ArticleLink[]> {
       ORDER BY topic NULLS LAST, title`,
   );
   const seen = new Set(rows.map((r) => r.slug));
-  return [
+  return ([
     ...rows,
     ...STATIC_SECTION_ARTICLES.filter((a) => !seen.has(a.slug)).map((a) => ({
       slug: a.slug, title: a.title, topic: a.topic, source_url: a.sourceUrl,
     })),
-  ];
+  ]).filter((item) => !isRedirectedArticle(item.slug));
 }
 
 /** Статья по адресу. null — статьи нет (страница отдаст 404). */
