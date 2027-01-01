@@ -19,7 +19,7 @@ import { parseRequestPrefill } from '@/lib/booking/request-prefill';
 import { appendDatesToSpecialRequests } from '@/lib/tours/multi-dates';
 import { bookingTotal } from '@/lib/tours/booking-total';
 import { ANY_DATE_LINE, type SeasonWindowView } from '@/lib/tours/request-window';
-import { cancellationShownText, type CancellationFacts } from '@/lib/tours/cancellation-words';
+import { cancellationShownText, CANCELLATION_ASK_OPERATOR, type CancellationFacts } from '@/lib/tours/cancellation-words';
 import { leadPhone } from '@/lib/leads/lead-phone';
 import { platformAcceptsPayments } from '@/lib/payments/accepting';
 import { TOUR_REQUEST_FORM_TOOL, toolParam } from '@/lib/webmcp/form-attrs';
@@ -30,7 +30,7 @@ import { agentReferralForBooking } from '@/lib/referral/agent-link';
 import { bookingFormToken } from '@/lib/bookings/form-token-client';
 import { goToLeadLogin } from '@/lib/leads/lead-draft';
 import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadContactVerify';
-import { PdConsentCheckbox } from '@/components/legal/PdConsentCheckbox';
+import { PdConsentCheckbox, PD_CONSENT_SELF_NOTE } from '@/components/legal/PdConsentCheckbox';
 import { useOptionalAuth } from '@/contexts/AuthContext';
 import { useTourDate } from '@/components/tours/TourDateContext';
 import { dedupId } from '@/lib/security/random-uuid';
@@ -567,7 +567,7 @@ export default function TourRequestFormV3({
           </p>
           <span>
             {date && <button type="button" className="trf-linkish" onClick={clearDate}>Снять</button>}
-            <button type="button" className="trf-linkish" onClick={openCalendar}>Изменить</button>
+            <button type="button" className="trf-linkish" onClick={openCalendar}>{date ? 'Изменить' : 'Все даты'}</button>
           </span>
         </div>
         {(showManual || calendarOpen) && (
@@ -703,14 +703,19 @@ export default function TourRequestFormV3({
       </div>
 
       <div>
-        <PdConsentCheckbox checked={consent} onChange={(v) => { setConsent(v); if (v) clearField('pd_consent'); }} id="pd-consent-tour-booking" />
+        <PdConsentCheckbox checked={consent} onChange={(v) => { setConsent(v); if (v) clearField('pd_consent'); }} id="pd-consent-tour-booking" externalSelfNote />
         {errors.pd_consent && <p id="err-pd_consent" className="trf-err">{errors.pd_consent}</p>}
-        {(cancellationFacts !== undefined) && (
-          <p className="text-xs text-[var(--text-secondary)] whitespace-pre-line" data-cancellation-terms>
-            {cancellationShownText(cancellationFacts?.cancellation_policy)}
-          </p>
-        )}
-        {guest && <p className="text-sm text-[var(--text-secondary)]">Входить не нужно. После отправки подтвердите контакт в MAX или Telegram — и заявка уйдёт исполнителю.</p>}
+        <div className="trf-consent-notes" data-testid="booking-consent-notes">
+          {(cancellationFacts !== undefined) && (
+            <p className="whitespace-pre-line" data-cancellation-terms>
+              {cancellationShownText(cancellationFacts?.cancellation_policy) === CANCELLATION_ASK_OPERATOR
+                ? 'Условия отмены уточнит оператор.'
+                : cancellationShownText(cancellationFacts?.cancellation_policy)}
+            </p>
+          )}
+          {guest && <p>Входить не нужно. После отправки подтвердите контакт в MAX или Telegram — и заявка уйдёт исполнителю.</p>}
+          <p id="pd-consent-tour-booking-self">{PD_CONSENT_SELF_NOTE}</p>
+        </div>
       </div>
 
       <button type="submit" className="trf-submit" disabled={sending}>

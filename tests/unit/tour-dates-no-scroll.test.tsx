@@ -43,7 +43,7 @@ describe('страница тура: выбор даты не двигает с�
     Element.prototype.scrollIntoView = spy;
     window.scrollTo = spy as never;
     const { container } = render(<TourDetailClient {...props} compactDates={DATES} />);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Изменить' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Все даты' })); });
     await act(async () => { fireEvent.click(container.querySelector('#dates a[data-date="2026-12-06"]')!); await new Promise((r) => setTimeout(r, 120)); });
     expect(spy).not.toHaveBeenCalled();
     expect(container.querySelector('#booking [data-booking-date]')!.getAttribute('data-booking-date')).toBe('2026-12-06');

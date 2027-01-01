@@ -91,6 +91,7 @@ describe('гость', () => {
     expect(screen.queryByText(/осталось|до \d|Нужно больше мест/)).toBeNull();
     fireEvent.submit(document.querySelector('form')!);
     expect(await screen.findByRole('alert')).toHaveTextContent('Заявку пока не отправили');
+    expect(screen.getByRole('alert').querySelector('h3')?.textContent).toBe('Заявку пока не отправили');
     expect(calls.filter((c) => c.url === '/api/leads/tour-request')).toHaveLength(0);
     fill();
     fireEvent.submit(document.querySelector('form')!);
@@ -147,5 +148,36 @@ describe('не входит', () => {
       </TourDateProvider>,
     );
     expect(container.querySelector('[data-testid="booking-not-included"]')).toBeNull();
+  });
+});
+
+describe('правки Эскиза перед выпуском', () => {
+  it('три строки под согласием идут по порядку, пометка один раз и связана с галочкой', () => {
+    const { container } = render(
+      <TourDateProvider>
+        <TourRequestFormV3 tourId={27} basePrice={15000} priceUnit="per_person" tourTitle="Мутновский" basePath="/catalog/tours/mutnovsky" cancellationFacts={{ cancellation_policy: null }} />
+      </TourDateProvider>,
+    );
+    expect([...container.querySelectorAll('[data-testid="booking-consent-notes"] > p')].map((n) => n.textContent)).toEqual([
+      'Условия отмены уточнит оператор.',
+      'Входить не нужно. После отправки подтвердите контакт в MAX или Telegram — и заявка уйдёт исполнителю.',
+      'Согласие даёте вы, а не ИИ-помощник.',
+    ]);
+    expect(screen.getAllByText('Согласие даёте вы, а не ИИ-помощник.')).toHaveLength(1);
+    const checkbox = container.querySelector('#pd-consent-tour-booking')!;
+    expect(document.getElementById(checkbox.getAttribute('aria-describedby')!)?.textContent).toBe('Согласие даёте вы, а не ИИ-помощник.');
+  });
+
+  it('без даты — «Все даты», с датой — «Изменить»; обе открывают тот же календарь', () => {
+    window.history.replaceState(null, '', '/');
+    const { container } = form();
+    expect(screen.queryByRole('button', { name: 'Изменить' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Все даты' }));
+    expect(container.querySelector('.trf-cal')).not.toBeNull();
+    fireEvent.click(container.querySelector('#dates a[data-date="2099-07-10"]')!);
+    expect(screen.getByRole('button', { name: 'Изменить' })).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Все даты' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Снять' }));
+    expect(screen.getByRole('button', { name: 'Все даты' })).not.toBeNull();
   });
 });
