@@ -5,7 +5,7 @@ import path from 'node:path';
 const queryMock = vi.fn();
 vi.mock('@/lib/db-pool', () => ({ pool: { query: (...a: unknown[]) => queryMock(...a) } }));
 
-import { hasGroupSizeText, withoutGroupSize } from '@/lib/articles/no-group-size';
+import { hasGroupSizeText, withoutGroupSize, titleWithoutGroupSize } from '@/lib/articles/no-group-size';
 import { getArticle, listArticles, listArticleLinks } from '@/lib/articles/queries';
 
 const row = {
@@ -34,6 +34,9 @@ describe('статьи без размера группы и остатка ме
     const safe = 'Осталось место для палатки. На базе остался местный гид. Место осталось прежним. Местный гид знает дорогу.';
     expect(withoutGroupSize(safe)).toBe(safe);
     expect(withoutGroupSize('Сбор на ул. Ленина, группа до 8 человек. Возьмите воду.')).toBe('Возьмите воду.');
+    expect(withoutGroupSize('Возьмите воду, еду и т. д. Следующий совет полезен. Группа до 8 человек.')).toBe('Возьмите воду, еду и т. д. Следующий совет полезен.');
+    expect(withoutGroupSize('Группа до 8 человек, сбор: вода и еда т. д. Следующий совет полезен.')).toBe('Следующий совет полезен.');
+    expect(withoutGroupSize('Ул. Ленина, группа до 8 человек. Возьмите воду.')).toBe('Возьмите воду.');
     expect(withoutGroupSize('- Первый\n- Осталось 3 места\n- Последний')).toBe('- Первый\n- Последний');
   });
 
@@ -45,6 +48,7 @@ describe('статьи без размера группы и остатка ме
     expect(a?.metaDescription).toBeNull();
     const links = await listArticleLinks();
     expect(links.find((x) => x.slug === 'zima')?.title).toBe('Рыбалка');
+    expect(titleWithoutGroupSize('Рыбалка: 8 человек в группе')).toBe('Рыбалка');
   });
 
   it('распознаёт разные формулировки', () => {
@@ -58,6 +62,8 @@ describe('статьи без размера группы и остатка ме
       'В лодке до 10 человек.',
       'Осталось 3 места.',
       'Мест осталось 2.',
+      'Осталось одно место.',
+      'Место осталось одно.',
       'Осталось 0 свободных мест.',
       'Up to 8 people per tour.',
     ]) {
