@@ -154,6 +154,13 @@ const WORD_HOURS: Readonly<Record<string, number>> = {
   семи: 7, восьми: 8, девяти: 9, десяти: 10, одиннадцати: 11, двенадцати: 12,
 };
 
+/**
+ * «До утра» без часа: [1] — «завтрашнего», [2] — «завтра» или «следующего дня»
+ * сразу после. Дальше — конец фразы или причина: любое другое слово может
+ * назвать день, которого правило не знает.
+ */
+const MORNING_RE = /до\s+(завтрашнего\s+)?утра(?![а-яё])([^\S\n]+(?:завтра(?:шнего\s+дня)?|следующего\s+дня)(?![а-яё]))?(?=\s*(?:$|[.,;:!?)\n—–-])|\s+(?:из-за|в\s+связи|по\s+причине)(?![а-яё]))/;
+
 function to24h(h: number, part: string | undefined): number {
   const p = (part ?? '').toLowerCase();
   if (p.startsWith('вечер') && h < 12) return h + 12;
@@ -194,10 +201,13 @@ export function closureUntil(text: string, publishedAt: Date): Date | null {
   }
   // «До утра» без часа (пост 31.12: «Дорога закрыта до утра»): конец утра —
   // ближайший полдень. Вверх, а не вниз: час открытия канал не назвал.
-  if (/до\s+(?:завтрашнего\s+)?утра(?![а-яё])/.test(t)) {
+  // Назван другой день («до утра 3 января», «до утра понедельника») — не
+  // считаем: остаётся срок по умолчанию, как раньше.
+  const morning = MORNING_RE.exec(t);
+  if (morning) {
     const local = new Date(publishedAt.getTime() + KAMCHATKA_OFFSET_MS);
     const noon = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), 12) - KAMCHATKA_OFFSET_MS;
-    return new Date(noon + (/завтра/.test(t) || noon <= publishedAt.getTime() ? 24 * 3_600_000 : 0));
+    return new Date(noon + (morning[1] || morning[2] || noon <= publishedAt.getTime() ? 24 * 3_600_000 : 0));
   }
   if (/на\s+сутки/.test(t)) return new Date(publishedAt.getTime() + 24 * 3_600_000);
   return null;
@@ -207,6 +217,17 @@ export function closureUntil(text: string, publishedAt: Date): Date | null {
 function roadRestrictionOf(text: string): ReturnType<typeof detectRoadRestriction> {
   return detectRoadRestriction(text)
     ?? (CHANNEL_ROAD_RE.test(withoutOpeningScheduleTerms(text)) ? { severity: 2 as const } : null);
+}
+
+/** «Сроки открытия и закрытия» — оговорка, а не закрытие. */
+const SCHEDULE_PAIR_RE = /открыти[а-яё]*\s+(?:и|или)\s+закрыти[а-яё]*|закрыти[а-яё]*\s+(?:и|или)\s+открыти[а-яё]*/gi;
+/** Слово о самом закрытии. «При ограниченной видимости» сюда не входит: это погода. */
+const CLOSED_WORD_RE = /закры|перекры|запрещ|приостанов|ограничен(?:о|а|ы|и[еяю])?(?![а-яё])/i;
+
+/** Строка поста называет закрытие сама, без соседних строк. */
+function lineNamesClosure(line: string): boolean {
+  const said = line.replace(SCHEDULE_PAIR_RE, ' ');
+  return CLOSED_WORD_RE.test(said) && roadRestrictionOf(said) !== null;
 }
 
 /**
@@ -221,8 +242,8 @@ function roadRestrictionOf(text: string): ReturnType<typeof detectRoadRestrictio
 function roadPostTitle(clean: string): string {
   const lines = clean.split('\n').map((l) => l.trim().replace(/[,;:\s]+$/, '')).filter((l) => l !== '');
   const first = lines[0] ?? '';
-  const closure = roadRestrictionOf(first) ? first : lines.find((l) => roadRestrictionOf(l) !== null);
-  const title = !closure || closure === first ? first : `${closure.replace(/\.$/, '')}. ${first}`;
+  const closure = lines.find(lineNamesClosure);
+  const title = !closure || lineNamesClosure(first) ? first : `${closure.replace(/\.$/, '')}. ${first}`;
   return clipAtWord(title, 199) || 'Ограничение проезда';
 }
 
