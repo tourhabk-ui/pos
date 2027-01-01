@@ -23,7 +23,7 @@ const SUMMARY = 'flex min-h-11 cursor-pointer list-none items-center gap-1.5 tex
 function TourRow({ t, eager }: { t: TopicTour; eager: boolean }) {
   const facts = t.facts.filter((f): f is string => Boolean(f));
   return (
-    <li className="group relative flex items-start gap-3 p-3 transition-colors duration-200 hover:bg-[var(--bg-hover)] sm:gap-4 sm:p-4" data-tour-id={t.id}>
+    <li className="group relative flex items-start gap-3 p-3 max-[359px]:gap-1.5 max-[359px]:px-2 transition-colors duration-200 hover:bg-[var(--bg-hover)] sm:gap-4 sm:p-4" data-tour-id={t.id}>
       {/* На 320 px снимок меньше, чтобы цена с единицей помещалась в одну строку (#4991). С 360 px — прежние 104×84, с sm — 132×96. */}
       {t.cover && (
         <img

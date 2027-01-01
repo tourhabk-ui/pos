@@ -170,6 +170,7 @@ describe('макет 01.01: срок и сезон отдельными стро
       expect(li.querySelector('a[href="/operators/k"]')!.getAttribute('class')).toContain('underline');
       const img = li.querySelector('img')!;
       expect(img.getAttribute('class')).toContain('w-[72px]');
+      expect(li.getAttribute('class')).toContain('max-[359px]:gap-1.5 max-[359px]:px-2');
       expect(img.getAttribute('class')).toContain('h-[58px]');
       expect(img.getAttribute('class')).toContain('min-[360px]:w-[104px]');
       expect(img.getAttribute('class')).toContain('sm:w-[132px]');
