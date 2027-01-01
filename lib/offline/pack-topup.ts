@@ -23,6 +23,7 @@ export async function topUpPacks(
   files: readonly WeighedFile[],
   onPlan: (missing: number) => Promise<void> | void,
   onProgress: (p: RouteMapProgress) => void = () => undefined,
+  signal?: AbortSignal,
 ): Promise<TopUpResult> {
   const probe = await missingFromCache(files);
   // Кэш не ответил по части файлов — качаем всё: «не знаю» не равно «лежит».
@@ -37,8 +38,8 @@ export async function topUpPacks(
     ? { done: Math.min(mb, doneMb), total: mb, unit: 'МБ' }
     : { done: doneFiles, total: todo.length, unit: 'файлов' });
   show(0, 0);
-  const res = await downloadPackFiles(todo, (p) => show(Math.floor(p.bytesDone / 1e6), p.done));
-  if (res.failed.length > 0) {
+  const res = await downloadPackFiles(todo, (p) => show(Math.floor(p.bytesDone / 1e6), p.done), { signal });
+  if (res.failed.length > 0 && !signal?.aborted) {
     console.error('[offline] не легли файлы карты:', res.failed.map((f) => `${f.kind}: ${f.why}`).join('; '));
   }
   if (todo.length > 0 && res.saved === 0) {

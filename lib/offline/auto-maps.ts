@@ -12,10 +12,12 @@
  *   - три последних маршрута и не больше AUTO_MAPS_LIMIT_MB вместе. Вытесняется
  *     самый давний из сохранённых САМИМИ; карту, которую человек сохранил
  *     кнопкой, автомат не трогает и не переписывает;
- *   - прежняя карта стирается после того, как легла новая, а не до.
+ *   - прежняя карта стирается после того, как легла новая, а не до;
+ *   - выключили или удалили карту, пока она качается, — закачка останавливается.
  */
 import type { RegionPack } from '@/lib/map/field-base-map';
 import { deletePackUrls, otherPackHolders, packSample, releasablePackUrls, savedRouteMaps } from '@/lib/offline/pack-ownership';
+import { missingFromCache } from '@/lib/offline/map-freshness';
 import { topUpPacks } from '@/lib/offline/pack-topup';
 import { routeFactsKey, saveRouteFacts } from '@/lib/offline/route-facts';
 import { planRouteMap } from '@/lib/offline/route-map-save';
@@ -28,7 +30,7 @@ export const AUTO_MAPS_MAX = 3;
  * 50–120 МБ, обзор края — 5; маршруту нужна одна клетка, реже две.
  */
 export const AUTO_MAPS_LIMIT_MB = 400;
-/** Событие: карта маршрута легла или стёрта — открытые экраны перечитывают запись. */
+/** Событие: карта маршрута легла, не легла или стёрта — открытые экраны перечитывают запись. */
 export const SAVED_MAP_EVENT = 'vedar:saved-map';
 
 /** null — человека ещё не спрашивали. */
@@ -44,6 +46,7 @@ export function readAutoMaps(): 'on' | 'off' | null {
 export function writeAutoMaps(v: 'on' | 'off'): boolean {
   try {
     localStorage.setItem(AUTO_MAPS_KEY, v);
+    if (v === 'off') active?.stop.abort();
     return true;
   } catch (err) {
     console.error('[auto-maps] выбор не записан:', err instanceof Error ? err.name : 'unknown');
@@ -98,12 +101,21 @@ export function autoMapsToEvict(maps: readonly AutoMap[]): AutoMap[] {
 
 /** Стереть карту, сохранённую самими, вместе с её файлами, которые больше никто не держит. */
 export async function removeAutoMap(routeId: string): Promise<void> {
+  if (active?.routeId !== routeId) return erase(routeId);
+  // Она ещё качается: сначала остановить, потом стирать, иначе файлы лягут заново.
+  active.stop.abort();
+  await queue;
+  await erase(routeId);
+}
+
+async function erase(routeId: string): Promise<void> {
   const rec = parseSavedMap(localStorage.getItem(savedMapKey(routeId)));
   if (!rec?.auto) return; // сохранена кнопкой — не наша
   const free = releasablePackUrls(rec.auto.files.map(([u]) => u), await otherPackHolders({ routeId }));
+  // Сначала файлы, потом запись: не стёрлось — «Удалить» можно нажать ещё раз.
+  await deletePackUrls(free);
   localStorage.removeItem(savedMapKey(routeId));
   localStorage.removeItem(routeFactsKey(routeId));
-  await deletePackUrls(free);
   announce(routeId);
 }
 
@@ -113,12 +125,31 @@ function announce(routeId: string): void {
 
 /** Закачки идут по одной: две разом делят связь и путают прогресс. */
 let queue: Promise<unknown> = Promise.resolve();
+/** Карта, которая качается сейчас. */
+let active: { routeId: string; stop: AbortController } | null = null;
+
+/** Почему карта не легла — для экрана, на который человек ушёл с карточки. */
+const notes = new Map<string, string>();
+
+/** Забрать причину: показывается один раз, дальше её место — кнопка «Сохранить». */
+export function takeAutoMapNote(routeId: string): string | null {
+  const note = notes.get(routeId) ?? null;
+  notes.delete(routeId);
+  return note;
+}
 
 /** Сохранить карту открытого маршрута, если человек это разрешил. */
 export function autoSaveRouteMap(routeId: string, regionPacks: readonly RegionPack[]): Promise<AutoMapResult> {
-  const run = queue.then(() => save(routeId, regionPacks)).catch((err: unknown): AutoMapResult => {
+  const run = queue.then(() => {
+    active = { routeId, stop: new AbortController() };
+    return save(routeId, regionPacks, active.stop.signal);
+  }).catch((err: unknown): AutoMapResult => {
     console.error('[auto-maps] карта не сохранена:', err instanceof Error ? err.message : err);
     return { state: 'failed', note: 'Карту сохранить не удалось.' };
+  }).then((r) => {
+    active = null;
+    if ('note' in r) { notes.set(routeId, r.note); announce(routeId); } else notes.delete(routeId);
+    return r;
   });
   queue = run;
   return run;
@@ -126,15 +157,22 @@ export function autoSaveRouteMap(routeId: string, regionPacks: readonly RegionPa
 
 const readRecord = (routeId: string) => parseSavedMap(localStorage.getItem(savedMapKey(routeId)));
 
-async function save(routeId: string, regionPacks: readonly RegionPack[]): Promise<AutoMapResult> {
+async function save(routeId: string, regionPacks: readonly RegionPack[], stop: AbortSignal): Promise<AutoMapResult> {
   if (readAutoMaps() !== 'on') return { state: 'off' };
   const before = readRecord(routeId);
   if (before && !before.auto) return { state: 'manual' };
+  // Открыли снова — карта свежая для вытеснения, даже если докачивать сейчас нельзя.
+  if (before?.auto) {
+    before.auto.seenAt = Date.now();
+    localStorage.setItem(savedMapKey(routeId), JSON.stringify(before));
+  }
   const hold = autoMapsHold(navigator as Navigator & { connection?: ConnectionLike });
+  if (hold && before?.failedFiles === 0) return { state: 'saved', rec: before };
   if (hold) return { state: 'held', note: hold };
 
   const planned = await planRouteMap(routeId, regionPacks);
   if (!planned.ok) return { state: 'failed', note: planned.error };
+  if (stop.aborted) return { state: 'off' };
   const { plan } = planned;
   if (plan.mb > AUTO_MAPS_LIMIT_MB) {
     return { state: 'held', note: `Карта этого маршрута — ${plan.mb} МБ, это больше предела. Сохраните её кнопкой.` };
@@ -156,7 +194,14 @@ async function save(routeId: string, regionPacks: readonly RegionPack[]): Promis
 
   const res = await topUpPacks(plan.files, (missing) => {
     write(record(missing, before?.persisted ?? false, before?.at ?? Date.now()));
-  });
+  }, undefined, stop);
+  if (stop.aborted) {
+    // Остановили: начатую карту убираем, прежняя остаётся — с честным числом недостающих файлов.
+    const lost = (await missingFromCache(plan.files))?.missing.length ?? plan.files.length;
+    if (before) write(record(lost, before.persisted, before.at));
+    else await erase(routeId);
+    return { state: 'off' };
+  }
   if (res.ok && !readRecord(routeId)) {
     // Запись стёрли, пока качали: человек удалил карту — не возвращаем её.
     await deletePackUrls(releasablePackUrls(plan.urls, await otherPackHolders({ routeId })));
@@ -169,7 +214,7 @@ async function save(routeId: string, regionPacks: readonly RegionPack[]): Promis
   const rec = record(res.missing, res.persisted, res.downloaded > 0 || !before ? Date.now() : before.at);
   if (!write(rec)) return { state: 'manual' };
   if (plan.facts) saveRouteFacts(plan.facts);
-  for (const old of autoMapsToEvict(listAutoMaps())) await removeAutoMap(old.routeId);
+  for (const old of autoMapsToEvict(listAutoMaps())) await erase(old.routeId);
   announce(routeId);
   return { state: 'saved', rec };
 }

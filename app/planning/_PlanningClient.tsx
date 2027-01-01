@@ -44,7 +44,7 @@ import {
 import { addCrumb, parseCrumbs, serializeCrumbs, crumbsKey, isLegacyCrumbsKey, type Crumb } from '@/lib/offline/breadcrumbs';
 import { connectorLine, CONNECTOR_TITLES, TRAIL_TITLE, trackLine, calculatedLine } from '@/lib/map/line-standard';
 import { builtRegionPacks, chooseFieldBaseMap, fieldMapStartCenter } from '@/lib/map/field-base-map';
-import { SAVED_MAP_EVENT } from '@/lib/offline/auto-maps';
+import { SAVED_MAP_EVENT, takeAutoMapNote } from '@/lib/offline/auto-maps';
 import { packSample } from '@/lib/offline/pack-ownership';
 import { planRouteMap, saveRouteMap, type RouteMapPlan } from '@/lib/offline/route-map-save';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
@@ -1250,6 +1250,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     const reread = (e: Event) => {
       const routeId = (e as CustomEvent<string>).detail;
       if (crumbsRouteRef.current !== routeId) return;
+      const note = takeAutoMapNote(routeId);
+      if (note) setSaveMapError(note);
       try { setSavedMap(parseSavedMap(localStorage.getItem(savedMapKey(routeId)))); } catch (err) { logSwallowedFailure('trail', 'read saved map', err); }
     };
     window.addEventListener(SAVED_MAP_EVENT, reread);
@@ -1306,6 +1308,10 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     // без связи экран говорил «Карта не сохранена — офлайн не откроется» при
     // всех файлах на месте (замер 24.12, «Скалы Три Брата»).
     try { setSavedMap(parseSavedMap(localStorage.getItem(savedMapKey(routeId)))); } catch (err) { logSwallowedFailure('trail', 'read saved map', err); }
+
+    // Пришли с карточки по «Начать навигацию», а карта сама не легла — причина здесь (#5022).
+    const autoNote = takeAutoMapNote(routeId);
+    if (autoNote) setSaveMapError(autoNote);
 
     // 2. Обновляем из сети (если есть) и кэшируем
     setIsLoadingRoute(true);
@@ -6076,15 +6082,23 @@ function PlanningTab({ onStartTrail, intro }: { onStartTrail?: (routeId: string)
   const [savedRouteCoverage, setSavedRouteCoverage] = useState<CoverageReport | null>(null);
 
   useEffect(() => {
-    const routeId = localStorage.getItem('active_trail_route_id');
-    setHasActiveRoute(!!routeId);
-    if (!routeId) { setSavedRouteMap(null); setSavedRouteCoverage(null); return; }
-    try {
-      const rec = parseSavedMap(localStorage.getItem(savedMapKey(routeId)));
-      setSavedRouteMap(rec);
-      setSavedRouteCoverage(null);
-      if (rec) void probeCoverage(rec.sampleUrls).then(setSavedRouteCoverage);
-    } catch { setSavedRouteMap(null); setSavedRouteCoverage(null); }
+    let seq = 0;
+    const read = () => {
+      const mine = ++seq;
+      const routeId = localStorage.getItem('active_trail_route_id');
+      setHasActiveRoute(!!routeId);
+      if (!routeId) { setSavedRouteMap(null); setSavedRouteCoverage(null); return; }
+      try {
+        const rec = parseSavedMap(localStorage.getItem(savedMapKey(routeId)));
+        setSavedRouteMap(rec);
+        setSavedRouteCoverage(null);
+        if (rec) void probeCoverage(rec.sampleUrls).then((c) => { if (mine === seq) setSavedRouteCoverage(c); });
+      } catch { setSavedRouteMap(null); setSavedRouteCoverage(null); }
+    };
+    read();
+    // Карта может лечь сама, пока чек-лист открыт (#5022).
+    window.addEventListener(SAVED_MAP_EVENT, read);
+    return () => { seq = -1; window.removeEventListener(SAVED_MAP_EVENT, read); };
   }, []);
 
   // Override 'done' for auto-computed items

@@ -11,7 +11,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import {
-  AUTO_MAPS_KEY, AUTO_MAPS_LIMIT_MB, autoMapsHold, autoMapsMb, autoSaveRouteMap, listAutoMaps, removeAutoMap,
+  AUTO_MAPS_KEY, AUTO_MAPS_LIMIT_MB, autoMapsHold, autoMapsMb, autoSaveRouteMap, listAutoMaps, removeAutoMap, takeAutoMapNote, writeAutoMaps,
 } from '@/lib/offline/auto-maps';
 import { builtRegionPacks } from '@/lib/map/field-base-map';
 import { parseSavedMap, savedMapKey, type SavedMapRecord } from '@/lib/offline/saved-map';
@@ -159,6 +159,48 @@ describe('сохранение', () => {
     await removed;
     expect(record('avacha')).toBeNull();
     expect(cells()).toEqual(new Set(['cell-55n158e']));
+  });
+
+  it('выключили, пока качалось, — закачка встала, начатая карта убрана, прежние целы', async () => {
+    allow(); await saveLater('esso'); gets = [];
+    broken = () => { writeAutoMaps('off'); return false; };
+    expect(await saveLater('avacha')).toEqual({ state: 'off' });
+    expect(gets.length).toBe(1);
+    expect(record('avacha')).toBeNull();
+    expect(listAutoMaps().map((m) => m.routeId)).toEqual(['esso']);
+    expect(cells()).toEqual(new Set(['cell-55n158e']));
+  });
+
+  it('выключили, пока докачивалась прежняя, — она остаётся и названа неполной', async () => {
+    allow(); broken = (u) => !u.includes('places'); await saveLater('avacha');
+    const lost = record('avacha')!.failedFiles; gets = [];
+    broken = () => { writeAutoMaps('off'); return false; };
+    await saveLater('avacha');
+    expect(gets.length).toBe(1);
+    expect(record('avacha')!.failedFiles).toBe(lost - 1);
+  });
+
+  it('файлы не стёрлись — запись на месте, «Удалить» можно повторить', async () => {
+    allow(); await saveLater('esso');
+    const cache = await caches.open('x');
+    const del = vi.spyOn(cache, 'delete').mockRejectedValueOnce(new Error('занято'));
+    await expect(removeAutoMap('esso')).rejects.toThrow('занято');
+    expect(record('esso')).not.toBeNull();
+    await removeAutoMap('esso');
+    expect(del.mock.calls.length).toBeGreaterThan(1);
+    expect(record('esso')).toBeNull();
+    expect(cells()).toEqual(new Set());
+  });
+
+  it('открыли без связи — карта на месте, лишних слов нет, и вытеснят не её', async () => {
+    allow();
+    for (const id of ['esso', 'kluchi', 'uzon']) await saveLater(id);
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    expect((await saveLater('esso')).state).toBe('saved');
+    expect(takeAutoMapNote('esso')).toBeNull();
+    online.mockReturnValue(true);
+    await saveLater('avacha');
+    expect(listAutoMaps().map((m) => m.routeId)).toEqual(['avacha', 'esso', 'uzon']);
   });
 
   it('часть файлов не легла — запись неполная; вернулись — докачано недостающее', async () => {
