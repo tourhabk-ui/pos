@@ -137,6 +137,15 @@ describe('«С турами» — и список, и точки', () => {
     expect(screen.queryByRole('button', { name: /^С турами/ })).toBeNull();
     expect(points()).toHaveLength(3);
   });
+
+  it('отбор включён, а список перечитался без чисел — на карте снова все места, а не пусто', async () => {
+    await open(null);
+    fireEvent.click(panel().getByRole('button', { name: 'С турами · 2' }));
+    expect(points()).toHaveLength(2);
+    answer = PLACES.map((p) => ({ ...p, placeTours: null }));
+    act(() => { window.dispatchEvent(new Event('online')); });
+    await waitFor(() => expect(points()).toHaveLength(3));
+  });
 });
 
 it('«Топ-16 МЧС»: на карте — те же места, что в списке', async () => {
