@@ -28,6 +28,7 @@ import { FoundTitle, PlaceFacts, PlacesNotFound, SearchReadingNote } from '@/com
 import { useOverlayEscape } from '@/hooks/use-modal-dialog';
 import { plural } from '@/lib/home/data-freshness';
 import { hasTours, offersFirst } from '@/lib/map/place-list-order';
+import type { PlaceReach } from '@/lib/map/place-reach';
 import {
   MAP_LIST_BATCH_SIZE, MCHS_TOP16_CAPTION,
   buildKuzmichAreaHref, formatPresetLabels, formatShowMoreLabel,
@@ -74,8 +75,8 @@ export interface MobilePlacesSheetProps {
   categoryOptions: readonly MapCategoryOption[];
   onSelectPreset: (preset: 'on_route' | 'all' | 'top16') => void;
   onSelectCategory: (id: string) => void;
-  /** Метры до места; null — своей точки у карты нет, и «Ближе ко мне» не предлагается. */
-  distanceTo: ((p: MapPanelPlace) => number) | null;
+  /** От чего меряем: от человека, а если его точки на Камчатке нет — от города. */
+  reach: PlaceReach;
   onPick: (p: MapPanelPlace) => void;
   onClose: () => void;
   size: SheetSize;
@@ -105,7 +106,7 @@ function chipClass(on: boolean): string {
 
 export function MobilePlacesSheet({
   places, allCount, onRouteCount, loading, search, start, onSearchFocus, routesKnown, anyWidth = false, searchQuery, onSearchChange, activeFilter, top16Active, withTours, onWithTours,
-  area, categoryOptions, onSelectPreset, onSelectCategory, distanceTo, onPick, onClose, size, onSize, onHeight,
+  area, categoryOptions, onSelectPreset, onSelectCategory, reach, onPick, onClose, size, onSize, onHeight,
 }: MobilePlacesSheetProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   useOverlayEscape(true, onClose, rootRef);
@@ -142,26 +143,28 @@ export function MobilePlacesSheet({
   useEffect(() => { if (canTakeArea && chipsRef.current) chipsRef.current.scrollLeft = 0; }, [canTakeArea]);
   // Курсор в пустом поле: вместо списка — недавние, виды и ближайшие.
   const [starting, setStarting] = useState(false);
-  const [nearest, setNearest] = useState(false);
+  // Порядок выбран для своей точки отсчёта: её сменили — он больше не действует.
+  const origin = reach.fromMe ? 'me' : 'city';
+  const [sortedFrom, setSortedFrom] = useState<'me' | 'city' | null>(null);
+  const nearest = sortedFrom === origin;
 
   const query = searchQuery.trim();
   const category = query ? null : categoryOptions.find((c) => c.id === activeFilter && !top16Active) ?? null;
-  const sortNear = nearest && distanceTo !== null;
-  const listKey = `${query}|${activeFilter}|${top16Active}|${withTours}|${sortNear}|${area.on ? places.length : ''}`;
+  const listKey = `${query}|${activeFilter}|${top16Active}|${withTours}|${nearest}|${area.on ? places.length : ''}`;
   const [batch, setBatch] = useState({ key: listKey, count: MAP_LIST_BATCH_SIZE });
   const shown = batch.key === listKey ? batch.count : MAP_LIST_BATCH_SIZE;
 
   const toursCount = useMemo(() => places.filter(hasTours).length, [places]);
   const { list, order } = useMemo<{ list: readonly SheetPlace[]; order: string }>(() => {
     const kept = withTours ? places.filter(hasTours) : places;
-    if (sortNear && distanceTo) {
-      return { list: kept.map((p) => ({ p, d: distanceTo(p) })).sort((a, b) => a.d - b.d).map((x) => x.p), order: 'Ближайшие к вам — первыми' };
+    if (nearest) {
+      return { list: kept.map((p) => ({ p, d: reach.metres(p) })).sort((a, b) => a.d - b.d).map((x) => x.p), order: reach.fromMe ? 'Ближайшие к вам — первыми' : 'Сначала ближе к Петропавловску' };
     }
     if (query) return { list: kept, order: 'По совпадению с запросом' };
     if (top16Active) return { list: kept, order: 'В порядке отчёта МЧС' };
     const { list: ordered, note } = offersFirst(kept);
     return { list: ordered, order: note };
-  }, [places, withTours, sortNear, distanceTo, query, top16Active]);
+  }, [places, withTours, nearest, reach, query, top16Active]);
 
   const presets = formatPresetLabels({ onRoute: onRouteCount, all: allCount, loading });
   // При запросе фильтр не действует: поиск идёт по всем местам. Нажатый фильтр
@@ -319,17 +322,15 @@ export function MobilePlacesSheet({
             {list.length > 1 && <p className="text-xs text-[var(--text-secondary)]">{order}</p>}
           </div>
           {active && <button type="button" onClick={reset} className="shrink-0 min-h-[44px] px-2 text-xs font-semibold text-[var(--accent)]">Сбросить</button>}
-          {distanceTo !== null && (
-            <button
-              type="button"
-              aria-pressed={sortNear}
-              onClick={() => { setStarting(false); setNearest((v) => !v); }}
-              className={`shrink-0 inline-flex items-center gap-1 min-h-[44px] px-2 rounded-lg text-xs font-semibold ${sortNear ? 'text-[var(--accent)] bg-[var(--bg-secondary)]' : 'text-[var(--text-secondary)]'}`}
-            >
-              <Navigation className="w-3.5 h-3.5" aria-hidden="true" />
-              Ближе ко мне
-            </button>
-          )}
+          <button
+            type="button"
+            aria-pressed={nearest}
+            onClick={() => { setStarting(false); setSortedFrom(nearest ? null : origin); }}
+            className={`shrink-0 inline-flex items-center gap-1 min-h-[44px] px-2 rounded-lg text-xs font-semibold ${nearest ? 'text-[var(--accent)] bg-[var(--bg-secondary)]' : 'text-[var(--text-secondary)]'}`}
+          >
+            <Navigation className="w-3.5 h-3.5" aria-hidden="true" />
+            {reach.fromMe ? 'Ближе ко мне' : 'Ближе к городу'}
+          </button>
         </div>
       </div>
 
@@ -358,7 +359,7 @@ export function MobilePlacesSheet({
               <PlaceThumb src={routesKnown ? place.thumbUrl ?? null : null} kind={place.locationType} />
               <span className="min-w-0">
                 <span className="block text-sm font-semibold text-[var(--text-primary)]"><FoundTitle title={place.title} foundAs={place.foundAs} query={search.mark} /></span>
-                <PlaceFacts place={place} metres={distanceTo ? distanceTo(place) : null} />
+                <PlaceFacts place={place} reach={reach} />
               </span>
             </button>
             {query && i === Math.min(PLACES_BEFORE_CATALOG, list.length) - 1 && <MapSearchCatalog catalog={search.catalog} />}

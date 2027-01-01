@@ -18,6 +18,17 @@ import { photoSrc } from '@/lib/images/variant';
 import { tourPhotoPosition } from '@/lib/tours/photo-focus';
 import { TOPIC_TOURS_VISIBLE, moreToursLabel, type TopicTour } from '@/lib/tours/topic-tour';
 
+const NEAREST_PREFIX = 'Ближайшая дата: ';
+
+/**
+ * «Ближайшая дата: 2 янв 2027»: сама дата не рвётся посередине — если строка
+ * не помещается, переносится целиком (Эскиз, 01.01).
+ */
+function factContent(f: string) {
+  if (!f.startsWith(NEAREST_PREFIX)) return f;
+  return <>{NEAREST_PREFIX}<span className="whitespace-nowrap">{f.slice(NEAREST_PREFIX.length)}</span></>;
+}
+
 const SUMMARY = 'flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-sm text-[var(--accent)] transition-colors duration-200 hover:underline underline-offset-2 [&::-webkit-details-marker]:hidden';
 
 function TourRow({ t, eager }: { t: TopicTour; eager: boolean }) {
@@ -46,7 +57,7 @@ function TourRow({ t, eager }: { t: TopicTour; eager: boolean }) {
         <p className="mt-1">
           <OperatorNameLink name={t.operatorName} slug={t.operatorSlug} isPublic={t.operatorPublic} className="relative z-[1] -my-1 inline-block py-1 underline underline-offset-2" />
         </p>
-        {facts.map((f, i) => <p key={`${f}-${i}`} className="mt-1" data-tour-fact="">{f}</p>)}
+        {facts.map((f, i) => <p key={`${f}-${i}`} className="mt-1" data-tour-fact="">{factContent(f)}</p>)}
         <p className="mt-1 font-semibold tabular-nums text-[var(--text-primary)]" data-tour-price="">{t.price}</p>
         {t.cover && <p className="mt-1 text-xs text-[var(--text-muted)]" data-tour-photo-by="">Фото: {t.photoBy ?? t.operatorName}</p>}
       </div>

@@ -6,6 +6,8 @@
  * назван; выбор живёт на устройстве и не больше четырёх.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: () => undefined, push: () => undefined }) }));
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { CompareTourFacts } from '@/lib/tours/compare-render';
 
@@ -55,6 +57,26 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const open = async (q: Record<string, string>) => render(await CompareToursPage({ searchParams: Promise.resolve(q) }));
+describe('пустое сравнение и недавние просмотры', () => {
+  it('пустая страница показывает ранее просмотренный тур с устройства', async () => {
+    window.localStorage.setItem('vedar_recent_views', JSON.stringify([{
+      kind: 'tour', id: '61', tourId: 61, href: '/catalog/tours/mutnovskij', title: 'Мутновский на джипе',
+      photo: null, meta: null, at: '2027-01-01T00:00:00.000Z',
+    }]));
+    try {
+      await open({});
+      const feed = await screen.findByTestId('recent-views');
+      expect(within(feed).getByRole('heading', { name: 'Недавно смотрели' })).toBeTruthy();
+      expect(within(feed).getByRole('link', { name: /Мутновский на джипе/ }).getAttribute('href')).toBe('/catalog/tours/mutnovskij');
+      cleanup();
+      await open({ ids: '61,70' });
+      expect(screen.queryByTestId('recent-views')).toBeNull();
+    } finally {
+      window.localStorage.removeItem('vedar_recent_views');
+    }
+  });
+});
+
 const row = (key: string) => document.querySelector(`[data-row="${key}"]`) as HTMLElement;
 const cells = (key: string) => within(row(key)).getAllByRole('cell').map((c) => c.textContent ?? '');
 
@@ -64,10 +86,11 @@ describe('страница сравнения', () => {
     const names = screen.getAllByRole('columnheader').slice(1).map((h) => h.textContent ?? '');
     expect(names[0]).toContain('Мутновский пешком');
     expect(names[1]).toContain('Мутновский на джипе');
-    expect(cells('price')[0]).toBe('цена не указана — назовёт оператор');
+    expect(cells('price')[0]).toBe('—не записано');
     expect(cells('price')[1]).toMatch(/15\s000 ₽/);
-    expect(cells('duration')[0]).toBe('не записана');
-    expect(cells('cancellation')[0]).toMatch(/уточнит оператор/);
+    expect(cells('duration')[0]).toBe('—не записано');
+    fireEvent.click(screen.getByRole('button', { name: /Как попасть, программа и условия отмены/ }));
+    expect(cells('cancellation')[0]).toBe('—не записано');
     expect(cells('cancellation')[1]).toBe('Бесплатно за 3 дня.');
     for (const t of document.querySelectorAll('[role="cell"]')) expect(t.textContent).not.toMatch(/(^|[^\d\s])\s?0 ₽|^1 день$|null/);
     expect(metadata.robots).toMatchObject({ index: false });
@@ -81,16 +104,25 @@ describe('страница сравнения', () => {
     expect(row('group')).toBeNull();
   });
 
-  it('названо число людей — итог на всех; не названо — цена тура', async () => {
+  it('числа людей на странице нет: ни «Сколько вас?», ни «Цена за N чел.», ни «мест хватит», даже с ?people=', async () => {
     await open({ ids: '61,70', people: '2' });
-    expect(row('price').textContent).toMatch(/Цена за 2 чел\./);
-    expect(cells('price')[0]).toMatch(/30\s000 ₽/);
-    expect(cells('nearest_date')[0]).toContain('мест хватит на 2 чел.');
-    cleanup();
-    total.mockClear();
-    await open({ ids: '61,70', people: '99' });
-    expect(total).not.toHaveBeenCalled();
+    const text = document.body.textContent ?? '';
+    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(text).not.toMatch(/Сколько вас|Посчитать цену|Цена за \d+ чел|мест хватит|\d+ чел\.|на всех/);
     expect(cells('price')[0]).toMatch(/15\s000 ₽/);
+    expect(total).not.toHaveBeenCalled();
+    expect(slot).not.toHaveBeenCalled();
+  });
+
+  it('оператор — только имя: без «проверен платформой», ООО и ИНН', async () => {
+    await open({ ids: '61,70' });
+    expect(cells('operator')[0]).toBe('Альфа');
+    expect(document.body.textContent).not.toMatch(/проверен платформой|ООО|ИНН|исполнитель/);
+    // Снимок для сравнения без сети тоже без реквизитов и отметки проверки.
+    await new Promise((r) => setTimeout(r, 0));
+    const saved = window.localStorage.getItem('vedar_compare_snapshots') ?? '';
+    expect(saved).toContain('Мутновский на джипе');
+    expect(saved).not.toMatch(/проверен платформой|ООО|ИНН|чел\./);
   });
 
   it('«Только отличия» прячет совпавшее, но не то, чего у кого-то нет', async () => {
@@ -100,17 +132,17 @@ describe('страница сравнения', () => {
     fireEvent.click(screen.getByLabelText('Только отличия'));
     expect(row('duration')).toBeNull();
     expect(row('price').textContent).toContain('отличается');
+    // Условия отмены — под раскрытием.
+    fireEvent.click(screen.getByRole('button', { name: /Как попасть, программа и условия отмены/ }));
     expect(row('cancellation')).not.toBeNull();
   });
 
-  it('равный итог с разной датой — отличие: строка не прячется, оговорка к дате видна', async () => {
-    facts = [FULL, { ...FULL, id: 70 }];
-    slot.mockImplementation(async (id: number | string) => ({ state: 'found', date: Number(id) === 61 ? '2027-07-20' : '2027-08-02', remaining: 4, vedar: Number(id) !== 61 }));
+  it('разная цена — отличие: строка не прячется под «Только отличия»', async () => {
+    facts = [FULL, { ...FULL, id: 70, base_price: 9000 }];
     await open({ ids: '61,70', people: '2' });
     const text = cells('price');
     expect(text[0]).not.toBe(text[1]);
-    expect(text[0]).toContain('мест хватит на 2 чел.');
-    expect(row('price').textContent).not.toContain('одинаково');
+    expect(row('price').textContent).toContain('отличается');
     fireEvent.click(screen.getByLabelText('Только отличия'));
     expect(row('price')).not.toBeNull();
   });
@@ -118,14 +150,11 @@ describe('страница сравнения', () => {
   it('строка даты мест не обещает: у тура без календаря их никто не считал', async () => {
     facts = [{ ...FULL, keeps_schedule: false }, BARE];
     await open({ ids: '61,70', people: '3' });
-    expect(row('nearest_date').textContent).toContain('Ближайшая дата на 3 чел.');
-    expect(row('nearest_date').textContent).not.toContain('мест хватит');
+    expect(row('nearest_date').textContent).not.toMatch(/мест хватит|\d+ чел/);
   });
 
-  it('группу до 30 человек можно выбрать; компания без имени названа незаписанной', async () => {
+  it('компания без имени названа незаписанной', async () => {
     await open({ ids: '61,70' });
-    const options = within(screen.getByRole('combobox')).getAllByRole('option').map((o) => (o as HTMLOptionElement).value);
-    expect(options).toContain('30');
     expect(cells('operator')[1]).toContain('компания не записана');
     expect(cells('operator')[0]).not.toContain('не записана;');
   });
@@ -147,10 +176,12 @@ describe('страница сравнения', () => {
 
   it('один тур, ни одного и отказ базы — разные слова', async () => {
     await open({ ids: '61' });
-    expect(document.body.textContent).toContain('Остался один тур: «Мутновский на джипе»');
+    expect(document.body.textContent).toContain('Пока выбран один тур');
+    expect(document.body.textContent).toContain('Место для второго тура');
+    expect(document.body.textContent).toContain('Мутновский на джипе');
     cleanup();
     await open({ ids: 'abc,-5' });
-    expect(document.body.textContent).toContain('от двух до четырёх туров');
+    expect(document.body.textContent).toContain('Пока нечего сравнивать');
     cleanup();
     const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     poolQuery.mockRejectedValue(Object.assign(new Error('нет связи'), { code: '57P01' }));
@@ -187,13 +218,13 @@ describe('выбор туров', () => {
     expect(screen.queryByRole('region')).toBeNull();
   });
 
-  it('пятый тур не вытесняет первый: кнопка закрыта и говорит почему', () => {
-    [1, 2, 3, 4].forEach(toggleCompareTour);
-    render(<CompareToggle tourId={5} />);
+  it('четвёртый тур не вытесняет первый: кнопка закрыта и говорит почему', () => {
+    [1, 2, 3].forEach(toggleCompareTour);
+    render(<CompareToggle tourId={4} />);
     expect((screen.getByRole('button') as HTMLButtonElement).disabled).toBe(true);
-    expect(document.body.textContent).toContain('В сравнении уже 4 тура');
-    toggleCompareTour(5);
-    expect(compareSelection()).toEqual([1, 2, 3, 4]);
+    expect(document.body.textContent).toContain('В сравнении уже 3 тура');
+    toggleCompareTour(4);
+    expect(compareSelection()).toEqual([1, 2, 3]);
   });
 });
 
@@ -209,7 +240,8 @@ describe('ссылка в ответе Кузьмича', () => {
     return text;
   };
   it('в чате — адрес той же таблицы, агенту по MCP строки нет', async () => {
-    expect(await resolve(true)).toContain('/catalog/compare?ids=70,61&people=2');
+    expect(await resolve(true)).toContain('/catalog/compare?ids=70,61');
+    expect(await resolve(true)).not.toContain('people=');
     expect(await resolve(false)).not.toContain('/catalog/compare');
   });
 });

@@ -13,21 +13,25 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { X } from 'lucide-react';
-import { comparePath, type CompareTableData } from '@/lib/tours/compare-page';
+import { COMPARE_FOLDED_LINES, comparePath, type CompareTableData } from '@/lib/tours/compare-page';
+import { CompareClear } from '@/components/tours/CompareClear';
 import { removeCompareTours } from '@/lib/tours/compare-selection';
 import { photoSrc } from '@/lib/images/variant';
 
 const ROW = 'grid grid-cols-[repeat(var(--n),minmax(0,1fr))] lg:grid-cols-[11rem_repeat(var(--n),minmax(0,1fr))]';
 
-export function CompareTable({ data, people }: { data: CompareTableData; people: number | null }) {
+export function CompareTable({ data }: { data: CompareTableData }) {
   const { columns, rows } = data;
   const [onlyDiff, setOnlyDiff] = useState(false);
   const [stripShown, setStripShown] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
   const head = useRef<HTMLDivElement>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const folded = (k: string) => (COMPARE_FOLDED_LINES as readonly string[]).includes(k);
   const sameCount = rows.filter((r) => r.same).length;
-  const shown = onlyDiff ? rows.filter((r) => !r.same) : rows;
+  const shown = (onlyDiff ? rows.filter((r) => !r.same) : rows).filter((r) => moreOpen || !folded(String(r.key)));
+  const foldedCount = rows.filter((r) => folded(String(r.key))).length;
 
   useEffect(() => {
     const el = head.current;
@@ -43,16 +47,25 @@ export function CompareTable({ data, people }: { data: CompareTableData; people:
   useEffect(syncStrip, [stripShown]);
 
   const n = columns.length;
-  const grid = { '--n': n, '--w': `${Math.max(100, n * 45)}%` } as CSSProperties;
+  // На телефоне при трёх турах: два столбца целиком и край третьего 64 px.
+  const grid = { '--n': n, '--w': n > 2 ? `calc(${n} * (100% - 64px) / 2)` : '100%' } as CSSProperties;
   const inner = 'w-[var(--w)] lg:w-full';
 
   return (
     <div style={grid}>
+      <div className="mb-3 flex flex-wrap items-center gap-3">
       {sameCount > 0 && (
-        <label className="mb-3 inline-flex min-h-[44px] items-center gap-3 text-sm text-[var(--text-primary)] cursor-pointer">
+        <label className="inline-flex min-h-[44px] items-center gap-3 text-sm text-[var(--text-primary)] cursor-pointer">
           <input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} className="w-5 h-5 accent-[var(--accent)]" />
           Только отличия
         </label>
+      )}
+        <CompareClear />
+      </div>
+      {n > 2 && (
+        <p className="mb-3 text-sm text-[var(--text-secondary)] lg:hidden" data-testid="compare-scroll-hint">
+          Показаны 2 из {n} туров → листайте таблицу вбок
+        </p>
       )}
 
       <div className="sticky top-[52px] z-20 h-0" aria-hidden>
@@ -89,7 +102,7 @@ export function CompareTable({ data, people }: { data: CompareTableData; people:
                         <Image src={photoSrc(c.photo, 640)} alt="" fill className="object-cover" sizes="(max-width: 1024px) 50vw, 25vw" />
                       )}
                       <Link
-                        href={comparePath(rest, people)}
+                        href={comparePath(rest)}
                         replace
                         scroll={false}
                         onClick={() => removeCompareTours([c.id])}
@@ -127,9 +140,12 @@ export function CompareTable({ data, people }: { data: CompareTableData; people:
                         ? <Link href={columns[i].operatorHref ?? ''} className="block font-medium text-[var(--ocean)] underline underline-offset-2">{columns[i].operatorName}</Link>
                         : <span className="block font-medium">{columns[i].operatorName}</span>
                     )}
-                    {cell.items
+                    {/* Оператор — только имя: без «проверен платформой» и реквизитов. */}
+                    {r.key === 'operator' && columns[i].operatorName ? null : cell.items
                       ? <ul className="list-disc space-y-1 pl-4">{cell.items.map((x, k) => <li key={k}>{x}</li>)}</ul>
-                      : <span className="whitespace-pre-line">{cell.text}</span>}
+                      : cell.missing
+                        ? <span><span aria-hidden>{cell.text === '—' ? '—' : cell.text}</span><span className="sr-only">не записано</span></span>
+                        : <span className="whitespace-pre-line">{cell.text}</span>}
                   </div>
                 ))}
               </div>
@@ -137,6 +153,17 @@ export function CompareTable({ data, people }: { data: CompareTableData; people:
           </div>
         </div>
       </div>
+      {foldedCount > 0 && (
+        <button
+          type="button"
+          onClick={() => setMoreOpen((v) => !v)}
+          aria-expanded={moreOpen}
+          className="mt-3 inline-flex min-h-[44px] items-center text-sm font-medium text-[var(--accent)] underline underline-offset-2"
+        >
+          {moreOpen ? 'Свернуть: как попасть, программа и условия отмены' : 'Как попасть, программа и условия отмены ›'}
+        </button>
+      )}
+      <p className="mt-2 text-xs text-[var(--text-secondary)]">«—» значит, что данных в карточке тура нет. Условия подтверждает оператор.</p>
     </div>
   );
 }

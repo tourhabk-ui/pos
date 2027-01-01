@@ -6,7 +6,7 @@ import type { RouteClosure } from '@/lib/routes/closures';
 import { ClosureNotice } from '@/components/routes/ClosureNotice';
 import { seasonLabel } from '@/lib/routes/season-label';
 import { shownElevationGainM } from '@/lib/routes/elevation-gain-display';
-import { createElement, useState, useEffect, useCallback, useMemo, type ReactNode } from 'react';
+import { createElement, useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
@@ -48,6 +48,8 @@ import type { RouteTourPhoto } from '@/lib/routes/tour-photos';
 import { RecordModified } from '@/components/seo/RecordModified';
 import { planRouteMap, saveRouteMap, type RouteMapProgress } from '@/lib/offline/route-map-save';
 import { parseSavedMap, savedMapKey } from '@/lib/offline/saved-map';
+import { autoSaveRouteMap, SAVED_MAP_EVENT } from '@/lib/offline/auto-maps';
+import { RouteAutoMap } from '@/components/Offline/RouteAutoMap';
 import { probeCoverage } from '@/lib/offline/coverage';
 import { routeMapReadiness } from '@/lib/offline/route-map-readiness';
 import { checkRouteMapFreshness } from '@/lib/offline/map-freshness';
@@ -609,12 +611,17 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   const [dlProgress, setDlProgress] = useState<RouteMapProgress>({ done: 0, total: 0, unit: 'МБ' });
   /** Итог закачки словами: причина отказа, недокачанное или вес сохранённого. */
   const [dlNote, setDlNote] = useState<string | null>(null);
+  const [savedTick, setSavedTick] = useState(0);
+  /** Закачка кнопкой: пока она идёт, запись не перечитываем; missed — за это время карта легла сама. */
+  const manualDl = useRef({ run: 0, busy: false, missed: false });
   const regionPacks = useMemo(() => builtRegionPacks(mapPackBaseUrl), [mapPackBaseUrl]);
 
   // Карта уже в телефоне (с этой кнопки или с полевого экрана — запись одна).
   // Запись — заявление закачки; на месте ли карта сейчас, говорит проба
   // Cache Storage (#2558, #2789): неполная или вычищенная — «Повторить».
   useEffect(() => {
+    if (manualDl.current.busy) { manualDl.current.missed = true; return; }
+    const { run } = manualDl.current;
     let rec: ReturnType<typeof parseSavedMap> = null;
     try {
       rec = parseSavedMap(localStorage.getItem(savedMapKey(id)));
@@ -623,7 +630,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
     const saved = rec;
     let alive = true;
     const show = (coverage: Awaited<ReturnType<typeof probeCoverage>> | null) => {
-      if (!alive) return;
+      if (!alive || manualDl.current.run !== run) return;
       const r = routeMapReadiness(saved, coverage);
       setDlState(r.state === 'redo' ? 'error' : 'done');
       setDlNote(r.note);
@@ -635,12 +642,18 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
       // клетка), видно только со связью — по сегодняшнему плану (#2808,
       // lib/offline/map-freshness). Без связи строка выше остаётся как есть.
       const fresh = await checkRouteMapFreshness(id, regionPacks).catch(() => null);
-      if (!alive || !fresh || fresh.state !== 'behind') return;
+      if (!alive || manualDl.current.run !== run || !fresh || fresh.state !== 'behind') return;
       setDlState('error');
       setDlNote(fresh.note);
     });
     return () => { alive = false; };
-  }, [id, regionPacks]);
+  }, [id, regionPacks, savedTick]);
+  // Карта легла сама (#5022) — перечитать запись, не трогая идущую закачку.
+  useEffect(() => {
+    const bump = (e: Event) => { if ((e as CustomEvent).detail === id) setSavedTick((n) => n + 1); };
+    window.addEventListener(SAVED_MAP_EVENT, bump);
+    return () => window.removeEventListener(SAVED_MAP_EVENT, bump);
+  }, [id]);
 
   /**
    * «Скачать для похода» — свои пакеты карты тем же правилом, что полевой
@@ -650,17 +663,23 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
    */
   const downloadOfflineBundle = useCallback(async () => {
     if (dlState === 'downloading' || dlState === 'loading') return;
-    setDlState('loading');
-    setDlNote(null);
-    const planned = await planRouteMap(id, regionPacks);
-    if (!planned.ok) { setDlState('error'); setDlNote(planned.error); return; }
-    setDlState('downloading');
-    const saved = await saveRouteMap(id, planned.plan, setDlProgress);
-    if (!saved.ok) { setDlState('error'); setDlNote(saved.error); return; }
-    // Легло не всё — это не «готово»: запись есть, но кнопка зовёт повторить.
-    if (saved.warning) { setDlState('error'); setDlNote(saved.warning); return; }
-    setDlState('done');
-    setDlNote(`Карта маршрута в телефоне: ${saved.rec.mb} МБ`);
+    manualDl.current = { run: manualDl.current.run + 1, busy: true, missed: false };
+    try {
+      setDlState('loading');
+      setDlNote(null);
+      const planned = await planRouteMap(id, regionPacks);
+      if (!planned.ok) { setDlState('error'); setDlNote(planned.error); return; }
+      setDlState('downloading');
+      const saved = await saveRouteMap(id, planned.plan, setDlProgress);
+      if (!saved.ok) { setDlState('error'); setDlNote(saved.error); return; }
+      // Легло не всё — это не «готово»: запись есть, но кнопка зовёт повторить.
+      if (saved.warning) { setDlState('error'); setDlNote(saved.warning); return; }
+      setDlState('done');
+      setDlNote(`Карта маршрута в телефоне: ${saved.rec.mb} МБ`);
+    } finally {
+      manualDl.current.busy = false;
+      if (manualDl.current.missed) setSavedTick((n) => n + 1);
+    }
   }, [id, dlState, regionPacks]);
 
   const CACHE_KEY = `route_cache_${id}`;
@@ -719,8 +738,9 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
     if (!route) return;
     try { localStorage.setItem('active_trail_route_id', route.id); } catch { /* ignore */ }
     funnelBeacon('tool_route_start', route.id);
+    void autoSaveRouteMap(id, regionPacks); // само проверит, разрешено ли
     router.push('/planning?mode=trail');
-  }, [route, router]);
+  }, [route, router, id, regionPacks]);
 
   /**
    * Точки ПУТИ и места РЯДОМ — разные вещи, и с 874 это записано в данных.
@@ -1850,6 +1870,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                   {dlNote && (
                     <p className="text-xs" style={{ color: dlState === 'error' ? 'var(--danger)' : 'var(--text-muted)' }}>{dlNote}</p>
                   )}
+                  <RouteAutoMap routeId={id} regionPacks={regionPacks} />
                 </div>
               </section>
             )}

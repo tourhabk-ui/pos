@@ -1498,26 +1498,14 @@ withPg('витрина туров: снятый тур не в плане и н�
       expect(headIds(await cmp({ tours: `${tourIds[6]}, ${tourIds[0]}` }))).toEqual([tourIds[6], tourIds[0]]);
       expect(headIds(await cmp({ tours: `${tourIds[0]}, ${tourIds[6]}` }))).toEqual([tourIds[0], tourIds[6]]);
 
-      // Итог за людей — тем же расчётом и на ту же дату, что первая строка
-      // get_tour_availability с people; ступень цены делает его не равным
-      // base_price × 2.
-      const avail = await executeKuzmichTool('get_tour_availability', { tour: tourIds[4], people: '2' });
-      const firstSlot = /^- \d\d\.\d\d \((\d{4}-\d{2}-\d{2})\): [^\n]*итого за 2 чел\.: ([^\n]+ ₽)$/m.exec(avail);
-      expect(firstSlot, avail).not.toBeNull();
-      const { longDay } = await import('@/lib/tours/request-window');
+      // Число людей сравнение не учитывает (02.01.2027): итог на компанию и
+      // «мест хватит на N чел.» в ответе сравнения не называются — итог на
+      // компанию считает форма заявки и get_tour_availability.
       const priced = await cmp({ tours: `${tourIds[4]}, ${tourIds[0]}`, criteria: 'цена', people: '2' });
-      expect(priced).toContain(`- ID${tourIds[4]}: итого за 2 чел.: ${firstSlot![2]} — на ${longDay(firstSlot![1])} (первая дата, где мест хватит на 2 чел.)`);
-      const base4 = Number((await pool.query<{ p: string }>(`SELECT base_price::text AS p FROM operator_tours WHERE id::text = $1`, [tourIds[4]])).rows[0].p);
-      expect(firstSlot![2]).not.toBe(`${(base4 * 2).toLocaleString('ru-RU')} ₽`);
-      // Тур без календаря — на первую дату заявки, и это названо.
-      expect(priced).toMatch(new RegExp(`- ID${tourIds[0]}: итого за 2 чел\\.: 4\u00a0000 ₽ — на [^(]+\\(первая дата для заявки; расписания нет\\)`));
-      // Ревью 29.10: дата на группу — первая, где мест хватит на ВСЕХ. У Беты
-      // одна дата на 6 мест: семерым её нет, и итог на неё не считается.
+      expect(priced).toContain('Число людей сравнение не учитывает');
+      expect(priced).not.toMatch(/итого за \d+ чел|мест хватит|Цена за \d+ чел/);
       const seven = await cmp({ tours: `${tourIds[4]}, ${tourIds[0]}`, criteria: 'ближайшая дата, цена', people: '7' });
-      expect(seven).toContain(`- ID${tourIds[4]}: в пределах года нет даты, где мест хватит на 7 чел.`);
-      expect(seven).toContain(`- ID${tourIds[4]}: итог не посчитан: в пределах года нет даты, где мест хватит на 7 чел.`);
-      expect(seven).not.toMatch(new RegExp(`- ID${tourIds[4]}: [^\\n]*свободно 6`));
-      // Чего итог не включает — без «трансферы не включены»: у части туров он в цене.
+      expect(seven).not.toMatch(/\d+ чел\.|мест хватит|свободно \d/);
       expect(priced).not.toMatch(/трансфер/i);
 
       // «Не записано» вместо нуля и выдумки; проверка оператора — из partners.
@@ -1534,10 +1522,12 @@ withPg('витрина туров: снятый тур не в плане и н�
       expect(facts).not.toMatch(/лучш|дешевл|дороже|рекоменд|рейтинг|балл/i);
 
       // Витрина: черновик и удалённый не сравниваются и названы словами соседей.
-      const gate = await cmp({ tours: `${tourIds[0]}, ${id.unpublished}, ${id.deleted}, ${tourIds[3]}` });
-      expect(headIds(gate)).toEqual([tourIds[0], tourIds[3]]);
-      for (const h of [id.unpublished, id.deleted]) expect(gate).toContain(`Тур по запросу "${h}" не найден среди активных — в сравнение не взят.`);
-      expect(gate).not.toMatch(/W2PT тур (unpublished|deleted)/);
+      for (const h of [id.unpublished, id.deleted]) {
+        const gate = await cmp({ tours: `${tourIds[0]}, ${h}, ${tourIds[3]}` });
+        expect(headIds(gate)).toEqual([tourIds[0], tourIds[3]]);
+        expect(gate).toContain(`Тур по запросу "${h}" не найден среди активных — в сравнение не взят.`);
+        expect(gate).not.toMatch(/W2PT тур (unpublished|deleted)/);
+      }
       expect(await cmp({ tours: `${tourIds[0]}, ${id.inactive}` })).toMatch(/^Сравнивать нечего: на витрине из названных остался один тур/);
 
       // Неоднозначное имя — сравнения нет, номера туров разных компаний.

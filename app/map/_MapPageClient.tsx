@@ -19,6 +19,7 @@ import EmergencyAction, { EmergencyMiniAppLine } from '@/components/shared/Emerg
 import { AssistantButton } from '@/components/shared/AssistantButton';
 import { MarkerType, type MapMarkerGeometry } from '@/components/shared/leaflet-types';
 import { PLACE_KIND_COLOR } from '@/lib/map/place-marker-icons';
+import { placeReach } from '@/lib/map/place-reach';
 import { photoSrc } from '@/lib/images/variant';
 import { PLACE_GROUPS, placeMatchesFilter } from '@/lib/map/place-filter';
 import type { VedarMapPlaceHit, VedarMapQuake } from '@/components/shared/VedarMap';
@@ -26,7 +27,7 @@ import { useMapQuakes, MAP_QUAKE_HOURS } from '@/hooks/useMapQuakes';
 import { QuakeCard } from '@/components/map/QuakeCard';
 import { ProtectedAreaCard } from '@/components/map/ProtectedAreaCard';
 import { useProtectedAreas } from '@/hooks/use-protected-areas';
-import { protectedAreaAt, type ProtectedAreaInfo } from '@/lib/map/protected-areas';
+import { AREAS_GAPS_RU, protectedAreaAt, type ProtectedAreaInfo } from '@/lib/map/protected-areas';
 import { trackLine } from '@/lib/map/line-standard';
 import { builtRegionPacks } from '@/lib/map/field-base-map';
 import { resolvePackSource, BUILT_PACK_REGIONS, OVERVIEW_MIN_ZOOM } from '@/lib/map/pack-source';
@@ -817,10 +818,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     () => (found ? visibleListPlaces : inArea(beforeTours)).map((p) => ({ ...p, notice: p.restrictions?.[0] ?? p.parkClosure ?? null })),
     [found, visibleListPlaces, beforeTours, inArea],
   );
-  const distanceTo = useMemo(
-    () => (showMyLocation && userPos ? (p: MapPanelPlace) => haversineDistance(userPos.lat, userPos.lng, p.lat, p.lng) : null),
-    [showMyLocation, userPos],
-  );
+  const reach = useMemo(() => placeReach(showMyLocation ? userPos : null), [showMyLocation, userPos]);
 
   const categoryOptions = useMemo<MapCategoryOption[]>(() => {
     return LOCATION_FILTERS
@@ -891,14 +889,14 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     return {
       recent: recentPlaces.flatMap((r) => { const p = byId.get(r.id); return p ? [{ id: p.id, title: p.title }] : []; }),
       kinds: SEARCH_KINDS.map((k) => ({ ...k, count: countFor(k.id) })).filter((k) => k.count > 0),
-      near: distanceTo && allRoutes.map((place) => ({ place, m: distanceTo(place) })).sort((a, b) => a.m - b.m).slice(0, 3)
-        .map(({ place, m }) => ({ place, distance: formatDistanceLabel(m) })),
+      near: reach.fromMe ? allRoutes.map((place) => ({ place, m: reach.metres(place) })).sort((a, b) => a.m - b.m).slice(0, 3)
+        .map(({ place, m }) => ({ place, distance: formatDistanceLabel(m) })) : null,
       onPickRecent: (id) => { const p = byId.get(id); if (p) handlePickFound(p); },
       onRemoveRecent: (id) => setRecentPlaces(removeRecentPlace(readRecentPlaces(), id)),
       onPickKind: (id) => { handleSelectCategory(id); setSearchOpen(false); openMobileList(); },
       onPick: handlePickFound,
     };
-  }, [allRoutes, recentPlaces, countFor, distanceTo, handlePickFound, handleSelectCategory]);
+  }, [allRoutes, recentPlaces, countFor, reach, handlePickFound, handleSelectCategory]);
 
   const mobilePresets = useMemo(
     () => formatPresetLabels({ onRoute: countFor(ON_ROUTE_FILTER), all: allRoutes.length, loading }),
@@ -1022,7 +1020,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       categoryOptions={categoryOptions}
       onSelectPreset={handleSelectPreset}
       onSelectCategory={handleSelectCategory}
-      distanceTo={distanceTo}
+      reach={reach}
       onPick={handlePickFound}
       onClose={closeMobileList}
       size={listSize}
@@ -1098,14 +1096,24 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
           // левый угол под ним (ODbL требует, чтобы её было видно).
           topInset={offlineTopInset}
           attributionPosition="topleft"
+          // Границы заповедников: файл в прекэше, связь им не нужна (#5038).
+          protectedAreas={areasShown}
+          onMapClick={handleLandTap}
           // Плашка об отказе геолокации — над полосой фильтров.
           bottomInset={offlineBottomInset}
         />
         </MapErrorBoundary>
 
+        {/* Раскрыта панель 112 — правило входа ей не мешает. */}
+        {areaHit && areasShown && !showSos && (
+          <ProtectedAreaCard area={areaHit} asOf={areasShown.asOf} onClose={() => setAreaHit(null)} bottomPx={offlineBottomInset + 8} />
+        )}
+
         {/* Фильтры — снизу, поверх карты, крупные для перчаток */}
         <div ref={offlineBottomRef} className="absolute bottom-0 left-0 right-0 z-[500]">
           <div className="bg-black/60  border-t border-white/10 px-3 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            {/* Меню «Слои» без связи нет, а чего на слое не хватает, сказать надо. */}
+            {areasShown && <p className="text-xs leading-snug text-white mb-2">Пунктир — заповедники и парки. {AREAS_GAPS_RU}</p>}
             <div className="flex gap-2 overflow-x-auto scrollbar-hide pb-1">
               {!compact && allRoutes.length > 0 && (
                 <button
@@ -1659,7 +1667,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                   <MapSearchResults
                     query={searchQuery}
                     places={sheetPlaces}
-                    distanceTo={distanceTo}
+                    reach={reach}
                     search={search}
                     start={searchStart}
                     total={allRoutes.length}

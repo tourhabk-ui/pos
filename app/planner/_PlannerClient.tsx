@@ -120,6 +120,7 @@ import { DayPlanB } from './DayPlanB';
 import type { PrintPhoto } from '@/lib/planner/print-html';
 import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadContactVerify';
 import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
+import { PhoneInput } from '@/components/shared/PhoneInput';
 
 const LeafletMap = dynamic(() => import('@/components/shared/LeafletMap'), { ssr: false });
 
@@ -2876,7 +2877,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
         <input type="text" value={contactName} onChange={e => setContactName(e.target.value)}
           aria-label="Ваше имя" autoComplete="name"
           placeholder="Ваше имя" className="ds-input w-full text-sm" />
-        <input type="tel" value={contactPhone} onChange={e => setContactPhone(e.target.value)}
+        <PhoneInput type="tel" value={contactPhone} onChange={e => setContactPhone(e.target.value)}
           aria-label="Телефон" autoComplete="tel"
           placeholder="+7 900 000-00-00" className="ds-input w-full text-sm" />
         <textarea value={contactComment} onChange={e => setContactComment(e.target.value)}

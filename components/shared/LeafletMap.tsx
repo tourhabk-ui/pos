@@ -1,5 +1,7 @@
 'use client';
 
+import { TILES_MISSING_RU } from '@/lib/map/offline-map-words';
+import { watchTilesBack } from '@/lib/map/tiles-back';
 import { useEffect, useRef, useState } from 'react';
 import {
   type MapBaseLayer,
@@ -81,6 +83,8 @@ interface LeafletMapProps {
    * снизу, и встаёт выше.
    */
   bottomInset?: number;
+  /** Подложка не пришла ни с одного источника (true) или снова есть (false): экран, чьи панели закрывают карту, говорит об этом у себя. */
+  onTilesMissing?: (missing: boolean) => void;
   /**
    * Панель вызывающего, лежащая поверх ВЕРХА карты (легенда планировщика на
    * телефоне). Подгонка вида под маркеры оставляет её нижний край над
@@ -260,6 +264,7 @@ export default function LeafletMap({
   attributionPosition,
   topInset = 0,
   bottomInset = 0,
+  onTilesMissing,
   fitClearOf,
   focus = null,
   onMarkerClick,
@@ -287,6 +292,8 @@ export default function LeafletMap({
   const onQuakeClickRef = useRef(onQuakeClick);
   onQuakeClickRef.current = onQuakeClick;
   const tileLayerRef = useRef<unknown>(null);
+  /** Подложка пришла целиком: слой меняет и переключатель основы, поэтому ref. */
+  const tilesBackRef = useRef<(() => void) | null>(null);
   const overlaysDrawnRef = useRef<Array<{ remove: () => void }>>([]);
   const clusterVariantRef = useRef(clusterVariant);
   clusterVariantRef.current = clusterVariant;
@@ -416,6 +423,8 @@ export default function LeafletMap({
    * Положения точек читаются сразу после fitBounds, поэтому с панелью
    * подгонка без анимации: анимированный зум отдал бы прежний вид.
    */
+  const onTilesMissingRef = useRef(onTilesMissing);
+  useEffect(() => { onTilesMissingRef.current = onTilesMissing; });
   const bottomInsetRef = useRef(bottomInset);
   useEffect(() => { bottomInsetRef.current = bottomInset; });
   const fitViewRef = useRef((map: LMap, points: [number, number][]) => {
@@ -516,6 +525,20 @@ export default function LeafletMap({
     let userLocationWatchId: number | null = null;
     // Tile error overlay — вынесен наверх чтобы cleanup мог его удалить
     let errorOverlay: HTMLDivElement | null = null;
+    // Связь вернулась или карта пересоздаётся: слова и тёмный фон сняты вместе.
+    const clearTilesMissing = () => {
+      if (!errorOverlay) return;
+      if (errorOverlay.parentElement) errorOverlay.parentElement.style.background = '';
+      errorOverlay.remove();
+      errorOverlay = null;
+      onTilesMissingRef.current?.(false);
+    };
+    let tileErrors = 0;
+    tilesBackRef.current = () => {
+      if (!errorOverlay) return;
+      tileErrors = 0;
+      clearTilesMissing();
+    };
     // ResizeObserver — вынесен наверх, чтобы cleanup его отключил
     let resizeObserver: ResizeObserver | null = null;
 
@@ -675,7 +698,6 @@ export default function LeafletMap({
         'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
       ];
       let sourceIdx = 0;
-      let tileErrors = 0;
       const initialBase = baseLayerRef.current;
       const initialUrl =
         initialBase === 'relief' ? RELIEF_TILE_URL : TILE_URLS[0];
@@ -686,19 +708,25 @@ export default function LeafletMap({
       const tileLayer = L.tileLayer(initialUrl, {
         maxZoom: 17,
         attribution: initialAttrib,
-      }).addTo(map);
+      });
+      watchTilesBack(tileLayer, () => tilesBackRef.current?.());
+      tileLayer.addTo(map);
       tileLayerRef.current = tileLayer;
+      let sourceAnswered = false;
+      tileLayer.on('tileload', () => { sourceAnswered = true; });
       tileLayer.on('tileerror', () => {
         tileErrors++;
         if (tileErrors < 4) return;
-        // Есть ещё непробованный источник — молча переключаемся на него
-        if (sourceIdx < TILE_URLS.length - 1) {
+        // Есть ещё непробованный источник — молча переключаемся на него. Но не
+        // без связи и не с источника, от которого что-то пришло: смена адреса
+        // снимает все тайлы, и сохранённые в телефоне пропали бы с карты.
+        if (sourceIdx < TILE_URLS.length - 1 && !sourceAnswered && isNetworkOnline()) {
           sourceIdx++;
           tileErrors = 0;
           tileLayer.setUrl(TILE_URLS[sourceIdx]);
           return;
         }
-        // Все источники исчерпаны — оверлей о ТАЙЛАХ.
+        // Источники исчерпаны или менять их нельзя — оверлей о ТАЙЛАХ.
         //
         // Он говорит только о том, что знает сам: подложка не пришла, а
         // точки и линии рисуются не из неё. Про GPS здесь не сказано ни
@@ -717,16 +745,22 @@ export default function LeafletMap({
         console.error('[LeafletMap] init failed', { code: 'tile_unavailable' });
         if (!errorOverlay && containerRef.current) {
           errorOverlay = document.createElement('div');
+          // Плашка, а не пелена на всю карту (01.01): пелена закрывала на 82%
+          // те самые точки, линии и границы, про которые говорит «на месте».
+          // Чуть ниже середины: верх и низ карты заняты панелями экранов
+          // (легенда планера, приборы на маршруте), а в центре — «вы здесь».
+          errorOverlay.setAttribute('role', 'status');
+          errorOverlay.dataset.tilesMissing = '';
           errorOverlay.style.cssText =
-            'position:absolute;top:0;left:0;right:0;bottom:0;' +
-            'display:flex;align-items:center;justify-content:center;' +
-            'background:rgba(13,17,23,0.82);z-index:1000;border-radius:inherit;pointer-events:none;';
-          errorOverlay.innerHTML =
-            '<div style="text-align:center;padding:20px;color:#8b949e">' +
-            '<div style="font-size:13px;font-weight:700;color:#f0f6fc;margin-bottom:6px">Карта недоступна</div>' +
-            '<div style="font-size:12px;line-height:1.5">Подложка не загрузилась ни с одного источника.<br>Точки и линии маршрута остаются на месте — они не из тайлов.</div>' +
-            '</div>';
+            'position:absolute;left:12px;right:12px;top:calc(50% + 28px);margin:0 auto;width:fit-content;text-align:center;' +
+            'padding:4px 10px;border-radius:8px;font-size:12px;line-height:1.4;' +
+            'background:rgba(13,17,23,0.92);color:#f0f6fc;z-index:1000;pointer-events:none;';
+          errorOverlay.textContent = TILES_MISSING_RU;
+          onTilesMissingRef.current?.(true);
           containerRef.current.style.position = 'relative';
+          // Фон без тайлов — тёмный: на сером #ddd Leaflet стеклянные панели
+          // экранов не читались. Он ПОД точками и линиями, не поверх.
+          containerRef.current.style.background = '#2A3642';
           containerRef.current.appendChild(errorOverlay);
         }
       });
@@ -991,10 +1025,7 @@ export default function LeafletMap({
         resizeObserver.disconnect();
         resizeObserver = null;
       }
-      if (errorOverlay) {
-        errorOverlay.remove();
-        errorOverlay = null;
-      }
+      clearTilesMissing();
       if (mapRef.current) {
         // Запоминаем вид ДО разрушения — следующий прогон эффекта решит,
         // восстанавливать его (ремонт из-за маркеров) или взять из пропов
@@ -1322,7 +1353,9 @@ export default function LeafletMap({
         maxZoom: opts.maxZoom,
         ...(opts.maxNativeZoom ? { maxNativeZoom: opts.maxNativeZoom } : {}),
         attribution: attribution !== false ? opts.attributionHtml : '',
-      }).addTo(map);
+      });
+      watchTilesBack(nextLayer, () => tilesBackRef.current?.());
+      nextLayer.addTo(map);
       tileLayerRef.current = nextLayer;
 
       if (opts.isSatellite) {
@@ -1414,6 +1447,11 @@ export default function LeafletMap({
 
     if (protectedAreas) {
       // Линия и заливка не ловят палец: тап по земле решает страница, тап по метке — метка.
+      // Светлая подложка под пунктиром: без тайлов фон чёрный, и один тёмно-зелёный на нём не виден.
+      drawn.push(L.geoJSON(protectedAreas as never, {
+        interactive: false,
+        style: { color: '#FFFFFF', weight: 4, opacity: 0.75, fill: false },
+      }).addTo(map));
       const areas = L.geoJSON(protectedAreas as never, {
         interactive: false,
         style: { color: PROTECTED_AREAS_COLOR, weight: 1.5, dashArray: '6 4', fillColor: PROTECTED_AREAS_COLOR, fillOpacity: 0.08 },

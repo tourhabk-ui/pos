@@ -10,7 +10,8 @@ import { Sparkles } from 'lucide-react';
 import { matchedParts, type QueryReading } from '@/lib/map/place-search';
 import type { MapSearchState } from '@/components/map/MapDesktopPanel';
 import type { SheetPlace } from '@/components/map/MobilePlacesSheet';
-import { buildKuzmichAreaHref, formatDistanceLabel, mapCategoryLabel } from '@/lib/map/v2-helpers';
+import type { PlaceReach } from '@/lib/map/place-reach';
+import { buildKuzmichAreaHref, mapCategoryLabel } from '@/lib/map/v2-helpers';
 import { placeToursShort } from '@/lib/places/place-tours-line';
 
 const TYPED_IN: Record<'en' | 'ru', string> = { en: 'английской', ru: 'русской' };
@@ -65,7 +66,7 @@ export function FoundTitle({ title, foundAs, query }: { title: string; foundAs?:
 }
 
 /** Вид места и записанные о нём факты одной строкой, ниже — предупреждение. */
-export function PlaceFacts({ place, metres }: { place: SheetPlace; metres: number | null }) {
+export function PlaceFacts({ place, reach }: { place: SheetPlace; reach: PlaceReach }) {
   return (
     <>
       <span className="block text-xs text-[var(--text-muted)]">
@@ -73,9 +74,11 @@ export function PlaceFacts({ place, metres }: { place: SheetPlace; metres: numbe
           mapCategoryLabel(place.locationType),
           place.onRoute ? 'есть маршрут' : null,
           placeToursShort(place.placeTours),
-          metres === null ? null : formatDistanceLabel(metres),
+          reach.fromMe ? reach.label(place) : null,
         ].filter(Boolean).join(' · ')}
       </span>
+      {/* От города — длиннее: своей строкой, чтобы не рвалось посередине. */}
+      {!reach.fromMe && <span className="block text-xs text-[var(--text-muted)] tabular-nums">{reach.label(place)}</span>}
       {place.notice && <span className="block text-xs font-semibold text-[var(--warning)]">{place.notice}</span>}
     </>
   );

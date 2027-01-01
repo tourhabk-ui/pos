@@ -11,12 +11,13 @@ import { comparisonLine, type CompareRow } from '@/lib/tours/compare-render';
 import { operatorPagePath } from '@/lib/operators/page-link';
 import { tourPath } from '@/lib/tours/tour-url';
 
-/** Больше стольких людей итог не считается — тот же предел, что у инструмента. */
-export const COMPARE_MAX_PEOPLE = 30;
-
-/** Адрес сравнения: туры в порядке выбора. */
-export function comparePath(ids: readonly number[], people: number | null = null): string {
-  return `/catalog/compare?ids=${ids.join(',')}${people ? `&people=${people}` : ''}`;
+/**
+ * Адрес сравнения: туры в порядке выбора. Числа людей в адресе нет: размер
+ * группы и итог на компанию в браузере не показываются — итог считается
+ * только в форме заявки.
+ */
+export function comparePath(ids: readonly number[]): string {
+  return `/catalog/compare?ids=${ids.join(',')}`;
 }
 
 type Param = string | string[] | undefined;
@@ -30,20 +31,17 @@ export function parseCompareIds(raw: Param): { ids: number[]; extra: number } {
   return { ids: all.slice(0, COMPARE_MAX_TOURS), extra: Math.max(0, all.length - COMPARE_MAX_TOURS) };
 }
 
-export function parseComparePeople(raw: Param): number | null {
-  const s = first(raw).trim();
-  const n = /^\d{1,2}$/.test(s) ? Number(s) : 0;
-  return n >= 1 && n <= COMPARE_MAX_PEOPLE ? n : null;
-}
-
 /**
  * Строки страницы. Строки «Группа» нет: размер группы на страницах тура не
  * показывается (правило владельца 07.11 и 04.12).
  */
 export const COMPARE_PAGE_LINES: readonly Criterion[] = [
-  'price', 'nearest_date', 'duration', 'difficulty', 'season', 'included', 'not_included',
-  'pickup', 'program', 'cancellation', 'operator',
+  'price', 'duration', 'nearest_date', 'difficulty', 'season', 'included', 'not_included', 'operator',
+  'pickup', 'program', 'cancellation',
 ];
+
+/** Строки под раскрытием «Как попасть, программа и условия отмены». */
+export const COMPARE_FOLDED_LINES: readonly Criterion[] = ['pickup', 'program', 'cancellation'];
 
 export interface CompareColumn {
   id: number;
@@ -80,7 +78,7 @@ export interface CompareTableData {
 
 export function compareTable(
   rows: readonly CompareRow[],
-  opts: { people: number | null; today: string; photos: ReadonlyMap<number, string> },
+  opts: { today: string; photos: ReadonlyMap<number, string> },
 ): CompareTableData {
   return {
     columns: rows.map(({ facts: f }) => ({
@@ -92,13 +90,16 @@ export function compareTable(
       operatorHref: operatorPagePath({ slug: f.operator_slug, is_public: f.operator_public }),
     })),
     rows: COMPARE_PAGE_LINES.map((criterion) => {
-      const l = comparisonLine(criterion, { rows, people: opts.people, today: opts.today, base: '' });
-      const words = l.cells.map(({ cell }) => cell.page ?? cell.text);
+      // Число людей странице не передаётся никогда: итог на компанию — только в форме заявки.
+      const l = comparisonLine(criterion, { rows, people: null, today: opts.today, base: '' });
+      // Нет данных — «—»; слова «не записано» остаются для скринридера (в таблице).
+      const words = l.cells.map(({ cell }) => (cell.key === null ? '—' : cell.page ?? cell.text));
       const sameKey = l.cells.every((c) => c.cell.key !== null) && new Set(l.cells.map((c) => c.cell.key)).size === 1;
       const same = sameKey && new Set(words).size === 1;
       return {
         key: criterion,
-        heading: l.pageHeading ?? l.heading,
+        // На странице оператор — только имя, поэтому и заголовок без «и проверка».
+        heading: criterion === 'operator' ? 'Оператор' : criterion === 'nearest_date' ? 'Ближайшая дата' : l.pageHeading ?? l.heading,
         // Итог один, а дата или цена тура рядом с ним разные: «одинаково» было бы неправдой.
         mark: sameKey && !same ? null : l.pageMark,
         note: l.pageNote ?? null,

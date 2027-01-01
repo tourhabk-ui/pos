@@ -25,6 +25,7 @@ import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
 import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
 import { CHARTER_REQUEST_FORM_TOOL, toolParam } from '@/lib/webmcp/form-attrs';
 import { useWebMcpFormSync } from '@/hooks/use-webmcp-form-sync';
+import { PhoneInput } from '@/components/shared/PhoneInput';
 
 /** Своё направление вместо строки прайса. */
 const OTHER = '__other__';
@@ -315,7 +316,7 @@ export function CharterRequestForm({ carrierSlug, carrierName, destinations, ini
         </div>
         <div>
           <label htmlFor="charter-phone" className="ds-label">Телефон</label>
-          <input id="charter-phone" name="phone" {...toolParam('Телефон для связи, например +7 900 000 00 00')} type="tel" inputMode="tel" autoComplete="tel" placeholder="+7" className="ds-input w-full"
+          <PhoneInput id="charter-phone" name="phone" {...toolParam('Телефон для связи, например +7 900 000 00 00')} type="tel" inputMode="tel" autoComplete="tel" placeholder="+7" className="ds-input w-full"
             value={phone} onChange={(e) => setPhone(e.target.value)} maxLength={30} required
             aria-invalid={invalid('phone') || undefined} />
         </div>

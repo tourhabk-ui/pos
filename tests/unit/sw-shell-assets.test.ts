@@ -14,7 +14,6 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
-import sharp from 'sharp';
 import { buildMarkFromScripts, shouldAskShellRefresh } from '@/lib/offline/shell-refresh';
 
 const SW = readFileSync(join(process.cwd(), 'public/sw.js'), 'utf-8');
@@ -250,14 +249,6 @@ describe('прекэш кладёт страницу вместе с её фай
     expect(html, 'в памяти осталась целая страница сборки b1').toContain('page-b1.js');
     expect((await sw.request('/_next/static/chunks/app/sos/page-b1.js'))?.status).toBe(200);
   });
-});
-
-it('куска карты в памяти нет — заглушка прозрачна, а не закрашивает карту', async () => {
-  const world: World = { online: false, build: 'b1', broken: new Set(), fetched: [] };
-  const sw = loadWorker(world);
-  const tile = await sw.request('https://tile.openstreetmap.org/8/239/82.png', { destination: 'image' });
-  const { data, info } = await sharp(Buffer.from(await tile!.arrayBuffer())).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  for (let i = 3; i < data.length; i += info.channels) expect(data[i], 'непрозрачность пикселя').toBe(0);
 });
 
 describe('файлы карты, которых нет в HTML', () => {

@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import {
   ChevronLeft, ChevronRight, Users, Clock, Star,
-  CheckCircle, X, SlidersHorizontal, CalendarDays,
+  X, SlidersHorizontal, CalendarDays,
   CloudLightning, TrendingDown, Zap, AlertTriangle,
 } from 'lucide-react';
 import { kamchatkaTodayIso } from '@/lib/booking/date-param';
@@ -37,7 +37,6 @@ interface Tour {
   priceUnit?: string | null;
   durationHours: number | null;
   durationType: string | null;
-  /**
   /** Слова о наличии мест вместо чисел. null — дату открыл Ведар (метка 1543). */
   availabilityLevel?: 'none' | 'low' | 'available' | 'many' | null;
   vedarSeats?: { tag: string; dateNote: string } | null;
@@ -47,7 +46,6 @@ interface Tour {
   operator: {
     id: string;
     name: string;
-    verified: boolean;
     /** Оценка — только при отзывах (publicRating); нет отзывов — null. */
     rating: number | null;
     reviewCount?: number | null;
@@ -113,13 +111,6 @@ function dayBg(tourCount: number, selected: boolean): string {
   return 'color-mix(in srgb, var(--accent) 30%, transparent)';
 }
 
-function slotsBadge(level: NonNullable<Tour['availabilityLevel']>) {
-  if (level === 'none') return { color: 'var(--danger)', label: 'Нет мест' };
-  if (level === 'low') return { color: 'var(--danger)',  label: 'Мало мест' };
-  if (level === 'available')  return { color: 'var(--warning)', label: 'Есть места' };
-  return               { color: 'var(--success)',    label: 'Много мест' };
-}
-
 // ─── Tour Card ────────────────────────────────────────────────────────────────
 
 function TourCard({
@@ -129,11 +120,9 @@ function TourCard({
   selectedDate: string;
   onBook: (tour: Tour) => void;
 }) {
-  // Дату открыл Ведар: ни числа мест, ни «Мало/Много мест» — оператор этих
+  // Дату открыл Ведар: о наличии мест утверждения нет — оператор этих
   // мест не подтверждал.
-  const badge   = tour.availabilityLevel && !tour.vedarSeats
-    ? slotsBadge(tour.availabilityLevel)
-    : null;
+  const availability = tour.availabilityLevel && !tour.vedarSeats ? tour.availabilityLevel : null;
   const weather = tour.weatherStatus === 'alert';
 
   return (
@@ -168,18 +157,27 @@ function TourCard({
 
       {/* Мета */}
       <div className="flex items-center gap-3 text-xs flex-wrap" style={{ color: 'var(--text-secondary)' }}>
-        {tour.durationHours && (
-          <span className="flex items-center gap-1">
-            <Clock className="w-3 h-3" />
-            {formatDuration(tour.durationHours, tour.durationType)}
+        <div data-calendar-meta className="flex items-center gap-3 flex-nowrap whitespace-nowrap shrink-0 empty:hidden">
+          {tour.durationHours && (
+            <span className="flex items-center gap-1 shrink-0">
+              <Clock className="w-3 h-3 shrink-0" />
+              {formatDuration(tour.durationHours, tour.durationType)}
+            </span>
+          )}
+          {availability && (
+            <span className="flex items-center gap-1 shrink-0"
+              style={{ color: availability === 'none' ? 'var(--danger)' : 'var(--success)' }}>
+              <Users className="w-3 h-3 shrink-0" />
+              {availability === 'none' ? 'Нет мест' : 'Есть места'}
+            </span>
+          )}
+        </div>
+        {!availability && tour.vedarSeats?.tag && (
+          <span data-vedar-seats className="flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
+            <Users className="w-3 h-3 shrink-0" />
+            {tour.vedarSeats.tag}
           </span>
         )}
-        <span className="flex items-center gap-1">
-          <Users className="w-3 h-3" />
-          {badge
-            ? <span style={{ color: badge.color }}>{tour.availabilityLevel === 'none' ? 'Нет мест' : 'Есть места'}</span>
-            : <span data-vedar-seats style={{ color: 'var(--text-muted)' }}>{tour.vedarSeats?.tag ?? ''}</span>}
-        </span>
         {weather && (
           <span className="flex items-center gap-1" style={{ color: 'var(--warning)' }}>
             <CloudLightning className="w-3 h-3" />
@@ -189,33 +187,22 @@ function TourCard({
       </div>
 
       {/* Оператор */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-1.5">
-          <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            <OperatorNameLink name={tour.operator.name} slug={tour.operator.slug} isPublic={tour.operator.isPublic} />
-          </span>
-          {tour.operator.verified && (
-            <CheckCircle className="w-3 h-3" style={{ color: 'var(--success)' }} />
-          )}
-          {/* Оценка — только с отзывами и с их числом рядом (§4.0): «★ 0.0» без
-              единого отзыва стоял здесь до 16.11. */}
-          {tour.operator.rating !== null && (tour.operator.reviewCount ?? 0) > 0 && (
-            <div className="flex items-center gap-0.5">
-              <Star className="w-3 h-3 fill-[var(--warning)] text-[var(--warning)]" />
-              <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                {tour.operator.rating.toFixed(1)}
-              </span>
-              <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                · {reviewsWord(tour.operator.reviewCount ?? 0)}
-              </span>
-            </div>
-          )}
+      <div data-calendar-operator className="flex items-center justify-between gap-2">
+        <div className="flex-1 min-w-0 text-xs whitespace-normal break-words" style={{ color: 'var(--text-muted)', overflowWrap: 'anywhere' }}>
+          <OperatorNameLink name={tour.operator.name} slug={tour.operator.slug} isPublic={tour.operator.isPublic} />
         </div>
-        {badge && (
-          <span className="text-xs px-2 py-0.5 rounded-full font-medium"
-            style={{ background: `color-mix(in srgb, ${badge.color} 12%, transparent)`, color: badge.color }}>
-            {badge.label}
-          </span>
+        {/* Оценка — только с отзывами и с их числом рядом (§4.0): «★ 0.0» без
+            единого отзыва стоял здесь до 16.11. */}
+        {tour.operator.rating !== null && (tour.operator.reviewCount ?? 0) > 0 && (
+          <div data-calendar-rating className="flex items-center gap-0.5 shrink-0" style={{ whiteSpace: 'nowrap' }}>
+            <Star className="w-3 h-3 shrink-0 fill-[var(--warning)] text-[var(--warning)]" />
+            <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+              {tour.operator.rating.toFixed(1)}
+            </span>
+            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              · {reviewsWord(tour.operator.reviewCount ?? 0)}
+            </span>
+          </div>
         )}
       </div>
 

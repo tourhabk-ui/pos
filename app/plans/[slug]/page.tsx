@@ -333,6 +333,16 @@ export default async function PlanPresetPage({ params }: PageProps) {
                   .
                 </p>
               )}
+              {/* SEO-GEO №78: ссылка с зимнего плана на статью о зиме. */}
+              {preset.slug === 'kamchatka-zimoy' && (
+                <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+                  Погода зимой и чем заняться — в статье{' '}
+                  <Link href="/articles/zima" className="underline" style={{ color: 'var(--ocean)' }}>
+                    «Зима на Камчатке: погода и чем заняться»
+                  </Link>
+                  .
+                </p>
+              )}
               {/* План Сыщика 14.12: обратная ссылка на новую страницу «Камчатка за 3 дня зимой». */}
               {preset.slug === 'kamchatka-zimoy' && (
                 <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>

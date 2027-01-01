@@ -162,7 +162,7 @@ describe('загрузка табло', () => {
     });
     const board = await loadPkcBoard(NOW, fetchImpl as unknown as typeof fetch);
     expect(board.departures).toEqual({ kind: 'failed', reason: 'сайт аэропорта ответил HTTP 503' });
-    expect(board.arrivals.kind === 'failed' && board.arrivals.reason).toMatch(/не ответил \(timeout\)/);
+    expect(board.arrivals).toEqual({ kind: 'failed', reason: 'сайт аэропорта не ответил' });
     // Отказ помнится минуту, не три.
     await loadPkcBoard(new Date(NOW.getTime() + 90_000), fetchImpl as unknown as typeof fetch);
     expect(fetchImpl).toHaveBeenCalledTimes(4);

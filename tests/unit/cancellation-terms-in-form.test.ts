@@ -78,10 +78,10 @@ describe('строка доходит до формы', () => {
     expect(q).toContain('ot.cancellation_free_days, ot.cancellation_late_refund_percent');
   });
   it('карточка передаёт их в форму, форма рисует строку под итогом', () => {
-    expect(read('app/catalog/tours/[id]/_TourDetailClient.tsx')).toContain('cancellationTerms={{');
+    expect(read('app/catalog/tours/[id]/_TourDetailClient.tsx')).toContain('cancellationFacts={{');
     // Что именно форма рисует — рендером: tests/unit/booking-form-p2.test.tsx.
     // Здесь запрет: мимо правила формы строку возврата форма не зовёт (#3347).
-    const form = read('components/marketplace/BookingFormClient.tsx');
+    const form = read('components/marketplace/TourRequestFormV3.tsx');
     expect(form).not.toMatch(/cancellationTermsLine\(/);
   });
   it('после отправки турист знает, что будет при молчании оператора', () => {

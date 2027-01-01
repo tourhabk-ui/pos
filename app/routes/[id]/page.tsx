@@ -8,7 +8,7 @@ import RouteDetailClient, { type RouteDetail } from './_RouteDetailClient';
 import { loadRouteDetail, logQueryFailure } from '@/lib/routes/route-detail';
 import { publicRouteDetail } from '@/lib/routes/public-route-detail';
 import { relatedRoutesFor, type RelatedRoute } from '@/lib/routes/related';
-import { MAP_PACK_BASE_URL_ENV } from '@/lib/map/pack-source';
+import { savedMapPackBase } from '@/lib/map/saved-pack-base';
 import { CATEGORY_PAGES } from '@/lib/routes/category-meta';
 import CategoryPage from '@/components/routes/CategoryPage';
 import { query } from '@/lib/database';
@@ -604,7 +604,7 @@ export default async function RouteOrCategoryPage({ params }: Props) {
         id={route.id}
         initialRoute={initialRoute}
         initialRelated={initialRelated}
-        mapPackBaseUrl={process.env[MAP_PACK_BASE_URL_ENV] || null}
+        mapPackBaseUrl={savedMapPackBase()}
         closure={await closureWithNow(routeClosure(route.slug))}
         summary={{
           title: route.title,

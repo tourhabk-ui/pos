@@ -24,10 +24,15 @@ import {
   appendDatesToSpecialRequests,
 } from '@/lib/tours/multi-dates';
 import { TourDateProvider, useTourDate } from '@/components/tours/TourDateContext';
-import TourDatesCompact from '@/components/tours/TourDatesCompact';
 import BookingFormClient from '@/components/marketplace/BookingFormClient';
 import AvailabilityCalendar from '@/components/routes/AvailabilityCalendar';
 import type { CompactDates } from '@/lib/tours/compact-dates';
+
+
+function DateToggles({ dates }: { dates: string[] }) {
+  const ctx = useTourDate();
+  return <div>{dates.map((d) => <button key={d} type="button" aria-label={`toggle ${d}`} onClick={() => ctx?.toggle(d)}>{d}</button>)}</div>;
+}
 
 const NOW_2026 = Date.parse('2026-12-25T10:00:00Z');
 const NEAR: CompactDates = {
@@ -200,47 +205,6 @@ function ContextProbe() {
 }
 
 describe('UI: мультивыбор чипов, календаря и пересчёт в форме заявки', () => {
-  it('SSR-ссылки ?date=…#booking не сломаны и чисел мест в HTML нет', () => {
-    const html = renderToStaticMarkup(
-      <TourDatesCompact data={NEAR} basePath="/catalog/tours/test" tourId={7} tourTitle="Тест" variant="m" priceUnit="per_day_per_person" basePrice={10000} />,
-    );
-    expect(html).toContain('/catalog/tours/test?date=2026-12-26#booking');
-    expect(html).not.toMatch(/осталось|мест[ао]?\b|свободн\w+ мест|группы|человек/i);
-  });
-
-  it('клик по нескольким чипам выделяет все выбранные, «Сбросить» очищает', () => {
-    render(
-      <TourDateProvider>
-        <TourDatesCompact data={NEAR} basePath="/x" tourId={7} tourTitle="Рыбалка" variant="m" priceUnit="per_day_per_person" basePrice={10000} />
-        <ContextProbe />
-      </TourDateProvider>,
-    );
-
-    const c1 = screen.getByLabelText('27 декабря 2026, воскресенье');
-    const c2 = screen.getByLabelText('28 декабря 2026, понедельник');
-    const c3 = screen.getByLabelText('29 декабря 2026, вторник');
-
-    fireEvent.click(c1);
-    fireEvent.click(c3);
-    fireEvent.click(c2);
-
-    expect(c1.getAttribute('aria-current')).toBe('true');
-    expect(c2.getAttribute('aria-current')).toBe('true');
-    expect(c3.getAttribute('aria-current')).toBe('true');
-    expect(screen.getByTestId('ctx').textContent).toBe('2026-12-27|2026-12-27,2026-12-28,2026-12-29');
-    expect(screen.getByTestId('selected-date-card').textContent).toContain('Выбранные даты');
-    expect(screen.getByTestId('multi-date-hint').textContent).toContain('30');
-
-    // Повторный клик снимает одну дату
-    fireEvent.click(c2);
-    expect(c2.getAttribute('aria-current')).toBeNull();
-    expect(screen.getByTestId('ctx').textContent).toBe('2026-12-27|2026-12-27,2026-12-29');
-
-    // Сбросить очищает все даты
-    fireEvent.click(screen.getByText('Сбросить'));
-    expect(screen.getByTestId('ctx').textContent).toBe('|');
-  });
-
   it('AvailabilityCalendar в режиме мультивыбора (values + onDateToggle) подсвечивает несколько дней', async () => {
     const toggled: string[] = [];
     const offers = [{ tourId: 7, tourName: 'Тест', nextDeparture: null, nextSlots: null }];
@@ -266,14 +230,14 @@ describe('UI: мультивыбор чипов, календаря и пере�
   it('BookingFormClient суммирует дни для per_day_per_person и шлёт первую дату + список в special_requests', async () => {
     render(
       <TourDateProvider>
-        <TourDatesCompact data={NEAR} basePath="/x" tourId={7} tourTitle="Рыбалка" variant="m" priceUnit="per_day_per_person" basePrice={10000} />
+        <DateToggles dates={['2026-12-27', '2026-12-28', '2026-12-29']} />
         <BookingFormClient datesAbove tourId={7} basePrice={10000} priceUnit="per_day_per_person" tourTitle="Рыбалка" />
       </TourDateProvider>,
     );
 
-    fireEvent.click(screen.getByLabelText('27 декабря 2026, воскресенье'));
-    fireEvent.click(screen.getByLabelText('28 декабря 2026, понедельник'));
-    fireEvent.click(screen.getByLabelText('29 декабря 2026, вторник'));
+    fireEvent.click(screen.getByLabelText('toggle 2026-12-27'));
+    fireEvent.click(screen.getByLabelText('toggle 2026-12-28'));
+    fireEvent.click(screen.getByLabelText('toggle 2026-12-29'));
 
     await act(async () => { await Promise.resolve(); });
 
@@ -290,17 +254,16 @@ describe('UI: мультивыбор чипов, календаря и пере�
   it('BookingFormClient для per_person не умножает цену на число выбранных дат', async () => {
     render(
       <TourDateProvider>
-        <TourDatesCompact data={NEAR} basePath="/x" tourId={8} tourTitle="Горелый" variant="m" priceUnit="per_person" basePrice={15000} />
+        <DateToggles dates={['2026-12-27', '2026-12-29']} />
         <BookingFormClient datesAbove tourId={8} basePrice={15000} priceUnit="per_person" tourTitle="Горелый" />
       </TourDateProvider>,
     );
 
-    fireEvent.click(screen.getByLabelText('27 декабря 2026, воскресенье'));
-    fireEvent.click(screen.getByLabelText('29 декабря 2026, вторник'));
+    fireEvent.click(screen.getByLabelText('toggle 2026-12-27'));
+    fireEvent.click(screen.getByLabelText('toggle 2026-12-29'));
 
     await act(async () => { await Promise.resolve(); });
 
-    expect(screen.getByTestId('multi-date-hint').textContent).toContain('оператор подтвердит одну подходящую');
     expect(screen.getByTestId('booking-multi-dates-note').textContent).toContain('одну подходящую дату из 2');
     // Цена не умножилась на 2 (fetch mock /price вернул 10000 за 1 тур, базовая 15000 — не 30000)
     expect(screen.getByTestId('booking-total').textContent).not.toContain('30');

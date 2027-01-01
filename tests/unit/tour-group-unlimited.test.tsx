@@ -49,17 +49,18 @@ describe('карточка тура: размера группы нет (сло�
     expect(within(container).queryByText('Группа')).toBeNull();
     expect(container.textContent).not.toMatch(/Группа:|Группа не ограничена|одна заявка на сайте|до \d+ чел/);
     expect(container.textContent).not.toContain('Больше 12 человек');
-    // Счётчик формы — общий потолок для всех туров, а не предел этого тура.
-    const select = container.querySelector('#booking-participants') as HTMLSelectElement;
-    expect(select.options).toHaveLength(12);
-    expect(container.textContent).toContain('Нужно больше мест, чем в списке, — напишите об этом в пожеланиях, оператор ответит.');
+    // Степпер v3 без потолка и без предела группы этого тура (#5012).
+    const people = container.querySelector('#booking-participants');
+    expect(people).not.toBeNull();
+    expect(people?.tagName).toBe('OUTPUT');
+    expect(container.querySelector('#booking-participants option')).toBeNull();
   });
 
   it('даже если поля группы попали в пропсы, они не печатаются', () => {
     const leaked = { ...TOUR, max_participants: 7, min_participants: 3, group_size_unlimited: true } as unknown as typeof TOUR;
     const { container } = render(<TourDetailClient tour={leaked} reviews={[]} />);
     expect(container.textContent).not.toMatch(/не ограничена|3–7|до 7/);
-    expect((container.querySelector('#booking-participants') as HTMLSelectElement).options).toHaveLength(12);
+    expect(container.querySelector('#booking-participants')?.textContent).toBe('1 чел.');
   });
 
   it('надпись «Проверен платформой» с карточки снята — даже у проверенного оператора', () => {
