@@ -76,7 +76,7 @@ describe('блок высот', () => {
 
 const ROUTE = '66666666-6666-4666-8666-666666666666';
 describe('экран «На маршруте»', () => {
-  let emit: (lat: number, offM?: number) => void = () => undefined;
+  let emit: (lat: number, offM?: number, accuracy?: number) => void = () => undefined;
   async function open(fetcher: () => Promise<Response>) {
     vi.resetModules();
     vi.useFakeTimers({ shouldAdvanceTime: true });
@@ -86,7 +86,7 @@ describe('экран «На маршруте»', () => {
     Object.defineProperty(navigator, 'geolocation', { configurable: true, value: {
       getCurrentPosition: () => undefined,
       watchPosition: (ok: (p: unknown) => void) => {
-        emit = (lat, offM = 0) => ok({ timestamp: Date.now(), coords: { latitude: lat, longitude: LNG + offM / 67_000, accuracy: 8, altitude: null, altitudeAccuracy: null, heading: null, speed: null } });
+        emit = (lat, offM = 0, accuracy = 8) => ok({ timestamp: Date.now(), coords: { latitude: lat, longitude: LNG + offM / 67_000, accuracy, altitude: null, altitudeAccuracy: null, heading: null, speed: null } });
         return 1;
       },
       clearWatch: () => undefined,
@@ -95,11 +95,11 @@ describe('экран «На маршруте»', () => {
     render(<PlanningClient />);
     await screen.findAllByText('Тропа', {}, { timeout: 10_000 });
   }
-  const at = async (lat: number, offM = 0) => { await act(async () => { emit(lat, offM); await vi.advanceTimersByTimeAsync(3000); }); };
-  const online = async (reliable = true) => new Response(JSON.stringify({ success: true, data: {
+  const at = async (lat: number, offM = 0, accuracy = 8) => { await act(async () => { emit(lat, offM, accuracy); await vi.advanceTimersByTimeAsync(3000); }); };
+  const online = async (reliable = true, waypoints = [{ lat: 53.02, lng: LNG, position: 1, placeName: 'Вершина', linkKind: 'waypoint' }]) => new Response(JSON.stringify({ success: true, data: {
     title: 'Тропа', track: LINE, track_dm: DM, geometrySource: 'osm',
     relief: { reliable, ascentM: 300, descentM: 100, points: RELIEF.points, elevationSource: null },
-    waypoints: [{ lat: 53.02, lng: LNG, position: 1, placeName: 'Вершина', linkKind: 'waypoint' }],
+    waypoints,
   } }));
 
   beforeEach(() => { localStorage.clear(); window.history.replaceState(null, '', '/planning?mode=trail'); });
@@ -116,6 +116,25 @@ describe('экран «На маршруте»', () => {
     await at(53.005, 900);
     expect(text()).toContain('Весь путь↑ 300 м');
     expect(text()).not.toContain('От вас до конца');
+  });
+
+  it('грубый GPS после точного — отметки нет, хотя «на линии» ещё помнится', { timeout: 30_000 }, async () => {
+    await open(() => online());
+    await at(53.005);
+    expect(text()).toContain('От вас до конца');
+    await at(53.012, 0, 120);
+    expect(text()).not.toContain('От вас до конца');
+    expect(document.querySelector('[data-relief-here]')).toBeNull();
+  });
+
+  it('следующая точка у конца линии, но не последняя — подъём до неё остаётся', { timeout: 30_000 }, async () => {
+    await open(() => online(true, [
+      { lat: 53.019, lng: LNG, position: 1, placeName: 'Вершина', linkKind: 'waypoint' },
+      { lat: 53.02, lng: LNG, position: 2, placeName: 'Озеро', linkKind: 'waypoint' },
+    ]));
+    await at(53.005);
+    expect(text()).toContain('От вас до конца');
+    expect(screen.queryByText(/Профиль впереди/)).not.toBeNull();
   });
 
   it('высоты недостоверны — ни профиля, ни блока; нижняя схема названа схемой', { timeout: 30_000 }, async () => {

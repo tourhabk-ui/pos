@@ -2726,15 +2726,19 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     const toM = distanceAlongTrack(track, nextWp.lat, nextWp.lng, trackDm);
     if (fromM === null || toM === null || toM <= fromM) return null;
     const r = remainingRelief(relief.points, fromM, toM);
-    // До самого конца — то же скажет график всего пути с отметкой «вы здесь».
-    return r.points.length >= 2 ? { ...r, toEnd: toM >= relief.points[relief.points.length - 1].dM - 200 } : null;
-  }, [relief, track, trackDm, coords, nextWp]);
+    // Последняя точка у самого конца линии — то же скажет график всего пути с
+    // отметкой «вы здесь».
+    const toEnd = currentWpIdx >= waypoints.length - 1 && toM >= relief.points[relief.points.length - 1].dM - 200;
+    return r.points.length >= 2 ? { ...r, toEnd } : null;
+  }, [relief, track, trackDm, coords, nextWp, currentWpIdx, waypoints.length]);
 
-  // Место на профиле всего пути — только на линии и по живому GPS.
+  // Место на профиле всего пути — только на линии и по живому точному GPS:
+  // при грубом фиксе approach держит прежний ответ «на линии», а координаты
+  // уже другие. Построен путь к другой точке — графика всего пути на экране нет.
   const placeOnPath = useMemo(() => {
-    if (!track || !trackDm || !coords || !figuresLive || approach?.userOffTrack !== false || approach.dataConflict) return null;
+    if (calculatedPreview || !track || !trackDm || !coords || !figuresLive || !fixUsableForNavigation(coords.accuracy ?? null) || approach?.userOffTrack !== false || approach.dataConflict) return null;
     return placeOnTrack(track, trackDm, coords);
-  }, [track, trackDm, coords, figuresLive, approach]);
+  }, [calculatedPreview, track, trackDm, coords, figuresLive, approach]);
 
   /**
    * Состояние восстановления. Считается движком (lib/on-route/recovery) из
