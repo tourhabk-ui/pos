@@ -11,7 +11,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-const h = vi.hoisted(() => ({ reason: null as 'webgl' | 'error' | null, ctorError: 'GPU', centerOn: vi.fn(), late: false, giveHandle: () => {}, fail: () => {} }));
+const h = vi.hoisted(() => ({ reason: null as 'webgl' | 'error' | null, ctorError: 'GPU', centerOn: vi.fn(), late: false, giveHandle: () => {}, fail: () => {}, loseTiles: () => {} }));
 
 vi.mock('maplibre-gl', () => ({
   addProtocol: () => {}, setWorkerUrl: () => {}, getWorkerUrl: () => '',
@@ -22,8 +22,8 @@ vi.mock('next/image', () => ({ default: (p: { alt: string }) => <span role="img"
 vi.mock('next/dynamic', () => ({
   default: (load: () => unknown) => {
     const map = /LeafletMap|VedarMap/.exec(String(load))?.[0];
-    return function DynamicStub(props: { onUnavailable?: (r: string) => void; onZoomHandle?: (x: unknown) => void }) {
-      React.useEffect(() => { if (map !== 'LeafletMap') return; h.giveHandle = () => props.onZoomHandle?.({ centerOn: h.centerOn, zoomIn() {}, zoomOut() {}, getZoom: () => 9, onZoom: () => () => {} }); if (!h.late) h.giveHandle(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    return function DynamicStub(props: { onUnavailable?: (r: string) => void; onTilesMissing?: () => void; onZoomHandle?: (x: unknown) => void }) {
+      React.useEffect(() => { if (map !== 'LeafletMap') return; h.loseTiles = () => props.onTilesMissing?.(); h.giveHandle = () => props.onZoomHandle?.({ centerOn: h.centerOn, zoomIn() {}, zoomOut() {}, getZoom: () => 9, onZoom: () => () => {} }); if (!h.late) h.giveHandle(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
       React.useEffect(() => { if (map !== 'VedarMap') return; h.fail = () => props.onUnavailable?.('webgl'); if (h.reason) props.onUnavailable?.(h.reason); }, []); // eslint-disable-line react-hooks/exhaustive-deps
       return map ? <div data-testid={map} /> : null;
     };
@@ -150,5 +150,16 @@ describe('«На маршруте»', () => {
     await open();
     expect(await screen.findByTestId('VedarMap', undefined, { timeout: 10_000 })).toBeTruthy();
     expect(screen.queryByTestId('LeafletMap')).toBeNull();
+  });
+
+  // 01.01: плашку на самой карте закрывает лист приборов.
+  it('подложка не пришла — экран говорит об этом в своей строке состояния', { timeout: 30_000 }, async () => {
+    h.reason = 'webgl';
+    await open();
+    await screen.findByTestId('LeafletMap', undefined, { timeout: 10_000 });
+    const words = 'Подложка не загрузилась, точки и линии на месте.';
+    expect(screen.queryByText(words)).toBeNull();
+    act(() => h.loseTiles());
+    expect(screen.getByText(words).getAttribute('role')).toBe('status');
   });
 });

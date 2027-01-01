@@ -115,7 +115,7 @@ import { PlacesLayerButton } from '@/components/field/PlacesLayerButton';
 import { LEAFLET_ATTRIBUTION } from '@/components/shared/leaflet-types';
 import { MapErrorBoundary } from '@/components/map/MapErrorBoundary';
 import type { LeafletZoomHandle } from '@/components/shared/LeafletMap';
-import { mapDiagnosticWords } from '@/lib/map/offline-map-words';
+import { mapDiagnosticWords, TILES_MISSING_RU } from '@/lib/map/offline-map-words';
 import { MapStatusNote } from '@/components/map/MapStatusNote';
 import { sheetSwipeDecision, SHEET_SWIPE_MIN_PX } from '@/lib/field/sheet-swipe';
 import { bearingDeg } from '@/lib/on-route/bearing';
@@ -2215,6 +2215,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
    * работал — регресса от неподключённой пробы быть не может по построению.
    */
   const [noWebgl, setNoWebgl] = useState(false);
+  /** Запасная подложка не пришла: плашку на самой карте закрывает лист приборов. */
+  const [tilesMissing, setTilesMissing] = useState(false);
   const fieldBaseMap = useMemo(() => {
     /**
      * Откуда берётся точка для выбора пакета — по убыванию правоты:
@@ -4553,6 +4555,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             // не вписывается числом: она зависит от шрифта и отступов, и
             // застывшая копия разошлась бы с ней при первой же правке.
             topInset={topInset}
+            onTilesMissing={() => setTilesMissing(true)}
           />
         )}
         </MapErrorBoundary>
@@ -4628,6 +4631,12 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             <p className="px-3 pb-1 text-[11px] leading-snug"
               style={{ color: 'var(--glass-fg-muted, var(--text-muted))' }}>
               Подложка OSM: {fieldBaseMap.reason}
+            </p>
+          )}
+
+          {fieldBaseMap.kind === 'leaflet' && tilesMissing && (
+            <p role="status" className="px-3 pb-1 text-xs leading-snug" style={{ color: 'var(--glass-fg)' }}>
+              {TILES_MISSING_RU}.
             </p>
           )}
 

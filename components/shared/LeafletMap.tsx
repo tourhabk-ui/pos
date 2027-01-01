@@ -1,5 +1,6 @@
 'use client';
 
+import { TILES_MISSING_RU } from '@/lib/map/offline-map-words';
 import { useEffect, useRef, useState } from 'react';
 import {
   type MapBaseLayer,
@@ -81,6 +82,8 @@ interface LeafletMapProps {
    * снизу, и встаёт выше.
    */
   bottomInset?: number;
+  /** Подложка не пришла ни с одного источника: экран, чьи панели закрывают карту, говорит об этом у себя. */
+  onTilesMissing?: () => void;
   /**
    * Панель вызывающего, лежащая поверх ВЕРХА карты (легенда планировщика на
    * телефоне). Подгонка вида под маркеры оставляет её нижний край над
@@ -260,6 +263,7 @@ export default function LeafletMap({
   attributionPosition,
   topInset = 0,
   bottomInset = 0,
+  onTilesMissing,
   fitClearOf,
   focus = null,
   onMarkerClick,
@@ -416,6 +420,8 @@ export default function LeafletMap({
    * Положения точек читаются сразу после fitBounds, поэтому с панелью
    * подгонка без анимации: анимированный зум отдал бы прежний вид.
    */
+  const onTilesMissingRef = useRef(onTilesMissing);
+  useEffect(() => { onTilesMissingRef.current = onTilesMissing; });
   const bottomInsetRef = useRef(bottomInset);
   useEffect(() => { bottomInsetRef.current = bottomInset; });
   const fitViewRef = useRef((map: LMap, points: [number, number][]) => {
@@ -727,8 +733,12 @@ export default function LeafletMap({
             'position:absolute;left:12px;right:12px;top:calc(50% + 28px);margin:0 auto;width:fit-content;text-align:center;' +
             'padding:4px 10px;border-radius:8px;font-size:12px;line-height:1.4;' +
             'background:rgba(13,17,23,0.92);color:#f0f6fc;z-index:1000;pointer-events:none;';
-          errorOverlay.textContent = 'Подложка не загрузилась, точки и линии на месте';
+          errorOverlay.textContent = TILES_MISSING_RU;
+          onTilesMissingRef.current?.();
           containerRef.current.style.position = 'relative';
+          // Фон без тайлов — тёмный: на сером #ddd Leaflet стеклянные панели
+          // экранов не читались. Он ПОД точками и линиями, не поверх.
+          containerRef.current.style.background = '#2A3642';
           containerRef.current.appendChild(errorOverlay);
         }
       });

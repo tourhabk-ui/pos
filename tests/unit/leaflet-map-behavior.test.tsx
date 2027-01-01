@@ -280,7 +280,8 @@ describe('плашка об отказе геолокации — над пол�
 // говорила «на месте», — без связи карта была чёрным экраном.
 describe('подложка не пришла', () => {
   it('об этом говорит плашка ниже середины карты, а не пелена поверх точек', async () => {
-    const { container } = await mounted(<LeafletMap markers={MARKERS} height="600px" />);
+    const told = vi.fn();
+    const { container } = await mounted(<LeafletMap markers={MARKERS} height="600px" onTilesMissing={told} />);
     for (let i = 0; i < 40; i++) h.state.tileError?.();
     const note = container.querySelector('[data-tiles-missing]') as HTMLElement | null;
     expect(note?.textContent).toMatch(/Подложка не загрузилась, точки и линии на месте/);
@@ -289,6 +290,9 @@ describe('подложка не пришла', () => {
     // маршруте) и не на точке «вы здесь» в центре.
     expect(note?.style.bottom).toBe('');
     expect(note?.style.top).toBe('calc(50% + 28px)');
+    expect(told).toHaveBeenCalledTimes(1);
+    // Тёмный фон — у самой карты, под точками: иначе стеклянные панели не читаются.
+    expect((note?.parentElement as HTMLElement).style.background).toBe('rgb(42, 54, 66)');
   });
 });
 
