@@ -1,3 +1,4 @@
+import { capacityWarningFor } from '@/lib/planner/capacity-warning';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const { query } = vi.hoisted(() => ({ query: vi.fn() }));
@@ -123,5 +124,25 @@ describe('публичный MCP: без размера группы и числ
     const g = groupOverSeats({ max: 4, unlimited: false, activityType: null }, { tourId: 95, participants: 6, remaining: 3, hasSchedule: true })!;
     expect(publicGroupOverSeats(g)).toEqual({ code: 'group_over_seats', tour_id: 95, participants: 6 });
     expect(publicGroupOverSeatsLine(g)).not.toMatch(/3|4 чел/);
+  });
+});
+
+describe('публичные предупреждения при одном свободном месте', () => {
+  it('скрывает число мест при любом остатке', () => {
+    withPublicTourOutput(() => {
+      for (const remaining of [0, 1, 2, 3, 5, 11, 21]) {
+        for (const max of [null, 1, 8, 25]) {
+          for (const people of [1, remaining, remaining + 1, 30]) {
+            const warning = capacityWarningFor(remaining, max, people);
+            const shown = publicCapacityWarning(warning);
+            if (shown) {
+              expect(shown).not.toMatch(/(?:Свободно|Осталось|берёт до) /);
+            }
+          }
+        }
+      }
+      expect(publicCapacityWarning(capacityWarningFor(1, 8, 1))).toBe('Высокий спрос');
+      expect(publicCapacityWarning(capacityWarningFor(1, null, 2))).toContain('На эту дату мест на всю группу не хватит, вас 2.');
+    });
   });
 });
