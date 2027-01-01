@@ -38,7 +38,7 @@ export async function pulseGitHubFailure(url: string, res: Response): Promise<st
       const body = await res.clone().json() as { message?: unknown };
       secondary = typeof body?.message === 'string' && /rate limit|abuse detection/i.test(body.message);
     } catch {
-      // Тело не JSON или подмена в тесте: остаётся исходный код.
+      console.error('[vedar-pulse] GitHub: причина отказа 403 не разобрана', resourceOf(url));
     }
   }
   if (remaining === '0' || retryAfter !== null || secondary || res.status === 429) {
