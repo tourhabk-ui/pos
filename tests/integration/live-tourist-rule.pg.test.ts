@@ -139,11 +139,13 @@ withPg('одно правило «живой турист»', () => {
 
   it('вкладка за полночь: закрытые сутки одинаковы в сводке и дайджесте и не меняются', async () => {
     // Bugbot на PR 4956: признаки сессии брались и из просмотров следующих
-    // суток. Полночь по Камчатке (UTC+12, без перехода) — позавчерашняя, чтобы
-    // обе строки лежали в прошлом при любом часе прогона.
+    // суток. Полночь по Камчатке (UTC+12, без перехода).
     const DAY = 86_400_000, KMT = 12 * 3_600_000;
     const todayStart = Math.floor((now.getTime() + KMT) / DAY) * DAY - KMT;
-    const split = todayStart - DAY;
+    // Сутки на два дня назад: строки сцены из beforeAll (последний час) не
+    // попадают в окно даже в первый час после полуночи.
+    const split = todayStart - 2 * DAY;
+    const end = split + DAY;
     const at = (ms: number) => new Date(ms).toISOString();
     await pool.query(
       `INSERT INTO page_views (path, referrer, visitor_hash, session_id, is_bot, is_self, client_beacon, created_at)
@@ -153,7 +155,7 @@ withPg('одно правило «живой турист»', () => {
     );
     try {
       const { rows } = await pool.query<{ d: string; visitors: number; bot_views: number }>(
-        PEOPLE_DAY_SQL, [at(split - DAY), at(split), at(todayStart), SUSPECTED_MIN_REPEATS],
+        PEOPLE_DAY_SQL, [at(split - DAY), at(split), at(end), SUSPECTED_MIN_REPEATS],
       );
       const byDay = Object.fromEntries(rows.map((r) => [r.d, r]));
       expect(byDay.yesterday).toMatchObject({ visitors: 1, bot_views: 0 });
@@ -171,7 +173,10 @@ withPg('одно правило «живой турист»', () => {
   it('вкладка за полночь: вход из SEO-сервиса вчера действует и на сегодняшние страницы', async () => {
     const DAY = 86_400_000, KMT = 12 * 3_600_000;
     const todayStart = Math.floor((now.getTime() + KMT) / DAY) * DAY - KMT;
-    const split = todayStart - DAY;
+    // Сутки на два дня назад: строки сцены из beforeAll (последний час) не
+    // попадают в окно даже в первый час после полуночи.
+    const split = todayStart - 2 * DAY;
+    const end = split + DAY;
     const at = (ms: number) => new Date(ms).toISOString();
     await pool.query(
       `INSERT INTO page_views (path, referrer, visitor_hash, session_id, is_bot, is_self, client_beacon, created_at)
@@ -181,7 +186,7 @@ withPg('одно правило «живой турист»', () => {
     );
     try {
       const { rows } = await pool.query<{ d: string; visitors: number; bot_views: number }>(
-        PEOPLE_DAY_SQL, [at(split - DAY), at(split), at(todayStart), SUSPECTED_MIN_REPEATS],
+        PEOPLE_DAY_SQL, [at(split - DAY), at(split), at(end), SUSPECTED_MIN_REPEATS],
       );
       const byDay = Object.fromEntries(rows.map((r) => [r.d, r]));
       expect(byDay.yesterday).toMatchObject({ visitors: 0, bot_views: 1 });
