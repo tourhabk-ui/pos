@@ -1550,6 +1550,40 @@ describe('очередь Editor', () => {
       }
     });
 
+    it('1660: часы снегохода сняты, способ дописан к длине, «треккинг» — только там, где идут', async () => {
+      const sql = readFileSync(join(process.cwd(), 'migrations/1660_route_travel_mode_by_passport.sql'), 'utf-8');
+      const V = 'visitkamchatka-';
+      const seed: Array<[string, number, string | null, number | null]> = [
+        ['talovsk-centre', 12, 'в одну сторону', 1], ['lake-topolov-winter', 14, 'в одну сторону', 3],
+        ['kozel-volcano-summer', 80, null, 4], ['ukp-tranzit', 37, 'в одну сторону', 2],
+        ['nalychevo-tranzit', 23, null, 3], ['olga', 45, 'в одну сторону', null],
+        // Человек успел поправить: часы и длина другие.
+        ['aagskiye', 12, 'в одну сторону', 8], ['teploe-lake-summer', 40, null, 3],
+      ];
+      for (const [s, km, note, hours] of seed) {
+        await pool.query('DELETE FROM kamchatka_routes WHERE slug = $1', [V + s]);
+        await route(V + s, V + s, 'Описание.');
+        await pool.query(
+          `UPDATE kamchatka_routes SET distance_km = $2, distance_note = $3, duration_hours = $4, activity_type = 'trekking' WHERE slug = $1`,
+          [V + s, km, note, hours]);
+      }
+      const state = async () => Object.fromEntries((await pool.query<{ slug: string }>(
+        `SELECT slug, distance_note AS note, duration_hours::float AS hours, activity_type AS act, updated_at
+           FROM kamchatka_routes WHERE slug = ANY($1)`, [seed.map(([s]) => V + s)])).rows.map((r) => [r.slug.slice(V.length), r]));
+      await pool.query(sql);
+      const after = await state();
+      expect(after['talovsk-centre']).toMatchObject({ note: 'в одну сторону', hours: null, act: 'trekking' });
+      expect(after['lake-topolov-winter']).toMatchObject({ hours: null });
+      expect(after['kozel-volcano-summer']).toMatchObject({ note: 'в обе стороны, на машине', hours: 4, act: null });
+      expect(after['ukp-tranzit']).toMatchObject({ note: 'в одну сторону, на машине', hours: 2, act: null });
+      expect(after['nalychevo-tranzit']).toMatchObject({ note: 'на снегоходе', hours: 3, act: 'snowmobile' });
+      expect(after['olga']).toMatchObject({ note: 'в одну сторону, по морю', act: 'boat_trip' });
+      expect(after['aagskiye']).toMatchObject({ hours: 8 });
+      expect(after['teploe-lake-summer']).toMatchObject({ note: null });
+      await pool.query(sql);
+      expect(await state()).toEqual(after);
+    });
+
     it('1657: маяк влит в мыс Маячный — маршруты, отзыв, псевдоним и два снимка на мысе, повтор ничего не меняет', async () => {
       const { resolveMergedTarget } = await import('@/lib/places/aliases');
       const sql = readFileSync(join(process.cwd(), 'migrations/1657_lighthouse_into_cape_mayachny.sql'), 'utf-8');
