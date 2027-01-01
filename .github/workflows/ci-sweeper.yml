@@ -395,9 +395,11 @@ jobs:
                 const source = api('/actions/runs/' + a.workflow_run.id);
                 const path = source.path || '';
                 if (path !== '.github/workflows/ci-sweeper.yml' && !path.startsWith('.github/workflows/ci-sweeper.yml@')) continue;
+                // Считаем от начала прошлого свипера: CI мог позеленеть, пока агент ещё работал.
+                const since = Date.parse(source.created_at || a.created_at);
                 const recovered = loadBranchRuns().some((r) =>
                   r.status === 'completed' && r.conclusion === 'success' &&
-                  Date.parse(r.updated_at) > Date.parse(a.created_at));
+                  Date.parse(r.updated_at) >= since);
                 if (recovered) {
                   console.log('После прошлого разбора CI ветки становился зелёным — это новое падение.');
                   return;

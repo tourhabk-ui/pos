@@ -17,7 +17,7 @@ const byId = (id: string): WorkflowStep => {
 const repo = 'tourhabk-ui/pos';
 let dir: string;
 
-const FAKE_GH = "#!/usr/bin/env python3\nimport os,sys,json,urllib.parse\nd=json.load(open(os.environ['FAKE']))\nif len(sys.argv)<3 or sys.argv[1]!='api':\n sys.exit(0)\nprefix='repos/tourhabk-ui/pos'\npath=sys.argv[2]\nif not path.startswith(prefix): sys.exit(2)\npath=path[len(prefix):]\nu=urllib.parse.urlsplit(path)\nq=urllib.parse.parse_qs(u.query)\ndef done(x):\n print(json.dumps(x));sys.exit(0)\nif d.get('fail') and d['fail'] in path:\n print('HTTP 502',file=sys.stderr);sys.exit(1)\nif path=='': done({'id':1})\nif u.path=='/actions/runs/77':\n done({'path':d.get('source','.github/workflows/ci-sweeper.yml')})\nif u.path=='/actions/runs/'+str(d['run']):\n done({'status':d.get('status','completed'),'conclusion':d.get('conclusion','failure')})\nif u.path=='/actions/runs/'+str(d['run'])+'/jobs':\n done({'total_count':1,'jobs':[{'name':'ci','conclusion':'failure','steps':[{'name':d['step'],'conclusion':'failure'}]}]})\nif u.path=='/actions/workflows/ci.yml/runs':\n done({'workflow_runs':d.get('runs',[])})\nif u.path=='/actions/artifacts':\n arts=d.get('artifacts',[])\n done({'artifacts':[a for a in arts if a['name']==q.get('name',[''])[0]]})\nprint('unexpected '+path,file=sys.stderr)\nsys.exit(2)\n";
+const FAKE_GH = "#!/usr/bin/env python3\nimport os,sys,json,urllib.parse\nd=json.load(open(os.environ['FAKE']))\nif len(sys.argv)<3 or sys.argv[1]!='api':\n sys.exit(0)\nprefix='repos/tourhabk-ui/pos'\npath=sys.argv[2]\nif not path.startswith(prefix): sys.exit(2)\npath=path[len(prefix):]\nu=urllib.parse.urlsplit(path)\nq=urllib.parse.parse_qs(u.query)\ndef done(x):\n print(json.dumps(x));sys.exit(0)\nif d.get('fail') and d['fail'] in path:\n print('HTTP 502',file=sys.stderr);sys.exit(1)\nif path=='': done({'id':1})\nif u.path=='/actions/runs/77':\n done({'path':d.get('source','.github/workflows/ci-sweeper.yml'),'created_at':d.get('source_created')})\nif u.path=='/actions/runs/'+str(d['run']):\n done({'status':d.get('status','completed'),'conclusion':d.get('conclusion','failure')})\nif u.path=='/actions/runs/'+str(d['run'])+'/jobs':\n done({'total_count':1,'jobs':[{'name':'ci','conclusion':'failure','steps':[{'name':d['step'],'conclusion':'failure'}]}]})\nif u.path=='/actions/workflows/ci.yml/runs':\n done({'workflow_runs':d.get('runs',[])})\nif u.path=='/actions/artifacts':\n arts=d.get('artifacts',[])\n done({'artifacts':[a for a in arts if a['name']==q.get('name',[''])[0]]})\nprint('unexpected '+path,file=sys.stderr)\nsys.exit(2)\n";
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'sweeper-dedup-'));
@@ -66,6 +66,7 @@ function check(o: Scenario = {}) {
   const created = new Date(Date.now() - 60 * 60 * 1000).toISOString();
   writeFileSync(join(dir, 'fake.json'), JSON.stringify({
     run, step, status: o.status, conclusion: o.conclusion, source: o.source, fail: o.fail,
+    source_created: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
     runs: (o.runs ?? []).map((r) => ({ head_branch: branch, updated_at: new Date().toISOString(), ...r })),
     artifacts: o.previous ? [{
       name: o.previous, expired: o.expired ?? false, created_at: created,
@@ -153,6 +154,15 @@ describe('свипер не повторяет уже разобранное п�
   it('если CI становился зелёным, повтор того же теста — новое падение', () => {
     const first = check();
     const again = check({ run: 1005, previous: first.artifact, runs: [{ id: 1003, status: 'completed', conclusion: 'success' }] });
+    expect(agentRuns(again)).toBe(true);
+  });
+
+  it('CI позеленел, пока прошлый свипер ещё работал, — повтор разбирается заново', () => {
+    const first = check();
+    const again = check({ run: 1005, previous: first.artifact, runs: [{
+      id: 1003, status: 'completed', conclusion: 'success',
+      updated_at: new Date(Date.now() - 90 * 60 * 1000).toISOString(),
+    }] });
     expect(agentRuns(again)).toBe(true);
   });
 
