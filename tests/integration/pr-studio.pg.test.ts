@@ -612,6 +612,45 @@ withPg('PR-студия', () => {
       expect(utm).toEqual([{ source: 'habr', medium: null, campaign: 'agent-utm' }]);
     });
 
+    it('после заполнения строки без снимка ручные значения сохраняются', async () => {
+      const { recordsFromAgent } = await import('@/lib/pr-studio/agent-publications');
+      const { applyImportedRecords } = await import('@/lib/pr-studio/registry-import');
+      const { publicationSourceKey } = await import('@/lib/pr-studio/publications-import');
+      const url = 'https://habr.com/ru/articles/agent-manual-snapshot/';
+      const inserted = await pool.query<{ id: string }>(
+        `INSERT INTO pr_publications (title, platform, platform_label, status, url, notes)
+         VALUES ('Ручной заголовок', 'habr', 'Хабр', 'draft', $1, 'ручная строка') RETURNING id::text AS id`,
+        [url],
+      );
+      const id = inserted.rows[0].id;
+      const first = recordsFromAgent([{
+        platform: 'Хабр', url, target_url: 'https://vedarai.ru/tours',
+      }]);
+      if ('error' in first) throw new Error(first.error);
+      await applyImportedRecords(first.records);
+      const second = recordsFromAgent([{
+        platform: 'Хабр', url: 'https://www.habr.com/ru/articles/agent-manual-snapshot',
+        title: 'Заголовок агента', status: 'published', utm_source: 'habr', utm_campaign: 'manual-snapshot',
+      }]);
+      if ('error' in second) throw new Error(second.error);
+      await applyImportedRecords(second.records);
+      const rows = await pool.query(
+        `SELECT title, status, url, source_key, utm_sets FROM pr_publications
+          WHERE id = $1 OR source_key = $2`,
+        [id, publicationSourceKey(url)],
+      );
+      expect(rows.rows).toHaveLength(1);
+      expect(rows.rows[0]).toEqual({
+        title: 'Ручной заголовок', status: 'draft', url, source_key: publicationSourceKey(url),
+        utm_sets: [{ source: 'habr', medium: null, campaign: 'manual-snapshot' }],
+      });
+      const duplicates = await pool.query(
+        `SELECT 1 FROM pr_publications WHERE url IN ($1, $2)`,
+        [url, 'https://www.habr.com/ru/articles/agent-manual-snapshot'],
+      );
+      expect(duplicates.rowCount).toBe(1);
+    });
+
     it('отклонённая правка URL не двигает ключ и не плодит дубль', async () => {
       const { recordsFromAgent } = await import('@/lib/pr-studio/agent-publications');
       const { applyImportedRecords } = await import('@/lib/pr-studio/registry-import');

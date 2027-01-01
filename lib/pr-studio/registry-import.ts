@@ -263,17 +263,25 @@ export async function applyImportedRecords(records: readonly AgentImportedPublic
       let wrote = changes.length > 0;
       if (wrote) {
         const { published, planned } = dateColumns(next.status, next.date);
-        // Снимка не было: пишем все поля после заполнения. Иначе пустой utm_sets=[]
-        // не совпадёт с отсутствующим ключом снимка и на следующем заходе замрёт.
-        const snapshot = have.snapshot === null ? next : { ...have.snapshot, ...patch };
+        // Снимка не было: записываем только заполненное агентом. Непустые поля
+        // без снимка остаются ручными, а пустые utm_sets можно дописать позже.
+        const snapshot: Partial<ImportValues> = have.snapshot === null
+          ? {
+              ...(Array.isArray(next.utmSets) && next.utmSets.length === 0 ? { utmSets: [] } : {}),
+              ...patch,
+            }
+          : { ...have.snapshot, ...patch };
         await client.query(UPDATE_SQL, [
           have.id, next.title, next.platform, next.platformLabel, next.status, published, planned,
           next.url, next.canonicalUrl, JSON.stringify(next.utmSets), JSON.stringify(snapshot),
           'status' in patch || 'date' in patch,
         ]);
       }
-      // Ключ двигаем только если URL в этой записи действительно записали.
-      if ('url' in patch && next.url && have.sourceKey !== publicationSourceKey(next.url)) {
+      // Ключ двигаем, если URL записан, либо дополняем отсутствующий ключ,
+      // когда сохранённый адрес совпадает с присланным. Ручной адрес ключ не меняет.
+      const missingKey = have.sourceKey === null || have.sourceKey.startsWith('publications-list:nourl:');
+      if (next.url && have.sourceKey !== publicationSourceKey(next.url) &&
+          ('url' in patch || (missingKey && publicationSourceKey(next.url) === r.sourceKey))) {
         const keyed = await client.query(
           `UPDATE pr_publications SET source_key = $2::text WHERE id = $1::bigint AND NOT EXISTS (
              SELECT 1 FROM pr_publications x WHERE x.source_key = $2::text AND x.id <> $1::bigint)`,
