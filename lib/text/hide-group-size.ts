@@ -27,7 +27,7 @@ const SEATS = '(?:'
  + ')';
 const EN = '(?:up\\s+to\\s+\\d+\\s+(?:people|persons|participants|guests|travelers|travellers|passengers)|(?:group|groups)\\s+of\\s+(?:up\\s+to\\s+)?\\d+(?:\\s*[-–]\\s*\\d+)?(?:\\s+(?:people|persons|participants|guests))?|\\d+\\s+(?:seats?|spots?)\\s+(?:left|remaining))\\b';
 // «По четыре человека в машине», «в машине по 4 человека», «по четыре в машине».
-const DIST = ("(?:по\\s+" + RANGE + "(?:\\s+" + WHO + ")?\\s+" + VEHICLE + E + "|" + RANGE + "\\s+" + WHO + "\\s+" + VEHICLE + E + "|" + VEHICLE + SEP + "(?:по\\s+)?" + RANGE + "\\s+" + WHO + ")");
+const DIST = "(?:(?:" + LIM + "\\s+)?(?:" + ("(?:по\\s+" + RANGE + "(?:\\s+" + WHO + ")?\\s+" + VEHICLE + E + "|" + RANGE + "\\s+" + WHO + "\\s+" + VEHICLE + E + "|" + VEHICLE + SEP + "(?:по\\s+)?" + RANGE + "\\s+" + WHO + ")") + "))";
 
 const WHOLE_BASE = '(?:'
  + VEHICLE + SEP + NUMWHO + '(?:\\s*\\((?:больше|если)[^)]*\\))?'
@@ -43,7 +43,7 @@ const WHOLE_BASE = '(?:'
  + ')';
 const WHOLE = '(?:' + ("(?:" + G + ")" + SEP + "(?:" + DIST + ")") + '|' + DIST + '|' + WHOLE_BASE + ')';
 const PRICE = '\\d[\\d\u00a0 ]*(?:[.,]\\d+)?\\s*(?:₽|руб(?:лей|ля|ль)?\\.?|RUB)';
-const QUICK = /машин|лодк|катер|рафт|автомобил|вертол|вездеход|палат|групп|человек|чел|участник|турист|гост|пассажир|персон|рыбак|гребц|людей|мест|свободно|group|people|persons|participants|guests|travel|seats?|spots?|最多|不超过/i;
+const QUICK = /яхт|автобус|машин|лодк|катер|рафт|автомобил|вертол|вездеход|палат|групп|человек|чел|участник|турист|гост|пассажир|персон|рыбак|гребц|людей|мест|свободно|group|people|persons|participants|guests|travel|seats?|spots?|最多|不超过/i;
 const NUMBER = new RegExp('\\d|' + S + WORD, 'i');
 
 const rx = (s: string, flags = 'gi') => new RegExp(s, flags);
@@ -63,6 +63,7 @@ function cleanup(line: string): string {
  if (new RegExp('^[\\s>*•+\\-–—]*' + M + '[\\s.;!]*$').test(s) || new RegExp('^\\s*(?:[-*+•]|\\d+[.)])\\s+' + M + '\\s*[.;!]?\\s*$').test(s)) return '';
 
  // (удалённая часть)
+ s = s.replace(rx("\\(\\s*" + M + "\\s*[,;]\\s*"), '(');
  s = s.replace(rx('[ \\t]*\\(\\s*' + M + '\\s*\\)'), '');
 
  // Начало строки, предложения или HTML-элемента.
@@ -94,8 +95,8 @@ function filterLine(line: string): string {
  let s = line;
 
  s = s.replace(rx(S + 'в\\s+лодке' + SEP + NUMWHO + '\\s*,\\s*если\\s+набирается\\s+больше\\s*,\\s*гид\\s+рассаживает\\s+группу\\s+на\\s+другие\\s+лодки'), 'при необходимости гид использует несколько лодок');
- s = s.replace(rx('на Курильское озеро [—–-] (?:' + DIST + '), число машин гид не ограничивает'), (m: string) => /^[А-ЯЁ]/.test(m) ? cap('в поездках на Курильское озеро гид не ограничивает число машин') : 'в поездках на Курильское озеро гид не ограничивает число машин');
- s = s.replace(rx('на Курильское озеро [—–-] (?:' + DIST + ')(?=[.;,]|$)'), (m: string) => /^[А-ЯЁ]/.test(m) ? cap('на Курильское озеро едем на машине') : 'на Курильское озеро едем на машине');
+ s = s.replace(rx('(^|[.!?] )на Курильское озеро [—–-] (?:' + DIST + '), число машин гид не ограничивает'), (_m: string, prefix: string) => prefix + "В поездках на Курильское озеро гид не ограничивает число машин");
+ s = s.replace(rx('(^|[.!?] )на Курильское озеро [—–-] (?:' + DIST + ')(?=[.;,]|$)'), (_m: string, prefix: string) => prefix + "На Курильское озеро едем на машине");
  s = s.replace(rx(S + '(возим) (?:по ' + RANGE + '(?: ' + WHO + ')?) в машине'), '$1 на машине');
  s = s.replace(rx(':\\s*один\\s+на\\s+группу\\s+' + NUMWHO), '');
 
@@ -155,9 +156,11 @@ function filterLine(line: string): string {
  // Встроенные упоминания: сохраняем слово «группа» в исходном падеже.
  s = s.replace(rx(("(" + G + ")" + SEP + "(?:" + DIST + ")")), '$1');
  s = s.replace(rx(S + '(?:' + DIST + ')'), (m: string) => {
-    const leading = new RegExp('^' + VEHICLE + SEP, 'i').exec(m);
-    if (leading) return leading[0].trimEnd();
-    return M;
+   const leading = new RegExp('^' + VEHICLE + SEP, 'i').exec(m);
+   if (leading) return leading[0].trimEnd();
+   const trailing = new RegExp(S + VEHICLE + E + '$', 'i').exec(m);
+   if (trailing) return trailing[0].trim();
+   return M;
   });
 
  s = s.replace(rx('\\s*\\(\\s*(?:при\\s+наборе\\s+(?:группы\\s+)?)?' + NUMWHO + '\\s*\\)'), (m: string) =>
