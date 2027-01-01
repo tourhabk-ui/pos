@@ -17,7 +17,7 @@ const byId = (id: string): WorkflowStep => {
 const repo = 'tourhabk-ui/pos';
 let dir: string;
 
-const FAKE_GH = "#!/usr/bin/env python3\nimport os,sys,json,urllib.parse\nd=json.load(open(os.environ['FAKE']))\nif len(sys.argv)<3 or sys.argv[1]!='api':\n sys.exit(0)\nprefix='repos/tourhabk-ui/pos'\npath=sys.argv[2]\nif not path.startswith(prefix): sys.exit(2)\npath=path[len(prefix):]\nu=urllib.parse.urlsplit(path)\nq=urllib.parse.parse_qs(u.query)\ndef done(x):\n print(json.dumps(x));sys.exit(0)\nif d.get('fail') and d['fail'] in path:\n print('HTTP 502',file=sys.stderr);sys.exit(1)\nif path=='': done({'id':1})\nif u.path=='/actions/runs/77':\n done({'path':d.get('source','.github/workflows/ci-sweeper.yml'),'created_at':d.get('source_created')})\nif u.path=='/actions/runs/'+str(d['run']):\n done({'status':d.get('status','completed'),'conclusion':d.get('conclusion','failure')})\nif u.path=='/actions/runs/'+str(d['run'])+'/jobs':\n done({'total_count':1,'jobs':[{'name':'ci','conclusion':'failure','steps':[{'name':d['step'],'conclusion':'failure'}]}]})\nif u.path=='/actions/workflows/ci.yml/runs':\n done({'workflow_runs':d.get('runs',[])})\nif u.path=='/actions/artifacts':\n arts=d.get('artifacts',[])\n done({'artifacts':[a for a in arts if a['name']==q.get('name',[''])[0]]})\nprint('unexpected '+path,file=sys.stderr)\nsys.exit(2)\n";
+const FAKE_GH = "#!/usr/bin/env python3\nimport os,sys,json,urllib.parse\nd=json.load(open(os.environ['FAKE']))\nif len(sys.argv)<3 or sys.argv[1]!='api':\n sys.exit(0)\nprefix='repos/tourhabk-ui/pos'\npath=sys.argv[2]\nif not path.startswith(prefix): sys.exit(2)\npath=path[len(prefix):]\nu=urllib.parse.urlsplit(path)\nq=urllib.parse.parse_qs(u.query)\ndef done(x):\n print(json.dumps(x));sys.exit(0)\nif d.get('fail') and d['fail'] in path:\n print('HTTP 502',file=sys.stderr);sys.exit(1)\nif path=='': done({'id':1})\nif u.path=='/actions/runs/77':\n done({'path':d.get('source','.github/workflows/ci-sweeper.yml'),'created_at':d.get('source_created')})\nif u.path=='/actions/runs/'+str(d['run']):\n done({'status':d.get('status','completed'),'conclusion':d.get('conclusion','failure')})\nif u.path=='/actions/runs/'+str(d['run'])+'/jobs':\n done({'total_count':1,'jobs':[{'name':'ci','conclusion':'failure','steps':[{'name':d['step'],'conclusion':'failure'}]}]})\nif u.path=='/actions/runs/77/jobs':\n done({'jobs':[{'name':'deliver','conclusion':d.get('delivery','success')}]})\nif u.path=='/actions/workflows/ci.yml/runs' and q.get('status')==['success']:\n done({'workflow_runs':d.get('older_green',[])})\nif u.path=='/actions/workflows/ci.yml/runs':\n done({'workflow_runs':d.get('runs',[])})\nif u.path=='/actions/artifacts':\n arts=d.get('artifacts',[])\n done({'artifacts':[a for a in arts if a['name']==q.get('name',[''])[0]]})\nprint('unexpected '+path,file=sys.stderr)\nsys.exit(2)\n";
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'sweeper-dedup-'));
@@ -32,7 +32,7 @@ type Run = { id: number; status: string; conclusion: string | null; head_branch?
 interface Scenario {
   branch?: string; run?: number; sha?: string; status?: string; conclusion?: string;
   test?: string; error?: string; lines?: string[]; step?: string; time?: string; duration?: string;
-  runs?: Run[]; previous?: string; expired?: boolean; foreign?: boolean; source?: string; fail?: string;
+  runs?: Run[]; previous?: string; expired?: boolean; foreign?: boolean; source?: string; fail?: string; delivery?: string; olderGreen?: boolean;
 }
 
 function execute(step: WorkflowStep, env: Record<string, string>): Record<string, string> {
@@ -67,6 +67,8 @@ function check(o: Scenario = {}) {
   writeFileSync(join(dir, 'fake.json'), JSON.stringify({
     run, step, status: o.status, conclusion: o.conclusion, source: o.source, fail: o.fail,
     source_created: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+    delivery: o.delivery,
+    older_green: o.olderGreen ? [{ id: 900, head_branch: branch, status: 'completed', conclusion: 'success' }] : [],
     runs: (o.runs ?? []).map((r) => ({ head_branch: branch, updated_at: new Date().toISOString(), ...r })),
     artifacts: o.previous ? [{
       name: o.previous, expired: o.expired ?? false, created_at: created,
@@ -164,6 +166,19 @@ describe('свипер не повторяет уже разобранное п�
       updated_at: new Date(Date.now() - 90 * 60 * 1000).toISOString(),
     }] });
     expect(agentRuns(again)).toBe(true);
+  });
+
+  it('прошлый результат не доставлен или зелёный CI остался за пределами последних 100 прогонов — агент зовётся', () => {
+    const first = check().artifact;
+    expect(agentRuns(check({ previous: first, delivery: 'failure' }))).toBe(true);
+    expect(agentRuns(check({ previous: first, delivery: 'cancelled' }))).toBe(true);
+    expect(agentRuns(check({ previous: first, olderGreen: true }))).toBe(true);
+  });
+
+  it('ошибки ESLint в разных файлах корня не считаются одинаковыми', () => {
+    const first = check({ step: 'ESLint', lines: ['middleware.ts', '  3:1  error  Unexpected var  no-var'] });
+    expect(agentRuns(check({ step: 'ESLint', lines: ['middleware.ts', '  5:1  error  Unexpected var  no-var'], previous: first.artifact }))).toBe(false);
+    expect(agentRuns(check({ step: 'ESLint', lines: ['next.config.ts', '  3:1  error  Unexpected var  no-var'], previous: first.artifact }))).toBe(true);
   });
 
   it('просроченная или чужая метка не отменяет разбор', () => {

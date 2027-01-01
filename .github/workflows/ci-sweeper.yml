@@ -281,7 +281,7 @@ jobs:
               } else if ((m = /^(.+?)\(\d+,\d+\):\s*error\s+(TS\d+):\s*(.*)$/.exec(line)) ||
                          (m = /^(.+?):\d+:\d+\s+-\s+error\s+(TS\d+):\s*(.*)$/.exec(line))) {
                 found.add('ts:' + normalize(m[1]) + ':' + m[2] + ':' + normalize(m[3]));
-              } else if (/^(?:\/|[A-Za-z0-9_.-]+\/)[^\s:]+\.[A-Za-z0-9]+$/.test(line.trim()) && !line.startsWith(' ')) {
+              } else if (/^[^\s:]+\.[A-Za-z0-9]+$/.test(line.trim()) && !line.startsWith(' ')) {
                 lintFile = line.trim();
               } else if ((m = /^\s+\d+:\d+\s+error\s+(.+)$/.exec(line))) {
                 found.add('lint:' + normalize(lintFile) + ':' + normalize(m[1]));
@@ -395,12 +395,22 @@ jobs:
                 const source = api('/actions/runs/' + a.workflow_run.id);
                 const path = source.path || '';
                 if (path !== '.github/workflows/ci-sweeper.yml' && !path.startsWith('.github/workflows/ci-sweeper.yml@')) continue;
+                const previousJobs = api('/actions/runs/' + a.workflow_run.id + '/jobs?filter=latest&per_page=100');
+                const delivery = (previousJobs.jobs || []).find((j) => j.name === 'deliver');
+                if (!delivery || delivery.conclusion !== 'success') {
+                  console.log('Прошлый результат не был доставлен — разбираем падение заново.');
+                  continue;
+                }
                 // Считаем от начала прошлого свипера: CI мог позеленеть, пока агент ещё работал.
                 const since = Date.parse(source.created_at || a.created_at);
                 const recovered = loadBranchRuns().some((r) =>
                   r.status === 'completed' && r.conclusion === 'success' &&
                   Date.parse(r.updated_at) >= since);
-                if (recovered) {
+                // На main за неделю бывает больше 100 прогонов: отдельно ищем зелёный
+                // по всей истории после начала прошлого свипера.
+                const green = recovered ? null : api('/actions/workflows/ci.yml/runs?branch=' + encodeURIComponent(branch) +
+                  '&status=success&created=' + encodeURIComponent('>=' + new Date(since).toISOString().replace(/\.\d{3}Z$/, 'Z')) + '&per_page=1');
+                if (recovered || (green && Array.isArray(green.workflow_runs) && green.workflow_runs.some((r) => r.head_branch === branch && r.conclusion === 'success'))) {
                   console.log('После прошлого разбора CI ветки становился зелёным — это новое падение.');
                   return;
                 }
