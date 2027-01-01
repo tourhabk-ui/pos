@@ -27,14 +27,27 @@ import { PlanEntryLink } from '@/components/planner/PlanEntryLink';
  *
  * Стекло — поверх фото (§2), тёмное; текст на нём — --glass-fg.
  *
- * Фото — снимок владельца (Три Брата и вулканы, выбор 30.09). Исходник
- * 600 px по ширине: на широком экране он мягкий, резкость вернёт только
- * оригинал в полном размере. Большего исходника в репозитории нет (проверено
- * 19.10: все IMG_20260316_* — 600–800 px), поэтому ширин 1280+ не выдумываем:
- * отдаём только реальные нарезанные WebP (320 и вариант 640, фактическая
- * ширина файла — 600), а не растянутый оптимизатором JPEG. Как только владелец
- * даст оригинал, ширины появятся нарезкой `npm run images` — без правки кода.
+ * Фото — Кроноцкая сопка (слово владельца 01.01: «подбери чёткий снимок для
+ * главной»). Прежний кадр был шириной 600 px и на телефоне растягивался почти
+ * в девять раз. Кадров два, оба вырезаны из оригинала 5184×3456: на телефоне
+ * первый экран высокий и узкий, и широкий снимок там всё равно тянулся бы.
+ * Лицензия CC BY-SA требует назвать автора, лицензию и то, что снимок изменён,
+ * — это делает `HERO_PHOTO_CREDIT` под сводкой.
  */
+
+/** Телефон — вертикальный кадр, всё остальное — широкий. Границы не пересекаются. */
+export const HERO_PHOTOS_BY_SCREEN = [
+  { src: '/images/hero/vulkan-kronotskij-portret.jpg', media: '(max-width: 640px)' },
+  { src: '/images/hero/vulkan-kronotskij.jpg', media: '(min-width: 640.02px)' },
+] as const;
+const [PHONE_PHOTO, WIDE_PHOTO] = HERO_PHOTOS_BY_SCREEN;
+
+const HERO_PHOTO_CREDIT = {
+  author: 'Malupasic',
+  sourceUrl: 'https://commons.wikimedia.org/wiki/File:%D0%9A%D1%80%D0%BE%D0%BD%D0%BE%D1%86%D0%BA%D0%B0%D1%8F_%D0%B2_%D1%88%D0%BB%D1%8F%D0%BF%D0%B5.jpg',
+  license: 'CC BY-SA 4.0',
+  licenseUrl: 'https://creativecommons.org/licenses/by-sa/4.0/',
+} as const;
 
 function signed(n: number): string {
   const r = Math.round(n);
@@ -84,10 +97,11 @@ function tiles(brief: DeskBrief): Tile[] {
   const feedRaw = s?.safety?.feedCount ?? null;
   const feed = feedRaw === 0 && !brief.safetyTrusted ? null : feedRaw;
   const active = s?.safety?.activeCount ?? null;
+  // Мягкий перенос: в плитку узкого телефона слово целиком не входит.
   const plan: Tile = {
     label: 'Меняют план',
     value: feed == null ? '—' : String(feed),
-    hint: feed == null ? 'нет данных' : active != null && active > 0 ? `из ${active} ${plural(active, 'активного', 'активных', 'активных')}` : 'предупреждений',
+    hint: feed == null ? 'нет данных' : active != null && active > 0 ? `из ${active} ${plural(active, 'активного', 'активных', 'активных')}` : 'преду\u00ADпреждений',
     href: '/safety/incidents',
     aria: feed == null ? 'Предупреждения: ленту получить не удалось' : `Меняют план: ${feed}`,
   };
@@ -156,21 +170,35 @@ function AlertCard({ brief }: { brief: DeskBrief }) {
 export function DeskHero({ brief }: { brief: DeskBrief }) {
   return (
     <section className="relative isolate overflow-hidden" aria-label="Сводка дня">
-      {/* Не next/image: оптимизатор отключён (images.unoptimized), и он отдавал
-          оригинал JPEG 600 px без srcset. Обычный <img> берёт нарезанные WebP
-          из манифеста ширин, а fetchPriority="high" даёт React отдать preload
-          ровно этого srcset — как у мобильного героя (HeroBackdrop). */}
-      {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img
-        src={photoSrc('/images/hero/IMG_20260316_133142.jpg', 1280)}
-        srcSet={photoSrcSet('/images/hero/IMG_20260316_133142.jpg')}
-        alt="Скалы Три Брата в Авачинской бухте, на горизонте вулканы"
-        width={2400}
-        height={1600}
-        fetchPriority="high"
-        sizes="100vw"
-        className="absolute inset-0 h-full w-full -z-20 object-cover object-[50%_30%]"
-      />
+      {/* Не next/image: оптимизатор отключён (images.unoptimized), нужные
+          ширины берутся из манифеста нарезанных WebP. Картинку внутри <picture>
+          React сам не предзагружает, поэтому ссылки стоят здесь: у каждой своё
+          условие экрана, и браузер качает ровно один кадр. */}
+      {HERO_PHOTOS_BY_SCREEN.map(({ src, media }) => (
+        <link
+          key={src}
+          rel="preload"
+          as="image"
+          href={photoSrc(src, 1280)}
+          imageSrcSet={photoSrcSet(src)}
+          imageSizes="100vw"
+          media={media}
+          fetchPriority="high"
+        />
+      ))}
+      <picture>
+        <source media={PHONE_PHOTO.media} srcSet={photoSrcSet(PHONE_PHOTO.src)} sizes="100vw" />
+        <img
+          src={photoSrc(WIDE_PHOTO.src, 1280)}
+          srcSet={photoSrcSet(WIDE_PHOTO.src)}
+          alt="Вулкан Кроноцкая сопка: вершину накрыло облако, внизу вода"
+          width={1920}
+          height={1280}
+          fetchPriority="high"
+          sizes="100vw"
+          className="absolute inset-0 h-full w-full -z-20 object-cover"
+        />
+      </picture>
       {/* Слева плотнее — там текст; справа фото дышит. Снизу — переход к странице. */}
       <div className="absolute inset-0 -z-10 bg-gradient-to-r from-black/90 via-black/65 to-black/25" aria-hidden />
       <div className="absolute inset-x-0 top-0 -z-10 h-40 bg-gradient-to-b from-black/60 to-transparent" aria-hidden />
@@ -187,7 +215,8 @@ export function DeskHero({ brief }: { brief: DeskBrief }) {
           </h1>
           <p className="max-w-[520px] text-lg leading-relaxed text-white/80">
             Подберём варианты по сезону, нагрузке и реальным условиям маршрутов. Всё, что меняет планы
-            сегодня, — справа и ниже, с источником у каждой строки.
+            сегодня, — <span className="lg:hidden">ниже</span><span className="hidden lg:inline">справа и ниже</span>, с
+            источником у каждой строки.
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-3">
             {/* Гостю — план в чате Кузьмича, вошедшему — /planner (21.11). */}
@@ -234,12 +263,12 @@ export function DeskHero({ brief }: { brief: DeskBrief }) {
                 key={t.label}
                 href={t.href}
                 aria-label={t.aria}
-                className="fx-solid-on-photo group flex flex-col gap-1 rounded-2xl p-3.5 transition-all duration-200 hover:-translate-y-0.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+                className="fx-solid-on-photo group flex flex-col gap-1 min-w-0 rounded-2xl p-2.5 transition-all duration-200 hover:-translate-y-0.5 sm:p-3.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
                 style={{ color: 'var(--glass-fg)' }}
               >
-                <span className="text-xs uppercase tracking-[0.08em]" style={{ color: 'var(--glass-fg-muted)' }}>{t.label}</span>
+                <span className="text-xs sm:uppercase sm:tracking-[0.08em]" style={{ color: 'var(--glass-fg-muted)' }}>{t.label}</span>
                 <span className="font-playfair text-[32px] font-bold leading-none tabular-nums lining-nums">{t.value}</span>
-                <span className="line-clamp-2 text-[13px] leading-snug" style={{ color: 'var(--glass-fg-muted)' }}>{t.hint}</span>
+                <span className="line-clamp-2 break-words text-xs leading-snug sm:text-[13px]" style={{ color: 'var(--glass-fg-muted)' }}>{t.hint}</span>
               </Link>
             ))}
           </div>
@@ -248,6 +277,21 @@ export function DeskHero({ brief }: { brief: DeskBrief }) {
           </p>
         </div>
       </div>
+
+      <p
+        data-hero-photo-credit
+        className={`${HOME_CONTAINER} absolute inset-x-0 bottom-3 text-right text-xs text-white/85`}
+      >
+        Фото:{' '}
+        <a href={HERO_PHOTO_CREDIT.sourceUrl} target="_blank" rel="noopener noreferrer nofollow" className="underline underline-offset-2" style={{ color: 'inherit' }}>
+          {HERO_PHOTO_CREDIT.author}
+        </a>
+        {', '}
+        <a href={HERO_PHOTO_CREDIT.licenseUrl} target="_blank" rel="noopener noreferrer nofollow" className="underline underline-offset-2" style={{ color: 'inherit' }}>
+          {HERO_PHOTO_CREDIT.license}
+        </a>
+        , обрезано
+      </p>
     </section>
   );
 }
