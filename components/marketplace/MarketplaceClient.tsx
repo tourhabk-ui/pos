@@ -1043,7 +1043,7 @@ export default function MarketplaceClient({
                 className="group text-xs leading-relaxed text-[var(--text-secondary)]"
                 data-testid="catalog-order-note"
               >
-                <summary className="cursor-pointer select-none list-none inline-flex items-center gap-1 hover:text-[var(--text-primary)]">
+                <summary className="cursor-pointer select-none list-none inline-flex min-h-[44px] items-center gap-1 underline hover:text-[var(--text-primary)]">
                   <span>Как устроен порядок туров</span>
                 </summary>
                 <div className="mt-1 space-y-1 max-w-2xl">

@@ -5,7 +5,7 @@
  * причиной такого поведения»).
  *
  * Держит:
- *   — на /planning популярные маршруты стоят сразу под поиском, до чек-листа:
+ *   — на /planning маршруты каталога стоят сразу под поиском, до чек-листа:
  *     на телефоне они были за первым экраном, и без набора текста человек не
  *     видел ни одного маршрута;
  *   — у главной кнопки сказано, что конструктор открывается после входа;
@@ -51,18 +51,28 @@ vi.mock('next/navigation', () => ({
 }));
 
 describe('первый экран /planning', () => {
-  it('популярные маршруты — до чек-листа готовности; у кнопки конструктора сказано про вход', async () => {
+  it('маршруты каталога — до чек-листа готовности; у кнопки конструктора сказано про вход', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (String(url).startsWith('/api/routes')) {
-        return new Response(JSON.stringify({ success: true, data: [{ id: 'r1', title: 'Вулкан Авачинский', difficulty: null }] }));
+        return new Response(JSON.stringify({ success: true, data: [
+          { id: 'r1', title: 'Вулкан Авачинский', difficulty: null, imageUrl: '/api/images/route/r1?size=card', photoCredit: { name: 'Автор Снимка' } },
+          { id: 'r2', title: 'Маршрут без снимка', difficulty: null, imageUrl: null, photoCredit: null },
+        ] }));
       }
       return new Response(JSON.stringify({}), { status: 404 });
     }));
     const { PlanningClient } = await import('@/app/planning/_PlanningClient');
     render(<PlanningClient />);
-    const popular = await waitFor(() => screen.getByRole('heading', { name: 'Популярные маршруты' }));
+    const popular = await waitFor(() => screen.getByRole('heading', { name: 'Маршруты из каталога' }));
     const readiness = screen.getByRole('heading', { name: 'Готовность к походу' });
     expect(popular.compareDocumentPosition(readiness) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByText(/с турами операторов — после входа/)).toBeTruthy();
+    // Снимок и автор — из ответа каталога; нет снимка — нет и подписи (01.01.2027).
+    expect(screen.getByRole('img', { name: 'Вулкан Авачинский' })).toBeTruthy();
+    expect(screen.getByText('Фото: Автор Снимка')).toBeTruthy();
+    expect(screen.queryByRole('img', { name: 'Маршрут без снимка' })).toBeNull();
+    expect(screen.getAllByText(/^Фото: /)).toHaveLength(1);
+    // Порядок списка — по роду линии: «популярными» эти маршруты не называем.
+    expect(screen.queryByText(/Популярные маршруты/)).toBeNull();
   });
 });

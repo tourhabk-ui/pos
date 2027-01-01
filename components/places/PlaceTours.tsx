@@ -234,7 +234,7 @@ function TourList({ title, note, tours, day, withOrderNote }: {
           {/* Правило порядка — под компактным «? Как устроен список»: нативный <details>, текст в HTML. */}
           {withOrderNote && (
             <details className="group text-xs text-[var(--text-muted)] open:w-full" data-order-note>
-              <summary className="inline-flex min-h-[28px] cursor-pointer list-none items-center gap-1 font-medium text-[var(--ocean)] whitespace-nowrap [&::-webkit-details-marker]:hidden">
+              <summary className="inline-flex min-h-[44px] cursor-pointer list-none items-center gap-1 font-medium text-[var(--ocean)] whitespace-nowrap [&::-webkit-details-marker]:hidden">
                 <span aria-hidden className="inline-flex h-[14px] w-[14px] items-center justify-center rounded-full border border-current text-[9.5px] leading-none">?</span>
                 Как устроен список
               </summary>

@@ -65,6 +65,7 @@ import { useInsetAbove, useInsetBelow } from '@/hooks/useInsetBelow';
 import { geolocationWatch } from '@/lib/geo/current-position';
 import type { MapFocus } from '@/lib/map/map-target';
 import { MapFocusNotice } from '@/components/map/MapFocusNotice';
+import { MapStatusNote } from '@/components/map/MapStatusNote';
 import { MapFallbackNotice, type MapUnavailableReason } from '@/components/map/MapFallbackNotice';
 import { MapCategoryOptions } from '@/components/map/MapCategoryOptions';
 import { useBackToClose } from '@/hooks/use-back-to-close';
@@ -1414,11 +1415,11 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                   <MapFallbackNotice reason={vedarFailure} />
                   {mapDiag && (
                     /vedar-satellite|tiles\.maps\.eox\.at/i.test(mapDiag) ? null : (
-                    <p role="status" data-theme="dark"
-                      className="fx-glass-dense max-w-full px-3 py-2 rounded-2xl text-[11px] leading-snug break-words"
+                    <div role="status" data-theme="dark"
+                      className="fx-glass-dense max-w-full px-3 py-2 rounded-2xl text-sm leading-snug break-words"
                       style={{ borderColor: 'var(--warning)', color: 'var(--glass-fg)' }}>
-                      {mapDiag}
-                    </p>
+                      <MapStatusNote diag={mapDiag} isOffline={isOffline} />
+                    </div>
                     )
                   )}
                 </div>
@@ -1715,11 +1716,11 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                 )}
                 {mapDiag && (
                   /vedar-satellite|tiles\.maps\.eox\.at/i.test(mapDiag) ? null : (
-                  <p role="status" data-theme="dark"
-                    className="pointer-events-auto fx-glass-dense max-w-full px-3 py-2 rounded-2xl text-[11px] leading-snug break-words"
+                  <div role="status" data-theme="dark"
+                    className="pointer-events-auto fx-glass-dense max-w-full px-3 py-2 rounded-2xl text-sm leading-snug break-words"
                     style={{ borderColor: 'var(--warning)', color: 'var(--glass-fg)' }}>
-                    {mapDiag}
-                  </p>
+                    <MapStatusNote diag={mapDiag} isOffline={isOffline} />
+                  </div>
                   )
                 )}
               </div>

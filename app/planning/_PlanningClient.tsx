@@ -111,6 +111,7 @@ import { LEAFLET_ATTRIBUTION } from '@/components/shared/leaflet-types';
 import { MapErrorBoundary } from '@/components/map/MapErrorBoundary';
 import type { LeafletZoomHandle } from '@/components/shared/LeafletMap';
 import { mapDiagnosticWords } from '@/lib/map/offline-map-words';
+import { MapStatusNote } from '@/components/map/MapStatusNote';
 import { sheetSwipeDecision, SHEET_SWIPE_MIN_PX } from '@/lib/field/sheet-swipe';
 import { bearingDeg } from '@/lib/on-route/bearing';
 import { isUuid } from '@/lib/text/slugify';
@@ -185,6 +186,8 @@ interface RoutePreview {
   durationDays: number | null;
   distanceKm: number | null;
   imageUrl: string | null;
+  /** Автор снимка; нет записи — поля нет. */
+  photoBy?: string | null;
   /** Через какие места проходит (для выбора по названию места) */
   via?: string | null;
   /**
@@ -309,7 +312,17 @@ function ProgressRing({ done, total }: { done: number; total: number }) {
 
 // ─── Route card (horizontal scroll) ──────────────────────────────────────────
 
+/** Автор снимка из ответа каталога; не записан — null, имя не выдумываем. */
+function photoAuthorOf(credit: unknown): string | null {
+  if (typeof credit !== 'object' || credit === null) return null;
+  const name = (credit as { name?: unknown }).name;
+  return typeof name === 'string' && name.trim() !== '' ? name : null;
+}
+
 function RouteCard({ route, onNavigate }: { route: RoutePreview; onNavigate?: (routeId: string) => void }) {
+  // Снимка нет в телефоне (список поднят без сети) — значок места, не битая картинка.
+  const [photoFailed, setPhotoFailed] = useState(false);
+  const photo = photoFailed ? null : route.imageUrl;
   return (
     <div
       className="flex-shrink-0 rounded-xl overflow-hidden border border-[var(--border)] bg-[var(--bg-card)] hover:border-[var(--accent)]/40 transition-all flex flex-col"
@@ -317,8 +330,9 @@ function RouteCard({ route, onNavigate }: { route: RoutePreview; onNavigate?: (r
     >
       <Link href={`/routes/${route.id}`} className="block">
         <div className="relative h-24 bg-[var(--bg-hover)]">
-          {route.imageUrl ? (
-            <Image src={photoSrc(route.imageUrl, 320)} alt={route.title} fill sizes="160px" className="object-cover" />
+          {photo ? (
+            <Image src={photoSrc(photo, 320)} alt={route.title} fill sizes="160px" className="object-cover"
+              onError={() => setPhotoFailed(true)} />
           ) : (
             <div className="w-full h-full flex items-center justify-center">
               <MapPin className="w-6 h-6 text-[var(--text-muted)]" />
@@ -340,13 +354,16 @@ function RouteCard({ route, onNavigate }: { route: RoutePreview; onNavigate?: (r
               {route.distanceKm ? `${route.distanceKm} км` : ''}
             </p>
           )}
+          {photo && route.photoBy && (
+            <p className="text-xs text-[var(--text-muted)] mt-1 line-clamp-1">Фото: {route.photoBy}</p>
+          )}
         </div>
       </Link>
       {onNavigate && (
         <div className="px-2 pb-2 pt-1.5 mt-auto">
           <button
             onClick={() => onNavigate(route.id)}
-            className="w-full text-[10px] font-bold py-1.5 rounded-lg transition-colors"
+            className="w-full min-h-[44px] text-sm font-semibold rounded-lg transition-colors"
             style={{ background: 'color-mix(in srgb, var(--accent) 12%, var(--bg-card))', color: 'var(--accent)', border: '1px solid color-mix(in srgb, var(--accent) 25%, transparent)' }}>
             Начать →
           </button>
@@ -4609,11 +4626,11 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
               карточка. См. комментарий у vedarDiag выше. Без связи
               неполученный слой — не сбой: слова у mapDiagnosticWords. */}
           {fieldBaseMap.kind === 'vedar' && vedarDiag && (
-            <p className="px-3 pb-1 text-[11px] leading-snug"
+            <div className="px-3 pb-1 text-xs leading-snug"
               style={{ color: mapDiagnosticWords(vedarDiag, isOffline) !== vedarDiag ? 'var(--glass-fg-muted, var(--text-secondary))' : 'var(--warning)' }}>
               {/* Формулировку приносит VedarMap: она знает, поднялась ли карта. */}
-              <span title={vedarDiag}>{mapDiagnosticWords(vedarDiag, isOffline)}</span>
-            </p>
+              <MapStatusNote diag={vedarDiag} isOffline={isOffline} />
+            </div>
           )}
 
           {/* Чего в пакете НЕТ — словами из паспорта пакета, не тишиной.
@@ -5897,10 +5914,10 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             </div>
           )}
           {departedM === null && fieldBaseMap.kind === 'vedar' && vedarDiag && (
-            <p role="status" data-theme="dark" className="fx-glass-dense absolute left-16 right-3 rounded-lg px-3 py-2 text-xs line-clamp-3"
+            <div role="status" data-theme="dark" className="fx-glass-dense pointer-events-auto absolute left-16 right-3 rounded-lg px-3 py-2 text-xs"
               style={{ top: 64, color: 'var(--text-primary)' }}>
-              <span title={vedarDiag}>{mapDiagnosticWords(vedarDiag, isOffline)}</span>
-            </p>
+              <MapStatusNote diag={vedarDiag} isOffline={isOffline} />
+            </div>
           )}
           <button onClick={() => setShowMap(false)}
             data-theme="dark"
@@ -6150,9 +6167,9 @@ function PlanningTab({ onStartTrail, intro }: { onStartTrail?: (routeId: string)
 
     // Список маршрутов на вкладке планирования — та же очерёдность, что и в
     // поле (19.09). Выбранный дома маршрут завтра проходят ногами, значит и
-    // здесь первым должно стоять то, чьей линии можно верить. Слово
-    // «популярные» ничего не теряет: `recommended` считала не популярность, а
-    // полноту карточки — цену, сроки, длину описания.
+    // здесь первым должно стоять то, чьей линии можно верить. «Популярными»
+    // список не называем: популярность не считает ни эта очерёдность, ни
+    // прежняя `recommended` (полнота карточки).
     fetch('/api/routes?limit=8&sort=navigable&kind=route')
       .then(r => r.json())
       .then((d: unknown) => {
@@ -6170,7 +6187,8 @@ function PlanningTab({ onStartTrail, intro }: { onStartTrail?: (routeId: string)
               difficulty: (row.difficulty as string | null) ?? null,
               durationDays: row.durationDays != null ? Number(row.durationDays) : null,
               distanceKm: row.distanceKm != null ? Number(row.distanceKm) : null,
-              imageUrl: null,
+              imageUrl: typeof row.imageUrl === 'string' ? row.imageUrl : null,
+              photoBy: photoAuthorOf(row.photoCredit),
             } satisfies RoutePreview;
           }).filter(Boolean) as RoutePreview[];
           setRoutes(items);
@@ -6322,13 +6340,14 @@ function PlanningTab({ onStartTrail, intro }: { onStartTrail?: (routeId: string)
         )}
       </div>
 
-      {/* Популярные маршруты — сразу под поиском, до чек-листа (21.11, разбор уходов:
+      {/* Маршруты из каталога (не «популярные»: порядок — по роду линии, посещаемость
+          не считается) — сразу под поиском, до чек-листа (21.11, разбор уходов:
           на телефоне они стояли за первым экраном, и без набора текста человек
           не видел ни одного маршрута). */}
       {routes.length > 0 && (
         <div>
           <div className="flex items-center justify-between mb-3">
-            <h2 className="font-bold text-[var(--text-primary)]">Популярные маршруты</h2>
+            <h2 className="font-bold text-[var(--text-primary)]">Маршруты из каталога</h2>
             <Link href="/routes" className="text-sm text-[var(--ocean)] hover:underline flex items-center gap-0.5">
               Все маршруты <ChevronRight className="w-3.5 h-3.5" />
             </Link>
