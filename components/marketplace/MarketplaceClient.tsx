@@ -901,12 +901,13 @@ export default function MarketplaceClient({
     }
   }, [likedMap, reportWishlistFailure]);
 
+  // На экране 360 px рядом с «Фильтры» остаётся 199 px: с широкими полями подпись резалась.
   const sortSelect = (extra: string) => (
     <select
       value={facetState.sort}
       onChange={(e) => updateFacetState({ ...facetState, sort: e.target.value })}
       aria-label="Сортировка"
-      className={`ds-input min-h-[44px] pr-8 text-sm rounded-xl bg-[var(--bg-card)] border-[var(--border)] ${extra}`}
+      className={`ds-input min-h-[44px] pl-3 pr-2 sm:pl-4 sm:pr-8 text-sm rounded-xl bg-[var(--bg-card)] border-[var(--border)] ${extra}`}
     >
       {SORT_OPTIONS.map((opt) => (
         <option key={opt.value} value={opt.value}>{opt.label}</option>
