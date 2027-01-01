@@ -42,6 +42,7 @@ export interface BeforeTripPlanDay {
   pointUnknown?: boolean;
   weatherPoint?: readonly number[];
   activityType?: string;
+  activityMode?: string;
   routeId?: string;
   realTour?: { tourId?: string } | null;
 }
@@ -163,7 +164,7 @@ export async function loadBeforeTrip(
     const point = pointOf(d);
     return {
       day, date, title, ...forecasts[i], warnings: copies[i].dayWarnings,
-      park_unchecked: copies[i].type === 'activity' && !parkCheckable(d),
+      park_unchecked: copies[i].type === 'activity' && d.activityMode !== 'open' && !parkCheckable(d),
       volcanoes: point === null ? [] : (volcanoes ?? [])
         .filter((v) => distanceKm({ lat: point[0], lng: point[1] }, v) <= CORRIDOR_VOLCANO_KM).map((v) => v.line),
     };

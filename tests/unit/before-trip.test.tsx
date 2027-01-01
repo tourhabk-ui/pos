@@ -181,9 +181,12 @@ describe('BeforeTripBlock', () => {
     expect(show((await load())!).textContent).not.toContain('Предупреждений на этот день нет');
   });
 
-  it('маршрут дня не записан — о парке сказано «не смогли проверить»', async () => {
-    const c = show((await load())!);
-    expect(c.querySelector('[data-before-day="2"]')!.textContent).toContain('Открыт ли парк, проверить не смогли');
+  it('парк не проверен — сказано при любых других строках дня, а у дня без программы — нет', async () => {
+    codes = 'fail';
+    const days = [DAYS[0], DAYS[2], { ...DAYS[1], day: 4, activityMode: 'open' }, { ...DAYS[1], day: 5, type: 'rest' }, { ...DAYS[1], day: 6, routeId: 'r-1' }];
+    const c = show((await loadBeforeTrip({ arrival_date: '2027-01-03', days }, deps()))!);
+    const said = [...c.querySelectorAll('[data-before-day]')].filter((e) => e.textContent!.includes('природный парк, для этого дня не проверено'));
+    expect(said.map((e) => e.getAttribute('data-before-day'))).toEqual(['1', '3']);
   });
 
   it('прогноза нет — так и сказано', async () => {
