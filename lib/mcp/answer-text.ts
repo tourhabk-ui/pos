@@ -15,6 +15,7 @@
  */
 import { CONNECTOR_TOOL_NAMES } from '@/lib/mcp/connector-tools';
 import { REQUEST_STATUS_TOOL_NAME } from '@/lib/mcp/request-status';
+import { resolveToolAliasDetailed } from '@/lib/mcp/unknown-tool';
 import { CHANGE_REQUEST_TOOL_NAME } from '@/lib/mcp/change-request';
 
 const textIsSameJson = (tool: string): boolean =>
@@ -26,6 +27,7 @@ export function withAnswerText(
   structured: Record<string, unknown>,
   parts: ReadonlyArray<{ text: string }>,
 ): Record<string, unknown> {
-  if (textIsSameJson(tool)) return structured;
+  // Имя приходит как его назвал клиент: «vedar:fetch» — тот же fetch.
+  if (textIsSameJson(resolveToolAliasDetailed(tool)?.name ?? tool)) return structured;
   return { ...structured, text: parts.map((p) => p.text).join('') };
 }

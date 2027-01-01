@@ -214,7 +214,9 @@ describe('MCP get_guardian_context: structuredContent по своей схеме
 
   it('search и fetch: текст — тот же JSON, своё поле text не затирается', () => {
     const doc = { id: 'place:1', text: 'описание места' };
-    expect(withAnswerText('fetch', doc, [{ text: JSON.stringify(doc) }])).toBe(doc);
+    for (const name of ['fetch', 'Fetch', 'vedar:fetch', 'mcp__vedar__fetch']) {
+      expect(withAnswerText(name, doc, [{ text: JSON.stringify(doc) }]), name).toBe(doc);
+    }
     expect(withAnswerText('get_request_status', doc, [{ text: '{}' }])).toBe(doc);
   });
 
