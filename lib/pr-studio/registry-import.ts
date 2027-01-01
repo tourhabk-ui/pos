@@ -7,7 +7,8 @@
 import { pool } from '@/lib/db-pool';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { importChanges, importValues, type FieldChange, type ImportField, type ImportValues } from './import-diff';
-import { EXTRA_URLS_MARK, parsePublicationsList, type ImportedPublication, type SkippedLine } from './publications-import';
+import { EXTRA_URLS_MARK, parsePublicationsList, publicationSourceKey, type ImportedPublication, type SkippedLine } from './publications-import';
+import type { AgentImportedPublication } from './agent-publications';
 import type { UtmSet } from './utm-sets';
 
 /** Соединение или пул: разбор совпадений один на студию и на скрипт переноса. */
@@ -220,7 +221,20 @@ export interface AgentWriteResult {
  * заполняются пустые и неисправленные человеком поля. Ручная правка цела
  * (то же правило, что у загрузки списка). Ничего не удаляется.
  */
-export async function applyImportedRecords(records: readonly ImportedPublication[]): Promise<AgentWriteResult> {
+const emptyValue = (v: unknown) => v === null || (Array.isArray(v) && v.length === 0);
+
+function keepOmitted(r: AgentImportedPublication, current: ImportValues): ImportedPublication {
+  return {
+    ...r,
+    title: r.provided.title ? r.title : current.title,
+    status: r.provided.status ? r.status : (current.status as ImportedPublication['status']),
+    publishedDate: r.provided.date ? r.publishedDate : current.date,
+    canonicalUrl: r.provided.canonicalUrl ? r.canonicalUrl : current.canonicalUrl,
+    utmSets: r.provided.utmSets ? r.utmSets : current.utmSets,
+  };
+}
+
+export async function applyImportedRecords(records: readonly AgentImportedPublication[]): Promise<AgentWriteResult> {
   const result: AgentWriteResult = { inserted: 0, updated: 0, unchanged: 0, keptManual: 0 };
   if (records.length === 0) return result;
 
@@ -235,20 +249,36 @@ export async function applyImportedRecords(records: readonly ImportedPublication
         else result.unchanged += 1;
         continue;
       }
-      const pending = importChanges(r, have.current, have.snapshot);
-      const changes = pending.filter((c) => !c.manual);
-      result.keptManual += pending.length - changes.length;
-      if (changes.length === 0) { result.unchanged += 1; continue; }
+      const incoming = keepOmitted(r, have.current);
+      const pending = importChanges(incoming, have.current, have.snapshot);
+      const changes = pending.filter((c) => {
+        if (!c.manual) return true;
+        // Снимка нет: пустое поле можно заполнить, непустое не трогаем.
+        return have.snapshot === null && emptyValue(c.from) && !emptyValue(c.to);
+      });
+      result.keptManual += pending.filter((c) => c.manual).length - changes.filter((c) => c.manual).length;
       const patch = Object.fromEntries(changes.map((c) => [c.field, c.to])) as Partial<ImportValues>;
-      if ('platform' in patch) patch.platformLabel = r.platformLabel;
+      if ('platform' in patch) patch.platformLabel = incoming.platformLabel;
       const next: ImportValues = { ...have.current, ...patch };
-      const { published, planned } = dateColumns(next.status, next.date);
-      await client.query(UPDATE_SQL, [
-        have.id, next.title, next.platform, next.platformLabel, next.status, published, planned,
-        next.url, next.canonicalUrl, JSON.stringify(next.utmSets), JSON.stringify({ ...have.snapshot, ...patch }),
-        'status' in patch || 'date' in patch,
-      ]);
-      result.updated += 1;
+      let wrote = changes.length > 0;
+      if (wrote) {
+        const { published, planned } = dateColumns(next.status, next.date);
+        await client.query(UPDATE_SQL, [
+          have.id, next.title, next.platform, next.platformLabel, next.status, published, planned,
+          next.url, next.canonicalUrl, JSON.stringify(next.utmSets), JSON.stringify({ ...(have.snapshot ?? {}), ...patch }),
+          'status' in patch || 'date' in patch,
+        ]);
+      }
+      if (next.url && have.sourceKey !== publicationSourceKey(next.url)) {
+        const keyed = await client.query(
+          `UPDATE pr_publications SET source_key = $2::text WHERE id = $1::bigint AND NOT EXISTS (
+             SELECT 1 FROM pr_publications x WHERE x.source_key = $2::text AND x.id <> $1::bigint)`,
+          [have.id, publicationSourceKey(next.url)],
+        );
+        if ((keyed.rowCount ?? 0) > 0) wrote = true;
+      }
+      if (wrote) result.updated += 1;
+      else result.unchanged += 1;
     }
     await client.query('COMMIT');
   } catch (err) {

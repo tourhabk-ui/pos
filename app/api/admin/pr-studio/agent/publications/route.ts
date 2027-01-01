@@ -11,9 +11,9 @@
  * Админские роуты студии по-прежнему требуют сессию администратора.
  *
  * Примеры:
- *   curl -sS -H "Authorization: Bearer $CRON_SECRET" \
+ *   curl -sS -H "Authorization: Bearer <CRON_SECRET>" \
  *     "https://vedarai.ru/api/admin/pr-studio/agent/publications?platform=habr"
- *   curl -sS -X POST -H "Authorization: Bearer $CRON_SECRET" \
+ *   curl -sS -X POST -H "Authorization: Bearer <CRON_SECRET>" \
  *     -H "Content-Type: application/json" \
  *     -d '{"url":"https://habr.com/ru/articles/1/","platform":"Хабр","title":"Текст","date":"2026-12-26","utm_source":"habr","utm_campaign":"zima","target_url":"https://vedarai.ru/tours","status":"published"}' \
  *     https://vedarai.ru/api/admin/pr-studio/agent/publications
@@ -23,6 +23,7 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { verifyCronSecret } from '@/lib/auth/cron';
 import { requireAgentCron } from '@/lib/pr-studio/agent-auth';
 import {
   AGENT_BODY_MAX, AGENT_RECORDS_MAX, listAgentPublications, recordsFromAgent,
@@ -34,6 +35,15 @@ import { readBodyLimited } from '@/lib/mcp/read-body';
 import { isRealDate } from '@/lib/analytics/kamchatka-day';
 
 export const dynamic = 'force-dynamic';
+
+/** Сторож периметра видит verifyCronSecret в файле роута; query до проверки отбрасывается. */
+function denyUnlessAgent(req: NextRequest): NextResponse | null {
+  const denied = requireAgentCron(req);
+  if (denied) return denied;
+  const headerOnly = { headers: req.headers, url: req.url.split('?')[0] ?? req.url };
+  if (!verifyCronSecret(headerOnly)) return fail('Нужен заголовок Authorization: Bearer <CRON_SECRET>', 401);
+  return null;
+}
 
 const Status = z.enum(PUBLICATION_STATUSES);
 const Item = z.object({
@@ -60,12 +70,12 @@ const Query = z.object({
 });
 
 export async function GET(req: NextRequest) {
-  const denied = requireAgentCron(req);
+  const denied = denyUnlessAgent(req);
   if (denied) return denied;
   const q = req.nextUrl.searchParams;
   const parsed = Query.safeParse({
-    date1: q.get('date1'),
-    date2: q.get('date2'),
+    date1: q.get('date1') || null,
+    date2: q.get('date2') || null,
     platform: q.get('platform') || null,
   });
   if (!parsed.success) return fail('Фильтр списка не разобран', 400);
@@ -82,7 +92,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const denied = requireAgentCron(req);
+  const denied = denyUnlessAgent(req);
   if (denied) return denied;
   const raw = await readBodyLimited(req, AGENT_BODY_MAX);
   if (raw === null) return fail('Тело запроса больше 64 КБ', 413);

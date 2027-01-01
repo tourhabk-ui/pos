@@ -8,18 +8,28 @@
  *
  * Вход: Authorization: Bearer <CRON_SECRET>. Без секрета — 401.
  *
- *   curl -sS -H "Authorization: Bearer $CRON_SECRET" \
+ *   curl -sS -H "Authorization: Bearer <CRON_SECRET>" \
  *     "https://vedarai.ru/api/admin/pr-studio/agent/analytics?date1=2026-12-01&date2=2026-12-26"
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { isRealDate, shiftDate } from '@/lib/analytics/kamchatka-day';
+import { verifyCronSecret } from '@/lib/auth/cron';
 import { requireAgentCron } from '@/lib/pr-studio/agent-auth';
 import { AGENT_ANALYTICS_DAYS_MAX } from '@/lib/pr-studio/agent-publications';
 import { loadAnalyticsRange } from '@/lib/pr-studio/analytics';
 import { fail, reason } from '@/lib/pr-studio/http';
 
 export const dynamic = 'force-dynamic';
+
+/** Сторож периметра видит verifyCronSecret в файле роута; query до проверки отбрасывается. */
+function denyUnlessAgent(req: NextRequest): NextResponse | null {
+  const denied = requireAgentCron(req);
+  if (denied) return denied;
+  const headerOnly = { headers: req.headers, url: req.url.split('?')[0] ?? req.url };
+  if (!verifyCronSecret(headerOnly)) return fail('Нужен заголовок Authorization: Bearer <CRON_SECRET>', 401);
+  return null;
+}
 
 const Query = z.object({
   date1: z.string().min(1),
@@ -34,7 +44,7 @@ function daysBetween(date1: string, date2: string): number {
 }
 
 export async function GET(req: NextRequest) {
-  const denied = requireAgentCron(req);
+  const denied = denyUnlessAgent(req);
   if (denied) return denied;
   const q = req.nextUrl.searchParams;
   const parsed = Query.safeParse({

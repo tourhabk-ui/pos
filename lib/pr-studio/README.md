@@ -2,25 +2,25 @@
 
 Админские роуты `/api/admin/pr-studio/*` по-прежнему требуют сессию администратора.
 Агент без браузера ходит на отдельные адреса с `Authorization: Bearer <CRON_SECRET>`
-(то же сравнение постоянным временем, что у кронов). Без секрета и с неверным — 401.
+(секрет только из окружения, сравнение timingSafeEqual по SHA-256). Без секрета и с неверным — 401.
 
 Путь `/api/agent/…` не используется: там кабинет турагента с JWT.
 
 ## Список
 
 ```
-curl -sS -H "Authorization: Bearer $CRON_SECRET" \
+curl -sS -H "Authorization: Bearer <CRON_SECRET>" \
   "https://vedarai.ru/api/admin/pr-studio/agent/publications?date1=2026-12-01&date2=2026-12-26&platform=habr"
 ```
 
 ## Запись
 
 Идемпотентно по URL публикации. Повтор заполняет пустые поля и не затирает ручные правки
-(то же правило снимка `import_snapshot`, что у загрузки списка). Ничего не удаляет.
+(снимок `import_snapshot`). Пропущенное в JSON поле записанное не стирает. Ничего не удаляет.
 Площадка и UTM нормализуются тем же кодом, что разбор `publications-list.md`.
 
 ```
-curl -sS -X POST -H "Authorization: Bearer $CRON_SECRET" \
+curl -sS -X POST -H "Authorization: Bearer <CRON_SECRET>" \
   -H "Content-Type: application/json" \
   -d '{"publications":[{"date":"2026-12-26","platform":"Хабр","title":"Текст","url":"https://habr.com/ru/articles/1/","utm_source":"habr","utm_campaign":"zima","target_url":"https://vedarai.ru/tours","status":"published"}]}' \
   https://vedarai.ru/api/admin/pr-studio/agent/publications
@@ -34,6 +34,6 @@ curl -sS -X POST -H "Authorization: Bearer $CRON_SECRET" \
 по внешнему рефереру, итоги по площадкам и дням. Только агрегаты.
 
 ```
-curl -sS -H "Authorization: Bearer $CRON_SECRET" \
+curl -sS -H "Authorization: Bearer <CRON_SECRET>" \
   "https://vedarai.ru/api/admin/pr-studio/agent/analytics?date1=2026-12-01&date2=2026-12-26"
 ```

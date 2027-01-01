@@ -540,6 +540,52 @@ withPg('PR-студия', () => {
       expect((await pool.query(`SELECT 1 FROM pr_publications WHERE url = 'https://habr.com/ru/articles/agent-write/'`)).rowCount).toBe(1);
     });
 
+    it('пропущенные title и status не затирают записанное', async () => {
+      const { recordsFromAgent } = await import('@/lib/pr-studio/agent-publications');
+      const { applyImportedRecords } = await import('@/lib/pr-studio/registry-import');
+      const first = recordsFromAgent([{
+        date: '2026-12-20', platform: 'vk', title: 'Черновик агента', url: 'https://vk.com/wall-agent-omit',
+        status: 'scheduled',
+      }]);
+      if ('error' in first) throw new Error(first.error);
+      expect(await applyImportedRecords(first.records)).toMatchObject({ inserted: 1 });
+      const again = recordsFromAgent([{ platform: 'vk', url: 'https://vk.com/wall-agent-omit' }]);
+      if ('error' in again) throw new Error(again.error);
+      await applyImportedRecords(again.records);
+      expect((await pool.query(
+        `SELECT title, status FROM pr_publications WHERE url = 'https://vk.com/wall-agent-omit'`,
+      )).rows[0]).toMatchObject({ title: 'Черновик агента', status: 'scheduled' });
+    });
+
+    it('совпадение по заголовку заполняет пустой URL и ключ; вариант адреса не плодит дубль', async () => {
+      const { recordsFromAgent } = await import('@/lib/pr-studio/agent-publications');
+      const { applyImportedRecords } = await import('@/lib/pr-studio/registry-import');
+      const { publicationSourceKey } = await import('@/lib/pr-studio/publications-import');
+      await pool.query(
+        `INSERT INTO pr_publications (title, platform, platform_label, status, source_key, notes)
+         VALUES ('Вышла без адреса', 'habr', 'Хабр', 'draft', 'publications-list:nourl:habr:agent-title', 'ручная строка')`,
+      );
+      const fill = recordsFromAgent([{
+        platform: 'Хабр', title: 'Вышла без адреса', url: 'https://habr.com/ru/articles/agent-title/',
+      }]);
+      if ('error' in fill) throw new Error(fill.error);
+      expect(await applyImportedRecords(fill.records)).toMatchObject({ inserted: 0, updated: 1 });
+      const row = (await pool.query<{ url: string; source_key: string }>(
+        `SELECT url, source_key FROM pr_publications WHERE title = 'Вышла без адреса' AND platform = 'habr'`,
+      )).rows[0];
+      expect(row.url).toBe('https://habr.com/ru/articles/agent-title/');
+      expect(row.source_key).toBe(publicationSourceKey('https://habr.com/ru/articles/agent-title/'));
+
+      const variant = recordsFromAgent([{
+        platform: 'Хабр', title: 'Вышла без адреса', url: 'https://www.habr.com/ru/articles/agent-title',
+      }]);
+      if ('error' in variant) throw new Error(variant.error);
+      await applyImportedRecords(variant.records);
+      expect((await pool.query(
+        `SELECT 1 FROM pr_publications WHERE title = 'Вышла без адреса' AND platform = 'habr'`,
+      )).rowCount).toBe(1);
+    });
+
     it('аналитика за date1/date2 — те же блоки, без строк посетителя', async () => {
       const { loadAnalyticsRange } = await import('@/lib/pr-studio/analytics');
       const a = await loadAnalyticsRange('2026-12-20', '2026-12-26', null);

@@ -28,6 +28,17 @@ export interface AgentPublicationInput {
   status?: PrPublicationStatus;
 }
 
+/** Какие поля агент прислал: пропущенное на повторе не затирает записанное. */
+export interface AgentProvided {
+  title: boolean;
+  status: boolean;
+  date: boolean;
+  canonicalUrl: boolean;
+  utmSets: boolean;
+}
+
+export type AgentImportedPublication = ImportedPublication & { provided: AgentProvided };
+
 export interface AgentPublicationRow {
   id: number;
   title: string | null;
@@ -57,7 +68,7 @@ function utmFromParams(input: AgentPublicationInput): UtmSet | null {
 }
 
 /** JSON агента → запись того же вида, что даёт разбор publications-list.md. */
-export function recordFromAgent(input: AgentPublicationInput, line: number): ImportedPublication | { error: string } {
+export function recordFromAgent(input: AgentPublicationInput, line: number): AgentImportedPublication | { error: string } {
   const url = httpUrl(input.url);
   if (!url) return { error: `Строка ${line}: нужен адрес публикации http(s)` };
   const platformLabel = input.platform.trim();
@@ -94,13 +105,20 @@ export function recordFromAgent(input: AgentPublicationInput, line: number): Imp
     notes: `agent:${url}`.slice(0, 2000),
     section: 'agent',
     line,
+    provided: {
+      title: input.title !== undefined,
+      status: input.status !== undefined,
+      date: input.date !== undefined,
+      canonicalUrl: input.target_url !== undefined || input.utm_url !== undefined,
+      utmSets: Boolean(input.utm_url || input.target_url || input.utm_source || input.utm_medium || input.utm_campaign),
+    },
   };
 }
 
-export function recordsFromAgent(items: readonly AgentPublicationInput[]): { records: ImportedPublication[] } | { error: string } {
+export function recordsFromAgent(items: readonly AgentPublicationInput[]): { records: AgentImportedPublication[] } | { error: string } {
   if (items.length === 0) return { error: 'Нет ни одной публикации' };
   if (items.length > AGENT_RECORDS_MAX) return { error: `За один запрос — не больше ${AGENT_RECORDS_MAX} публикаций` };
-  const records: ImportedPublication[] = [];
+  const records: AgentImportedPublication[] = [];
   const seen = new Set<string>();
   for (let i = 0; i < items.length; i += 1) {
     const rec = recordFromAgent(items[i], i + 1);

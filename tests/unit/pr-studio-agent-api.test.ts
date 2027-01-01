@@ -2,8 +2,9 @@
 /**
  * API PR-агента: без CRON_SECRET и с неверным — 401 и запись/чтение не зовутся;
  * админский requireAdmin сюда не подмешивается. Формат аналитики — те же блоки,
- * что у вкладки студии.
+ * что у вкладки студии. Секрет в тесте генерируется, в исходнике его нет.
  */
+import { randomBytes } from 'node:crypto';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 
@@ -20,8 +21,10 @@ vi.mock('@/lib/pr-studio/analytics', () => ({ loadAnalyticsRange: h.analytics })
 import * as publications from '@/app/api/admin/pr-studio/agent/publications/route';
 import * as analytics from '@/app/api/admin/pr-studio/agent/analytics/route';
 import { recordsFromAgent } from '@/lib/pr-studio/agent-publications';
+import { cronSecretMatches, requireAgentCron } from '@/lib/pr-studio/agent-auth';
 
-const SECRET = 'cron-pr-studio-agent';
+let SECRET = '';
+let WRONG = '';
 
 const req = (path: string, init: { method?: string; body?: unknown; secret?: string | null } = {}) => {
   const headers = new Headers();
@@ -35,6 +38,8 @@ const req = (path: string, init: { method?: string; body?: unknown; secret?: str
 };
 
 beforeEach(() => {
+  SECRET = randomBytes(24).toString('base64url');
+  WRONG = randomBytes(24).toString('base64url');
   h.apply.mockReset();
   h.list.mockReset();
   h.analytics.mockReset();
@@ -46,13 +51,19 @@ describe('вход агента', () => {
   it('без секрета и с неверным — 401, база не зовётся', async () => {
     const calls = [
       publications.GET(req('/api/admin/pr-studio/agent/publications')),
-      publications.GET(req('/api/admin/pr-studio/agent/publications', { secret: 'wrong' })),
+      publications.GET(req('/api/admin/pr-studio/agent/publications', { secret: WRONG })),
       publications.POST(req('/api/admin/pr-studio/agent/publications', { method: 'POST', body: { url: 'https://habr.com/a', platform: 'habr' } })),
-      publications.POST(req('/api/admin/pr-studio/agent/publications', { secret: 'wrong', body: { url: 'https://habr.com/a', platform: 'habr' } })),
+      publications.POST(req('/api/admin/pr-studio/agent/publications', { secret: WRONG, body: { url: 'https://habr.com/a', platform: 'habr' } })),
       analytics.GET(req('/api/admin/pr-studio/agent/analytics?date1=2026-12-01&date2=2026-12-26')),
-      analytics.GET(req('/api/admin/pr-studio/agent/analytics?date1=2026-12-01&date2=2026-12-26', { secret: 'wrong' })),
+      analytics.GET(req('/api/admin/pr-studio/agent/analytics?date1=2026-12-01&date2=2026-12-26', { secret: WRONG })),
     ];
-    for (const res of await Promise.all(calls)) expect(res.status).toBe(401);
+    for (const res of await Promise.all(calls)) {
+      expect(res.status).toBe(401);
+      const text = await res.text();
+      expect(text).toContain('<CRON_SECRET>');
+      expect(text).not.toContain(SECRET);
+      expect(text).not.toContain(WRONG);
+    }
     expect(h.apply).not.toHaveBeenCalled();
     expect(h.list).not.toHaveBeenCalled();
     expect(h.analytics).not.toHaveBeenCalled();
@@ -62,6 +73,18 @@ describe('вход агента', () => {
     const res = await publications.GET(req(`/api/admin/pr-studio/agent/publications?secret=${SECRET}`));
     expect(res.status).toBe(401);
     expect(h.list).not.toHaveBeenCalled();
+  });
+
+  it('сравнение секрета — по хешам одной длины', () => {
+    expect(cronSecretMatches(SECRET, SECRET)).toBe(true);
+    expect(cronSecretMatches(WRONG, SECRET)).toBe(false);
+    expect(cronSecretMatches('short', SECRET)).toBe(false);
+  });
+
+  it('requireAgentCron пускает только Bearer из окружения', () => {
+    expect(requireAgentCron({ headers: new Headers() })?.status).toBe(401);
+    expect(requireAgentCron({ headers: new Headers({ authorization: `Bearer ${WRONG}` }) })?.status).toBe(401);
+    expect(requireAgentCron({ headers: new Headers({ authorization: `Bearer ${SECRET}` }) })).toBeNull();
   });
 });
 
@@ -100,6 +123,13 @@ describe('запись и список', () => {
     const res = await publications.GET(req('/x?date1=2026-12-01&date2=2026-12-26&platform=vk', { secret: SECRET }));
     expect(res.status).toBe(200);
     expect(h.list).toHaveBeenCalledWith({ platform: 'vk', date1: '2026-12-01', date2: '2026-12-26' });
+  });
+
+  it('пустой фильтр даты не уходит в базу', async () => {
+    h.list.mockResolvedValue([]);
+    const res = await publications.GET(req('/x?date1=&date2=', { secret: SECRET }));
+    expect(res.status).toBe(200);
+    expect(h.list).toHaveBeenCalledWith({ platform: null, date1: null, date2: null });
   });
 });
 
@@ -148,5 +178,11 @@ describe('нормализация JSON', () => {
       platform: 'youtube_shorts',
       utmSets: [{ source: 'YouTube', medium: null, campaign: 'clip' }],
     });
+  });
+
+  it('пропущенные title и status помечены как неприсланные', () => {
+    const built = recordsFromAgent([{ platform: 'vk', url: 'https://vk.com/wall-1_2' }]);
+    if ('error' in built) throw new Error(built.error);
+    expect(built.records[0].provided).toMatchObject({ title: false, status: false, date: false });
   });
 });
