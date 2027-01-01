@@ -163,7 +163,8 @@ describe('календарь /calendar: тур дня с датой, котор�
     expect(first.textContent).not.toMatch(/\d+ мест|Мало мест|Есть места|Много мест/);
     expect(within(second).getByText('Есть места')).toBeTruthy();
     expect(second.textContent).not.toMatch(/\d+ мест/);
-    expect(within(second).getByText('Много мест')).toBeTruthy();
+    expect(within(second).getAllByText('Есть места')).toHaveLength(1);
+    expect(within(second).queryByText('Много мест')).toBeNull();
     // Шапка дня — «2 тура · от 9 000 ₽»: без суммы мест и без висячего «мест» (ревью #4212).
     const header = screen.getByText((_, el) => el?.tagName === 'DIV' && el.children.length === 0 && /^2 тура\s*·/.test(el.textContent ?? ''));
     expect(header.textContent).toMatch(/^2 тура · от /);
