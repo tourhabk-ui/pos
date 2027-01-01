@@ -20,7 +20,7 @@ export default async function MapPage({ searchParams }: { searchParams: Promise<
   // payload мини-приложения MAX) — та же карта, без второй копии
   // (lib/map/map-target.ts). Место ищется в базе: по ссылке без записанной
   // координаты точка не ставится.
-  const { focus, openSafety } = await mapPageProps(searchParams);
+  const { focus, openSafety, address } = await mapPageProps(searchParams);
   // Адрес хранилища пакетов — с сервера, в момент запроса (см. шапку
   // lib/map/pack-source.ts: NEXT_PUBLIC_* в клиентский бандл не доходит,
   // сборка Timeweb идёт внутри Docker без переменных приложения).
@@ -30,7 +30,7 @@ export default async function MapPage({ searchParams }: { searchParams: Promise<
   return (
     <>
       {/* Указатель мест — внутри контейнера карты, под закреплённой шапкой. */}
-      <MapPageClient mapPackBaseUrl={mapPackBaseUrl} focus={focus} openSafety={openSafety}>
+      <MapPageClient mapPackBaseUrl={mapPackBaseUrl} focus={focus} openSafety={openSafety} address={address}>
         <Suspense fallback={null}>
           <MapPlacesIndexSection />
         </Suspense>

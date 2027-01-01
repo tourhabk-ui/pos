@@ -6,7 +6,7 @@ import Link from 'next/link';
 import {
   Menu, Sun, Moon, User, X, MapPin, WifiOff, Navigation, Target, AlertTriangle, Phone, Loader2, CheckCircle,
   Flame, Droplet, Waves, Mountain, Droplets, TreePine, Home,
-  Plus, Minus, Layers, Search, SlidersHorizontal, List,
+  Plus, Minus, Layers, Search, SlidersHorizontal, List, Share2,
 } from 'lucide-react';
 import { useTheme } from '@/contexts/ThemeContext';
 import dynamic from 'next/dynamic';
@@ -63,7 +63,23 @@ import { clipAtWord } from '@/lib/text/clip-at-word';
 import { withClosure } from '@/lib/safety/place-closure';
 import { useInsetAbove, useInsetBelow } from '@/hooks/useInsetBelow';
 import { geolocationWatch } from '@/lib/geo/current-position';
-import type { MapFocus } from '@/lib/map/map-target';
+import { isMapPlaceRef, type MapFocus } from '@/lib/map/map-target';
+import {
+  EMPTY_MAP_ADDRESS,
+  atZoomFromLeaflet,
+  buildMapAddressSearch,
+  filterFromAddress,
+  kindFromFilter,
+  leafletZoomFromAt,
+  mapSharePath,
+  replaceMapAddress,
+  roundMapView,
+  sameMapView,
+  type MapAddress,
+  type MapAddressWrite,
+  type MapView,
+} from '@/lib/map/map-address';
+import { shareLink, shareOutcomeMessage } from '@/lib/share';
 import { MapFocusNotice } from '@/components/map/MapFocusNotice';
 import { MapStatusNote } from '@/components/map/MapStatusNote';
 import { MapFallbackNotice, type MapUnavailableReason } from '@/components/map/MapFallbackNotice';
@@ -251,6 +267,12 @@ interface MapPageClientProps {
   /** Ссылка «обстановка на карте» — панель угроз по районам открыта сразу. */
   openSafety?: boolean;
   /**
+   * Запрос, фильтры, место, видимая область и высота списка из адреса (#5064).
+   * Сервер читает их в том же запросе, что и `focus`, чтобы первое рисование
+   * уже было тем, что в ссылке, а не пустой картой.
+   */
+  address?: MapAddress;
+  /**
    * Узкий вход `/map/compact` — мини-приложение MAX (задача 27.11): та же
    * карта без обвязки сайта и без геолокации — ни кнопки «моё место», ни
    * геофенса, ни ссылок в кабинет и на экраны полевого контура.
@@ -306,13 +328,13 @@ const COMPACT_MAP_HEIGHT = 'max(320px, calc(100vh - 296px))';
 */
 const FULL_BLEED_MAP_HEIGHT = `max(${MAP_MIN_HEIGHT_PX}px, calc(100dvh - ${MAP_V2_HEADER_PX}px - ${MAP_SAFETY_STRIP_PX}px - var(--bottom-nav-h, 0px)))`;
 
-export default function MapPageClient({ mapPackBaseUrl = null, focus = null, openSafety = false, compact = false, children }: MapPageClientProps = {}) {
+export default function MapPageClient({ mapPackBaseUrl = null, focus = null, openSafety = false, address = EMPTY_MAP_ADDRESS, compact = false, children }: MapPageClientProps = {}) {
   const { isDark, toggleTheme } = useTheme();
   const focusPlace = focus?.state === 'place' ? focus.place : null;
   // Место по ссылке видно при любом фильтре: «на маршруте» его могло бы
   // спрятать, и человек открыл бы ссылку на пустое место карты.
   // /map v2 PR 2 (живая проверка PR 1): старт со «Все», без фильтра «С маршрутом».
-  const [activeFilter, setActiveFilter] = useState<string>('all');
+  const [activeFilter, setActiveFilter] = useState<string>(() => filterFromAddress(address));
   const [allRoutes, setAllRoutes] = useState<RoutePoint[]>([]);
   const [loading, setLoading] = useState(true);
   const [isOffline, setIsOffline] = useState(false);
@@ -324,8 +346,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   // Место по ссылке открывается тем же листом, что и тап по карте.
   // Список «Топ-16 МЧС» над картой и ручка своей карты, чтобы подвинуть центр к выбранному месту.
   const [top16Open, setTop16Open] = useState(false);
-  const [withTours, setWithTours] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [withTours, setWithTours] = useState(address.tours);
+  const [searchQuery, setSearchQuery] = useState(address.q);
   const [searchOpen, setSearchOpen] = useState(false);
   // Запрос, который человек попросил искать как набран.
   // Место, найденное на карте без сети: Leaflet ведут центром, ручки у него нет.
@@ -335,9 +357,11 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   const mobileSearchRef = useRef<HTMLDivElement>(null);
   const [desktopPanelCollapsed, setDesktopPanelCollapsed] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
-  const [mobileListOpen, setMobileListOpen] = useState(false);
-  const [listSize, setListSize] = useState<SheetSize>('half');
+  const [mobileListOpen, setMobileListOpen] = useState(address.sheet !== null);
+  const [listSize, setListSize] = useState<SheetSize>(address.sheet ?? 'half');
   const [listHeight, setListHeight] = useState(0);
+  const [view, setView] = useState<MapView | null>(address.at);
+  const [shareNote, setShareNote] = useState<string | null>(null);
   const [layersOpen, setLayersOpen] = useState(false);
   const [baseLayer, setBaseLayer] = useState<MapBaseLayer>(DEFAULT_BASE_LAYER);
   const lastWorkingBaseRef = useRef<MapBaseLayer>(DEFAULT_BASE_LAYER);
@@ -382,15 +406,40 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   const pendingCenterRef = useRef<{ lat: number; lng: number } | null>(null);
   const area = useMapArea(allRoutes);
   const { watch: watchArea, clear: clearArea } = area;
+  const viewUnsub = useRef<(() => void) | null>(null);
+  const watchView = useCallback((handle: {
+    getCenter?: () => { lat: number; lng: number };
+    getZoom?: () => number;
+    onMove?: (cb: (c: { lat: number; lng: number }) => void) => () => void;
+    onZoom?: (cb: (z: number) => void) => () => void;
+  } | null, leaflet: boolean) => {
+    viewUnsub.current?.();
+    viewUnsub.current = null;
+    if (!handle || typeof handle.getCenter !== 'function' || typeof handle.getZoom !== 'function') return;
+    const read = () => {
+      const c = handle.getCenter?.();
+      const rawZoom = handle.getZoom?.();
+      if (!c || rawZoom === undefined || !Number.isFinite(c.lat) || !Number.isFinite(c.lng) || !Number.isFinite(rawZoom)) return;
+      const zoom = leaflet ? atZoomFromLeaflet(rawZoom) : rawZoom;
+      const next = roundMapView({ lat: c.lat, lng: c.lng, zoom });
+      if (next.zoom < 0 || next.zoom > 22) return;
+      setView((prev) => (sameMapView(prev, next) ? prev : next));
+    };
+    const stops = [handle.onMove?.(read), handle.onZoom?.(() => read())].filter((s): s is () => void => typeof s === 'function');
+    viewUnsub.current = () => { for (const stop of stops) stop(); };
+    read();
+  }, []);
+  useEffect(() => () => { viewUnsub.current?.(); }, []);
   const handleLeafletZoom = useCallback((h: LeafletZoomHandle | null) => {
     leafletZoomRef.current = h;
     watchArea(h);
+    watchView(h, true);
     const pending = pendingCenterRef.current;
     if (h && pending) {
       pendingCenterRef.current = null;
       h.centerOn(pending.lat, pending.lng, PLACE_FOCUS_ZOOM_LEAFLET);
     }
-  }, [watchArea]);
+  }, [watchArea, watchView]);
   const handleZoomIn = useCallback(() => {
     if (mapHandleRef.current) mapHandleRef.current.zoomIn();
     else leafletZoomRef.current?.zoomIn();
@@ -402,17 +451,25 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   const handleMapControls = useCallback((h: VedarMapHandle | null) => {
     mapHandleRef.current = h;
     watchArea(h);
+    watchView(h, false);
     const pending = pendingCenterRef.current;
     if (h && pending) {
       pendingCenterRef.current = null;
       h.centerOn?.(pending.lat, pending.lng, PLACE_FOCUS_ZOOM);
     }
-  }, [watchArea]);
+  }, [watchArea, watchView]);
   const [vedarPlaceHit, setVedarPlaceHit] = useState<VedarMapPlaceHit | null>(() => (focusPlace
     ? { id: focusPlace.id, name: focusPlace.title, kind: focusPlace.locationType, lat: focusPlace.lat, lng: focusPlace.lng }
     : null));
   const focusPoint = focusPlace ?? (focus?.state === 'route' ? focus.route : null);
   const focusCenter: [number, number] | null = focusPoint ? [focusPoint.lat, focusPoint.lng] : null;
+  // Видимая область из ссылки важнее места: человек мог сдвинуть карту и
+  // прислать именно этот кадр. Место при этом всё равно открывается карточкой.
+  const urlView = address.at;
+  const viewCenter: [number, number] | null = urlView ? [urlView.lat, urlView.lng] : focusCenter;
+  const vedarZoom = urlView ? urlView.zoom : (focusCenter ? PLACE_FOCUS_ZOOM : OVERVIEW_ZOOM);
+  const leafletZoom = urlView ? leafletZoomFromAt(urlView.zoom) : (focusCenter ? PLACE_FOCUS_ZOOM_LEAFLET : OVERVIEW_ZOOM_LEAFLET);
+  const keepCamera = urlView !== null || focusCenter !== null;
   // Пакеты своей карты — те же, что на полевом экране (builtRegionPacks):
   // обзор всего края плюс районы и клетки, подкладываются по видимой
   // области. Своя карта включается по НАЛИЧИЮ обзорного пакета, Leaflet —
@@ -561,6 +618,56 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   }, [openPlaceId]);
 
   const selectedPlaceData = selectedPlaceId ? allRoutes.find(r => r.id === selectedPlaceId) ?? null : null;
+
+  // Карточка в адресе — slug, если он уже есть в списке, иначе тот ref, по которому
+  // страницу открыли. Закрыли карточку — параметра нет: чужое место не подставляем.
+  const placeForUrl = useMemo(() => {
+    if (selectedPlaceData) {
+      const slug = selectedPlaceData.urlSlug;
+      if (slug && isMapPlaceRef(slug)) return slug;
+      return isMapPlaceRef(selectedPlaceData.id) ? selectedPlaceData.id : null;
+    }
+    if (!vedarPlaceHit) return null;
+    const matched = allRoutes.find((r) => r.id === vedarPlaceHit.id);
+    const slug = matched?.urlSlug;
+    if (slug && isMapPlaceRef(slug)) return slug;
+    if (address.place && vedarPlaceHit.id === focusPlace?.id) return address.place;
+    return isMapPlaceRef(vedarPlaceHit.id) ? vedarPlaceHit.id : null;
+  }, [selectedPlaceData, vedarPlaceHit, allRoutes, address.place, focusPlace]);
+
+  const addressWrite = useMemo<MapAddressWrite>(() => ({
+    q: searchQuery.trim(),
+    kind: kindFromFilter(activeFilter),
+    tours: withTours,
+    route: activeFilter === ON_ROUTE_FILTER,
+    place: placeForUrl,
+    at: view,
+    sheet: mobileListOpen ? listSize : null,
+  }), [searchQuery, activeFilter, withTours, placeForUrl, view, mobileListOpen, listSize]);
+  const addressWriteRef = useRef(addressWrite);
+  addressWriteRef.current = addressWrite;
+
+  // Параметры — replaceState, не pushState: «Назад» остаётся закрытием списка
+  // (#4940), а не листанием фильтров. После «Назад» браузер возвращает адрес
+  // записи под списком — пишем актуальный ещё раз, уже на неё.
+  useEffect(() => {
+    const search = buildMapAddressSearch(addressWriteRef.current, window.location.search);
+    replaceMapAddress(search ? `/map?${search}` : '/map');
+  }, [addressWrite]);
+  useEffect(() => {
+    const onPop = () => {
+      const search = buildMapAddressSearch(addressWriteRef.current, window.location.search);
+      replaceMapAddress(search ? `/map?${search}` : '/map');
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  const shareMap = useCallback(async () => {
+    const path = mapSharePath(addressWriteRef.current);
+    const outcome = await shareLink({ title: 'Карта Камчатки', url: `${window.location.origin}${path}` });
+    setShareNote(shareOutcomeMessage(outcome));
+  }, []);
 
   // Список и карточка места или толчка — один низ экрана: открылось одно, другое закрыто.
   const openMobileList = useCallback(() => {
@@ -1012,6 +1119,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       distanceTo={distanceTo}
       onPick={handlePickFound}
       onClose={closeMobileList}
+      onShare={() => { void shareMap(); }}
       size={listSize}
       onSize={setListSize}
       onHeight={setListHeight}
@@ -1047,6 +1155,14 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               <Navigation className="w-3.5 h-3.5" />
               {showMyLocation ? 'GPS ON' : 'GPS'}
             </button>}
+            <button
+              type="button"
+              onClick={() => { void shareMap(); }}
+              aria-label="Поделиться картой"
+              className="w-11 h-11 shrink-0 flex items-center justify-center rounded-lg text-current"
+            >
+              <Share2 className="w-4 h-4" />
+            </button>
           </div>
         </div>
 
@@ -1069,9 +1185,9 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
         {/* Карта на весь экран */}
         <MapErrorBoundary>
         <LeafletMap
-          center={offlineFocus ?? focusCenter ?? MAP_CENTER}
-          zoom={offlineFocus || focusCenter ? PLACE_FOCUS_ZOOM_LEAFLET : MAP_ZOOM_ONLINE}
-          keepView={(offlineFocus ?? focusCenter) !== null}
+          center={offlineFocus ?? viewCenter ?? MAP_CENTER}
+          zoom={offlineFocus ? PLACE_FOCUS_ZOOM_LEAFLET : (urlView || focusCenter ? leafletZoom : MAP_ZOOM_ONLINE)}
+          keepView={(offlineFocus ?? viewCenter) !== null}
           markers={allMarkers}
           height="100%"
           onMarkerClick={handleMarkerClick}
@@ -1277,6 +1393,14 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
 
   return (
     <div className="min-h-screen">
+      {shareNote && (
+        <p
+          role="status"
+          className="fixed left-1/2 top-[4.5rem] z-[720] -translate-x-1/2 max-w-[18rem] rounded-xl border border-[var(--border)] bg-[var(--bg-card)] px-3 py-2 text-center text-xs text-[var(--text-primary)] shadow-md"
+        >
+          {shareNote}
+        </p>
+      )}
       {/* Шапка с «SOS · 112» и полоса безопасности закреплены вместе — видны и
           нажимаются и при прокрутке к списку мест под картой, как на /places. */}
       <div className={compact ? 'contents' : 'sticky top-0 z-[700]'} data-testid={compact ? undefined : 'map-pinned-top'}>
@@ -1397,8 +1521,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                           oceanUrl: overviewSource.oceanUrl,
                           attribution: '© Copernicus DEM (ESA)',
                         } : null}
-                        center={focusCenter ?? OVERVIEW_CENTER}
-                        zoom={focusCenter ? PLACE_FOCUS_ZOOM : OVERVIEW_ZOOM}
+                        center={viewCenter ?? OVERVIEW_CENTER}
+                        zoom={vedarZoom}
                         height={COMPACT_MAP_HEIGHT}
                         showUserLocation={false}
                         packs={regionPacks}
@@ -1418,9 +1542,9 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                     </IdleMount>
                   ) : (
                     <LeafletMap
-                      center={focusCenter ?? OVERVIEW_CENTER}
-                      zoom={focusCenter ? PLACE_FOCUS_ZOOM_LEAFLET : OVERVIEW_ZOOM_LEAFLET}
-                      keepView={focusCenter !== null}
+                      center={viewCenter ?? OVERVIEW_CENTER}
+                      zoom={leafletZoom}
+                      keepView={keepCamera}
                       markers={allMarkers}
                       height={COMPACT_MAP_HEIGHT}
                       onMarkerClick={handleMarkerClick}
@@ -1537,8 +1661,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                         oceanUrl: overviewSource.oceanUrl,
                         attribution: '© Copernicus DEM (ESA)',
                       } : null}
-                      center={focusCenter ?? OVERVIEW_CENTER}
-                      zoom={focusCenter ? PLACE_FOCUS_ZOOM : OVERVIEW_ZOOM}
+                      center={viewCenter ?? OVERVIEW_CENTER}
+                      zoom={vedarZoom}
                       height={mapHeight}
                       showUserLocation={showMyLocation}
                       showZoomButtons={false}
@@ -1566,9 +1690,9 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                   </IdleMount>
                 ) : (
                   <LeafletMap
-                    center={focusCenter ?? OVERVIEW_CENTER}
-                    zoom={focusCenter ? PLACE_FOCUS_ZOOM_LEAFLET : OVERVIEW_ZOOM_LEAFLET}
-                    keepView={focusCenter !== null}
+                    center={viewCenter ?? OVERVIEW_CENTER}
+                    zoom={leafletZoom}
+                    keepView={keepCamera}
                     markers={allMarkers}
                     height={mapHeight}
                     onMarkerClick={handleMarkerClick}
@@ -1826,6 +1950,14 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                   }`}
                 >
                   <Layers className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { void shareMap(); }}
+                  aria-label="Поделиться картой"
+                  className="w-11 h-11 flex items-center justify-center rounded-full border border-[var(--border)] bg-[var(--bg-card)] text-[var(--text-primary)] shadow-md hover:bg-[var(--bg-hover)] transition-colors"
+                >
+                  <Share2 className="w-5 h-5" />
                 </button>
               </div>
 
