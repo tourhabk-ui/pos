@@ -4,6 +4,7 @@ import { TURN_STOPPED_TEXT, isAbortError } from '@/lib/kuzmich/turn-control';
 import { StopTurnButton, RetryTurnButton, TurnSteps } from '@/components/kuzmich/TurnControls';
 import { readChatAnswer } from '@/lib/kuzmich/turn-steps';
 import AnswerSources from '@/components/kuzmich/AnswerSources';
+import { splitLiveFooter } from '@/lib/kuzmich/live-source-line';
 import type { AnswerSource } from '@/lib/kuzmich/answer-sources';
 import { isImeKeyEvent } from '@/lib/ui/ime';
 import ChatText from '@/components/kuzmich/ChatText';
@@ -529,10 +530,12 @@ export default function KuzmichWidget() {
                         : 'bg-[var(--bg-hover)] text-[var(--text-primary)] rounded-bl-sm'
                     }`}>
                       {/* Ссылки — только в ответе Кузьмича (владелец 03.10). */}
-                      {msg.role === 'assistant' ? <ChatText text={msg.content} /> : msg.content}
+                      {msg.role === 'assistant' ? <ChatText text={splitLiveFooter(msg.content).body} /> : msg.content}
                     </div>
                   )}
-                  {msg.role === 'assistant' && <AnswerSources compact sources={msg.sources} />}
+                  {msg.role === 'assistant' && (
+                    <AnswerSources compact sources={msg.sources} line={msg.content ? splitLiveFooter(msg.content).footer : null} />
+                  )}
                   {msg.role === 'assistant' && msg.content && <SpeakButton text={msg.content} />}
                   {/* Форма бронирования */}
                   {msg.bookingForm && !msg.bookingConfirmed && (

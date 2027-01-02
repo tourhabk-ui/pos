@@ -22,6 +22,7 @@ import {
 } from '@/lib/map/v2-helpers';
 import { MapCategoryOptions } from '@/components/map/MapCategoryOptions';
 import { FoundTitle, PlacesNotFound, SearchReadingNote } from '@/components/map/MapSearchText';
+import { PlaceWantButton } from '@/components/places/PlaceWantButton';
 import { AREA_EMPTY, AREA_WORDS, MapAreaChips, type MapAreaState } from '@/components/map/MapAreaChips';
 import { MapSearchCatalog } from '@/components/map/MapSearchCatalog';
 import { MapToursToggle } from '@/components/map/MapToursToggle';
@@ -71,6 +72,8 @@ export const PLACES_BEFORE_CATALOG = 5;
 export interface MapDesktopPanelProps {
   /** Часть карты (#5020): `places` приходят уже отобранными; при запросе не действует. */
   area?: MapAreaState;
+  /** Список мест одной группы (#5065): `places` уже только они. «Сбросить» — общий список. */
+  group?: { heading: string; note: string; onClear: () => void } | null;
   collapsed: boolean;
   onToggleCollapse: () => void;
   searchQuery: string;
@@ -98,6 +101,7 @@ export interface MapDesktopPanelProps {
 
 export function MapDesktopPanel({
   area,
+  group = null,
   collapsed,
   onToggleCollapse,
   searchQuery,
@@ -120,7 +124,7 @@ export function MapDesktopPanel({
   onHoverPlace,
   hoveredPlaceId = null,
 }: MapDesktopPanelProps) {
-  const filterKey = `${activeFilter}|${top16Active ? '1' : '0'}|${withTours ? '1' : '0'}|${searchQuery}|${area?.on ? places.length : ''}`;
+  const filterKey = `${activeFilter}|${top16Active ? '1' : '0'}|${withTours ? '1' : '0'}|${searchQuery}|${area?.on ? places.length : ''}|${group ? places.length : ''}`;
   const [batchState, setBatchState] = useState<{ key: string; count: number }>({
     key: filterKey,
     count: MAP_LIST_BATCH_SIZE,
@@ -282,6 +286,15 @@ export function MapDesktopPanel({
 
             {/* Прокручиваемый список карточек мест (настоящие <Link href="/places/...">) */}
             <div className="flex-1 overflow-y-auto p-3 space-y-2" data-testid="map-desktop-places-list">
+              {group && (
+                <div className="flex items-start gap-1">
+                  <div className="flex-1 min-w-0 py-1">
+                    <p className="text-sm font-semibold text-[var(--text-primary)] tabular-nums">{group.heading}</p>
+                    {places.length > 1 && <p className="text-xs text-[var(--text-secondary)]">{group.note}</p>}
+                  </div>
+                  <button type="button" onClick={group.onClear} className="shrink-0 min-h-[44px] px-2 text-xs font-semibold text-[var(--accent)]">Сбросить</button>
+                </div>
+              )}
               {loading && places.length === 0 ? (
                 <p className="text-sm text-[var(--text-muted)] py-4 text-center">Загружаем места…</p>
               ) : places.length === 0 && searchQuery.trim() && allCount > 0 ? (
@@ -328,6 +341,7 @@ export function MapDesktopPanel({
                             {mapCategoryLabel(place.locationType)}
                           </div>
                         </Link>
+                        <PlaceWantButton placeId={place.id} name={place.title} />
                         <button
                           type="button"
                           onClick={() => onFocusPlace(place)}

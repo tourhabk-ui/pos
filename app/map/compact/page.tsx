@@ -34,7 +34,7 @@ export default async function MapCompactPage({ searchParams }: { searchParams: P
   const params = await searchParams;
   if (compactMapOpensHome(params)) redirect('/');
   const mapPackBaseUrl = process.env[MAP_PACK_BASE_URL_ENV] || null;
-  const { focus, openSafety } = await mapPageProps(Promise.resolve(params));
+  const { focus, openSafety, address } = await mapPageProps(Promise.resolve(params));
   // Мост MAX — только здесь (CSP разрешает его только этому адресу,
   // next.config.js): по нему кнопка SOS открывает /sos во внешнем браузере.
   return (
@@ -42,7 +42,7 @@ export default async function MapCompactPage({ searchParams }: { searchParams: P
       <Script src={MAX_BRIDGE_SRC} strategy="afterInteractive" />
       {/* Мост Telegram — тоже только здесь и только если страницу открыл Telegram. */}
       <TelegramBridgeScript />
-      <MapPageClient mapPackBaseUrl={mapPackBaseUrl} focus={focus} openSafety={openSafety} compact />
+      <MapPageClient mapPackBaseUrl={mapPackBaseUrl} focus={focus} openSafety={openSafety} address={address} compact />
     </>
   );
 }

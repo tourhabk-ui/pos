@@ -19,6 +19,7 @@ const wishlistMock = vi.hoisted(() => ({
   on: false,
   toggle: vi.fn(),
   localOnly: false,
+  localHint: null as string | null,
 }));
 
 vi.mock('@/hooks/use-wishlist', () => ({
@@ -43,6 +44,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   wishlistMock.on = false;
   wishlistMock.localOnly = false;
+  wishlistMock.localHint = null;
   wishlistMock.toggle.mockReset();
 });
 
@@ -118,8 +120,9 @@ describe('PlaceActionsRow: кнопка «Хочу сюда»', () => {
   it('в активном состоянии сохраняет короткую подпись «Хочу сюда» и aria-pressed=true', () => {
     wishlistMock.on = true;
     wishlistMock.localOnly = true;
+    wishlistMock.localHint = 'Сохранено на этом устройстве. Войдёте — появится и в аккаунте';
     render(<PlaceActionsRow placeId="p1" name="Вулкан Авачинский" />);
-    const btn = screen.getByRole('button', { name: /^Хочу сюда — сохранено на этом устройстве/ });
+    const btn = screen.getByRole('button', { name: /^Хочу сюда\. Сохранено на этом устройстве/ });
     expect(btn.getAttribute('aria-pressed')).toBe('true');
     expect(btn.textContent).toBe('Хочу сюда');
   });

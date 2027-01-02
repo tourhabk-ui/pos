@@ -19,6 +19,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Loader2, Square, Volume2 } from 'lucide-react';
+import { splitLiveFooter } from '@/lib/kuzmich/live-source-line';
 import { prepareSpeechText } from '@/lib/ai/speech-text';
 import { loadDeviceVoices, pickRussianVoice } from '@/lib/kuzmich/device-voice';
 
@@ -36,7 +37,9 @@ function deviceSynth(): SpeechSynthesis | null {
 /** Кто звучит сейчас — чтобы вторая кнопка остановила первую. */
 let current: { stop: () => void } | null = null;
 
-export default function SpeakButton({ text }: { text: string }) {
+export default function SpeakButton({ text: shown }: { text: string }) {
+  // Строка источника — подпись для глаз: вслух читается сам ответ.
+  const text = splitLiveFooter(shown).body;
   const [state, setState] = useState<SpeakState>('idle');
   const [note, setNote] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);

@@ -12,6 +12,7 @@ import { isPublicTourOutput, withPublicTourOutput } from '@/lib/mcp/public-tour-
 import { travelFactsBlock } from '@/lib/kuzmich/travel-facts';
 import { KUZMICH_WRITING_STYLE } from '@/lib/kuzmich/writing-style';
 import { toolSource } from '@/lib/kuzmich/answer-sources';
+import { packLive, unpackLive, type LiveStamp, type WeatherValues } from '@/lib/kuzmich/live-source-line';
 import { seasonFactsBlock } from '@/lib/kuzmich/season-facts';
 import { completeTourList, completionSources, questionQueries, type ToursCall } from '@/lib/kuzmich/tour-list-complete';
 import { askedOperator } from '@/lib/telegram/tourist-tours';
@@ -245,7 +246,8 @@ export const KUZMICH_SYSTEM = `Ты Кузьмич, ассистент Веда�
 ПРИОРИТЕТ РОЛЕЙ: безопасность всегда выше истории и выше продаж. Один факт-изюминку (роль 2) и проактивный допвопрос добавляй ТОЛЬКО когда место в зелёном статусе и нет признаков риска. Если статус жёлтый/красный или есть опасность — никаких лирических вставок и допвопросов, сначала риск и действие.
 СТРУКТУРА ОТВЕТА ПРО МЕСТО ИЛИ МАРШРУТ: сначала статус и ключевая опасность, затем что делать (как снизить риск, нужен ли гид, регистрация МЧС), затем коротко суть места, и только потом — при уместности — один факт ИЗ ДАННЫХ (нет такого — пропусти) и один допвопрос. Несколько пунктов — списком: каждый с новой строки и с «- » в начале, не сплошным абзацем.
 КОРОТКИЙ ВОПРОС СЛЕДОМ («сколько стоит?», «а в июле?»): отвечай про туры и цены из предыдущих реплик этого разговора. Не начинай тему заново и не подменяй её другим туром.
-МЕССЕНДЖЕР (MAX, Telegram): связный текст ответа — до ~100 слов; список туров, сводка заявки и блок безопасности/112 в лимит не входят и не урезаются.
+МЕССЕНДЖЕР (MAX, Telegram): связный текст ответа — до ~100 слов; список туров, сводка заявки, блок безопасности/112 и строка «Источник:» в лимит не входят и не урезаются.
+СТРОКА ИСТОЧНИКА: «Источник: … получено в …» под ответом ставит система, с временем из инструментов. Твой ответ кончается до неё.
 СТИЛЬ: спокойный, конкретный, коротко. Платформу называй «Ведар», латиницей Vedar — не старым именем и не «Vedara».
 ${KUZMICH_WRITING_STYLE}
 ПОГОДА: цифры погоды (температура, осадки, ветер) называй только из ответа get_weather для ТОЙ ЖЕ точки, что спросили (вершина вулкана ≠ город и ≠ подножие). Дни — только те, что пришли в ответе инструмента; на более поздние даты скажи, что прогноза пока нет. Не называй горизонт прогноза «7 дней», если пришло меньше.
@@ -388,6 +390,7 @@ let _tourCatalogDay = '';
 const CATALOG_TTL_MS = 3 * 60 * 1000;      // туры: слоты/цены — 3 мин
 let _enrichmentCache = '';
 let _enrichmentAt = 0;
+let _enrichmentWeather: WeatherCache | null = null;
 const ENRICHMENT_TTL_MS = 15 * 60 * 1000;  // места/знания/live — 15 мин
 
 // ── Bot Memory (TG / MAX — без регистрации, хранится в agent_memory) ─────────
@@ -935,6 +938,8 @@ async function buildEnrichment(): Promise<string> {
     return '';
   });
 
+  // Погода живёт в обогащении дольше своего кэша: её время запоминается вместе с текстом.
+  _enrichmentWeather = _weatherCache.text && liveBlock.includes(_weatherCache.text) ? { ..._weatherCache } : null;
   _enrichmentCache = [
     placesLines.length ? 'МЕСТА И ДОСТОПРИМЕЧАТЕЛЬНОСТИ КАМЧАТКИ (из базы платформы):' : '',
     ...placesLines,
@@ -987,7 +992,14 @@ export async function buildTourContext(): Promise<string> {
 // ── Live Context: weather, news, MChS ────────────────────────────────────────
 
 interface LiveCache { text: string; at: number }
-const _weatherCache: LiveCache = { text: '', at: 0 };
+interface WeatherCache extends LiveCache { values: WeatherValues }
+const _weatherCache: WeatherCache = { text: '', at: 0, values: { tempC: [], windKmh: [] } };
+/** Чья и какого времени погода города, подмешанная в обогащение (#5032). */
+function cityWeatherStamps(tourContext: string): LiveStamp[] {
+  const w = _enrichmentWeather;
+  if (!w || !tourContext.includes(w.text)) return [];
+  return [{ kind: 'weather', source: 'wttr.in', verb: 'received', at: new Date(w.at).toISOString(), values: w.values }];
+}
 const _newsCache: LiveCache = { text: '', at: 0 };
 const _mchsCache: LiveCache = { text: '', at: 0 };
 
@@ -1031,6 +1043,7 @@ async function fetchWeather(): Promise<string> {
     const f = parseInt(c.FeelsLikeC);
     _weatherCache.text = `Петропавловск-Камчатский: ${sign(t)}C (ощущается ${sign(f)}C), ${desc}, ветер ${c.windspeedKmph} км/ч, влажность ${c.humidity}%`;
     _weatherCache.at = Date.now();
+    _weatherCache.values = { tempC: [t, f], windKmh: [parseInt(c.windspeedKmph)] };
     return _weatherCache.text;
   } catch (err) {
     logSwallowed('прогноз погоды', err);
@@ -2883,12 +2896,19 @@ export const AGENT_NO_WEB_SEARCH =
  * сравнение, даты и план говорят о закрытом месте сами, а не ждут отдельного
  * вызова get_guardian_context. Одна дверь — чат, MCP и A2A.
  */
+/** Текст инструмента без хвоста меток и сами метки — до обрезки журнала (#5032). */
+async function takeTool(name: string, args: Record<string, string>, opts: ToolSurface = {}): Promise<{ text: string; live: LiveStamp[] }> {
+  const peeled = unpackLive(await runTool(name, args, opts));
+  const text = TOUR_PLACES_NOTE_TOOLS.has(name) && peeled.text !== TOOL_EXECUTION_FAILED
+    ? await withTourPlaces(peeled.text) : peeled.text;
+  return { text, live: peeled.live };
+}
+
 async function executeTool(name: string, args: Record<string, string>, opts: ToolSurface = {}): Promise<string> {
   if (opts.surface === 'mcp' && !isPublicTourOutput()) {
     return withPublicTourOutput(() => executeTool(name, args, opts));
   }
-  const text = await runTool(name, args, opts);
-  return TOUR_PLACES_NOTE_TOOLS.has(name) && text !== TOOL_EXECUTION_FAILED ? withTourPlaces(text) : text;
+  return (await takeTool(name, args, opts)).text;
 }
 
 async function runTool(name: string, args: Record<string, string>, opts: ToolSurface = {}): Promise<string> {
@@ -2990,18 +3010,22 @@ async function runTool(name: string, args: Record<string, string>, opts: ToolSur
       // у которой есть веб-поиск. На MCP никакого поиска нет, и обещание
       // действия, которого сервер не совершит, было бы ложью (проверка 29.09).
       if (!ctx) return opts.surface === 'mcp' ? GUARDIAN_EMPTY_MCP : GUARDIAN_EMPTY_CHAT;
-      return ctx;
+      if (opts.surface === 'mcp') return ctx;
+      const { guardianLiveStamps } = await import('@/lib/kuzmich/live-stamp-facts');
+      return packLive(ctx, await guardianLiveStamps(ctx));
     }
     if (name === 'get_weather') {
       // Место или точка — lib/kuzmich/weather-tool (25.09); прежде здесь
       // отвечал только город, какое бы место ни спросили.
-      const { weatherForKuzmich } = await import('@/lib/kuzmich/weather-tool');
-      return await weatherForKuzmich({ place: args.place, lat: args.lat, lng: args.lng, days: args.days });
+      const { weatherOutcome } = await import('@/lib/kuzmich/weather-tool');
+      const outcome = await weatherOutcome({ place: args.place, lat: args.lat, lng: args.lng, days: args.days });
+      return packLive(outcome.text, outcome.live);
     }
     if (name === 'get_flight_board') {
       // Табло Елизово (29.10, #2788) — lib/kuzmich/flight-tool.
-      const { flightBoardForKuzmich } = await import('@/lib/kuzmich/flight-tool');
-      return await flightBoardForKuzmich({ flight: args.flight, scope: args.scope }, { onSourceNote: opts.onSourceNote });
+      const { flightBoardOutcome } = await import('@/lib/kuzmich/flight-tool');
+      const outcome = await flightBoardOutcome({ flight: args.flight, scope: args.scope }, { onSourceNote: opts.onSourceNote });
+      return packLive(outcome.text, outcome.live);
     }
     if (name === 'get_events') {
       // Спортивные события (24.12) — те же данные, что страница /events.
@@ -3009,25 +3033,32 @@ async function runTool(name: string, args: Record<string, string>, opts: ToolSur
       return await eventsForKuzmich({ date_from: args.date_from, date_to: args.date_to, query: args.query, free: args.free });
     }
     if (name === 'get_volcano_status') {
-      const { volcanoStatusForKuzmich } = await import('@/lib/kuzmich/volcano-tool');
-      return await volcanoStatusForKuzmich({ volcano: args.volcano });
+      const { volcanoStatusOutcome } = await import('@/lib/kuzmich/volcano-tool');
+      const outcome = await volcanoStatusOutcome({ volcano: args.volcano });
+      return packLive(outcome.text, outcome.live);
     }
     if (name === 'safety_status') {
       const { getCurrentSafetyStatus, formatSafetyStatusForAgent } = await import('@/lib/safety/current-status');
       const { loadVolcanoInput, volcanoLinesForSafetyStatus } = await import('@/lib/kuzmich/volcano-tool');
+      const { feedReadStamps, volcanoLiveStamps } = await import('@/lib/kuzmich/live-stamp-facts');
+      const { loadSourceRuns } = await import('@/lib/safety/source-freshness');
       // Вулканы — своим путём (#2495): отказ сводок не гасит обстановку по
       // тревогам и наоборот. Недоступность проговаривается словами:
       // «данных нет» ≠ «тихо».
-      const [status, volcanoes] = await Promise.all([
+      const [status, volcanoInput, rows] = await Promise.all([
         getCurrentSafetyStatus(),
-        loadVolcanoInput()
-          .then((input) => volcanoLinesForSafetyStatus(input))
-          .catch((err: unknown) => {
-            console.error('[safety_status] вулканы не прочитаны:', err instanceof Error ? err.message : err);
-            return null;
-          }),
+        loadVolcanoInput().catch((err: unknown) => {
+          console.error('[safety_status] вулканы не прочитаны:', err instanceof Error ? err.message : err);
+          return null;
+        }),
+        loadSourceRuns(),
       ]);
-      return formatSafetyStatusForAgent(status, volcanoes);
+      const volcanoes = volcanoInput ? volcanoLinesForSafetyStatus(volcanoInput) : null;
+      const live = [
+        ...feedReadStamps(rows),
+        ...(volcanoInput ? volcanoLiveStamps(volcanoInput) : [{ kind: 'volcano' as const, source: 'KVERT' as const, verb: 'received' as const, at: null, unavailable: true }]),
+      ];
+      return packLive(formatSafetyStatusForAgent(status, volcanoes), live);
     }
     if (name === 'search_accommodations') {
       const { searchAccommodationsForKuzmich } = await import('@/lib/kuzmich/accommodation-search');
@@ -3089,7 +3120,10 @@ async function runTool(name: string, args: Record<string, string>, opts: ToolSur
     }
     if (name === 'get_tour_availability') {
       const { getTourAvailabilityForKuzmich } = await import('@/lib/kuzmich/tour-availability-tool');
-      return await getTourAvailabilityForKuzmich({ tour: args.tour, date_from: args.date_from, days: args.days, people: args.people, context: opts.question });
+      const { tourAvailabilityLive } = await import('@/lib/kuzmich/live-stamp-facts');
+      const seen: import('@/lib/kuzmich/tour-availability-tool').AvailabilityCheck = { outcome: 'none' };
+      const text = await getTourAvailabilityForKuzmich({ tour: args.tour, date_from: args.date_from, days: args.days, people: args.people, context: opts.question }, seen);
+      return packLive(text, tourAvailabilityLive(seen.outcome, new Date().toISOString()));
     }
     if (name === 'compare_tours') {
       // 2–4 тура рядом по тому, что важно человеку (слово владельца 29.10) —
@@ -3311,6 +3345,7 @@ async function runAgentLoop(
   // цифрами уходил про чужой вулкан. Разговор — вопрос и история, без
   // системного промпта: там свои имена, и человек их не называл.
   const conversation = [userText, ...history.map(m => m.content), ...extraUserMsg.map(m => m.content)].join('\n');
+  const liveBag: Array<{ name: string; text: string; live: LiveStamp[] }> = [];
   const execGuarded = async (name: string, args: Record<string, string>): Promise<string> => {
     const d = guardPlaceArgs(name, args, conversation);
     if (d.kind === 'ask') {
@@ -3319,11 +3354,13 @@ async function runAgentLoop(
     }
     // Вопрос человека — резолверу тура: явное имя продавца (ToolSurface.question).
     const surface: ToolSurface = { ...toolSurface, question: userText };
+    const called = d.kind === 'rebind' ? d.args : args;
     if (d.kind === 'rebind') {
       console.warn(`[kuzmich-place-guard] ${name}: «${d.from}» заменён на названный в разговоре «${d.to}»`);
-      return executeTool(name, d.args, surface);
     }
-    return executeTool(name, args, surface);
+    const taken = await takeTool(name, called, surface);
+    liveBag.push({ name, text: taken.text, live: taken.live });
+    return taken.text;
   };
 
   // Диалог до инструментов: по нему отвечает последний ход без инструментов.
@@ -3411,12 +3448,16 @@ async function runAgentLoop(
       // десятки килобайт (каталог туров), и это вытеснило бы остальное.
       if (o.executed) {
         const producedData = toolOutputHasData(o.content);
+        const hit = liveBag.findIndex((p) => p.name === o.name && p.text === o.content);
+        const live = hit >= 0 ? liveBag.splice(hit, 1)[0].live : [];
         toolRuns?.push({
           name: o.name,
           producedData,
           output: journalToolOutput(o.name, o.content),
-          // Источник — из сырого вывода, до обрезки (#3412, п. 1).
+          // Источник страницы — из сырого вывода, до обрезки (#3412, п. 1).
           source: producedData ? toolSource(o.name, o.content) : null,
+          // Время и автор — тоже до обрезки, структурой, не из хвоста текста (#5032).
+          live,
         });
       }
       // В диалог — обёрнутый untrusted-вывод (анти-prompt-injection); наш
@@ -3490,6 +3531,11 @@ export interface KuzmichTurnFacts {
   facts: string;
   /** Места из `facts` — сайт ставит на их названия ссылки (lib/kuzmich/answer-place-links). */
   places?: readonly TurnPlace[];
+  /**
+   * Источники заранее загруженного контекста (#5032): погода зоны, ленты,
+   * городская погода обогащения. В ответ попадают только использованные.
+   */
+  live?: readonly LiveStamp[];
 }
 
 export function kuzmichTurnFacts(question: string): Promise<KuzmichTurnFacts> {
@@ -3502,7 +3548,7 @@ async function readTurnFacts(question: string): Promise<KuzmichTurnFacts> {
   // Сводка МЧС свой отказ говорит сама — «СВОДКА НЕДОСТУПНА» в тексте блока.
   const soft = (name: string, read: Promise<string>): Promise<string> =>
     read.catch((err: unknown) => { logSwallowedFailure('kuzmich', `данные хода: ${name}`, err); return ''; });
-  const [tourContext, turnPlaces, routeCtx, toursCtx, zoneWeather, legalCtx, mchsBlock] = await Promise.all([
+  const [tourContext, turnPlaces, routeCtx, toursCtx, zoneWeather, legalCtx, mchsBlock, zoneLive, feedRows] = await Promise.all([
     soft('каталог', buildTourContext()),
     findTurnPlaces(question).catch((err: unknown): PlaceKnowledge => { logSwallowedFailure('kuzmich', 'данные хода: места', err); return { text: '', places: [], allPlacesGreen: false }; }),
     soft('маршруты', searchRoutes(question)),
@@ -3510,7 +3556,16 @@ async function readTurnFacts(question: string): Promise<KuzmichTurnFacts> {
     soft('погода зоны', getZoneWeatherForText(question)),
     soft('законы', searchLegislation(question)),
     mchsPromptBlock(),
+    import('@/lib/services/safety/zone-weather').then((m) => m.zoneWeatherLive(question)).catch((err: unknown) => {
+      logSwallowedFailure('kuzmich', 'данные хода: метка погоды зоны', err);
+      return [] as LiveStamp[];
+    }),
+    import('@/lib/safety/source-freshness').then((m) => m.loadSourceRuns()).catch((err: unknown) => {
+      logSwallowedFailure('kuzmich', 'данные хода: время лент', err);
+      return null;
+    }),
   ]);
+  const { feedReadStamps } = await import('@/lib/kuzmich/live-stamp-facts');
   return {
     tourContext: tourContext || '',
     modules: kuzmichModulesFor(question, { placeFound: Boolean(turnPlaces.text || routeCtx), placeGreen: turnPlaces.allPlacesGreen }),
@@ -3518,6 +3573,8 @@ async function readTurnFacts(question: string): Promise<KuzmichTurnFacts> {
     facts: [askedDatesBlock(askedDates(question)), turnPlaces.text, travelFactsBlock([question, ...turnPlaces.places.map((p) => p.name)].join('\n')), seasonFactsBlock(question), routeCtx, toursCtx, zoneWeather, legalCtx]
       .filter(Boolean).join('\n\n'),
     places: turnPlaces.places,
+    // Обе погоды стоят в данных хода; чья попала в ответ, видно по цифрам.
+    live: [...zoneLive, ...cityWeatherStamps(tourContext), ...feedReadStamps(feedRows)],
   };
 }
 
@@ -3664,6 +3721,7 @@ export async function aiChat(opts: {
     kuzmichTurnFacts(text),
   ]);
   const { mchsBlock } = turn;
+  const preloadedLive = turn.live ?? [];
   // Записанный вопрос история уже содержит; незаписанный добавляется здесь
   // же, в памяти: запасной путь ниже берёт вопрос только из истории.
   const history: ChatMessage[] = persist
@@ -3702,6 +3760,7 @@ export async function aiChat(opts: {
           // Витрина этого хода — свои данные, не выдумка модели.
           toolRuns: catalogToolRuns(turn.visible),
           context: [mchsBlock, turn.visible].filter(Boolean).join('\n\n'),
+          preloadedLive,
         });
         if (persist && !isAIErrorResponse(finished.text)) {
           await saveMsg(chatId, mode, 'assistant', finished.text, userId, userName);
@@ -3841,6 +3900,7 @@ export async function aiChat(opts: {
     toolRuns: claimRuns,
     offerTours,
     context: guardContext,
+    preloadedLive,
   });
   const finalAnswer = finished.text;
 

@@ -16,7 +16,7 @@ const forecast = vi.fn();
 vi.mock('@/lib/planner/intelligence', () => ({ fetchForecastDays: (...a: unknown[]) => forecast(...a) }));
 
 import { pool } from '@/lib/db-pool';
-import { weatherTarget, parseDays, forecastLine, weatherForKuzmich } from '@/lib/kuzmich/weather-tool';
+import { weatherTarget, parseDays, forecastLine, weatherOutcome } from '@/lib/kuzmich/weather-tool';
 import { composeVolcanoReport, type VolcanoInput, type VonaFeed } from '@/lib/kuzmich/volcano-tool';
 import { TOOL_REGISTRY } from '@/lib/kuzmich/tool-schemas';
 import { readFileSync } from 'node:fs';
@@ -64,7 +64,7 @@ describe('get_weather: исполнитель', () => {
 
   it('по координатам прогноз берётся для ЭТОЙ точки, справочник не спрашивается', async () => {
     forecast.mockResolvedValueOnce({ ok: true, days: [DAY] });
-    const out = await weatherForKuzmich({ lat: '52.45', lng: '158.19', days: '2' });
+    const out = (await weatherOutcome({ lat: '52.45', lng: '158.19', days: '2' })).text;
     expect(forecast).toHaveBeenCalledWith(52.45, 158.19, 2);
     // Справочник мест не спрашивается. База читается ради двух вещей:
     // действующих предупреждений Росгидромета для района точки (#2289) и
@@ -78,21 +78,21 @@ describe('get_weather: исполнитель', () => {
   it('место из справочника — его координаты', async () => {
     q.mockResolvedValueOnce({ rows: [{ name: 'Вулкан Мутновский', lat: 52.45, lng: 158.19 }] });
     forecast.mockResolvedValueOnce({ ok: true, days: [DAY] });
-    const out = await weatherForKuzmich({ place: 'Мутновский' });
+    const out = (await weatherOutcome({ place: 'Мутновский' })).text;
     expect(forecast).toHaveBeenCalledWith(52.45, 158.19, 3);
     expect(out).toContain('«Вулкан Мутновский»');
   });
 
   it('места нет — так и сказано, город не подставлен', async () => {
     q.mockResolvedValueOnce({ rows: [] });
-    const out = await weatherForKuzmich({ place: 'Нигдейка' });
+    const out = (await weatherOutcome({ place: 'Нигдейка' })).text;
     expect(out).toContain('нет в справочнике');
     expect(forecast).not.toHaveBeenCalled();
   });
 
   it('прогноз не пришёл — «не смог», а не погода', async () => {
     forecast.mockResolvedValueOnce({ ok: false, reason: 'Open-Meteo HTTP 503' });
-    const out = await weatherForKuzmich({});
+    const out = (await weatherOutcome({})).text;
     expect(out).toMatch(/^ПОГОДА НЕДОСТУПНА/);
     expect(out).toContain('Open-Meteo HTTP 503');
   });

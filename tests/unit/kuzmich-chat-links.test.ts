@@ -80,7 +80,7 @@ describe('ссылки в ответе Кузьмича', () => {
 
   it('оба чата рисуют ответ через ChatText, сообщение человека — текстом', () => {
     for (const f of ['app/kuzmich/_KuzmichClient.tsx', 'components/kuzmich/KuzmichWidget.tsx']) {
-      expect(readFileSync(f, 'utf8')).toContain("msg.role === 'assistant' ? <ChatText text={msg.content} /> : msg.content");
+      expect(readFileSync(f, 'utf8')).toContain("msg.role === 'assistant' ? <ChatText text={splitLiveFooter(msg.content).body} /> : msg.content");
     }
   });
 });

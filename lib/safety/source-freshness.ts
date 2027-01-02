@@ -47,15 +47,21 @@ export function warningSourcesLine(rows: readonly SourceRunRow[], now: number = 
 
 export const WARNING_SOURCES_NOT_READ = 'Когда прочитаны ленты предупреждений, проверить не удалось — «предупреждений нет» не говорите.';
 
-export async function loadWarningSourcesLine(now: number = Date.now()): Promise<string> {
+/** Строки журнала опроса. null — прочитать не удалось, это не «ленты молчат». */
+export async function loadSourceRuns(): Promise<SourceRunRow[] | null> {
   try {
     const { rows } = await pool.query<SourceRunRow>(
       'SELECT source_key, last_status, last_run_at FROM safety_source_health WHERE source_key = ANY($1::text[])',
       [WARNING_SOURCES.flatMap((s) => s.keys)],
     );
-    return warningSourcesLine(rows, now);
+    return rows;
   } catch (err) {
     logSwallowedFailure('safety', 'время опроса лент предупреждений', err);
-    return WARNING_SOURCES_NOT_READ;
+    return null;
   }
+}
+
+export async function loadWarningSourcesLine(now: number = Date.now()): Promise<string> {
+  const rows = await loadSourceRuns();
+  return rows ? warningSourcesLine(rows, now) : WARNING_SOURCES_NOT_READ;
 }

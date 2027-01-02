@@ -43,7 +43,7 @@ export interface SummitDay {
   freezingMaxM: number | null;
 }
 
-export type SummitForecast = { ok: true; days: SummitDay[] } | { ok: false };
+export type SummitForecast = { ok: true; days: SummitDay[]; fetchedAt: string } | { ok: false };
 
 const TTL_MS = 3 * 60 * 60 * 1000;
 const FAIL_TTL_MS = 5 * 60 * 1000;
@@ -108,7 +108,7 @@ export async function fetchSummitForecast(lat: number, lng: number, heightM: num
     if (!res.ok) throw new Error(`Open-Meteo HTTP ${res.status}`);
     const parsed = parseSummitDays((await res.json() as { hourly?: Record<string, unknown> }).hourly);
     if (parsed.length === 0) throw new Error('Open-Meteo: ответ без почасового ряда');
-    result = { ok: true, days: parsed };
+    result = { ok: true, days: parsed, fetchedAt: new Date().toISOString() };
   } catch (err) {
     logSwallowedFailure('weather', 'прогноз у вершины', err);
     result = { ok: false };

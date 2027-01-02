@@ -1536,7 +1536,21 @@ export function invalidDateFromText(raw: string): string {
     + 'Свободные места не проверены — уточни дату у человека.';
 }
 
-export async function getTourAvailabilityForKuzmich(args: AvailabilityArgs): Promise<string> {
+/**
+ * Чем кончилась проверка дат. Исход говорит тот, кто проверял: по словам ответа
+ * сбой не узнать — «этим запросом не получены» читалось бы как «проверено».
+ * none — даты не смотрели: тур не назван, не найден или назван список.
+ */
+export type AvailabilityOutcome = 'checked' | 'failed' | 'none';
+export interface AvailabilityCheck { outcome: AvailabilityOutcome }
+
+/**
+ * seen — куда записать исход; тому, кому нужен только текст, он не нужен.
+ * Исход — об окне, которое просили: не вышло заглянуть за него — это говорит текст.
+ */
+export async function getTourAvailabilityForKuzmich(
+  args: AvailabilityArgs, seen: AvailabilityCheck = { outcome: 'none' },
+): Promise<string> {
   const tourQuery = (args.tour ?? '').trim();
   if (!tourQuery) return 'Укажи тур: название, ключевое слово или ID.';
 
@@ -1556,7 +1570,8 @@ export async function getTourAvailabilityForKuzmich(args: AvailabilityArgs): Pro
   // Туры нескольких компаний: ответ — о первом по правилу 1в, а первой
   // строкой названы все (агент спрашивает человека, а не выбирает за него).
   const tour = choice.kind === 'one' ? choice.tour : choice.candidates[0];
-  const body = await availabilityForTour(tour, args, dateFrom, today);
+  seen.outcome = 'checked';
+  const body = await availabilityForTour(tour, args, dateFrom, today, seen);
   const head = choice.kind === 'ambiguous' ? [ambiguityNote(tourQuery, choice.candidates)] : [];
   const tail = choice.kind === 'one' ? await samePlaceOffersLine(choice.tour) : '';
   // Как подтвердится заявка и свежи ли даты — до заявки, а не после (#4478).
@@ -1568,6 +1583,7 @@ async function availabilityForTour(
   args: AvailabilityArgs,
   dateFrom: Exclude<CalendarDateRead, { kind: 'invalid' }>,
   today: string,
+  seen: AvailabilityCheck,
 ): Promise<string> {
 
   // «Сегодня» — по Камчатке: даты туров местные. По UTC с 12:00 до 24:00
@@ -1636,6 +1652,7 @@ async function availabilityForTour(
         ].join('\n');
       }
       if (keeps === null) {
+        seen.outcome = 'failed';
         return [...notes,
           `Тур "${tour.title}" (ID${tour.id}): свободных дат с ${shortDate(from)} по ${shortDate(to)} не нашёл, а проверить, ведёт ли тур расписание, не смог. `
           + 'Не утверждай, что мест нет, — предложи уточнить у оператора или повторить позже.',
@@ -1711,6 +1728,7 @@ async function availabilityForTour(
   } catch (err) {
     const e = err as { code?: string; message?: string };
     console.error('[tour-availability] занятость не прочитана', { tourId: tour.id, sqlstate: e?.code, message: e?.message });
+    seen.outcome = 'failed';
     return 'Свободные даты по туру этим запросом не получены — не называй даты по памяти; места и дату подтвердит оператор по заявке, предложи оставить заявку или страницу тура.';
   }
 }

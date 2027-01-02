@@ -1,6 +1,6 @@
 'use client';
 
-import { useWishlist, wishlistLabel, WISHLIST_LOCAL_ONLY_HINT } from '@/hooks/use-wishlist';
+import { useWishlist, wishlistLabel } from '@/hooks/use-wishlist';
 import { useState, useEffect, useRef } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -290,7 +290,7 @@ export function PlaceMapSheet({
                 type="button"
                 onClick={fav.toggle}
                 aria-label={wishlistLabel(fav)}
-                title={fav.localOnly ? WISHLIST_LOCAL_ONLY_HINT : undefined}
+                title={fav.localHint ?? undefined}
                 className="w-10 h-10 flex items-center justify-center rounded-xl border transition-colors"
                 style={{
                   background: fav.on ? 'color-mix(in srgb, var(--accent) 12%, var(--bg-card))' : 'var(--bg-hover)',
@@ -320,7 +320,7 @@ export function PlaceMapSheet({
           </div>
 
           {fav.localOnly && (
-            <p className="mb-2 text-xs text-[var(--warning)]" aria-live="polite">{WISHLIST_LOCAL_ONLY_HINT}</p>
+            <p className="mb-2 text-xs text-[var(--warning)]" aria-live="polite">{fav.localHint}</p>
           )}
           {shareStatus && (
             <p className="mb-2 text-xs text-[var(--text-secondary)]" aria-live="polite">{shareStatus}</p>

@@ -86,6 +86,8 @@ export interface ZoneWeather {
    * погоды без времени нет права называться «сегодня».
    */
   observedAt: string | null;
+  /** Когда мы получили этот ответ. На кэше — момент первого приёма, не сборки страницы. */
+  fetchedAt?: string | null;
 }
 
 /** «2026-12-05T12:00» по Камчатке (UTC+12, без летнего времени) → момент ISO; не разобралось — null. */
@@ -98,8 +100,18 @@ function kamchatkaLocalToIso(v: unknown): string | null {
 const _cache = new Map<ZoneKey, { data: ZoneWeather | null; at: number }>();
 const TTL_MS = 30 * 60 * 1000;
 
-/** Структурная погода зоны (30-мин кэш); null — источник недоступен */
-export async function getZoneWeather(key: ZoneKey): Promise<ZoneWeather | null> {
+const _inFlight = new Map<ZoneKey, Promise<ZoneWeather | null>>();
+
+/** Структурная погода зоны (30-мин кэш); null — источник недоступен. Одновременные вопросы об одной зоне — один запрос: текст и его время берутся из одного ответа. */
+export function getZoneWeather(key: ZoneKey): Promise<ZoneWeather | null> {
+  const going = _inFlight.get(key);
+  if (going) return going;
+  const started = readZoneWeather(key).finally(() => _inFlight.delete(key));
+  _inFlight.set(key, started);
+  return started;
+}
+
+async function readZoneWeather(key: ZoneKey): Promise<ZoneWeather | null> {
   const cached = _cache.get(key);
   if (cached && Date.now() - cached.at < TTL_MS) return cached.data;
 
@@ -134,6 +146,7 @@ export async function getZoneWeather(key: ZoneKey): Promise<ZoneWeather | null> 
       elevationM: elev == null ? null : Math.round(elev),
       descRu: wmoDescriptionRu(code) ?? '',
       observedAt: kamchatkaLocalToIso(c?.time),
+      fetchedAt: new Date().toISOString(),
     };
     _cache.set(key, { data: weather, at: Date.now() });
     return weather;
@@ -180,21 +193,49 @@ async function fetchZoneWeather(key: ZoneKey): Promise<string> {
   return `${where}: ${parts.join(', ')}`;
 }
 
+/** Зоны, названные в вопросе, не больше двух. */
+function zonesNamedIn(query: string): ZoneKey[] {
+  const lower = query.toLowerCase();
+  const matched: ZoneKey[] = [];
+  for (const key of Object.keys(ZONES) as ZoneKey[]) {
+    if (ZONES[key].keywords.some((kw) => lower.includes(kw))) {
+      matched.push(key);
+      if (matched.length >= 2) break;
+    }
+  }
+  return matched;
+}
+
+/** Метка Open-Meteo для заранее загруженной погоды зоны. Пусто — зона в вопросе не названа. */
+export async function zoneWeatherLive(query: string): Promise<import('@/lib/kuzmich/live-source-line').LiveStamp[]> {
+  const matched = zonesNamedIn(query);
+  if (matched.length === 0) return [];
+  const rows = await Promise.all(matched.map((k) => getZoneWeather(k)));
+  if (rows.every((r) => r === null)) {
+    return [{ kind: 'weather', source: 'Open-Meteo', verb: 'received', at: null, unavailable: true }];
+  }
+  const times = rows.map((r) => r?.fetchedAt).filter((t): t is string => !!t);
+  // Две зоны — более раннее время: свежее, чем есть, данные не выглядят.
+  const at = [...times].sort()[0] ?? null;
+  return [{
+    kind: 'weather',
+    source: 'Open-Meteo',
+    verb: 'received',
+    at,
+    values: {
+      tempC: rows.flatMap((r) => (r ? [r.tempC, r.feelsC] : [])),
+      windKmh: rows.flatMap((r) => (r ? [r.windKmh, ...(r.gustKmh === null ? [] : [r.gustKmh])] : [])),
+    },
+  }];
+}
+
 /**
  * Detects Kamchatka zones mentioned in query text and returns zone-specific weather.
  * Returns empty string if no zones detected.
  */
 export async function getZoneWeatherForText(query: string): Promise<string> {
   if (!query || query.length < 3) return '';
-  const lower = query.toLowerCase();
-
-  const matched: ZoneKey[] = [];
-  for (const key of Object.keys(ZONES) as ZoneKey[]) {
-    if (ZONES[key].keywords.some(kw => lower.includes(kw))) {
-      matched.push(key);
-      if (matched.length >= 2) break;
-    }
-  }
+  const matched = zonesNamedIn(query);
   if (!matched.length) return '';
 
   const results = await Promise.all(matched.map(k => fetchZoneWeather(k)));
