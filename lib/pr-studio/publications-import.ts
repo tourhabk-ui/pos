@@ -25,7 +25,7 @@
  * scripts/import-pr-publications.ts.
  */
 import { decodeHtmlEntities } from '@/lib/html/entities';
-import { isRealDate } from '@/lib/analytics/kamchatka-day';
+import { isRealDate, kamchatkaDate } from '@/lib/analytics/kamchatka-day';
 import { platformCode } from './platforms';
 import { uniqueSets, utmSetsIn, type UtmSet } from './utm-sets';
 
@@ -130,9 +130,27 @@ function dateFromText(text: string): string | null {
   return null;
 }
 
-/** Дата из адреса WordPress: /2026/11/15/. */
-function dateFromUrl(url: string | null): string | null {
-  const m = url ? /\/(20\d{2})\/(\d{2})\/(\d{2})\//u.exec(url) : null;
+/** Номер поста X: старшие биты — миллисекунды от этой точки, их ставит сам X. */
+const X_EPOCH_MS = 1288834974657;
+const X_STATUS = /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/[^/?#]+(?:\/[^/?#]+)?\/status\/([12]\d{18})(?![0-9])/iu;
+/** Ведара до этого дня не было: более ранняя дата значит, что номер не тот. */
+const FIRST_DAY = '2025-01-01';
+
+/**
+ * Дата из адреса, только когда адрес называет её сам (#5056): день в пути
+ * WordPress (/2026/11/15/) и номер поста X. Время пересчитано в камчатский
+ * день. У прочих площадок адрес даты не несёт — null, а не догадка. Старые
+ * записи тем же правилом заполнила миграция 1673.
+ */
+export function dateFromUrl(url: string | null): string | null {
+  if (!url) return null;
+  const x = X_STATUS.exec(url);
+  if (x) {
+    const ms = Math.floor(Number(x[1]) / 2 ** 22) + X_EPOCH_MS;
+    const day = kamchatkaDate(new Date(ms));
+    return day >= FIRST_DAY && ms <= Date.now() ? day : null;
+  }
+  const m = /\/(20\d{2})\/(\d{2})\/(\d{2})\//u.exec(url);
   return m ? real(`${m[1]}-${m[2]}-${m[3]}`) : null;
 }
 

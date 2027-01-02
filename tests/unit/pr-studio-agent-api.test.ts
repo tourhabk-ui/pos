@@ -23,6 +23,7 @@ import * as analytics from '@/app/api/admin/pr-studio/agent/analytics/route';
 import { recordsFromAgent } from '@/lib/pr-studio/agent-publications';
 import { cronSecretMatches, requireAgentCron } from '@/lib/pr-studio/agent-auth';
 
+const LAST_PAGE = { publications: [], truncated: false, nextOffset: null };
 let SECRET = '';
 let WRONG = '';
 
@@ -119,17 +120,30 @@ describe('запись и список', () => {
   });
 
   it('список отдаёт фильтры в чтение', async () => {
-    h.list.mockResolvedValue([]);
+    h.list.mockResolvedValue(LAST_PAGE);
     const res = await publications.GET(req('/x?date1=2026-12-01&date2=2026-12-26&platform=vk', { secret: SECRET }));
     expect(res.status).toBe(200);
-    expect(h.list).toHaveBeenCalledWith({ platform: 'vk', date1: '2026-12-01', date2: '2026-12-26' });
+    expect(h.list).toHaveBeenCalledWith({ platform: 'vk', date1: '2026-12-01', date2: '2026-12-26', limit: 500, offset: 0 });
+    expect(await res.json()).toEqual({ success: true, data: { publications: [], truncated: false, next_offset: null } });
+  });
+
+  it('страница и признак обрезки: limit и offset доходят до чтения, негодные — 400 (#5056)', async () => {
+    h.list.mockResolvedValue({ publications: [], truncated: true, nextOffset: 150 });
+    const res = await publications.GET(req('/x?limit=50&offset=100', { secret: SECRET }));
+    expect(h.list).toHaveBeenCalledWith({ platform: null, date1: null, date2: null, limit: 50, offset: 100 });
+    expect((await res.json()).data).toEqual({ publications: [], truncated: true, next_offset: 150 });
+    h.list.mockClear();
+    for (const bad of ['limit=0', 'limit=501', 'limit=-1', 'limit=abc', 'offset=-5', 'offset=1.5']) {
+      expect((await publications.GET(req(`/x?${bad}`, { secret: SECRET }))).status, bad).toBe(400);
+    }
+    expect(h.list).not.toHaveBeenCalled();
   });
 
   it('пустой фильтр даты не уходит в базу', async () => {
-    h.list.mockResolvedValue([]);
+    h.list.mockResolvedValue(LAST_PAGE);
     const res = await publications.GET(req('/x?date1=&date2=', { secret: SECRET }));
     expect(res.status).toBe(200);
-    expect(h.list).toHaveBeenCalledWith({ platform: null, date1: null, date2: null });
+    expect(h.list).toHaveBeenCalledWith({ platform: null, date1: null, date2: null, limit: 500, offset: 0 });
   });
 });
 

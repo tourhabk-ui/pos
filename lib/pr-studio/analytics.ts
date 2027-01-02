@@ -168,7 +168,7 @@ function filterPlatforms(
   referrers: readonly ReferrerFact[],
 ): Array<{ code: string; label: string | null }> {
   const map = new Map<string, string | null>();
-  for (const p of all) if (!map.has(p.platform)) map.set(p.platform, p.platformLabel);
+  for (const p of all) if (!map.has(p.platform)) map.set(p.platform, analyticsPlatformLabel(p.platform, p.platformLabel));
   for (const f of visits) {
     const code = analyticsPlatform(f.source);
     if (code && !map.has(code)) map.set(code, analyticsPlatformLabel(code));
