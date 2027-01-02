@@ -1299,7 +1299,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
         {showSos && (
           // Не выше экрана: на 360×640 координаты и звонок 112 уходили за верхний
           // край. На телефоне стоймя номера прокручиваются, а отправка и SMS на виду.
-          <div className="absolute bottom-2 left-3 right-3 z-[500] max-h-[calc(100%-1rem)] overflow-y-auto flex flex-col rounded-xl bg-black/85  border border-red-500/40 shadow-2xl shadow-red-900/20">
+          // Фон сплошной: сквозь прозрачный проступали надписи карты.
+          <div className="absolute bottom-2 left-3 right-3 z-[500] max-h-[calc(100%-1rem)] overflow-y-auto flex flex-col rounded-xl bg-black border border-red-500/40 shadow-2xl shadow-red-900/20">
             <div className="px-4 pt-4 flex-1 min-h-48 overflow-y-auto">
               <div className="flex items-center justify-between mb-3">
                 <h3 className="text-white font-bold text-sm flex items-center gap-2">

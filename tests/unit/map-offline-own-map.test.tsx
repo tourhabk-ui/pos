@@ -220,6 +220,11 @@ describe('/map без связи', () => {
       expect(document.body.textContent).toContain('Определены 02.01, 07:32 по Камчатке');
       expect(decodeURIComponent(sms()!.getAttribute('href')!)).toContain('53.03000, 158.66000 на 02.01, 07:32 по Камчатке — ');
 
+      // Фон панели сплошной: надписи карты сквозь экстренные номера не видны.
+      const panel = screen.getByRole('heading', { name: /Экстренные номера/ }).closest('.absolute')!.className.split(/\s+/);
+      expect(panel).toContain('bg-black');
+      expect(panel.filter((c) => /^(bg-.*\/|bg-transparent|opacity-|backdrop-|fx-glass)/.test(c))).toEqual([]);
+
       // Подпись читается в светлой теме: AA на обоих фонах кнопки. В тёмной — прежняя белая.
       const cls = sms()!.className.split(/\s+/);
       const varOf = (prefix: string) => cls.map((c) => c.startsWith(`${prefix}[var(--`) ? c.slice(prefix.length + 7, -2) : null).find(Boolean)!;
