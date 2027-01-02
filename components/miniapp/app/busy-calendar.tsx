@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ChevronLeft, ChevronRight, MessageCircle } from 'lucide-react';
+import { randomUuid } from '@/lib/security/random-uuid';
 import { miniAppSource, startParamFromSearch } from '@/lib/miniapp/start-param';
 import { dayWithWeekday, dayWords } from '@/lib/requests/reschedule/rules';
 import {
@@ -25,16 +26,6 @@ type Conflict = Pick<PreviewView, 'mark' | 'total' | 'items' | 'more'> & { page:
 type Done = { view: ClosedView; dates: ClosureDates; all: boolean; titles: string[]; move: boolean };
 type Say = { kind: 'ok' | 'am'; text: string };
 
-/** Номер закрытия: повтор того же нажатия приходит на сервер с тем же номером. */
-function newId(): string {
-  const c = globalThis.crypto;
-  if (typeof c.randomUUID === 'function') return c.randomUUID();
-  const b = c.getRandomValues(new Uint8Array(16));
-  b[6] = (b[6]! & 0x0f) | 0x40;
-  b[8] = (b[8]! & 0x3f) | 0x80;
-  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-}
 const datesOf = (c: ClosureRow): ClosureDates => ({ mode: c.mode, from: c.from, to: c.to, weekdays: c.weekdays });
 const holds = (c: ClosureRow, date: string): boolean => c.from <= date && date <= c.to && (c.mode !== 'weekly' || c.weekdays.includes(weekdayOf(date)));
 
@@ -205,7 +196,12 @@ export function BusyCalendarScreen({ role }: { role: CalendarRole }) {
     const s = spec();
     if (!s || !dates || !reason) return;
     const key = JSON.stringify([s, reason]);
-    if (attempt.current.key !== key) attempt.current = { key, id: newId() };
+    // Повтор того же нажатия приходит на сервер с тем же номером закрытия.
+    if (attempt.current.key !== key) {
+      const id = randomUuid();
+      if (!id) { fail({ outcome: 'failed' }); return; }
+      attempt.current = { key, id };
+    }
     const r = await writeCalendar({ role, action: 'apply', id: attempt.current.id, reason, seen, ...s });
     if (r.outcome === 'closed') {
       attempt.current = { key: '', id: '' };
