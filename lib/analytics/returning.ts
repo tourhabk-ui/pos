@@ -11,25 +11,37 @@ import { pool } from '@/lib/db-pool';
 import { LIVE_TOURIST, SUSPECTED_MIN_REPEATS, SUSPECTED_ROWS, suspectedCte } from '@/lib/analytics/suspected-bot';
 import { RETURN_BUCKETS, type ReturnBucket } from '@/lib/analytics/return-visit';
 
-/** $1 — начало окна, $2 — конец (не входит), $3 — порог повтора автоматики. */
-export const RETURN_BUCKETS_SQL = `${suspectedCte('$1::timestamptz', '$3')}
-  SELECT return_bucket AS bucket, COUNT(*)::int AS visits
-    FROM ${SUSPECTED_ROWS}
+/**
+ * $1 — начало окна, $2 — конец (не входит), $3 — порог повтора автоматики.
+ * Ярлыки читаются через to_jsonb: до миграции 1671 колонок нет, и отчёт
+ * обязан выполниться — тогда ярлыков просто нет (Bugbot на PR 4996).
+ */
+export const RETURN_BUCKETS_SQL = `${suspectedCte('$1::timestamptz', '$3', '$2::timestamptz')},
+  marks AS (
+    SELECT j.*, to_jsonb(j) ->> 'return_bucket' AS bucket_mark, to_jsonb(j) ->> 'cohort_week' AS cohort_mark
+      FROM ${SUSPECTED_ROWS} j
+  )
+  SELECT bucket_mark AS bucket, COUNT(*)::int AS visits
+    FROM marks
    WHERE created_at >= $1::timestamptz AND created_at < $2::timestamptz
-     AND ${LIVE_TOURIST} AND return_bucket IS NOT NULL
+     AND ${LIVE_TOURIST} AND bucket_mark IS NOT NULL
    GROUP BY 1`;
 
 /**
  * Когорты: неделя визита × неделя первого визита этого браузера, визиты.
  * $1–$3 — как выше. Неделя визита — ISO-неделя камчатских суток.
  */
-export const RETURN_COHORTS_SQL = `${suspectedCte('$1::timestamptz', '$3')}
+export const RETURN_COHORTS_SQL = `${suspectedCte('$1::timestamptz', '$3', '$2::timestamptz')},
+  marks AS (
+    SELECT j.*, to_jsonb(j) ->> 'return_bucket' AS bucket_mark, to_jsonb(j) ->> 'cohort_week' AS cohort_mark
+      FROM ${SUSPECTED_ROWS} j
+  )
   SELECT to_char((created_at AT TIME ZONE 'Asia/Kamchatka')::date, 'IYYY-"W"IW') AS visit_week,
-         cohort_week,
+         cohort_mark AS cohort_week,
          COUNT(*)::int AS visits
-    FROM ${SUSPECTED_ROWS}
+    FROM marks
    WHERE created_at >= $1::timestamptz AND created_at < $2::timestamptz
-     AND ${LIVE_TOURIST} AND return_bucket IS NOT NULL AND cohort_week IS NOT NULL
+     AND ${LIVE_TOURIST} AND bucket_mark IS NOT NULL AND cohort_mark IS NOT NULL
    GROUP BY 1, 2
    ORDER BY 1, 2`;
 
