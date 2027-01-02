@@ -84,6 +84,28 @@ export function routeCardVerdict(data: CardVerdictInput | null | undefined): Car
 
 export interface RouteEmergencyLineData { text: string; /** Сколько экстренных ещё, кроме названного. */ more: number }
 
+/** «Экстренное предупреждение [на <даты>] (<явление>)» — и ничего после скобки. */
+const EMERGENCY_SHAPE = /^экстренное\s+предупреждение(?:\s+на\s+(\d[^():]*?))?\s*\(([^()]+)\)\.?$/i;
+
+/**
+ * Заголовок МЧС словами короткой строки: на телефоне 390 px полный занимал три
+ * строки (#5185). Уходят «предупреждение», год и скобки; «МЧС», «экстренно»,
+ * даты и явление остаются словами МЧС. Заголовок другой формы (без явления,
+ * с «отменено» в конце) не сокращается: что в нём лишнее, правило не знает.
+ */
+function emergencyWords(title: string): string {
+  const m = EMERGENCY_SHAPE.exec(title);
+  const what = m?.[2]?.trim();
+  if (!what) return `МЧС: ${title.charAt(0).toLowerCase()}${title.slice(1)}`;
+  const dates = m?.[1]
+    ?.replace(/\s*\d{4}\s*(?:г\.|года)?/g, '')
+    .replace(/(\d)\s*[-–—]\s*(?=\d)/g, '$1–')
+    .replace(/\s+[-–—]\s*/g, '\u00a0– ')
+    .replace(/(\d)\s+(?=[а-яё])/gi, '$1\u00a0')
+    .trim();
+  return `МЧС, экстренно: ${dates ? `${dates}, ` : ''}${what}`;
+}
+
 /**
  * Строка об экстренном предупреждении МЧС или null. Сборщик отдаёт только
  * предупреждения, дошедшие до маршрута, и по порядку: тяжёлое раньше, суша
@@ -98,7 +120,7 @@ export function routeEmergencyLine(
     .filter((a) => a.emergency && !reason.includes(a.title) && !reason.includes(a.emergency));
   const first = list[0]?.emergency?.trim();
   if (!first) return null;
-  return { text: `МЧС: ${first.charAt(0).toLowerCase()}${first.slice(1)}`, more: list.length - 1 };
+  return { text: emergencyWords(first), more: list.length - 1 };
 }
 
 /**
