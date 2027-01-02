@@ -22,21 +22,22 @@ import {
 type Loaded = Observations | { state: 'network' };
 
 export function useRouteObservations(routeId: string): Loaded | null {
-  const [data, setData] = useState<Loaded | null>(null);
+  // Ответ хранится вместе с id маршрута, для которого он пришёл: после
+  // перехода на другой маршрут прежний ответ не показывается под новым, пока
+  // идёт новый запрос (наблюдения — это опасности, чужая тропа тут хуже пустоты).
+  const [loaded, setLoaded] = useState<{ routeId: string; data: Loaded } | null>(null);
   useEffect(() => {
     if (!routeId) return;
     let alive = true;
+    const put = (data: Loaded) => { if (alive) setLoaded({ routeId, data }); };
     fetch(`/api/routes/${encodeURIComponent(routeId)}/observations`)
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`ответ ${r.status}`))))
-      .then((body: unknown) => {
-        if (!alive) return;
-        // Чужая форма ответа — «не прочитано», а не «наблюдений нет».
-        setData(observationsFrom(body) ?? { state: 'unknown', reason: 'db' });
-      })
-      .catch(() => { if (alive) setData({ state: 'network' }); });
+      // Чужая форма ответа — «не прочитано», а не «наблюдений нет».
+      .then((body: unknown) => put(observationsFrom(body) ?? { state: 'unknown', reason: 'db' }))
+      .catch(() => put({ state: 'network' }));
     return () => { alive = false; };
   }, [routeId]);
-  return data;
+  return loaded && loaded.routeId === routeId ? loaded.data : null;
 }
 
 const WEEKS = OBSERVATION_WINDOW_DAYS / 7;

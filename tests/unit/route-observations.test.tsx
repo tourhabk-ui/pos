@@ -58,6 +58,20 @@ describe('блок на странице маршрута', () => {
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/routes/11111111-1111-1111-1111-111111111111/observations');
   });
 
+  it('переход на другой маршрут: прежние наблюдения не видны, пока идёт новый запрос', async () => {
+    let release: (r: Response) => void = () => undefined;
+    const fetchMock = vi.fn((url: string) => url.includes('/r1/')
+      ? Promise.resolve(new Response(JSON.stringify({ state: 'ok', items: [ford] })))
+      : new Promise<Response>((res) => { release = res; }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { rerender } = render(<RouteObservations routeId="r1" />);
+    expect(await screen.findByText('Брод через Сухую речку по колено')).toBeTruthy();
+    rerender(<RouteObservations routeId="r2" />);
+    expect(screen.queryByText('Брод через Сухую речку по колено')).toBeNull();
+    release(new Response(JSON.stringify({ state: 'ok', items: [] })));
+    expect(await screen.findByTestId('route-observations-empty')).toBeTruthy();
+  });
+
   it('сеть упала — «нет связи», ответ чужой формы — «не удалось прочитать»', async () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('offline'))));
     render(<RouteObservations routeId="r1" />);
