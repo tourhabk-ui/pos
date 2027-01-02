@@ -42,7 +42,10 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
 ENV NEXT_TELEMETRY_DISABLED=1
-ENV NODE_OPTIONS="--max-old-space-size=3072"
+# 03.01: три попытки next build подряд упали на пределе кучи 3072 МБ
+# (JavaScript heap out of memory). У сборки — 4096 МБ, как в CI.
+# Только стадия builder: рабочий контейнер эту настройку не получает.
+ENV NODE_OPTIONS="--max-old-space-size=4096"
 ENV WEBPACK_PARALLELISM=1
 
 # Версионный маркер деплоя: vedarai.ru/version.json — какой коммит и когда
