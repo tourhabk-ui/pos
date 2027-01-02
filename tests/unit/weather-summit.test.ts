@@ -112,6 +112,36 @@ describe('разбор и слова', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it('после полуночи дни точки и вершины одни и те же: вчера не печатается, последний день на месте', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      let lat = 52.3; // у каждого захода своя точка: запас прогноза общий на процесс
+      q.mockImplementation(async (sql: string) => (/FROM places/.test(sql)
+        ? { rows: [{ name: 'Вулкан Авачинский', lat, lng: 157.1, ...VOLCANO }] } : { rows: [] }));
+      const from = (n: number) => Array.from({ length: n }, (_, i) => kamchatkaDate(new Date(Date.now() + i * 86_400_000)));
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+        const dates = from(Number(/forecast_days=(\d+)/.exec(String(url))![1]));
+        if (String(url).includes('&elevation=')) {
+          const all = dates.map((d) => hourly(d));
+          return new Response(JSON.stringify({ hourly: Object.fromEntries(Object.keys(all[0]).map((k) => [k, all.flatMap((h) => (h as Record<string, unknown[]>)[k])])) }));
+        }
+        const same = (v: number) => dates.map(() => v);
+        return new Response(JSON.stringify({ elevation: 940, daily: { time: dates, temperature_2m_max: same(-1), temperature_2m_min: same(-5), precipitation_sum: same(0), wind_speed_10m_max: same(20), weather_code: same(3) } }));
+      }));
+      const dates = (out: string) => {
+        const [slope, top = ''] = out.split('У ВЕРШИНЫ');
+        return [slope, top].map((part) => [...part.matchAll(/^(?:- )?(\d\d\.\d\d):/gm)].map((m) => m[1]));
+      };
+      for (const [days, want] of [['1', ['03.01']], ['2', ['03.01', '04.01']]] as const) {
+        lat += 0.1;
+        vi.setSystemTime(new Date('2027-01-02T11:50:00Z')); // 23:50 на Камчатке
+        expect(dates(await weatherForKuzmich({ place: 'Авачинский', days }))[0][0]).toBe('02.01');
+        vi.setSystemTime(new Date('2027-01-02T12:10:00Z'));
+        expect(dates(await weatherForKuzmich({ place: 'Авачинский', days }))).toEqual([want, want]);
+      }
+    } finally { vi.useRealTimers(); }
+  });
+
   it('шкала Бофорта — по стандартным границам', () => {
     expect([13.8, 13.9, 17.2, 20.8].map((ms) => beaufortWords(ms * 3.6 + 0.001)?.match(/(\d) балл/)?.[1] ?? null)).toEqual([null, '7', '8', '9']);
     expect(beaufortWords(null)).toBeNull();

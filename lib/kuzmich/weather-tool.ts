@@ -17,13 +17,14 @@
  * прогноз не пришёл — это разные ответы, и ни один не выдаётся за погоду.
  */
 import { pool } from '@/lib/db-pool';
-import { fetchForecastDays, type ForecastDay } from '@/lib/planner/intelligence';
+import { fetchForecastDays, type ForecastDay, type ForecastResult } from '@/lib/planner/intelligence';
 import { insideKrai } from '@/lib/geo/krai-envelope';
 import { coarseDegrees } from '@/lib/geo/kamchatka';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { containsPattern, foldYo, yoFoldedSql } from '@/lib/db/like';
 import { dayPartsPhrase, keepDailyDescription } from '@/lib/weather/day-parts';
 import { METEOALERT_PREFIX } from '@/lib/services/safety/meteoalert';
+import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 import { KURIL_NORTH_NOTE, inKurilNorthBox } from '@/lib/safety/kuril-north';
@@ -251,6 +252,24 @@ export async function officialWarningLines(lat: number, lng?: number): Promise<s
   }
 }
 
+/**
+ * Прогноз от сегодняшнего дня по Камчатке. Запас, взятый до полуночи, начинается
+ * со вчера: вчерашний день не печатается, а недостающий в конце спрашивается
+ * горизонтом на день длиннее. Запас старше (источник молчит) отдаётся как есть:
+ * о нём ответ говорит отдельной отметкой.
+ */
+async function forecastFromToday(lat: number, lng: number, days: number): ReturnType<typeof fetchForecastDays> {
+  const today = kamchatkaDate(new Date());
+  const yesterday = kamchatkaDate(new Date(Date.now() - 86_400_000));
+  const ahead = (f: ForecastResult) => (f.ok ? f.days.filter((d) => d.date >= today).slice(0, days) : []);
+  const first = await fetchForecastDays(lat, lng, days);
+  if (!first.ok || first.days[0]?.date !== yesterday) return first;
+  const longer = await fetchForecastDays(lat, lng, days + 1);
+  const best = ahead(longer).length > ahead(first).length ? longer : first;
+  const left = ahead(best);
+  return best.ok && left.length > 0 ? { ...best, days: left } : first;
+}
+
 export async function weatherForKuzmich(args: { place?: string; lat?: string; lng?: string; days?: string }): Promise<string> {
   const target = weatherTarget(args);
   if (target.kind === 'invalid') return target.message;
@@ -273,7 +292,7 @@ export async function weatherForKuzmich(args: { place?: string; lat?: string; ln
       point = DEFAULT_WEATHER_PLACE;
       note = ' Место не названо — это Петропавловск-Камчатский, в горах погода другая.';
     }
-    const forecast = await fetchForecastDays(point.lat, point.lng, days);
+    const forecast = await forecastFromToday(point.lat, point.lng, days);
     if (!forecast.ok || forecast.days.length === 0) {
       const why = forecast.ok ? 'пустой прогноз' : forecast.reason;
       console.error('[weather-tool] прогноз не получен:', point.name, why);
