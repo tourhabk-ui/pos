@@ -85,6 +85,7 @@ import { POST as streamChat } from '@/app/api/ai/chat-stream/route';
 import { POST as widgetChat } from '@/app/api/widget/chat/route';
 import { answerAgentMessage } from '@/lib/a2a/chat';
 import { aiChat } from '@/lib/kuzmich/core';
+import { COURTESY_REPLY_RU } from '@/lib/kuzmich/courtesy-reply';
 import { DISTANCE_HONEST_LINE } from '@/lib/kuzmich/distance-guard';
 import { DELIVERY_HONEST_LINE } from '@/lib/kuzmich/delivery-claim-guard';
 import { BANNED_ADVICE_NOTE } from '@/lib/kuzmich/banned-advice';
@@ -204,6 +205,46 @@ describe('один выход ответа: каждая поверхность 
       expect(text.indexOf(SOS_HEAD)).toBeLessThan(text.indexOf('Держитесь вместе'));
     });
   }
+});
+
+describe('«спасибо» — готовая фраза без модели, у ИИ-агента — молча (#5002)', () => {
+  const noModel = () => {
+    expect(toolsWaterfall).not.toHaveBeenCalled();
+    expect(textWaterfall).not.toHaveBeenCalled();
+    expect(directCall).not.toHaveBeenCalled();
+  };
+  const messenger = async (platform: 'tg' | 'max', text = 'Спасибо!') => {
+    const reply = vi.fn();
+    await aiChat({ chatId: platform === 'tg' ? 401 : 402, text, mode: 'kuzmich', reply, platform });
+    return reply.mock.calls.map((c) => c[1] as string);
+  };
+
+  it('Telegram, MAX, сайт, стрим и окно партнёра отвечают одной фразой', async () => {
+    expect(await messenger('tg')).toEqual([COURTESY_REPLY_RU]);
+    expect(await messenger('max')).toEqual([COURTESY_REPLY_RU]);
+    const web = await (await webChat(post('http://localhost/api/ai/chat', { message: 'Спасибо!' }))).json() as { data?: { answer?: string } };
+    expect(web.data?.answer).toBe(COURTESY_REPLY_RU);
+    const { tokens } = await readStream(await streamChat(post('http://localhost/api/ai/chat-stream', { message: 'Спасибо!' })));
+    expect(tokens.trim()).toBe(COURTESY_REPLY_RU);
+    const widget = await (await widgetChat(post('http://localhost/api/widget/chat', { partnerId: 'mestechko', sessionId: 's5002', message: 'Спасибо!' }))).json() as { data?: { answer?: string } };
+    expect(widget.data?.answer).toBe(COURTESY_REPLY_RU);
+    noModel();
+  });
+
+  it('вторая вежливость подряд в мессенджере — без ответа; вопрос после неё — к модели', async () => {
+    dbQuery.mockImplementation(async (sql: string) => (/FROM\s+chat_history|SELECT[\s\S]*role[\s\S]*content/i.test(sql)
+      ? { rows: [{ role: 'assistant', content: COURTESY_REPLY_RU, created_at: new Date() }, { role: 'user', content: 'спасибо', created_at: new Date() }] }
+      : { rows: [] }));
+    expect(await messenger('tg', 'спасибо')).toEqual([]);
+    noModel();
+    await messenger('tg', 'спасибо, а далеко ли до Паратунки?');
+    expect(toolsWaterfall).toHaveBeenCalled();
+  });
+
+  it('A2A: ответа нет', async () => {
+    expect((await answerAgentMessage('Спасибо!', [], { conversationKey: null, self: true })).text).toBe('');
+    noModel();
+  });
 });
 
 describe('журнал проверок безопасности знает поверхность', () => {

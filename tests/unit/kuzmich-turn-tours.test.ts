@@ -17,6 +17,7 @@ vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn() } }));
 
 import { turnToursBlock, TURN_TOURS_CAP, type TurnTourEntry } from '@/lib/kuzmich/turn-tours';
 import { tourMatchEntry } from '@/lib/search/tour-match';
+import { withPublicTourOutput } from '@/lib/mcp/public-tour-output';
 import { VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
 
 const NOW = new Date('2026-12-23T00:00:00Z');
@@ -98,6 +99,18 @@ describe('тема и дни вопроса', () => {
     expect(block).not.toContain('ID2');
     expect(block).not.toContain('рыбалка');
     expect(block).toContain('Туров по теме, у которых на эти даты выезда нет: 1.');
+  });
+
+  it('в чате человека — «есть места», без числа: и в строке тура, и у даты (#5002)', async () => {
+    dates({ 1: [{ date: '2026-12-26', free: 4 }] });
+    const [id, e] = SPRINGS;
+    const withSeats = catalog([id, { ...e, line: 'ID1: "Малкинские" | Мест: 4', publicLine: 'ID1: "Малкинские" | Есть места' }]);
+    for (const question of ['Горячие источники на выходные', 'горячие источники']) {
+      const block = await withPublicTourOutput(() => turnToursBlock(question, withSeats, NOW));
+      expect(block).toContain('ID1: "Малкинские" | Есть места');
+      expect(block).not.toMatch(/Мест: 4|свободно 4/);
+    }
+    expect(await withPublicTourOutput(() => turnToursBlock('Горячие источники на выходные', withSeats, NOW))).toContain('26 декабря 2026 — есть места');
   });
 
   it('число мест назвал Ведар — слова вместо числа и одно объяснение', async () => {
