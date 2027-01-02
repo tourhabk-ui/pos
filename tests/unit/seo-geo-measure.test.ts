@@ -100,6 +100,26 @@ describe('ответы ИИ', () => {
   it('телефон из ответа в базу не идёт', () => {
     expect(JSON.stringify(aiItems(ai(ANSWERS)))).not.toContain('123-45-67');
   });
+
+  it('цена и URL источника сохраняются, телефон в тексте и в вопросе — нет', () => {
+    const ria = 'https://ria.ru/20250415/kamchatka-2011238506.html';
+    const vega = 'https://vegatourkamchatka.ru/tproduct/980567083242-avachinskii-vulkan';
+    const items = aiItems(ai([{
+      question_id: 'price',
+      question: 'Сколько стоит, звоните +7 914 123-45-67?',
+      run: 1,
+      text: 'Рыбалка 15 000–25 000 ₽, звоните +7 914 123-45-67. Подробнее на ' + ria,
+      sources: [ria, vega, 'https://vk.com/wall-123456789_1234'],
+    }]));
+    const answer = items.answers[0];
+    expect(answer.text).toContain('15 000–25 000 ₽');
+    expect(answer.text).toContain(ria);
+    expect(answer.text).not.toContain('123-45-67');
+    expect(answer.text).toContain('[телефон]');
+    expect(answer.sources).toEqual([ria, vega, 'https://vk.com/wall-123456789_1234']);
+    expect(answer.question).not.toContain('123-45-67');
+    expect(answer.question).toContain('[телефон]');
+  });
 });
 
 describe('повторный замер о задаче', () => {

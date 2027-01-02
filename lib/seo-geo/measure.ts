@@ -26,6 +26,12 @@ export interface TaskDraft {
 }
 
 const clean = (s: string, max: number) => redactPII(cutBeforeRedact(s, max).text);
+/**
+ * URL источника сохраняется без фильтра ПД туриста: это ссылка из ответа ИИ,
+ * не сообщение человека. Ограничение длины то же. Телефон и почта в тексте
+ * ответа и в вопросе по-прежнему идут через `clean`.
+ */
+const cutSource = (s: string, max: number) => cutBeforeRedact(s, max).text;
 
 /** Адрес страницы для хранения: наш — в одном виде и без ключа в пути, чужой — null. */
 export function storedPage(raw: string): string | null {
@@ -137,7 +143,7 @@ export function aiItems(m: AiMeasurement) {
   return {
     answers: m.answers.map((a, i) => ({
       question_id: a.question_id, question: clean(a.question, QUERY_MAX), run: a.run, outcome: a.outcome,
-      text: clean(a.text, STORED_ANSWER_MAX), sources: a.sources.map((s) => clean(s, 500)),
+      text: clean(a.text, STORED_ANSWER_MAX), sources: a.sources.map((s) => cutSource(s, 500)),
       cited: marks[i].marks?.ours ?? null,
       ...(a.target_url ? { target_url: storedPage(a.target_url) } : {}),
     })),

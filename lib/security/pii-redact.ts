@@ -67,6 +67,14 @@
  *     любыми группами («8 900 - 123 - 45 - 67»), прочий — только группами по
  *     две цифры («4152 - 41 - 23 - 18»). Так «30 000 - 50 000» остаётся
  *     диапазоном.
+ *
+ * 01.01 (#5000): замер цитирования — ответ ИИ, не реплика туриста. Длинный
+ * идентификатор в адресе и цена с разрядами через тире без пробелов
+ * («15 000–25 000 ₽») давали десять и больше цифр и уходили как [телефон].
+ * Число внутри адреса и цена, к которой сразу примыкает «₽», «руб» или «тыс»,
+ * телефоном не считаются. Настоящий номер рядом с ценой скрывается. Граница
+ * адреса учитывается и там, где невидимый знак стал пробелом. Ссылки профилей
+ * и wa.me в реплике и переписке закрываются целиком до этой маски.
  */
 /** Тире всех видов — как дефис (правило 7). */
 const DASHES = '\\-\\u2010\\u2011\\u2012\\u2013\\u2014\\u2212';
@@ -430,6 +438,93 @@ function hiddenAll(re: RegExp, text: string, label: string, fits: (found: string
 }
 
 /**
+ * Адрес в тексте. Число внутри него — идентификатор страницы, не телефон.
+ * Схема или «www.» обязательны: голый «wa.me/79…» этой границей не закрыт,
+ * его по-прежнему режет маска номера, а реплика и переписка закрывают такую
+ * ссылку целиком ещё до маски.
+ */
+const URL_IN_TEXT = /\b(?:https?:\/\/|www\.)[^\s<>"']+/giu;
+/**
+ * Цена с разрядами («15 000», «95 000–140 000») или «от X до Y», к которой
+ * сразу примыкает знак валюты. Сплошное число без пробела сюда не входит:
+ * «4152-412318» — номер, даже если следом написано «руб».
+ */
+const PRICE_GROUP = String.raw`\d{1,3}(?:[ \u00A0]\d{3})+`;
+const PRICE_SHORT = String.raw`\d{1,7}`;
+const PRICE_GROUPED = String.raw`(?:от[ \u00A0]+)?${PRICE_GROUP}(?:[ \u00A0]*(?:[${DASHES}]|до)[ \u00A0]*${PRICE_GROUP})?`;
+const PRICE_OT_DO = String.raw`от[ \u00A0]+${PRICE_SHORT}[ \u00A0]+до[ \u00A0]+${PRICE_SHORT}`;
+const PRICE_CURRENCY = String.raw`₽|(?:руб(?:\.|лей|ля|ль)?|тыс(?:\.|яч(?:а|и)?)?)(?!\p{L})`;
+const PRICE_SPAN = new RegExp(
+  String.raw`(?:₽[ \u00A0]*)?(?:${PRICE_GROUPED}|${PRICE_OT_DO})[ \u00A0]*(?:${PRICE_CURRENCY})|₽[ \u00A0]*(?:${PRICE_GROUPED}|${PRICE_OT_DO})`,
+  'giu',
+);
+
+function spansOf(re: RegExp, text: string): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (const m of text.matchAll(re)) {
+    if (m.index === undefined || m[0].length === 0) continue;
+    out.push([m.index, m.index + m[0].length]);
+  }
+  return out;
+}
+
+function urlSpans(text: string): Array<[number, number]> {
+  return spansOf(URL_IN_TEXT, text);
+}
+
+function priceSpans(text: string): Array<[number, number]> {
+  return spansOf(PRICE_SPAN, text);
+}
+
+function mergeSpans(spans: Array<[number, number]>): Array<[number, number]> {
+  const sorted = spans.filter(([a, b]) => b > a).sort((x, y) => x[0] - y[0] || y[1] - x[1]);
+  const out: Array<[number, number]> = [];
+  for (const [a, b] of sorted) {
+    const last = out[out.length - 1];
+    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
+    else out.push([a, b]);
+  }
+  return out;
+}
+
+/** Места адреса и цены в исходном тексте: шов внутри адреса границу не сдвигает. */
+function protectedInOriginal(bare: Bare): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (const [a, b] of [...urlSpans(bare.text), ...priceSpans(bare.text)]) {
+    if (b <= a || a >= bare.from.length) continue;
+    const end = Math.min(b, bare.from.length) - 1;
+    out.push([bare.from[a], bare.to[end]]);
+  }
+  return mergeSpans(out);
+}
+
+function insideSpan(from: number, to: number, spans: Array<[number, number]>): boolean {
+  return spans.some(([a, b]) => from >= a && to <= b);
+}
+
+/**
+ * Маска номера — только вне адресов и цен. Кусок между ними судится как раньше:
+ * номер, стоящий рядом с ценой, остаётся в незакрытом куске и скрывается.
+ */
+function redactPhonesOutside(text: string, keepTail: boolean): string {
+  const protect = mergeSpans([...urlSpans(text), ...priceSpans(text)]);
+  const phones = (part: string): string => part
+    .split(DOTTED_NUMBER)
+    .map((seg, i) => (i % 2 === 0 ? redactPhones(seg, keepTail) : seg))
+    .join('');
+  if (protect.length === 0) return phones(text);
+  let out = '';
+  let at = 0;
+  for (const [a, b] of protect) {
+    if (a > at) out += phones(text.slice(at, a));
+    out += text.slice(Math.max(a, at), b);
+    at = Math.max(at, b);
+  }
+  if (at < text.length) out += phones(text.slice(at));
+  return out;
+}
+
+/**
  * Маска по тексту как есть и по нему же «голому» (ревью безопасности #4495).
  * «+7 914» и «123-45-67» с невидимым знаком между ними, номер арабскими
  * цифрами, верхними индексами или цифрами в кружках человек и модель прочтут
@@ -466,7 +561,12 @@ function masked(text: string, mask: (t: string) => string): string {
     inText(joined, hiddenAll(BARE_EMAIL, joined.text, '[email]')),
     inText(seamed, hiddenAll(PHONE_CANDIDATE, seamed.text, '[телефон]', isSeamedChain)),
   ];
-  const found = readings.flatMap((list, reading) => list.map((h) => ({ ...h, reading }))).sort((a, b) => a.from - b.from || a.to - b.to);
+  // Адрес и цена — по тексту без швов: чтение, где шов стал пробелом, не должно
+  // закрыть идентификатор или цену, которые в целом адресе телефоном не были.
+  const kept = protectedInOriginal(joined);
+  const found = readings.flatMap((list, reading) => list.map((h) => ({ ...h, reading })))
+    .filter((h) => !h.label.startsWith('[телефон') || !insideSpan(h.from, h.to, kept))
+    .sort((a, b) => a.from - b.from || a.to - b.to);
 
   let out = '';
   let shownTo = 0;
@@ -500,17 +600,9 @@ export function redactPII(text: string | null | undefined, opts: RedactOptions =
 }
 
 function maskPII(text: string, opts: RedactOptions = {}): string {
-  // Email
-  let out = text.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]');
-
-  // Телефоны: от 10 цифр (опц. + в начале) с пробелами, скобками, дефисами.
-  // Числа с точкой внутри — нечётные куски split — остаются как есть.
-  out = out
-    .split(DOTTED_NUMBER)
-    .map((seg, i) => (i % 2 === 0 ? redactPhones(seg, opts.keepPhoneTail === true) : seg))
-    .join('');
-
-  return out;
+  // Почта — раньше номеров, как и раньше. Адрес и цена из этой строки номером не считаются.
+  const out = text.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[email]');
+  return redactPhonesOutside(out, opts.keepPhoneTail === true);
 }
 
 /**
