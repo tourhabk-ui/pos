@@ -43,6 +43,7 @@ import {
   type FieldTrackDraft,
 } from '@/lib/offline/db';
 import { geolocationWatch } from '@/lib/geo/current-position';
+import { wayOut, type WayOut } from '@/lib/field/turn-back';
 
 /** Дольше этого без засечки — прибор молчит, и это надо сказать. */
 const SILENCE_MS = 45_000;
@@ -67,6 +68,8 @@ export interface TrackRecorderApi {
    */
   continued: boolean;
   summary: TrackSummary;
+  /** Путь от начала ИДУЩЕЙ записи — для времени разворота; null — записи нет. */
+  way: WayOut | null;
   /** Прибор молчит дольше положенного — экран обязан это показать. */
   silent: boolean;
   /**
@@ -129,6 +132,8 @@ export function useTrackRecorder(): TrackRecorderApi {
   const [rejecting, setRejecting] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [summary, setSummary] = useState<TrackSummary>(() => summarize(emptyRecorder()));
+
+  const [way, setWay] = useState<WayOut | null>(null);
 
   const stateRef = useRef<RecorderState>(emptyRecorder());
   const nameRef = useRef<string>('');
@@ -204,6 +209,7 @@ export function useTrackRecorder(): TrackRecorderApi {
         stateRef.current = r.state;
         setSummary(summarize(r.state));
         if (r.accepted) {
+          setWay(wayOut(r.state));
           lastAcceptRef.current = lastFixRef.current;
           lastDropRef.current = null;
         } else {
@@ -224,6 +230,7 @@ export function useTrackRecorder(): TrackRecorderApi {
       },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 30_000 },
     );
+    setWay(wayOut(stateRef.current));
     setContinued(continuing);
     setRecording(true);
     return true;
@@ -337,7 +344,7 @@ export function useTrackRecorder(): TrackRecorderApi {
   }, []);
 
   return {
-    recording, continued, summary, silent, rejecting, error,
+    recording, continued, summary, way: recording ? way : null, silent, rejecting, error,
     start, stop, discard, restored, packageDraft,
   };
 }

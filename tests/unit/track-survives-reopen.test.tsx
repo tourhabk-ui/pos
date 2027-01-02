@@ -105,6 +105,24 @@ describe('прерванная запись продолжается после 
   });
 });
 
+describe('путь от начала — для «повернуть до …»', () => {
+  it('есть у идущей записи, в том числе продолженной; остановили — нет', async () => {
+    disk.draft = {
+      id: 'current', name: 'Авачинский', startedAt: T0,
+      points: [[53.0, 158.6, 100, T0], [53.0002, 158.6, 100, T0 + 20_000], [53.0004, 158.6, 100, T0 + 40_000]],
+      dropped: {}, lengthM: 44,
+    };
+    const { result } = renderHook(() => useTrackRecorder());
+    await waitFor(() => expect(result.current.recording).toBe(true));
+    expect(result.current.way).toMatchObject({ startT: T0, rode: false, startAboveM: 0 });
+    const before = result.current.way!.farM;
+    walk(3, 5, T0);
+    expect(result.current.way!.farM).toBeGreaterThan(before);
+    await act(async () => { await result.current.stop(); });
+    expect(result.current.way).toBeNull();
+  });
+});
+
 describe('остановка', () => {
   it('кладёт на диск отметку остановки и все точки, включая хвост между сбросами', async () => {
     const { result } = renderHook(() => useTrackRecorder());
