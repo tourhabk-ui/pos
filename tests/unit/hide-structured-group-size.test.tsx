@@ -72,8 +72,8 @@ describe('размер группы и число мест скрыты от т�
       expect(yandex).toContain('Рыбалка на Быстрой');
       expect(yandex).toContain('15000');
       expect(yandex).not.toMatch(/Размер группы|Группа до|Группа не ограничена|до 14/);
-      expect(avito.xml).toContain('<Id>1</Id>');
-      expect(avito.xml).toContain('<Price>15000</Price>');
+      expect(new DOMParser().parseFromString(avito.xml, 'application/xml').querySelector('Ad > Id')?.textContent).toBe('1');
+      expect(new DOMParser().parseFromString(avito.xml, 'application/xml').querySelector('Ad > Price')?.textContent).toBe('15000');
       expect(avito.xml).not.toMatch(/Количество участников|до 14/);
     }
     const post = buildTourPostText({

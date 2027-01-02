@@ -179,7 +179,7 @@ describe('фид Авито и экспорт /api/tours-feed', () => {
   it('Авито не публикует количество участников (02.01.2027)', () => {
     for (const unlimited of [true, false]) {
       const xml = generateAvitoXmlFeed([{ ...avitoTour, group_size_unlimited: unlimited }]).xml;
-      expect(xml).toContain('<Price>14000</Price>');
+      expect(xml).toContain('Морская прогулка в бухту Русскую');
       expect(xml).not.toContain('Количество участников');
     }
   });
