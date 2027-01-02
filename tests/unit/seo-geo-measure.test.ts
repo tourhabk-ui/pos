@@ -123,6 +123,17 @@ describe('ответы ИИ', () => {
     }
     // Конец номера, похожий на сумму, — не сумма.
     expect(cleanAnswer('8 4152 412 318 руб. за место', 8000)).not.toContain('412 318');
+    for (const sep of [' \u2212 ', '\uFF0D', ' \u200B', ') ']) {
+      expect(cleanAnswer(`8 4152${sep}412 318 руб. за место`, 8000), JSON.stringify(sep)).not.toContain('412 318');
+    }
+    expect(cleanAnswer('Тур (95 000–140 000 ₽) на 6 дней', 8000)).toBe('Тур (95 000–140 000 ₽) на 6 дней');
+    // Почта в адресе и текст после адреса источника — не адрес страницы.
+    for (const mail of ['https://example.com/?mail=ivan@example.com', 'https://example.com/u/ivan%40example.com/20250415']) {
+      expect(cleanAnswer(`пишите ${mail}`, 8000), mail).not.toMatch(/ivan(?:@|%40)example/);
+      expect(JSON.stringify(aiItems(ai([{ ...ANSWERS[2], sources: [mail] }]))), mail).not.toMatch(/ivan(?:@|%40)example/);
+    }
+    const [tail] = aiItems(ai([{ ...ANSWERS[2], sources: ['https://ria.ru/20250415/kamchatka-2011238506.html тел. +7 914 123-45-67'] }])).answers;
+    expect(tail.sources).toEqual(['https://ria.ru/20250415/kamchatka-2011238506.html тел. [телефон]']);
     for (const link of ['https://wa.me/79141234567', 'https://api.whatsapp.com/send?phone=79141234567', 'https://t.me/+79141234567', 'https://example.com/?tel=79141234567']) {
       expect(cleanAnswer(`пишите ${link}`, 8000), link).not.toContain('79141234567');
       expect(JSON.stringify(aiItems(ai([{ ...ANSWERS[2], sources: [link] }]))), link).not.toContain('79141234567');

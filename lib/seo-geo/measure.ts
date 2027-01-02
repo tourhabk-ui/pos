@@ -44,24 +44,33 @@ const KEPT = new RegExp(
 );
 /** Ссылка, по которой пишут или звонят: номер в ней — контакт, а не номер страницы. */
 const CONTACT_LINK = /^https?:\/\/(?:[^/]+\.)?(?:wa\.me|whatsapp\.com|t\.me|telegram\.me|viber\.com|max\.ru)(?:[/:?#]|$)/iu;
-const keepsNumbers = (url: string) => /^https?:/i.test(url) && !CONTACT_LINK.test(url) && !/(?:phone|tel|whatsapp)=|tel:/i.test(url);
+const keepsNumbers = (url: string) => /^https?:\/\/\S+$/i.test(url) && !CONTACT_LINK.test(url)
+  && !/(?:phone|tel|whatsapp)=|tel:/i.test(url)
+  // Почта внутри адреса — тоже контакт; «@имя» в пути (medium.com/@имя) без домена после неё — нет.
+  && !/[^\s/@]+(?:@|%40)[^\s/@]+\.[a-z\u0430-\u044f]{2,}/iu.test(url);
+/**
+ * Перед суммой — хвост номера: цифра или «+», от которых её отделяют только
+ * знаки и пробелы, какими бы они ни были (невидимые, минус, полная ширина).
+ * Запятая, точка с запятой, двоеточие и конец строки номер обрывают.
+ */
+const PHONE_BEFORE = /[\d+\uFF0B][^\p{L}\d,;:!?\n]*$/u;
 
 export function cleanAnswer(text: string, max: number): string {
-  const s = cutBeforeRedact(text, max).text;
+  // «%40» в адресе — та же почта, а общая маска знает только «@».
+  const s = cutBeforeRedact(text, max).text.replace(/%40(?=[^\s/@]+\.[a-z]{2,})/giu, '@');
   let out = '';
   let from = 0;
   for (const m of s.matchAll(KEPT)) {
     const isUrl = /^https?:/i.test(m[0]);
-    // Сумма сразу за цифрой, «+» или скобкой может быть хвостом номера — судит маска.
-    if (isUrl ? !keepsNumbers(m[0]) : /[\d+()\-\u2010-\u2014]\s*$/u.test(s.slice(from, m.index))) continue;
+    if (isUrl ? !keepsNumbers(m[0]) : PHONE_BEFORE.test(s.slice(from, m.index))) continue;
     out += redactPII(s.slice(from, m.index)) + m[0];
     from = m.index + m[0].length;
   }
   return out + redactPII(s.slice(from));
 }
 
-/** Адрес источника — как пришёл, кроме ссылок-контактов. */
-const cleanSource = (s: string, max: number) => (keepsNumbers(s) ? cutBeforeRedact(s, max).text : clean(s, max));
+/** Адрес источника — как пришёл, кроме ссылок-контактов. Текст после адреса — уже не адрес: судит маска ответа. */
+const cleanSource = (s: string, max: number) => (keepsNumbers(s.trim()) ? cutBeforeRedact(s, max).text : cleanAnswer(s, max));
 
 /** Адрес страницы для хранения: наш — в одном виде и без ключа в пути, чужой — null. */
 export function storedPage(raw: string): string | null {
