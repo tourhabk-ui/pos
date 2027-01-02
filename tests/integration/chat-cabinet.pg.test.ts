@@ -651,7 +651,7 @@ withPg('кабинет в чате на настоящем PostgreSQL', () => {
       expect((await gpress(`cb:u:${foreignTour}`)).text).toMatch(/Тур не найден среди ваших/);
       const day = '2026-11-03';
       const closed = await gpress(`cb:w:c:${foreignTour}:${day.replace(/-/g, '')}`);
-      expect(closed.text).toMatch(/Тур не найден среди ваших/);
+      expect(closed.text).toMatch(/Среди ваших туров этого нет/);
       expect((await pool.query(`SELECT 1 FROM tour_availability WHERE operator_tour_id = $1`, [foreignTour])).rows).toHaveLength(0);
       const { writeTourPatch } = await import('@/lib/tours/tour-write');
       const c = await pool.connect();
@@ -667,7 +667,7 @@ withPg('кабинет в чате на настоящем PostgreSQL', () => {
       expect(said?.text).toMatch(/не нашёл среди ваших/);
     });
 
-    it('даты своего тура: «Открыть» — на всю группу той же функцией, что сайт; «Закрыть» — снимает с продажи', async () => {
+    it('даты своего тура: «Открыть» — на всю группу той же функцией, что сайт; «Закрыть» спрашивает причину и закрывает по ней (#5013)', async () => {
       const day = '2026-11-03';
       const opened = await gpress(`cb:w:o:${gorely}:20261103`);
       expect(opened.text).toMatch(/^03\.11: открыта, 8 мест\./);
@@ -676,8 +676,10 @@ withPg('кабинет в чате на настоящем PostgreSQL', () => {
       )).rows[0];
       expect(await row()).toMatchObject({ available_slots: 8, is_cancelled: false });
       expect(draftOf(opened, 'Закрыть 03.11')).toBe(`cb:w:c:${gorely}:20261103`);
-      const closed = await gpress(`cb:w:c:${gorely}:20261103`);
-      expect(closed.text).toMatch(/^03\.11: закрыта для продажи/);
+      const ask = await gpress(`cb:w:c:${gorely}:20261103`);
+      expect(ask.text).toMatch(/Закрыть 3 ноября[\s\S]*Почему закрываете/);
+      expect(await row()).toMatchObject({ is_cancelled: false });
+      expect((await gpress(draftOf(ask, 'Погода'))).text).toMatch(/Готово\. 3 ноября закрыто/);
       expect(await row()).toMatchObject({ is_cancelled: true });
       expect((await gpress(`cb:w:o:${gorely}:20261103`)).text).toMatch(/^03\.11: открыта снова/);
       expect(await row()).toMatchObject({ available_slots: 8, is_cancelled: false });
