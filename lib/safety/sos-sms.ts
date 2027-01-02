@@ -48,3 +48,26 @@ export function sosSmsBody(coords: { lat: number; lng: number } | null, fixAt: n
 export function sosSmsHref(coords: { lat: number; lng: number } | null, fixAt: number | null = null): string {
   return `sms:112?body=${encodeURIComponent(sosSmsBody(coords, fixAt))}`;
 }
+
+/**
+ * Время определения места: «02.01, 07:32 по Камчатке» (решение владельца
+ * 02.01.2027: время — рядом с координатами и в SMS с офлайн-карты).
+ * Всегда по Камчатке и со словами об этом: телефон без сети может остаться на
+ * московских часах, и дежурный ошибся бы на девять часов. Сдвиг — сложением
+ * (UTC+12 круглый год), без Intl: сбой таблицы поясов не должен ронять панель.
+ */
+export function fixTimeWords(fixAt: number): string {
+  const d = new Date(fixAt + 12 * 3_600_000);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${two(d.getUTCDate())}.${two(d.getUTCMonth() + 1)}, ${two(d.getUTCHours())}:${two(d.getUTCMinutes())} по Камчатке`;
+}
+
+/**
+ * SMS на 112 с офлайн-карты. Координаты — первыми: их не должно отрезать.
+ * `current: false` — GPS места сейчас не даёт, координаты последние известные.
+ */
+export function mapSosSmsHref(fix: { lat: number; lng: number; at: number | null; current: boolean }): string {
+  const when = fix.at === null ? '' : ` на ${fixTimeWords(fix.at)}`;
+  const body = `SOS! Помогите. Мои координаты: ${fix.lat.toFixed(5)}, ${fix.lng.toFixed(5)}${when}${fix.current ? '' : ', сейчас GPS нет'} — vedarai.ru`;
+  return `sms:112?body=${encodeURIComponent(body)}`;
+}
