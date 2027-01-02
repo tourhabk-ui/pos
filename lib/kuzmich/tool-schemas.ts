@@ -14,7 +14,8 @@
  *
  * Решение по лишним полям: необъявленные в схеме поля молча отбрасываются
  * (стандартное поведение z.object() без .passthrough()) — ни один executor
- * их не читает, ошибкой это не считаем.
+ * их не читает, ошибкой это не считаем. Внешнему агенту о лишнем поле говорит
+ * дверь MCP (lib/mcp/strict-args, #5112): там молчание читалось как «учтено».
  */
 
 import { z } from 'zod';
@@ -144,11 +145,21 @@ const getPlaceInfoSchema = z.object({
 // ── get_weather ───────────────────────────────────────────────────────────
 // Место или точка (25.09): до этого схема была пустой, и спросить погоду на
 // перевале было нельзя ничем — отвечал город. Исполнитель — weather-tool.
+// Место под чужим именем (`location`, `city`) раньше терялось молча, и агент
+// получал погоду Петропавловска вместо названного места (#5112).
 const getWeatherSchema = z.object({
   place: looseString(200).optional(),
+  name: looseString(200).optional(),
+  city: looseString(200).optional(),
+  ...aliasFields(PLACE_ALIASES, 200),
   lat: looseString(20).optional(),
   lng: looseString(20).optional(),
   days: looseString(2).optional(),
+}).transform((v) => {
+  const place = firstOf(v, ['place', 'name', 'city', ...PLACE_ALIASES]);
+  return {
+    ...(place ? { place } : {}), ...(v.lat ? { lat: v.lat } : {}), ...(v.lng ? { lng: v.lng } : {}), ...(v.days ? { days: v.days } : {}),
+  };
 });
 
 // ── get_volcano_status ───────────────────────────────────────────────────

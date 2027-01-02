@@ -176,11 +176,7 @@ export function problemsFromIssues(issues: ReadonlyArray<SchemaIssue>, raw: Read
   return out;
 }
 
-/**
- * Поля запроса, которых у инструмента нет. Называются только рядом с
- * пропавшим обязательным полем: тогда лишнее поле — скорее всего оно же под
- * другим именем (`tour_id` вместо `tour`). Сами по себе лишние поля не ошибка.
- */
+/** Поля запроса, которых у инструмента нет (отказ о них — lib/mcp/strict-args). */
 export function unknownFields(raw: Readonly<Record<string, unknown>>, known: ReadonlyArray<string>): string[] {
   const set = new Set(known);
   // В отказ идёт только то, что похоже на имя поля: ключ запроса пишет агент, и
@@ -203,7 +199,6 @@ export const REQUEST_NOT_CHANGED: RefusalHead = { ru: 'Заявка не изм�
  */
 export function inputRefusalText(
   problems: ReadonlyArray<InputProblem>,
-  unknown: ReadonlyArray<string> = [],
   head: RefusalHead = REQUEST_NOT_CREATED,
 ): string {
   const one = problems.length === 1;
@@ -213,14 +208,12 @@ export function inputRefusalText(
     `${head.ru} — ${one ? 'исправьте и повторите вызов' : 'исправьте всё из списка и повторите вызов'}:`,
     missing.length > 0 ? `Не хватает: ${missing.join(', ')}.` : '',
     ...problems.map((p) => line(p, 'ru')),
-    unknown.length > 0 ? `В запросе есть поля, которых у инструмента нет: ${unknown.join(', ')} — проверьте названия полей по схеме инструмента.` : '',
     ask?.ru ?? '',
   ];
   const en = [
     `${head.en} — ${one ? 'fix this and call again' : 'fix everything listed and call again'}:`,
     missing.length > 0 ? `Missing: ${missing.join(', ')}.` : '',
     ...problems.map((p) => line(p, 'en')),
-    unknown.length > 0 ? `Unknown fields in the request: ${unknown.join(', ')} — check field names against the tool schema.` : '',
     ask?.en ?? '',
   ];
   return [...ru.filter(Boolean), '', ...en.filter(Boolean)].join('\n');

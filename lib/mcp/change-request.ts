@@ -429,7 +429,7 @@ export async function changeRequest(rawArgs: Record<string, unknown>, via: Chang
     // сборщик, что у заявок, со своим заголовком — заявка не изменена.
     const problems = problemsFromIssues(parsed.error.issues, rawArgs);
     throw new McpUserError(
-      problems.length > 0 ? inputRefusalText(problems, [], REQUEST_NOT_CHANGED) : 'Некорректные аргументы',
+      problems.length > 0 ? inputRefusalText(problems, REQUEST_NOT_CHANGED) : 'Некорректные аргументы',
       `invalid_args:${String(problems[0]?.field ?? '').slice(0, 20)}`,
     );
   }

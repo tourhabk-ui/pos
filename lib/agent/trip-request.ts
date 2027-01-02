@@ -75,6 +75,15 @@ export interface TripDeps {
   readPlan?: (planId: string) => Promise<PlanAttach>;
 }
 
+/**
+ * Имена, под которыми заявка читает те же поля: их агент берёт из схем прежних
+ * пяти заявок и из отказов их исполнителей. В tools/list их нет, но вызов с ними
+ * законен (lib/mcp/strict-args). Число людей сводит к одному имени headcount.
+ */
+export const TRIP_REQUEST_SYNONYMS = [
+  'date', 'accommodation', 'stay_wanted', 'lodging', 'destination', 'date_from', 'date_to', 'company', 'pickup',
+] as const;
+
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : typeof v === 'number' ? String(v) : '');
 
 /**

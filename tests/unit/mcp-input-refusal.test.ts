@@ -263,14 +263,12 @@ describe('сборщик отказа', () => {
     const one = inputRefusalText([phoneProblem('bad')]);
     expect(one.split('\n')[0]).toBe('Заявка не создана — исправьте и повторите вызов:');
     expect(one).toContain('Request not created — fix this and call again:');
-    const two = inputRefusalText([phoneProblem('implausible'), consentProblem('refused')], ['tour_id']);
+    const two = inputRefusalText([phoneProblem('implausible'), consentProblem('refused')]);
     const { ru, en } = halves(two);
     expect(ru.split('\n')[0]).toBe('Заявка не создана — исправьте всё из списка и повторите вызов:');
     expect(en.split('\n')[0]).toBe('Request not created — fix everything listed and call again:');
     expect(bullets(ru)).toEqual(['phone', 'consent']);
     expect(bullets(en)).toEqual(['phone', 'consent']);
-    expect(ru).toContain('поля, которых у инструмента нет: tour_id');
-    expect(en).toContain('Unknown fields in the request: tour_id');
     // Английская половина — латиницей: русских слов в ней нет.
     expect(en).not.toMatch(/[а-яё]/i);
   });
@@ -287,7 +285,7 @@ describe('сборщик отказа', () => {
   });
 
   it('заголовок говорит, что не случилось: заявка не создана или не изменена', () => {
-    const changed = inputRefusalText([phoneProblem('bad')], [], REQUEST_NOT_CHANGED);
+    const changed = inputRefusalText([phoneProblem('bad')], REQUEST_NOT_CHANGED);
     expect(changed.split('\n')[0]).toBe('Заявка не изменена — исправьте и повторите вызов:');
     expect(changed).toContain('Request not changed — fix this and call again:');
     expect(changed).not.toContain('не создана');
@@ -394,17 +392,19 @@ describe('отказ называет всё разом и на двух язы�
     expect(r.isError).toBe(true);
     const { ru, en } = halves(r.text);
     expect(bullets(ru)).toEqual(['tour']);
-    expect(ru).toContain('поля, которых у инструмента нет: tour_id');
+    expect(r.text).toContain('поля, которых у инструмента нет: tour_id');
     expect(en).toContain('Unknown fields in the request: tour_id');
     expect(r.text).not.toMatch(/Invalid input|received undefined/);
     expect(await journalCode()).toBe('invalid_args:tour');
     nothingSent();
   });
 
-  it('лишнее поле без пропавшего — не ошибка: заявка проходит', async () => {
-    const r = await confirmed('create_booking_request', { ...ARGS.create_booking_request, source: 'my-agent' });
-    expect(r.isError, r.text).toBe(false);
-    expect(createLeadMock).toHaveBeenCalledTimes(1);
+  it('лишнее поле без других ошибок — отказ с его именем: агент не решит, что оно учтено (#5112)', async () => {
+    const r = await call('create_booking_request', { ...ARGS.create_booking_request, price_override: 1 });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain('поля, которых у инструмента нет: price_override');
+    expect(await journalCode()).toBe('invalid_args:unknown_field');
+    nothingSent();
   });
 
   it('ошибка схемы и негодный телефон разом: названы и поле схемы, и телефон, и согласие', async () => {
@@ -569,6 +569,7 @@ describe('читающий инструмент: поле названо, ряд
   it('через /api/mcp: отказ читающему инструменту — на двух языках и с именем поля', async () => {
     const r = await call('get_tour_availability', { when: 'завтра' });
     expect(r.isError).toBe(true);
+    expect(r.text).toContain('Unknown fields in the request: when');
     expect(r.text).toContain('нужно указать tour');
     expect(r.text).toContain('Arguments failed validation — fix and call again:\n• tour — required field is missing');
     expect(await journalCode()).toBe('invalid_args');
