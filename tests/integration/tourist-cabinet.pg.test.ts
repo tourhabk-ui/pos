@@ -251,12 +251,15 @@ withPg('кабинет туриста на настоящем PostgreSQL', () =>
     expect(waiting.rows[0]).toMatchObject({ person: profileId, tour_id: String(tourId), max_user_id: '771100', ...trip });
     const ids = [waiting.rows[0].id];
     // Взял один прогон — второму просьба не достаётся.
-    expect((await pool.query(n.TAKE_SQL, [ids])).rowCount).toBe(1);
-    expect((await pool.query(n.TAKE_SQL, [ids])).rowCount).toBe(0);
+    expect((await pool.query(n.TAKE_SQL, [ids, today, trip.to])).rowCount).toBe(0);
+    expect((await pool.query(n.TAKE_SQL, [ids, trip.from, trip.to])).rowCount).toBe(1);
+    expect((await pool.query(n.TAKE_SQL, [ids, trip.from, trip.to])).rowCount).toBe(0);
     // Дни тем временем сменили — прежняя отправка новую просьбу не гасит.
     expect((await pool.query(n.DONE_SQL, [ids, today, trip.to])).rowCount).toBe(0);
     expect((await pool.query(n.DONE_SQL, [ids, trip.from, trip.to])).rowCount).toBe(1);
     expect((await pool.query(n.WAITING_SQL, [today])).rowCount).toBe(0);
+    const { DELIVERY_SOURCES } = await import('@/lib/agents/agents-outreach-counters');
+    expect((await pool.query(DELIVERY_SOURCES['wishlist-departures'].sql)).rows[0]).toMatchObject({ d7: 1, d30: 1 });
 
     // Прошедшая поездка снимается, будущая — нет; отмена убирает дни.
     await n.askDepartureNotice(userId, profileId, String(tourId), trip);

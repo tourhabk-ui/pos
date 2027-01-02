@@ -23,6 +23,7 @@ export async function GET(request: NextRequest) {
     const problems = [
       run.failed ? `не доставлено: ${run.failed}` : null,
       run.unread ? `туры не прочитались, поездок: ${run.unread}` : null,
+      run.unmarked ? `ушло без отметки: ${run.unmarked}` : null,
       run.left ? `не хватило времени, сообщений: ${run.left}` : null,
     ].filter((x): x is string => x !== null);
     // Ждали, а ни одна поездка не прочиталась — отказ, а не «выездов нет» (§4.0).

@@ -21,7 +21,7 @@ import { DepartureNotice } from '@/components/tours/DepartureNotice';
 import { kamchatkaDate, shiftDate } from '@/lib/analytics/kamchatka-day';
 import {
   ASK_NOTICE_SQL, CANCEL_NOTICE_SQL, CONTACTS_SQL, DONE_SQL, EXPIRE_SQL, MAX_TRIPS_PER_PERSON, OTHER_TRIPS_SQL, TAKE_SQL, WAITING_SQL,
-  noticeText, runDepartureNotices,
+  noticeText, runDepartureNotices, startAt,
 } from '@/lib/wishlist/departure-notice';
 import { noticeChannels } from '@/lib/wishlist/notice-delivery';
 
@@ -114,6 +114,32 @@ describe('прогон', () => {
     h.trip.mockResolvedValue({ state: 'ok', tours: { 1: '2027-07-12' } });
     expect(await runDepartureNotices()).toMatchObject({ sent: 0, failed: 0 });
     expect(h.max).not.toHaveBeenCalled();
+  });
+
+  it('просьба берётся вместе с её днями: сменил или снял — прежнее сообщение не уйдёт', async () => {
+    db([wait('a', 'p1', '1')]);
+    h.trip.mockResolvedValue({ state: 'ok', tours: { 1: null } });
+    await runDepartureNotices();
+    expect(calls(TAKE_SQL)).toEqual([[['a'], trip.from, trip.to]]);
+  });
+
+  it('отметка не записалась — вторая попытка, остальные люди своё получают', async () => {
+    db([wait('a', 'p1', '1'), wait('b', 'p2', '1')]);
+    const base = h.query.getMockImplementation()!;
+    let down = 2;
+    h.query.mockImplementation(async (sql: string, args: unknown[]) => {
+      if (sql === DONE_SQL && down-- > 0) throw Object.assign(new Error('x'), { code: '57P01' });
+      return base(sql, args);
+    });
+    h.trip.mockResolvedValue({ state: 'ok', tours: { 1: null } });
+    expect(await runDepartureNotices()).toMatchObject({ sent: 2, unmarked: 1 });
+    expect(calls(DONE_SQL)).toHaveLength(3);
+  });
+
+  it('начинает каждый день с другой поездки: за месяц каждая из десяти бывает первой', () => {
+    const firsts = new Set(Array.from({ length: 30 }, (_, i) => startAt(shiftDate('2027-01-01', i), 10)));
+    expect(firsts.size).toBe(10);
+    expect(startAt('2027-01-01', 0)).toBe(0);
   });
 
   it('название тура в письме и Telegram — текст, а не разметка', async () => {

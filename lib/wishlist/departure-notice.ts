@@ -86,10 +86,11 @@ export const WAITING_SQL = `
      AND w.notify_from IS NOT NULL AND w.notify_to >= $1::date
    ORDER BY w.notify_from, w.notify_to, w.tourist_id, w.created_at`;
 
-/** Взять просьбы в работу: второй прогон в тот же час их не получит. */
+/** Взять просьбы в работу: второй прогон в тот же час их не получит. Дни в условии: просьбу могли сменить или снять, пока читался каталог. */
 export const TAKE_SQL = `
   UPDATE tourist_wishlist SET notify_try_at = now()
    WHERE id = ANY($1::uuid[]) AND notify_on_availability
+     AND notify_from = $2::date AND notify_to = $3::date
      AND (notify_try_at IS NULL OR notify_try_at < now() - interval '1 hour')
   RETURNING id::text AS id`;
 
@@ -132,17 +133,39 @@ export interface DepartureRun {
   failed: number;
   /** Поездок, по которым туры не прочитались. */
   unread: number;
+  /** Ушло, а отметка не записалась: завтра сообщение может повториться. */
+  unmarked: number;
   /** Сообщений, до которых прогон не дошёл по времени. */
   left: number;
   expired: number;
 }
+
+/** Отметка «ушло» — со второй попыткой: без неё завтра было бы то же сообщение. Сбой остальных не задерживает. */
+async function markDone(ids: string[], trip: TripWindow): Promise<boolean> {
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      await pool.query(DONE_SQL, [ids, trip.from, trip.to]);
+      return true;
+    } catch (err) {
+      console.error(`[wishlist-departures] отметка «ушло» не записалась, попытка ${attempt}:`, (err as { code?: string })?.code ?? 'нет SQLSTATE');
+    }
+  }
+  return false;
+}
+
+/**
+ * С какой поездки начать сегодня. Не хватило времени на все — завтра начнём с
+ * другого места: при одном порядке поздние поездки ждали бы всегда.
+ */
+export const startAt = (day: string, trips: number): number =>
+  (trips === 0 ? 0 : ((Date.parse(`${day}T00:00:00Z`) / 86_400_000) * 7919) % trips);
 
 export async function runDepartureNotices(now: Date = new Date()): Promise<DepartureRun> {
   const started = Date.now();
   const today = kamchatkaDate(now);
   const expired = (await pool.query(EXPIRE_SQL, [today])).rowCount ?? 0;
   const { rows } = await pool.query<Waiting>(WAITING_SQL, [today]);
-  const run: DepartureRun = { waiting: rows.length, trips: 0, sent: 0, failed: 0, unread: 0, left: 0, expired };
+  const run: DepartureRun = { waiting: rows.length, trips: 0, sent: 0, failed: 0, unread: 0, unmarked: 0, left: 0, expired };
 
   // Одна поездка — один вопрос к каталогу; один человек и поездка — одно сообщение.
   const trips = new Map<string, Map<string, Waiting[]>>();
@@ -153,24 +176,26 @@ export async function runDepartureNotices(now: Date = new Date()): Promise<Depar
   }
   run.trips = trips.size;
 
-  for (const people of trips.values()) {
+  const all = [...trips.values()];
+  const first = startAt(today, all.length);
+  for (const people of [...all.slice(first), ...all.slice(0, first)]) {
     if (Date.now() - started > RUN_BUDGET_MS) { run.left += people.size; continue; }
-    const first = [...people.values()][0][0];
-    const trip: TripWindow = { from: first.from, to: first.to };
+    const [any] = [...people.values()][0];
+    const trip: TripWindow = { from: any.from, to: any.to };
     const answer = await loadToursForTrip(trip);
     if (answer.state === 'failed') { run.unread++; continue; }
     for (const mine of people.values()) {
       const ready = mine.filter((r) => answer.tours[r.tour_id] !== undefined);
       if (ready.length === 0) continue;
       if (Date.now() - started > RUN_BUDGET_MS) { run.left++; continue; }
-      const taken = new Set((await pool.query<{ id: string }>(TAKE_SQL, [ready.map((r) => r.id)])).rows.map((r) => r.id));
+      const taken = new Set((await pool.query<{ id: string }>(TAKE_SQL, [ready.map((r) => r.id), trip.from, trip.to])).rows.map((r) => r.id));
       const go = ready.filter((r) => taken.has(r.id));
       if (go.length === 0) continue;
       const found = go.map((r) => ({ id: r.tour_id, title: r.title, date: answer.tours[r.tour_id] }));
       const channel = await deliverNotice(go[0], noticeSubject(trip), noticeText(trip, found));
       if (!channel) { run.failed++; continue; }
       run.sent++;
-      await pool.query(DONE_SQL, [go.map((r) => r.id), trip.from, trip.to]);
+      if (!(await markDone(go.map((r) => r.id), trip))) run.unmarked++;
     }
   }
   return run;

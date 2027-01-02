@@ -123,7 +123,8 @@ SELECT COALESCE(SUM(d7), 0)::int AS d7, COALESCE(SUM(d30), 0)::int AS d30
   'wishlist-departures': {
     source: 'tourist_wishlist.notified_at',
     kind: 'delivered',
-    sql: countBy('notified_at', 'tourist_wishlist', 'notified_at IS NOT NULL'),
+    // Одно сообщение отмечает все свои туры одним временем — до микросекунды своим.
+    sql: countBy('notified_at', '(SELECT DISTINCT notified_at FROM tourist_wishlist) messages', 'notified_at IS NOT NULL'),
   },
   'tour-review-request': {
     source: 'operator_bookings.review_requested_at',
