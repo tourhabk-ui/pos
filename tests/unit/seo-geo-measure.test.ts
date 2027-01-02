@@ -3,6 +3,7 @@
  * (docs/agents/SEO_GEO_WORKSPACE.md §4.2–4.3). Вызовом функций, без базы.
  */
 import { describe, expect, it } from 'vitest';
+import { redactPII } from '@/lib/security/pii-redact';
 import { aiItems, cleanAnswer, aiMissTasks, lowCtrTasks, priorityPages, recheckTask, searchItems, summarizeAi } from '@/lib/seo-geo/measure';
 import { ourPage, parseMeasurement, TaskPatch, type AiMeasurement, type SearchMeasurement } from '@/lib/seo-geo/schema';
 import { postMeasurement, webmasterMeasurement } from '@/lib/seo-geo/webmaster-slice';
@@ -131,6 +132,14 @@ describe('ответы ИИ', () => {
       'Скидка 10% — 95 000–140 000 ₽', 'Сезон 2026 — 95 000–140 000 ₽', '| 25 000 ₽ | 95 000–140 000 ₽ |',
       'https://example.com/photo@2x.jpg?id=2011238506', 'https://example.com/photo%402x.jpg?id=2011238506',
     ]) expect(cleanAnswer(line, 8000)).toBe(line);
+    // Короткое начало номера: код в скобках, одна «8», код через точку.
+    for (const text of ['(914) 1 234 567 руб', '914 1 234 567 руб', '8 914 123 456 руб', 'тел. 8 914 123 456 руб', '914 \u2014 1 234 567 руб']) {
+      expect(cleanAnswer(text, 8000), text).toBe(redactPII(text));
+    }
+    expect(cleanAnswer('(914) 1 234 567 руб', 8000)).toContain('[телефон]');
+    for (const mail of ['https://example.com/?m=ivan@2x.com', 'https://example.com/?m=ivan%402x.com']) {
+      expect(cleanAnswer(mail, 8000), mail).not.toContain('ivan');
+    }
     // Почта в адресе и текст после адреса источника — не адрес страницы.
     for (const mail of ['https://example.com/?mail=ivan@example.com', 'https://example.com/u/ivan%40example.com/20250415']) {
       expect(cleanAnswer(`пишите ${mail}`, 8000), mail).not.toMatch(/ivan(?:@|%40)example/);

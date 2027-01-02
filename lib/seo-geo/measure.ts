@@ -47,24 +47,24 @@ const CONTACT_LINK = /^https?:\/\/(?:[^/]+\.)?(?:wa\.me|whatsapp\.com|t\.me|tele
 const keepsNumbers = (url: string) => /^https?:\/\/\S+$/i.test(url) && !CONTACT_LINK.test(url)
   && !/(?:phone|tel|whatsapp)=|tel:/i.test(url)
   // Почта внутри адреса — тоже контакт; «@имя» в пути (medium.com/@имя) и снимок photo@2x.jpg — нет.
-  && !/[^\s/@]+(?:@|%40)(?![1-4]x\.)[^\s/@]+\.[a-z\u0430-\u044f]{2,}/iu.test(url);
+  && !/[^\s/@]+(?:@|%40)(?![1-4]x\.(?:jpe?g|png|webp|gif|avif)(?![a-z.]))[^\s/@]+\.[a-z\u0430-\u044f]{2,}/iu.test(url);
 /**
- * Перед суммой — начало номера: «+» или четыре цифры и больше, от которых её
- * отделяют только знаки и пробелы, какими бы они ни были (невидимые, минус,
- * полная ширина). Буквы, знаки препинания, «|», «%», «₽» и конец строки номер
- * обрывают; номер пункта, оценка («4.8 —») и год («2026 —») — ещё не номер.
+ * Сумма после цифры или «+» может быть концом номера: отделять её могут любые
+ * знаки и пробелы (невидимые, минус, полная ширина). Поэтому цена остаётся,
+ * только если перед ней ничего такого нет или стоит узнанное: номер пункта в
+ * начале строки, оценка («4.8 —»), год («2026 —»). Остальное судит маска.
+ * Буквы, знаки препинания, «|», «%», «₽» и конец строки номер обрывают.
  */
 const BEFORE_SUM = /[^\p{L},;:!?|%₽\n]*$/u;
+const KNOWN_BEFORE = /(?:^|\n)[ \t]*\d{1,2}[.)][ \t]+$|(?:^|[^\d+.,() \u2013\u2014-])[ ]*(?:\d\.\d|20\d\d)[ ][\u2013\u2014-][ ]$/u;
 function phoneBefore(text: string): boolean {
   const tail = BEFORE_SUM.exec(text)?.[0] ?? '';
-  const digits = tail.replace(/\D/g, '');
-  // Цифра вплотную — сумма начата с середины числа.
-  return /\d$|[+\uFF0B]/.test(tail) || (digits.length >= 4 && !/^20\d\d$/.test(digits));
+  return /[\d+\uFF0B]/.test(tail) && !KNOWN_BEFORE.test(text);
 }
 
 export function cleanAnswer(text: string, max: number): string {
   // «%40» в адресе — та же почта, а общая маска знает только «@».
-  const s = cutBeforeRedact(text, max).text.replace(/%40(?![1-4]x\.)(?=[^\s/@]+\.[a-z]{2,})/giu, '@');
+  const s = cutBeforeRedact(text, max).text.replace(/%40(?![1-4]x\.(?:jpe?g|png|webp|gif|avif)(?![a-z.]))(?=[^\s/@]+\.[a-z]{2,})/giu, '@');
   let out = '';
   let from = 0;
   for (const m of s.matchAll(KEPT)) {
