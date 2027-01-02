@@ -499,6 +499,10 @@ export const CRON_CAPABILITIES: Record<string, readonly Capability[]> = {
   // только с ?probe_sites=1, запрос главной каждого домена партнёра — есть ли
   // там наш скрипт. Записи нет.
   'widget-census': ['db_read', 'net_out'],
+  // 02.01 (#5034): сообщение туристу, который просил сказать о выезде, — MAX,
+  // Telegram или почта; в базу пишет только отметки просьбы (tourist_wishlist).
+  // Сама отправка — в lib/wishlist/notice-delivery, сеть там за пределом обхода.
+  'wishlist-departures': ['db_read', 'db_write', 'telegram'],
   // Китайские конспекты (аудит 15.10, CN-pages): читает живые туры и места,
   // зовёт модель через обёртки водопада (ai, net_out) и пишет перевод в
   // content_translations (db_write). Тексты — публичные, после redactPII;

@@ -10,6 +10,7 @@ import { WISHLIST_TYPE_LABELS, wishlistHref, isWishlistType } from '@/lib/wishli
 import { photoSrc } from '@/lib/images/variant';
 import { CompareToggle } from '@/components/tours/CompareToggle';
 import { CompareBar } from '@/components/tours/CompareBar';
+import { DepartureNotice } from '@/components/tours/DepartureNotice';
 import { TripDates } from '@/components/marketplace/TripDates';
 import { useTripTours } from '@/hooks/use-trip-tours';
 import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
@@ -24,6 +25,9 @@ interface WishlistItem {
   priority: string;
   notes: string | null;
   created_at: string;
+  /** Дни поездки, на которые просили сообщить о выезде (#5034); нет просьбы — null. */
+  notify_from?: string | null;
+  notify_to?: string | null;
 }
 
 interface TourDetail {
@@ -293,6 +297,18 @@ export default function WishlistClient({ anyRole = false }: { anyRole?: boolean 
                           ? `Выезд ${tripLabel({ from: tripDate, to: tripDate })} — в дни вашей поездки`
                           : tripDate === null ? 'Дату в эти дни подтвердит оператор' : 'На эти даты выезда не нашли'}
                       </p>
+                    )}
+
+                    {isCheckedTour(item) && (
+                      <DepartureNotice
+                        tourId={item.item_id}
+                        trip={trip}
+                        noDeparture={tripDates !== null && tripDate === undefined}
+                        waiting={item.notify_from && item.notify_to ? { from: item.notify_from, to: item.notify_to } : null}
+                        onChange={(w) => setData((prev) => (prev ?? []).map((i) => (
+                          i.id === item.id ? { ...i, notify_from: w?.from ?? null, notify_to: w?.to ?? null } : i
+                        )))}
+                      />
                     )}
 
                     <p className="text-xs text-[var(--text-muted)]">

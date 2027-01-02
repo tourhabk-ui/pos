@@ -5,6 +5,9 @@ import { ApiResponse } from '@/types';
 import { requireAuth } from '@/lib/auth/middleware';
 import { getTouristProfile } from '@/lib/auth/tourist-helpers';
 import { WISHLIST_TYPES } from '@/lib/wishlist/contract';
+import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
+import { parseTrip } from '@/lib/tours/trip-window';
+import { askDepartureNotice, cancelDepartureNotice, MAX_TRIPS_PER_PERSON, type AskResult } from '@/lib/wishlist/departure-notice';
 
 /**
  * Типы — из общего контракта (`lib/wishlist/contract`), а не своим списком:
@@ -16,9 +19,19 @@ const AddWishlistItemSchema = z.object({
   itemId: z.string().min(1, 'Укажите ID элемента'),
   priority: z.enum(['low', 'medium', 'high']).optional(),
   notes: z.string().optional(),
-  notifyOnDiscount: z.boolean().optional(),
-  notifyOnAvailability: z.boolean().optional(),
 });
+
+/** «Сообщить, когда появится выезд»: дни поездки `2027-07-10_2027-07-20`, null — не сообщать. */
+const NoticeSchema = z.object({
+  itemId: z.string().regex(/^\d{1,18}$/, 'Укажите номер тура'),
+  trip: z.string().max(40).nullable(),
+});
+
+const NOTICE_REFUSED: Record<Extract<AskResult, { ok: false }>['why'], { status: number; text: string }> = {
+  no_channel: { status: 409, text: 'Ведару некуда вам написать. Привяжите Telegram в профиле и попробуйте снова.' },
+  too_many: { status: 409, text: `Ведар следит не больше чем за ${MAX_TRIPS_PER_PERSON} поездками сразу. Отмените одну из прежних просьб.` },
+  not_saved: { status: 404, text: 'Этого тура уже нет в избранном. Обновите страницу.' },
+};
 
 export const dynamic = 'force-dynamic';
 
@@ -44,7 +57,8 @@ export async function GET(request: NextRequest) {
     const itemType = searchParams.get('type');
 
     let queryText = `SELECT id, item_type, item_id, priority, notes,
-       notify_on_discount, notify_on_availability, created_at, updated_at
+       CASE WHEN notify_on_availability THEN notify_from::text END AS notify_from,
+       CASE WHEN notify_on_availability THEN notify_to::text END AS notify_to, created_at, updated_at
        FROM tourist_wishlist WHERE tourist_id = $1`;
     const params: unknown[] = [profile.id];
 
@@ -97,16 +111,15 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
-    const { itemType, itemId, priority, notes, notifyOnDiscount, notifyOnAvailability } = parsed.data;
+    const { itemType, itemId, priority, notes } = parsed.data;
 
     const result = await query(
-      `INSERT INTO tourist_wishlist (tourist_id, item_type, item_id, priority, notes, notify_on_discount, notify_on_availability)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+      `INSERT INTO tourist_wishlist (tourist_id, item_type, item_id, priority, notes)
+       VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (tourist_id, item_type, item_id) DO UPDATE
-       SET priority = EXCLUDED.priority, notes = EXCLUDED.notes, notify_on_discount = EXCLUDED.notify_on_discount, notify_on_availability = EXCLUDED.notify_on_availability
-       RETURNING id, tourist_id, item_type, item_id, priority, notes,
-         notify_on_discount, notify_on_availability, created_at, updated_at`,
-      [profile.id, itemType, itemId, priority || 'medium', notes || null, notifyOnDiscount || false, notifyOnAvailability || false]
+       SET priority = EXCLUDED.priority, notes = EXCLUDED.notes
+       RETURNING id, tourist_id, item_type, item_id, priority, notes, created_at, updated_at`,
+      [profile.id, itemType, itemId, priority || 'medium', notes || null]
     );
 
     return NextResponse.json({
@@ -120,6 +133,46 @@ export async function POST(request: NextRequest) {
       { success: false, error: 'Ошибка при добавлении в избранное' } as ApiResponse<null>,
       { status: 500 }
     );
+  }
+}
+
+/**
+ * PATCH /api/tourist/wishlist — сообщить, когда у сохранённого тура появится
+ * выезд на дни поездки (#5034), или больше не сообщать.
+ */
+export async function PATCH(request: NextRequest) {
+  try {
+    const userOrResponse = await requireAuth(request);
+    if (userOrResponse instanceof NextResponse) return userOrResponse;
+
+    const parsed = NoticeSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) {
+      return NextResponse.json({ success: false, error: parsed.error.issues[0]?.message ?? 'Некорректные данные' }, { status: 400 });
+    }
+    const { itemId, trip: raw } = parsed.data;
+    const trip = raw === null ? null : parseTrip(raw, kamchatkaDate(new Date()));
+    if (raw !== null && !trip) {
+      return NextResponse.json({ success: false, error: 'Эти даты уже не подходят. Выберите дни поездки заново.' }, { status: 400 });
+    }
+    const profile = await getTouristProfile(userOrResponse.userId);
+    if (!profile) return NextResponse.json({ success: false, error: 'Профиль не найден' }, { status: 404 });
+
+    if (!trip) {
+      const found = await cancelDepartureNotice(String(profile.id), itemId);
+      return found
+        ? NextResponse.json({ success: true, data: { notify_from: null, notify_to: null } })
+        : NextResponse.json({ success: false, error: NOTICE_REFUSED.not_saved.text }, { status: 404 });
+    }
+    const asked = await askDepartureNotice(userOrResponse.userId, String(profile.id), itemId, trip);
+    if (!asked.ok) {
+      const no = NOTICE_REFUSED[asked.why];
+      return NextResponse.json({ success: false, error: no.text }, { status: no.status });
+    }
+    return NextResponse.json({ success: true, data: { notify_from: trip.from, notify_to: trip.to, channel: asked.channel } });
+  } catch (error) {
+    const e = error as { code?: string; message?: string };
+    console.error('[tourist/wishlist] просьба сообщить о выезде не записана', { sqlstate: e?.code, message: e?.message });
+    return NextResponse.json({ success: false, error: 'Не удалось сохранить. Попробуйте ещё раз.' }, { status: 500 });
   }
 }
 

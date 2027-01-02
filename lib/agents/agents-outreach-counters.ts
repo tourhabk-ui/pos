@@ -120,6 +120,11 @@ SELECT COALESCE(SUM(d7), 0)::int AS d7, COALESCE(SUM(d30), 0)::int AS d30
     kind: 'delivered',
     sql: countBy('created_at', 'trip_situation_notices', `outcome = 'sent'`),
   },
+  'wishlist-departures': {
+    source: 'tourist_wishlist.notified_at',
+    kind: 'delivered',
+    sql: countBy('notified_at', 'tourist_wishlist', 'notified_at IS NOT NULL'),
+  },
   'tour-review-request': {
     source: 'operator_bookings.review_requested_at',
     kind: 'delivered',
