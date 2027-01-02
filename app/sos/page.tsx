@@ -17,6 +17,7 @@ import { reportClientError } from '@/lib/client-errors/report';
 import { dedupId } from '@/lib/security/random-uuid';
 import { pageBehindSos } from '@/lib/offline/page-behind-sos';
 import { SavedPages } from '@/components/PWA/SavedPages';
+import { CLOSE_SMS_LABEL, closeSmsHint, closeSmsHref } from '@/lib/safety/sos-close-sms';
 import { SOS_SMS_LABEL, SOS_SMS_STEP, sosSmsHint, sosSmsHref } from '@/lib/safety/sos-sms';
 
 const SYSTEM_FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -164,6 +165,8 @@ function ensureQrModule(): Promise<QrFactory | null> {
 
 export default function SosPage() {
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
+  // Когда определено показанное место — для «SMS близким»; неизвестно — null.
+  const [fixAt, setFixAt] = useState<number | null>(null);
   const [coordsText, setCoordsText] = useState('Определяем...');
   // Точность показанной точки словами: «±1,2 км — уточняем» у быстрой точки
   // по вышкам, «±8 м» у спутниковой. Без неё грубая точка выглядела бы
@@ -226,6 +229,7 @@ export default function SosPage() {
           } else if (s.phase === 'found') {
             setGeoError(null);
             setCoords({ lat: s.coords.lat, lng: s.coords.lng });
+            setFixAt(s.coords.timestamp ?? null);
             bestFixRef.current = {
               lat: s.coords.lat, lng: s.coords.lng,
               acc: Number.isFinite(s.coords.acc) ? s.coords.acc : null,
@@ -359,6 +363,7 @@ export default function SosPage() {
           });
         });
         setCoords({ lat: position.coords.latitude, lng: position.coords.longitude });
+        setFixAt(position.timestamp || null);
       } catch { /* координаты недоступны — отправляем без них */ }
     }
 
@@ -429,6 +434,7 @@ export default function SosPage() {
   };
 
   const subtitle = !missedPage ? SUBTITLE.own : isOnline ? SUBTITLE.networkBack : SUBTITLE.noNetwork;
+  const closeFix = coords && { ...coords, at: fixAt };
   const sendBusy = sendStatus === 'sending' || sendStatus === 'locating';
   const sendLocked = sendBusy || sendStatus === 'sent' || sendStatus === 'queued';
   // Цвет текста на яркой заливке статуса: --on-danger — контрастная к заливке
@@ -696,6 +702,39 @@ export default function SosPage() {
             {sosSmsHint(coords !== null)}
           </span>
         </a>
+
+        {/* SMS близким — только без интернета и ниже 112 (слово владельца 02.01,
+            #5042). Отправляет сам человек: lib/safety/sos-close-sms.ts. */}
+        {!isOnline && (
+          <a
+            href={closeSmsHref(closeFix)}
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: '2px',
+              width: '100%',
+              boxSizing: 'border-box',
+              minHeight: '44px',
+              marginTop: '10px',
+              padding: '6px 10px',
+              borderRadius: '10px',
+              border: '1px solid var(--border-strong)',
+              background: 'var(--bg-card)',
+              color: 'var(--text-primary)',
+              fontWeight: 600,
+              fontSize: '14px',
+              textDecoration: 'none',
+              textAlign: 'center',
+            }}
+          >
+            <span>{CLOSE_SMS_LABEL}</span>
+            <span style={{ fontWeight: 400, fontSize: '12px', color: 'var(--text-secondary)' }}>
+              {closeSmsHint(closeFix)}
+            </span>
+          </a>
+        )}
       </div>
 
       {/* AI Спасатель — в блоке инструментов, не в хвосте (владелец 04.10:
