@@ -90,7 +90,15 @@ export interface RouteSignals {
    * `road_closure`, `info`…). Нужна не для правил, а для выбора того, ЧТО
    * показать человеку, когда запретов несколько.
    */
-  alerts: Array<{ title: string; severity: number; type?: string | null; zonal?: boolean }> | null;
+  alerts: Array<{
+    title: string; severity: number; type?: string | null; zonal?: boolean;
+    /**
+     * Заголовок экстренного предупреждения МЧС (lib/safety/mchs-emergency) — для строки
+     * карточки; вердикт его не читает. Отдельно от `title`: у сведённого повтора
+     * остаётся заголовок другой записи, а строка называет слова самого МЧС.
+     */
+    emergency?: string;
+  }> | null;
   /**
    * Вулканы на коридоре маршрута: код KVERT (`acc`) и, для слов, вторая шкала.
    * `accStale` — наблюдение KVERT старше срока; `kfegs` — цвет свежей сводки

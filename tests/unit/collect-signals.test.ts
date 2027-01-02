@@ -240,6 +240,27 @@ describe('предупреждения 01.01.2027 (#5106, #5108)', () => {
     expect(goVerdict(s)).toMatchObject({ status: 'no', code: 'alert_ban' });
   });
 
+  it('экстренный заголовок МЧС доезжает и через сведённый повтор; пересказ СМИ и Росгидромет — нет', async () => {
+    const COMPLEX = 'Экстренное предупреждение на 2-4 января 2027 г. (комплекс метеорологических явлений)';
+    const s = await signals([
+      { ...row(AV1, 'avalanche'), external_id: 'max_mchs/2027-01-01/ta1' },
+      { ...row(AV3, 'avalanche'), external_id: 'mchs/tb2' },
+      { ...row(COMPLEX, 'weather'), external_id: 'vk_mchs/2027-01-01/tc3' },
+      { ...row('Экстренное предупреждение на 5 января 2027 г. (сильный снег)', 'weather'), external_id: 'kamtoday/td4' },
+      { ...row('Росгидромет: ветер — оранжевый уровень (юг края)', 'weather'), external_id: 'meteoalert/1' },
+    ]);
+    expect(s.alerts?.map((a) => [a.title, a.emergency])).toEqual([
+      [AV1, AV3], [COMPLEX, COMPLEX],
+      ['Экстренное предупреждение на 5 января 2027 г. (сильный снег)', undefined],
+      ['Росгидромет: ветер — оранжевый уровень (юг края)', undefined],
+    ]);
+    // Оставшаяся копия строже и пришла позже: экстренный заголовок переходит к ней.
+    const swapped = await signals([
+      { ...row(AV3, 'avalanche'), external_id: 'mchs/tb2' }, { ...row(AV2, 'avalanche', 3), external_id: 'max_mchs/2027-01-01/te5' },
+    ]);
+    expect(swapped.alerts?.map((a) => [a.title, a.emergency])).toEqual([[AV2, AV3]]);
+  });
+
   it('объявление другого рода лавинное не вытесняет', async () => {
     const s = await signals([row(AV1, 'info'), row(AV2, 'avalanche')]);
     expect(s.alerts?.map((a) => a.type)).toEqual(['info', 'avalanche']);
