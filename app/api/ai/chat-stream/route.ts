@@ -44,6 +44,7 @@ import { aiChatAgentLoop, KUZMICH_SYSTEM, kuzmichTurnFacts, kuzmichSystemContent
 import { cleanAIResponse } from '@/lib/kuzmich/clean-answer';
 import { linkNamedPlaces } from '@/lib/kuzmich/answer-place-links';
 import { answerTours, withTourLinks, NO_ANSWER_TOURS, type AnswerTours } from '@/lib/ai/answer-tours';
+import { mapAnswerBody } from '@/lib/kuzmich/live-source-line';
 import { checkAnswerPrices } from '@/lib/kuzmich/answer-quality';
 import { courtesyReply } from '@/lib/kuzmich/courtesy-reply';
 import { resolveCommercialTurn } from '@/lib/kuzmich/commercial-turn';
@@ -415,8 +416,9 @@ export async function POST(request: NextRequest) {
               offerTours: loopTours?.offerTours,
               context: turnContext,
               sos: false,
+              preloadedLive: turnFacts?.live ?? [],
             });
-            fullAnswer = loopTours ? withPlaceLinks(withTourLinks(finished.text, loopTours)) : finished.text;
+            fullAnswer = loopTours ? mapAnswerBody(finished.text, (body) => withPlaceLinks(withTourLinks(body, loopTours))) : finished.text;
             flushWords(fullAnswer);
           } else {
             // OpenRouter-стрим открываем ЛЕНИВО — только когда мозг не ответил,
@@ -466,8 +468,9 @@ export async function POST(request: NextRequest) {
                 offerTours: tours.offerTours,
                 context: turnContext,
                 sos: false,
+                preloadedLive: turnFacts?.live ?? [],
               });
-              fullAnswer = withPlaceLinks(withTourLinks(finished.text, tours));
+              fullAnswer = mapAnswerBody(finished.text, (body) => withPlaceLinks(withTourLinks(body, tours)));
               flushWords(fullAnswer);
             }
           }

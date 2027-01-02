@@ -53,6 +53,7 @@ import { chatBookingForm, chatTourCards } from '@/lib/ai/chat-tour-cards';
 import { aiChatAgentLoop, KUZMICH_SYSTEM, isAIErrorResponse, kuzmichTurnFacts, kuzmichSystemContent, loadTourCatalogEntries } from '@/lib/kuzmich/core';
 import { cleanAIResponse } from '@/lib/kuzmich/clean-answer';
 import { answerTours, keepNamed, withTourLinks, NO_ANSWER_TOURS, type AnswerTours } from '@/lib/ai/answer-tours';
+import { mapAnswerBody } from '@/lib/kuzmich/live-source-line';
 import { linkNamedPlaces } from '@/lib/kuzmich/answer-place-links';
 import { refersToShownTour, wantsChatBooking } from '@/lib/ai/chat-booking-trigger';
 import { isYes, isNo } from '@/lib/kuzmich/yes-no';
@@ -742,16 +743,17 @@ async function handleChat(request: NextRequest, onStep?: (label: string) => void
       offerTours,
       context: kuzmichParts?.guardContext
         ?? [mchsBlock, geoContext, ragContext, memContext, agentInsights].filter(Boolean).join('\n\n'),
+      preloadedLive: turnFacts?.live ?? [],
     });
     answer = finished.text;
     // Туры, названные в тексте, — ссылками на свои страницы (21.11). После
     // сторожей: они правят текст, а ссылка должна стоять на итоговом.
     // Сверка цен и сторож могли убрать строку с названием — карточки тура тогда тоже нет.
     if (tourSuggestions === answerTourSet.cards) tourSuggestions = keepNamed(answer, answerTourSet).cards;
-    if (answer) answer = withTourLinks(answer, answerTourSet);
+    if (answer) answer = mapAnswerBody(answer, (body) => withTourLinks(body, answerTourSet));
     // Места ответа — ссылками на свои страницы, после туров: название места
     // внутри названия тура остаётся туром.
-    if ((loopAnswered || backupAnswered) && !emergencyNow) answer = linkNamedPlaces(answer, turnFacts?.places ?? []);
+    if ((loopAnswered || backupAnswered) && !emergencyNow) answer = mapAnswerBody(answer, (body) => linkNamedPlaces(body, turnFacts?.places ?? []));
     // Заявка создана — ответом становится её итог: текст модели до заявки
     // («оставить заявку?», «занятость не прочитана») ему противоречит.
     if (chatRequestText) answer = chatRequestText;

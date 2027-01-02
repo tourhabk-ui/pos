@@ -12,7 +12,11 @@ vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn() } }));
 vi.mock('@/lib/weather/ugms-forecast', () => ({ loadUgmsForecast: vi.fn(async () => null), ugmsLinesForKuzmich: () => [] }));
 
 const { pool } = await import('@/lib/db-pool');
-const { weatherForKuzmich } = await import('@/lib/kuzmich/weather-tool');
+const { weatherOutcome } = await import('@/lib/kuzmich/weather-tool');
+const { loadUgmsForecast } = await import('@/lib/weather/ugms-forecast');
+const { formatLiveSourceLine } = await import('@/lib/kuzmich/live-source-line');
+type Ask = Parameters<typeof weatherOutcome>[0];
+const weatherForKuzmich = async (args: Ask) => (await weatherOutcome(args)).text;
 const { beaufortWords, fetchSummitForecast, parseSummitDays, summitHeight, summitLines } = await import('@/lib/weather/summit-forecast');
 const { kamchatkaDate } = await import('@/lib/analytics/kamchatka-day');
 const q = pool.query as unknown as ReturnType<typeof vi.fn>;
@@ -68,6 +72,37 @@ describe('get_weather у горы', () => {
     expect(out).toContain(`${DM}: -5…-1°C`);
     expect(out).toMatch(/У ВЕРШИНЫ .*не получен/);
     expect(out).not.toMatch(/Бофорта|мороз/);
+  });
+
+  it('строка источника: у вершины своё время, стоит более раннее; отказ вершины прогноз точки не спорит', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      serve(VOLCANO, 940, ok);
+      vi.setSystemTime(new Date('2027-01-02T01:00:00Z')); // 13:00 на Камчатке
+      const { live } = await weatherOutcome({ place: 'Авачинский', days: '1' });
+      const at = '2027-01-02T01:00:00.000Z';
+      expect(live).toEqual([1, 2].map(() => ({ kind: 'weather', source: 'Open-Meteo', verb: 'received', at })));
+      // Запас точки уже обновился, запас вершины ещё прежний: свежее, чем есть, ответ не выглядит.
+      const line = formatLiveSourceLine([{ ...live[0], at: '2027-01-02T03:30:00.000Z' }, live[1]], new Date('2027-01-02T03:30:00Z'));
+      expect(line).toBe('Источник: Open-Meteo, получено в 13:00 по Камчатке');
+
+      serve(VOLCANO, 940, () => new Response('{}', { status: 503 }));
+      const failed = await weatherOutcome({ place: 'Авачинский', days: '1' });
+      expect(failed.text).toMatch(/У ВЕРШИНЫ .*не получен/);
+      expect(formatLiveSourceLine(failed.live, new Date(at))).toBe('Источник: Open-Meteo, получено в 13:00 по Камчатке');
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('прогноз УГМС из дней, прочитанных в разное время: стоит самое раннее, неизвестное время не прячется', async () => {
+    const day = (fetchedAt: string | null) => ({ kind: 'daily', date: TODAY, zone: 'south', text: 'снег', notes: [], fetchedAt });
+    const line = async (...times: (string | null)[]) => {
+      vi.mocked(loadUgmsForecast).mockResolvedValueOnce({ kind: 'ok', zones: ['south'], ambiguous: false, items: times.map(day) } as never);
+      serve({ altitudeM: null, locationType: 'settlement' }, 20, ok);
+      const { live } = await weatherOutcome({ place: 'Посёлок', days: '1' });
+      return formatLiveSourceLine(live.filter((s) => s.source === 'Камчатский УГМС'), new Date('2027-01-02T05:00:00Z'));
+    };
+    expect(await line('2027-01-02T04:00:00Z', '2027-01-02T01:00:00Z')).toBe('Источник: Камчатский УГМС, получено в 13:00 по Камчатке');
+    expect(await line('2027-01-02T04:00:00Z', null)).toBe('Источник: Камчатский УГМС, время данных неизвестно');
   });
 
   it('второго запроса нет: точка уже на вершине, высота не записана, место не гора, гора низкая', async () => {
