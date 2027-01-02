@@ -38,7 +38,9 @@ export const SOURCE_QUALITY_SQL = `${suspectedCte('$1::timestamptz', '$3', '$2::
        AND ${LIVE_TOURIST} AND visitor_hash IS NOT NULL
   ),
   acts AS (
-    SELECT DISTINCT f.visitor_hash
+    -- Хэш посетителя суточный по UTC и покрывает вечер одних камчатских суток
+    -- и утро следующих: польза берётся только из тех же камчатских суток.
+    SELECT DISTINCT f.visitor_hash, (f.created_at AT TIME ZONE 'Asia/Kamchatka')::date AS kday
       FROM funnel_events f
      WHERE f.created_at >= $1::timestamptz AND f.created_at < $2::timestamptz
        AND f.is_self = FALSE
@@ -57,7 +59,7 @@ export const SOURCE_QUALITY_SQL = `${suspectedCte('$1::timestamptz', '$3', '$2::
   SELECT p.referrer, p.link_mark, p.deep, COALESCE(p.returned, FALSE) AS returned,
          (COALESCE(p.read_tool, FALSE) OR a.visitor_hash IS NOT NULL) AS useful
     FROM per_day p
-    LEFT JOIN acts a ON a.visitor_hash = p.visitor_hash`;
+    LEFT JOIN acts a ON a.visitor_hash = p.visitor_hash AND a.kday = p.kday`;
 
 export interface SourceQualityRow {
   group: SourceGroup;

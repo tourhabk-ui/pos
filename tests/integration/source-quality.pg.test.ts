@@ -81,4 +81,31 @@ withPg('источники и польза', () => {
     expect(sourceQualityLine(r, 'за неделю')).toBe(
       'Источники за неделю: Поисковики 2 (с делом 1, вернулись 1); Нейросети 1 (с делом 1, вернулись 0); Напрямую 1 (с делом 1, вернулись 0)');
   });
+
+  it('польза не переходит на соседние камчатские сутки под тем же суточным хэшем', async () => {
+    // Bugbot после влития PR 4996: хэш посетителя суточный по UTC, одна его
+    // строка покрывает камчатский вечер и утро следующих суток. Действие утром
+    // не должно делать полезным вчерашний визит.
+    const DAY = 86_400_000, KMT = 12 * 3_600_000;
+    const todayStart = Math.floor((now.getTime() + KMT) / DAY) * DAY - KMT;
+    const mid = todayStart - 2 * DAY;
+    const at = (ms: number) => new Date(ms).toISOString();
+    await pool.query(
+      `INSERT INTO page_views (path, visitor_hash, session_id, is_bot, is_self, client_beacon, ip_hash, dwell_ms, created_at, referrer)
+       VALUES ('/', 'night', 's-night', FALSE, FALSE, TRUE, 'ip-night', 2000, $1, 'https://yandex.ru/')`,
+      [at(mid - 2 * 3_600_000)],
+    );
+    await pool.query(
+      `INSERT INTO funnel_events (step, entity_id, visitor_hash, is_self, created_at) VALUES ('tool_map_place', 'p1', 'night', FALSE, $1)`,
+      [at(mid + 3_600_000)],
+    );
+    try {
+      const r = await readSourceQuality(new Date(mid - DAY), new Date(mid + DAY), pool as never);
+      if (!r.ok) throw new Error(r.error);
+      expect(r.value).toEqual([{ group: 'search', label: 'Поисковики', visits: 1, deep: 0, returned: 0, useful: 0 }]);
+    } finally {
+      await pool.query(`DELETE FROM page_views WHERE visitor_hash = 'night'`);
+      await pool.query(`DELETE FROM funnel_events WHERE visitor_hash = 'night'`);
+    }
+  });
 });
