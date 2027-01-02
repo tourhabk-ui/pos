@@ -132,7 +132,7 @@ describe('modern-клиент с elicitation.url — окно отправки �
     const text = textOf(r);
     expect(text).toMatch(/«Отправить» ещё не нажал — заявка пока НЕ отправлена/);
     expect(text).toContain(elicitOf(first).params.url);
-    expect(r.structuredContent).toMatchObject({ test: false, accepted: 0, requests: [], confirmation: { url: elicitOf(first).params.url, expires_in_min: 60 } });
+    expect(r.structuredContent).toMatchObject({ test: false, accepted: 0, is_confirmed_booking: false, human_action_required: true, requests: [], confirmation: { url: elicitOf(first).params.url, expires_in_min: 60 } });
     expect((await pendingRows()).size).toBe(1);
     nothingSent();
   });
@@ -144,7 +144,7 @@ describe('modern-клиент с elicitation.url — окно отправки �
     expect(createLeadMock).toHaveBeenCalledTimes(1);
     const { body } = await modernCall(LEAD, { requestState: first.requestState, inputResponses: { [SEND_INPUT_KEY]: { action: 'accept' } } });
     expect(textOf(body.result!)).toMatch(/^Заявка отправлена: человек сам нажал «Отправить»/);
-    expect(body.result!.structuredContent).toEqual({ test: false, accepted: 0, requests: [], text: textOf(body.result!) });
+    expect(body.result!.structuredContent).toEqual({ test: false, accepted: 0, is_confirmed_booking: false, human_action_required: false, requests: [], text: textOf(body.result!) });
     // Повтор ничего не отправил сверх нажатия человека.
     expect(createLeadMock).toHaveBeenCalledTimes(1);
   });

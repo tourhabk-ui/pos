@@ -250,7 +250,8 @@ describe('вызов агента — черновик и ссылка чело�
       expect(r.isError, r.content[0]?.text).toBeUndefined();
       const text = r.content[0]!.text;
       expect(isDraft(text), text).toBe(true);
-      expect(r.structuredContent).toMatchObject({ test: false, accepted: 0, requests: [] });
+      // Чужая модель не прочтёт черновик как бронь (#5002).
+      expect(r.structuredContent).toMatchObject({ test: false, accepted: 0, requests: [], is_confirmed_booking: false, human_action_required: true });
       expect(r.structuredContent?.confirmation).toEqual({ url: `https://vedarai.ru/confirm#${confirmTokenOf(text)}`, expires_in_min: 60, draft_id: expect.stringMatching(/^[0-9a-f]{12}$/), draft_hash: expect.stringMatching(/^[0-9a-f]{64}$/) });
       fitsPublishedSchema(tool, r.structuredContent);
       // Имя и телефон в черновик (он идёт в модель) не попадают.
@@ -343,7 +344,7 @@ describe('настоящая заявка: ключ, страница и под�
     const r = await call('create_booking_request', { ...ARGS.create_booking_request, tour: 'Несуществующий тур' });
     // Причина — кодом, а не только текстом (#4466): агент не разбирает фразу.
     expect(r.structuredContent).toEqual({
-      test: false, accepted: 0, requests: [], text: r.content.map((c) => c.text).join(''),
+      test: false, accepted: 0, is_confirmed_booking: false, human_action_required: false, requests: [], text: r.content.map((c) => c.text).join(''),
       error: { code: 'tour_not_found', message: expect.stringContaining('заявка не создана') },
     });
   });

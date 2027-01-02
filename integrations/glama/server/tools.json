@@ -1899,6 +1899,12 @@
           "accepted": {
             "type": "integer"
           },
+          "is_confirmed_booking": {
+            "type": "boolean"
+          },
+          "human_action_required": {
+            "type": "boolean"
+          },
           "requests": {
             "type": "array",
             "items": {

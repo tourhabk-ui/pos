@@ -2014,7 +2014,7 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
           // Отказ — полем, только когда заявки нет вовсе: у поездки часть могла пройти.
           error: ctx.draftReached || (ctx.issued ?? []).length > 0 ? undefined : ctx.notCreated,
         }),
-        ...(confirmUrl ? { confirmation: { url: confirmUrl, expires_in_min: linkMinutes, ...draftMark, ...(identity ? { state: 'waiting' } : {}) } } : {}),
+        ...(confirmUrl ? { human_action_required: true, confirmation: { url: confirmUrl, expires_in_min: linkMinutes, ...draftMark, ...(identity ? { state: 'waiting' } : {}) } } : {}),
       }
       : ctx.structured
         ?? (CONNECTOR_TOOL_NAMES.has(toolName) || toolName === REQUEST_STATUS_TOOL_NAME || toolName === CHANGE_REQUEST_TOOL_NAME

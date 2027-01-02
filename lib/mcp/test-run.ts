@@ -102,6 +102,10 @@ export interface WriteStructured {
   test: boolean;
   /** Сколько заявок принято этим вызовом (у поездки целиком — по частям); 0 — ни одной. */
   accepted: number;
+  /** Всегда false: заявка не бронь, её подтверждает исполнитель (#5002). */
+  is_confirmed_booking: false;
+  /** true — черновик ждёт, пока человек сам нажмёт «Отправить» по ссылке из `confirmation`. */
+  human_action_required: boolean;
   requests: IssuedWrite[];
   /** Главное место тура и его статус — у заявок на тур (lib/safety/tour-place-status). */
   place_status?: TourPlaceEntry[];
@@ -120,6 +124,8 @@ export function writeStructured(
   return {
     test,
     accepted: issued.filter((r) => r.outcome === 'accepted').length,
+    is_confirmed_booking: false,
+    human_action_required: false,
     requests: [...issued],
     ...(places.length ? { place_status: [...places] } : {}),
     ...(extra.group ? { group: extra.group } : {}),
@@ -146,6 +152,8 @@ export const WRITE_OUTPUT_SCHEMA = {
     text: ANSWER_TEXT_PROPERTY,
     test: { type: 'boolean', description: 'Dry run (test: true): nothing stored or sent' },
     accepted: { type: 'integer', description: 'Requests accepted by this call; 0 — none (reason in the text)' },
+    is_confirmed_booking: { type: 'boolean', description: 'Always false: a request is not a booking, the provider confirms it' },
+    human_action_required: { type: 'boolean', description: 'true — nothing is sent yet: the person must open confirmation.url and press Send' },
     requests: {
       type: 'array',
       description: 'Requests of this call; a trip, per part. Repeating the call within a day creates no second request: a new key to the same one',
@@ -205,9 +213,9 @@ export const WRITE_OUTPUT_SCHEMA = {
  * writeStructured добавляет их, лишь когда они есть. Схема называет ровно
  * то, что инструмент отдаёт, и не повторяет в tools/list чужие поля.
  */
-const { text, test, accepted, requests, confirmation, error } = WRITE_OUTPUT_SCHEMA.properties;
+const { text, test, accepted, is_confirmed_booking, human_action_required, requests, confirmation, error } = WRITE_OUTPUT_SCHEMA.properties;
 export const WRITE_NO_TOUR_OUTPUT_SCHEMA = {
   type: 'object',
-  properties: { text, test, accepted, requests, confirmation, error },
+  properties: { text, test, accepted, is_confirmed_booking, human_action_required, requests, confirmation, error },
   required: WRITE_OUTPUT_SCHEMA.required,
 } as const;
