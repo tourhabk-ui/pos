@@ -21,7 +21,7 @@ import { isSelfVisit } from '@/lib/analytics/self-visit';
 import { visitorFromHeaders } from '@/lib/funnel/record';
 import { LEAD_FORM_KEY_NAME, issueRequestKey, requestPageLinks } from '@/lib/mcp/request-status';
 import { notifyOperatorNewLead } from '@/lib/notifications/lead-notify';
-import { sendTourRequest, tourRequestRefusal, tourRequestSentText } from '@/lib/requests/tour-request';
+import { sendTourRequest, tourRequestFingerprint, tourRequestRefusal, tourRequestSentText } from '@/lib/requests/tour-request';
 import { issueLeadContactVerify, releaseLeadVerifiedAtEntry } from '@/lib/leads/contact-verify-service';
 import { guestTextNeedsLogin, leadLoginRequiredResponse, leadVisitor } from '@/lib/leads/lead-session';
 
@@ -34,12 +34,15 @@ const Schema = z.object({
   tour_id: z.coerce.number({ error: 'Укажите тур' }).int('Укажите тур').positive('Укажите тур'),
   booking_date: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, 'Дата в формате ГГГГ-ММ-ДД').nullish(),
   participants_count: z.coerce.number({ error: 'Сколько человек — числом' }).int('Сколько человек — целым числом')
-    .min(1, 'Не меньше одного человека').max(100, 'Не больше 100 человек в одной заявке'),
+    .min(1, 'Не меньше одного человека')
+    .max(Number.MAX_SAFE_INTEGER, 'Укажите целое число людей'),
   tourist_name: z.string({ error: 'Укажите имя' }).trim().min(2, 'Имя: минимум 2 символа').max(120, 'Имя длиннее 120 символов')
     .regex(ONE_LINE, 'Имя — одной строкой'),
   tourist_phone: z.string({ error: 'Укажите телефон' }).trim().min(1, 'Укажите телефон').max(50, LEAD_PHONE_INVALID),
   special_requests: z.string().trim().max(1000, 'Комментарий длиннее 1000 символов').optional(),
   pd_consent: z.literal(true, { message: 'Нужно согласие на обработку персональных данных' }),
+  /** Ключ повтора той же отправки. Не персональные данные. */
+  idempotency_key: z.string().regex(/^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|trf-[a-z0-9-]{8,40})$/i).optional(),
 });
 
 const fail = (status: number, error: string, field?: string) =>
@@ -74,6 +77,10 @@ export async function POST(req: NextRequest) {
     sourceUrl: `${getPublicBaseUrl()}/catalog/tours/${d.tour_id}`,
     verifiedVia: who.messenger,
     visitor: visitorFromHeaders(req.headers, ip),
+    formKey: d.idempotency_key ?? null,
+    formFp: d.idempotency_key ? tourRequestFingerprint({
+      tourId: d.tour_id, date: d.booking_date ?? null, participants: d.participants_count, phone, name: d.tourist_name,
+    }) : null,
   });
   const refusal = tourRequestRefusal(outcome);
   if (refusal || outcome.state !== 'sent') {
@@ -100,6 +107,11 @@ export async function POST(req: NextRequest) {
   const key = await issueRequestKey({ leadId }, LEAD_FORM_KEY_NAME, { opensChat: outcome.created && !isSelf });
   return NextResponse.json({
     success: true, created: true,
-    data: { message: tourRequestSentText(!who.messenger, verify !== null), ...requestPageLinks(key), verify },
+    data: {
+      message: tourRequestSentText(!who.messenger, verify !== null),
+      awaiting_contact: !who.messenger,
+      ...requestPageLinks(key),
+      verify,
+    },
   }, { status: 201 });
 }

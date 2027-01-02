@@ -27,6 +27,14 @@ export const PLACE_CLUSTER_DOTS_LAYER = 'vedar-cluster-dots';
 export const PLACE_HOVER_SOURCE = 'vedar-place-hover';
 export const PLACE_HOVER_LAYER = 'vedar-place-hover-ring';
 
+/**
+ * Слой с самими местами — ему ставится отбор. Кольцо под курсором зовётся так
+ * же, но свойств у его точки нет: любой отбор прятал бы кольцо.
+ */
+export function isFilteredPlaceLayer(id: string): boolean {
+  return id.includes('vedar-place') && id !== PLACE_HOVER_LAYER;
+}
+
 export const PLACE_CLUSTER_COLOR = '#0B6478';
 export const PLACE_CLUSTER_STROKE = '#FFFFFF';
 
@@ -43,16 +51,18 @@ export interface PlaceCollection {
 }
 
 /** Тот же отбор, что applyPlacesFilter делает выражением слоя. */
-export function placeFeatureMatches(props: Record<string, unknown> | null, filter: string | null | undefined): boolean {
+export function placeFeatureMatches(props: Record<string, unknown> | null, filter: string | null | undefined, only?: ReadonlySet<string> | null): boolean {
+  if (only && !only.has(String(props?.id))) return false;
   if (!filter) return true;
   if (filter === ON_ROUTE_FILTER) return props?.on_route === true;
   const kind = props?.kind;
   return placeMatchesFilter(typeof kind === 'string' ? kind : null, filter);
 }
 
-export function filterPlaceCollection(data: PlaceCollection, filter: string | null | undefined): PlaceCollection {
-  if (!filter) return data;
-  return { type: 'FeatureCollection', features: data.features.filter((f) => placeFeatureMatches(f.properties, filter)) };
+export function filterPlaceCollection(data: PlaceCollection, filter: string | null | undefined, only?: readonly string[] | null): PlaceCollection {
+  if (!filter && !only) return data;
+  const ids = only ? new Set(only) : null;
+  return { type: 'FeatureCollection', features: data.features.filter((f) => placeFeatureMatches(f.properties, filter, ids)) };
 }
 
 export function isPlaceCollection(value: unknown): value is PlaceCollection {

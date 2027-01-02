@@ -91,8 +91,8 @@ const PHONE: Record<PhoneCase, { ru: string; en: string }> = {
     en: 'does not look like a phone number: 10–15 digits are needed, e.g. +79001234567',
   },
   implausible: {
-    ru: 'такого номера не бывает (в зоне +7 нет кодов на 0, 1 и 2, а номер из одних одинаковых цифр не набрать). Спросите у человека его номер. Чтобы проверить интеграцию, не отправляя заявку, передайте test: true',
-    en: 'no such number exists (+7 has no codes starting with 0, 1 or 2, and a number of identical digits cannot be dialled). Ask the person for their real number. To test the integration without sending a request, pass test: true',
+    ru: 'такого номера не бывает (после +7 идут ровно десять цифр, кодов на 0, 1, 2 и 89 там нет, а номер из одних одинаковых цифр не набрать). Спросите у человека его номер. Чтобы проверить интеграцию, не отправляя заявку, передайте test: true',
+    en: 'no such number exists (+7 is followed by exactly ten digits and has no codes starting with 0, 1, 2 or 89, and a number of identical digits cannot be dialled). Ask the person for their real number. To test the integration without sending a request, pass test: true',
   },
 };
 

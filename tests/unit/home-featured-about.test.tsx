@@ -57,4 +57,10 @@ describe('крупная карточка', () => {
     expect(html).toContain(SHORT);
     expect(html).not.toContain('whitespace-pre-line');
   });
+  it('телефону — копия снимка меньше 1280, компьютеру — 1280', () => {
+    const imageUrl = '/api/images/s3/photos/laguna-expedition/konnaya-progulka-cover.jpg';
+    const html = renderToStaticMarkup(<DeskTours plates={[plate({ imageUrl })]} total={1} />);
+    expect(html).toContain(`${imageUrl}.960.webp 960w`);
+    expect(html).toContain('sizes="(max-width: 767px) calc(100vw - 32px), (max-width: 1023px) 800px, 1280px"');
+  });
 });

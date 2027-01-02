@@ -24,6 +24,8 @@ vi.mock('next/navigation', async (orig) => ({
 }));
 vi.mock('@/contexts/ThemeContext', () => ({ useTheme: () => ({ isDark: false, toggleTheme: vi.fn() }) }));
 
+// Маяк статистики в jsdom уходит через fetch — здесь считаются запросы чата.
+vi.mock('@/lib/funnel/beacon', () => ({ funnelBeacon: () => {} }));
 import KuzmichClient from '@/app/kuzmich/_KuzmichClient';
 import AIAssistantPage from '@/app/ai-assistant/_AIAssistantClient';
 

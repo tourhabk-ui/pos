@@ -38,6 +38,7 @@ import { landingTourGroups } from '@/lib/operators/landing-tours';
 import { LeadStickyBar } from '@/components/operators/LeadStickyBar';
 import { loadLandingPlaces, operatorReviewCountSql } from '@/lib/operators/landing-places';
 import { LandingPlaces, LandingMchs } from '@/components/operators/LandingPlaces';
+import PartnerContactLink from '@/components/operators/PartnerContactLink';
 import { kuzmichTelegramHref, kuzmichMaxHref } from '@/lib/kuzmich/start-context';
 import { splitAboutLegal, splitFeaturesLegal, legalPaymentLine, stripSmallGroups } from '@/lib/operators/landing-legal-text';
 import { ogPhotoSrc, photoSrc, photoSrcSet } from '@/lib/images/variant';
@@ -676,19 +677,21 @@ export default async function OperatorProfilePage(
                           </p>
                         )}
                         {c.phone && (
-                          <a href={`tel:${c.phone.replace(/[^\d+]/g, '')}`} className="inline-flex items-center min-h-[44px] min-w-[44px] text-sm text-[var(--ocean)] hover:underline">
+                          <PartnerContactLink href={`tel:${c.phone.replace(/[^\d+]/g, '')}`} channel="phone" entityId={String(profile.id)} className="inline-flex items-center min-h-[44px] min-w-[44px] text-sm text-[var(--ocean)] hover:underline">
                             {formatPhone(c.phone)}
-                          </a>
+                          </PartnerContactLink>
                         )}
-                        {c.href && (
-                          <a
+                        {c.href && c.channel && (
+                          <PartnerContactLink
                             href={c.href}
+                            channel={c.channel}
+                            entityId={String(profile.id)}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center min-h-[44px] min-w-[44px] text-sm text-[var(--ocean)] hover:underline"
                           >
                             {c.label ?? c.href}
-                          </a>
+                          </PartnerContactLink>
                         )}
                         {c.address && <p className="text-xs text-[var(--text-muted)] mt-0.5">{c.address}</p>}
                         {c.note && <p className="text-xs text-[var(--text-muted)] mt-0.5">{c.note}</p>}

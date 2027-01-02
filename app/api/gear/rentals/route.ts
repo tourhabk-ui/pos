@@ -17,6 +17,7 @@ import { isRealDate, kamchatkaToday } from '@/lib/seat-requests/core';
 import { notifyNewGearRental } from '@/lib/notifications/gear-rental';
 import { linkContactQuietly } from '@/lib/crm/contacts';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
+import { leadPhone, LEAD_PHONE_INVALID } from '@/lib/leads/lead-phone';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,7 +28,12 @@ const CreateGearRentalSchema = z.object({
   customer: z.object({
     name: z.string().overwrite(oneLine).min(1, 'Имя обязательно').max(255),
     email: z.string().email('Некорректный email'),
-    phone: z.string().min(5, 'Номер телефона обязателен').max(50),
+    phone: z.string().trim().max(50, LEAD_PHONE_INVALID).transform((v, ctx) => {
+      // По «12345» исполнителю некуда звонить: судит то же правило, что остальные заявки.
+      const phone = leadPhone(v);
+      if (!phone) { ctx.addIssue({ code: 'custom', message: LEAD_PHONE_INVALID }); return z.NEVER; }
+      return phone;
+    }),
   }),
   rental: z.object({
     startDate: z.string().regex(ISO_DATE, 'Дата начала — в формате ГГГГ-ММ-ДД'),

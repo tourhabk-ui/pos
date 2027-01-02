@@ -83,6 +83,9 @@ describe('Витрина /gear', () => {
     await waitFor(() => {
       expect(screen.getByText(/пока не выставили снаряжение/)).toBeInTheDocument();
     });
+    // Пустой раздел — не тупик: дальше ведут список вещей и туры.
+    expect(screen.getByRole('link', { name: 'Что взять с собой' })).toHaveAttribute('href', '/tools/equipment');
+    expect(screen.getByRole('link', { name: 'Туры' })).toHaveAttribute('href', '/catalog');
   });
 
   it('сбой API → сообщение об ошибке', async () => {

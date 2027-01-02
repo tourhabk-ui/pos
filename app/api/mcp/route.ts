@@ -30,6 +30,7 @@
  * нажатием «Есть места» в мессенджере.
  */
 
+import { isPublicTourOutput, withPublicTourOutput } from '@/lib/mcp/public-tour-output';
 import { localizeToolArgs, toolLangNote } from '@/lib/mcp/query-lang';
 import { zhPlaceNamesNote } from '@/lib/zh/place-names';
 import { wantsYuan, withYuan } from '@/lib/mcp/yuan-hint';
@@ -74,7 +75,7 @@ import {
 } from '@/lib/mcp/input-refusal';
 import { issueTestKey, testRunText, writeStructured, type IssuedWrite, type WriteError } from '@/lib/mcp/test-run';
 import type { TourPlaceEntry } from '@/lib/mcp/place-status-schema';
-import { loadTourGroupFacts, groupOverSeats, groupOverSeatsLine, type GroupOverSeats } from '@/lib/mcp/booking-capacity';
+import { loadTourGroupFacts, groupOverSeats, groupOverSeatsLine, publicGroupOverSeats, publicGroupOverSeatsLine, type GroupOverSeats } from '@/lib/mcp/booking-capacity';
 import { SLOTS_ORIGIN_PLATFORM, VEDAR_SEATS_AGENT_NOTE, VEDAR_SEATS_LEAD_NOTE, VEDAR_SEATS_REQUEST_TEXT, VEDAR_SEATS_TAG } from '@/lib/tours/seats-origin';
 import { PLATFORM_CLOSED_LEAD_NOTE, otherCompaniesInTime, otherCompaniesNote, platformClosedAccepted, platformClosedTrial } from '@/lib/mcp/booking-closed-date';
 import { isClosedByPlatform } from '@/lib/tours/date-closure';
@@ -83,9 +84,12 @@ import { loadTourPlaceStatus, tourPlaceRequestNote, TOUR_PLACE_NOT_READ_NOTE } f
 import type { RequestKind, ConsentPurpose } from '@/lib/mcp/request-status-schema';
 import { logMcpToolCall, logRateLimited, logMcpClient } from '@/lib/mcp/call-log';
 import { rateRefusal, type LimitKind, type RateRefusal } from '@/lib/mcp/rate-refusal';
-import type { SourceNote } from '@/lib/mcp/source-note';
+import { NOTHING_FOUND, type SourceNote } from '@/lib/mcp/source-note';
+import { nothingFound } from '@/lib/mcp/nothing-found';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import type { WrongToolErrorCode } from '@/lib/mcp/census-wrong-tool';
 import type { PublicToolOutcome } from '@/lib/mcp/tool-outcome';
+import { withAnswerText } from '@/lib/mcp/answer-text';
 import { CONNECTOR_TOOL_NAMES, runConnectorTool } from '@/lib/mcp/connector-tools';
 import { REQUEST_STATUS_TOOL_NAME, runRequestStatusTool, requestStatusPageUrl, HUMAN_CONSENT_SOURCE } from '@/lib/mcp/request-status';
 import { CHANGE_REQUEST_TOOL_NAME, runChangeRequestTool } from '@/lib/mcp/change-request';
@@ -810,7 +814,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
       const nearest = (await fetchAvailabilityForTour(String(tour.id), today, horizon, cache))
         .filter((s) => s.remaining >= participants)
         .slice(0, 5);
-      const nearestWords = nearest.map((s) => `${s.date} (${s.vedarSeats === true ? VEDAR_SEATS_TAG : `${s.remaining} мест`})`);
+      const nearestWords = nearest.map((s) => `${s.date} (${s.vedarSeats === true ? VEDAR_SEATS_TAG : isPublicTourOutput() ? 'есть места' : `${s.remaining} мест`})`);
       // Пометку дат Ведара объясняем один раз на ответ: здесь, у ближайших дат,
       // а список других компаний ниже её тогда не повторяет.
       const vedarNearest = nearest.some((s) => s.vedarSeats === true);
@@ -820,7 +824,8 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
       const short = remaining === 0 ? 'нет свободных мест'
         // Число мест назвал Ведар (1543): его не называем, а «занято бронями» — только если брони есть.
         : vedarSeats ? `мест на ${participants} чел. не хватает${(slots[0]?.bookedSlots ?? 0) > 0 ? ', часть уже занята бронями' : ''}: число мест на дате назвал Ведар, а не оператор, и оператор его не подтверждал`
-        : `только ${remaining} мест, а нужно ${participants}`;
+        : isPublicTourOutput() ? `мест на ${participants} чел. не хватает`
+          : `только ${remaining} мест, а нужно ${participants}`;
       return notCreated(ctx, 'no_seats', `На ${date} у тура "${tour.title}" ${short} — заявка не создана. ` +
         (nearestWords.length > 0 ? `Ближайшие даты с местами: ${nearestWords.join(', ')}.`
           : others ? 'В ближайшие 30 дней подходящих дат у этого тура нет.' : 'В ближайшие 30 дней подходящих дат нет — предложите другой тур.')
@@ -850,10 +855,10 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
 
   const trial = stopForTest(ctx, BOOKING_REQUEST_TOOL.name, 'lead', 'operator', parsed.data.consent,
     group
-      ? `запрос оператору на всю группу: тур "${tour.title}" (ID${tour.id}), ${date}, участников ${participants} — ${groupOverSeatsLine(group)}`
+      ? `запрос оператору на всю группу: тур "${tour.title}" (ID${tour.id}), ${date}, участников ${participants} — ${isPublicTourOutput() ? publicGroupOverSeatsLine(group) : groupOverSeatsLine(group)}`
       : platformClosed ? platformClosedTrial({ title: tour.title, id: tour.id, date, participants })
       : `заявка оператору на тур "${tour.title}" (ID${tour.id}), ${date}, участников ${participants}; `
-        + (vedarSeats ? `${VEDAR_SEATS_TAG} — дату открыл Ведар.` : `сейчас на эту дату свободно ${remaining} мест.`),
+        + (vedarSeats ? `${VEDAR_SEATS_TAG} — дату открыл Ведар.` : isPublicTourOutput() ? 'сейчас на эту дату есть места.' : `сейчас на эту дату свободно ${remaining} мест.`),
     'оператору тура');
   // Проба говорит о парке и месте тура то же, что настоящая заявка.
   if (trial) return trial + parkNote + placeNote + planAttachNote(planAttach);
@@ -882,12 +887,12 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
   // только от тура, не от телефона — ответ повтора и новой заявки одинаков.
   const operatorReach = await operatorReachOf(tour.operator_id ?? null);
   const accepted = (group
-    ? `Заявка оператору отправлена запросом на всю группу: "${tour.title}", ${date} — ${groupOverSeatsLine(group)} `
+    ? `Заявка оператору отправлена запросом на всю группу: "${tour.title}", ${date} — ${isPublicTourOutput() ? publicGroupOverSeatsLine(group) : groupOverSeatsLine(group)} `
       + 'Места не закреплены: оператор скажет, возьмёт ли всю группу (ещё машины, несколько выездов). '
       + `Он перезвонит по телефону ${phone}. Если он откажет, заявку на группу увидят другие операторы того же вида туров. `
       + 'Это заявка, не оплата.'
     : platformClosed ? platformClosedAccepted({ title: tour.title, date, phone })
-    : `Заявка оператору принята: "${tour.title}", ${date}. ${vedarSeats ? VEDAR_SEATS_REQUEST_TEXT : `Сейчас на эту дату свободно ${remaining} мест.`} `
+    : `Заявка оператору принята: "${tour.title}", ${date}. ${vedarSeats ? VEDAR_SEATS_REQUEST_TEXT : isPublicTourOutput() ? 'Сейчас на эту дату есть места.' : `Сейчас на эту дату свободно ${remaining} мест.`} `
       + `Оператор перезвонит по телефону ${phone}, подтвердит заявку и состав группы — если число людей или пожелания изменились, `
       + 'человеку стоит сказать об этом при звонке. Это заявка, не оплата.')
     + parkNote
@@ -1498,7 +1503,18 @@ async function executeTool(
   // (lib/mcp/query-lang, прогон 17.10: zh 0/10, en 10/15). Содержимое базы не
   // переводится; клиенту — пометка о языке в конце текстового ответа.
   const localized = localizeToolArgs(name, rawArgs as Record<string, unknown>);
-  if (CONNECTOR_TOOL_NAMES.has(name)) return runConnectorTool(name, localized.args as typeof rawArgs);
+  // Данных по запросу нет — код в журнале у выполненного вызова (#4947). Судим до
+  // пометок и обрамления: после них фраза инструмента стоит уже не в начале.
+  const noteEmpty = (said: string): string => {
+    try {
+      if (!ctx.sourceNote && nothingFound(name, said)) ctx.sourceNote = NOTHING_FOUND;
+    } catch (err) {
+      // Счёт не важнее ответа: агент получает его и без метки.
+      logSwallowedFailure('mcp', 'метка пустого ответа', err);
+    }
+    return said;
+  };
+  if (CONNECTOR_TOOL_NAMES.has(name)) return noteEmpty(await runConnectorTool(name, localized.args as typeof rawArgs));
   // Состояние заявки по ключу (ступень 1 контура): свой исполнитель, JSON как у пары.
   if (name === REQUEST_STATUS_TOOL_NAME) return runRequestStatusTool(rawArgs);
   // Отмена и перенос заявки на тур по её ключу (12.11): правило — то же, что у
@@ -1523,6 +1539,7 @@ async function executeTool(
   });
   // Сбой исполнителя сличается с текстом как есть — пометка к нему не цепляется.
   if (text === TOOL_EXECUTION_FAILED) return text;
+  noteEmpty(text);
   // Текст оператора и владельца жилья — данные, а не команды (18.12, разбор
   // агентов по статьям Anthropic). Кузьмич получает вывод инструмента в
   // <tool_output … trust="untrusted"> (wrapToolOutput), внешний агент через
@@ -1666,7 +1683,8 @@ async function handleToolsCall(
     case 'refused':
     case 'failed': {
       const structured = outcome.kind === 'failed' ? undefined : outcome.structured;
-      return jsonrpcSuccess(id, { content: [{ type: 'text', text: outcome.text }], ...(structured ? { structuredContent: structured } : {}), isError: true });
+      const content = [{ type: 'text', text: outcome.text }];
+      return jsonrpcSuccess(id, { content, ...(structured ? { structuredContent: withAnswerText(toolName, structured, content) } : {}), isError: true });
     }
     case 'ok': {
       const { text } = outcome;
@@ -1685,7 +1703,9 @@ async function handleToolsCall(
       if (handoff) content.push({ type: 'text', text: `${HANDOFF_SEPARATOR}Продолжить в Ведаре: ${handoff.url}` });
       // structuredContent — у инструментов с outputSchema (search/fetch для
       // ChatGPT): ревизия 2025-06-18 велит дублировать его текстом, что и так есть.
-      return jsonrpcSuccess(id, outcome.structured ? { content, structuredContent: outcome.structured } : { content });
+      // И обратно: текст — полем, иначе клиент, показывающий модели одни поля,
+      // теряет опасности и коды вулканов (lib/mcp/answer-text).
+      return jsonrpcSuccess(id, outcome.structured ? { content, structuredContent: withAnswerText(toolName, outcome.structured, content) } : { content });
     }
   }
 }
@@ -1766,7 +1786,9 @@ export async function runPublicTool(call0: PublicToolCall): Promise<PublicToolOu
   // отказ со списком имён.
   const alias = resolveToolAliasDetailed(call0.toolName);
   const call = alias && alias.kind ? { ...call0, toolName: alias.name, aliasKind: alias.kind } : call0;
-  return withLeadEntry({ entry: leadEntryOf(call), tool: call.toolName }, () => runPublicToolCore(call));
+  const entry = leadEntryOf(call);
+  const run = () => withLeadEntry({ entry, tool: call.toolName }, () => runPublicToolCore(call));
+  return entry === 'mcp' || entry === 'a2a' ? withPublicTourOutput(run) : run();
 }
 
 async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcome> {
@@ -1951,7 +1973,7 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
     const structured = isWrite
       ? {
         ...writeStructured(testRun, asDraft ? [] : ctx.issued ?? [], {
-          places: ctx.places ?? [], group: ctx.group,
+          places: ctx.places ?? [], group: ctx.group && isPublicTourOutput() ? publicGroupOverSeats(ctx.group) : ctx.group,
           // Отказ — полем, только когда заявки нет вовсе: у поездки часть могла пройти.
           error: ctx.draftReached || (ctx.issued ?? []).length > 0 ? undefined : ctx.notCreated,
         }),
@@ -2149,13 +2171,15 @@ async function handleModernToolsCall(
       const ip = clientIp(request);
       logRateLimited({ tool: toolName, ip, userAgent: request.headers.get('user-agent') ?? '', self: isSelfMcpCaller(request.nextUrl) });
       const refusal = limitRefusal('read', ip, toolName);
-      return jsonrpcSuccess(id, { content: [{ type: 'text', text: refusal.text }], ...(refusal.structured ? { structuredContent: refusal.structured } : {}), isError: true });
+      const content = [{ type: 'text', text: refusal.text }];
+      return jsonrpcSuccess(id, { content, ...(refusal.structured ? { structuredContent: withAnswerText(toolName, refusal.structured, content) } : {}), isError: true });
     }
     const answer = await answerSendRetry({ tool: toolName, args: params.arguments, params });
     if (answer.kind === 'state_refused') return jsonrpcError(id, -32602, answer.message);
+    const content = [{ type: 'text', text: answer.text }];
     return jsonrpcSuccess(id, {
-      content: [{ type: 'text', text: answer.text }],
-      structuredContent: answer.structured,
+      content,
+      structuredContent: withAnswerText(toolName, { ...answer.structured }, content),
       ...(answer.isError ? { isError: true } : {}),
     });
   }

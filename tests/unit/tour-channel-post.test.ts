@@ -133,7 +133,8 @@ describe('текст поста — только факты из базы', () =
         expect(queryMock.mock.calls[1][1], description).toEqual([hash]);
         if (tourPostHash(buildTourPostText(tour, BASE)) !== hash) captionChanged++;
       }
-      expect(captionChanged).toBe(5);
+      // С 02.01.2027 в подписи нет размера группы: изменились все шесть.
+      expect(captionChanged).toBe(6);
     } finally {
       queryMock.mockReset();
       for (const [key, value] of [['TELEGRAM_CHANNEL_ID', prev.channel], ['NEXT_PUBLIC_APP_URL', prev.app]] as const) {

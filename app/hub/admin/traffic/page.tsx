@@ -7,6 +7,7 @@ import { externalHref } from '@/lib/analytics/traffic-links';
 import FunnelWindow from './_FunnelWindow';
 import SelfVisitToggle from './_SelfVisitToggle';
 import VisitLog from './_VisitLog';
+import AgentRefusals from './_AgentRefusals';
 import { PageBehaviorTable, PathLink, pct, DWELL_COLUMNS_NOTE, type PageBehaviorRow } from './_PageBehaviorTable';
 import { ADDRESS_BURST_OVER, ENGAGED_DWELL_MS } from '@/lib/analytics/address-burst';
 
@@ -222,6 +223,8 @@ export default function AdminTrafficPage() {
                     ? `Исполнили скрипт с меткой ИИ: ${data.ai.month.toLocaleString('ru-RU')} за 30 дней, сегодня ${data.ai.today.toLocaleString('ru-RU')}, за 7 дней ${data.ai.week.toLocaleString('ru-RU')}. В «боты» и в людей не входят.`
                     : 'Исполнившие скрипт с меткой ИИ: не сосчитано.'}
                 </p>
+                {/* Отказы агентам по лимиту с IP (#5041, шаг 1). */}
+                <AgentRefusals />
               </div>
             </div>
             <div className="bg-[var(--bg-card)] border border-[var(--border)] rounded-lg px-4 py-3 flex items-center gap-3">

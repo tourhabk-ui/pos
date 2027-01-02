@@ -49,17 +49,18 @@ describe('карточка тура: размера группы нет (сло�
     expect(within(container).queryByText('Группа')).toBeNull();
     expect(container.textContent).not.toMatch(/Группа:|Группа не ограничена|одна заявка на сайте|до \d+ чел/);
     expect(container.textContent).not.toContain('Больше 12 человек');
-    // Счётчик формы — общий потолок для всех туров, а не предел этого тура.
-    const select = container.querySelector('#booking-participants') as HTMLSelectElement;
-    expect(select.options).toHaveLength(12);
-    expect(container.textContent).toContain('Нужно больше мест, чем в списке, — напишите об этом в пожеланиях, оператор ответит.');
+    // Степпер v3 без потолка и без предела группы этого тура (#5012).
+    const people = container.querySelector('#booking-participants');
+    expect(people).not.toBeNull();
+    expect(people?.tagName).toBe('OUTPUT');
+    expect(container.querySelector('#booking-participants option')).toBeNull();
   });
 
   it('даже если поля группы попали в пропсы, они не печатаются', () => {
     const leaked = { ...TOUR, max_participants: 7, min_participants: 3, group_size_unlimited: true } as unknown as typeof TOUR;
     const { container } = render(<TourDetailClient tour={leaked} reviews={[]} />);
     expect(container.textContent).not.toMatch(/не ограничена|3–7|до 7/);
-    expect((container.querySelector('#booking-participants') as HTMLSelectElement).options).toHaveLength(12);
+    expect(container.querySelector('#booking-participants')?.textContent).toBe('1 чел.');
   });
 
   it('надпись «Проверен платформой» с карточки снята — даже у проверенного оператора', () => {
@@ -113,7 +114,8 @@ describe('тур без календаря: запрос мест у опера�
     // места» упёрлась бы в max_participants (assertDaysOpen).
     expect(people.max).toBe('10');
     const hint = document.getElementById(people.getAttribute('aria-describedby') ?? '');
-    expect(hint?.textContent).toContain('одним запросом — до 10 человек');
+    expect(hint?.textContent).toContain('Для большой группы оставьте обычную заявку');
+    expect(hint?.textContent).not.toMatch(/\d+ человек/);
     expect(hint?.textContent).toContain('напишите о группе в пожеланиях');
   });
 
@@ -135,18 +137,18 @@ describe('тур без календаря: запрос мест у опера�
   });
 });
 
-describe('модалка брони на /calendar и /routes/[id] — та же подсказка', () => {
+describe('модалка брони на /calendar и /routes/[id] — общий список участников', () => {
   const props = {
     open: true, onClose: () => {}, tourId: 77, tourName: 'Курильское озеро, 3 дня', operatorName: 'Андрей Запорожец',
-    priceBase: 95000, maxGroupSize: 12, nextDeparture: '2027-07-19',
+    priceBase: 95000, nextDeparture: '2027-07-19',
   };
-  it('TRUE — подсказка под счётчиком; FALSE — нет', async () => {
-    const { unmount } = render(<TourPaymentModal {...props} groupSizeUnlimited />);
-    expect(await screen.findByText(/Больше 12 человек — напишите в пожеланиях/)).toBeInTheDocument();
-    unmount();
+  it('список одинаковый для всех туров и не раскрывает предел тура', async () => {
     render(<TourPaymentModal {...props} />);
-    await screen.findByTestId('booking-date-value');
-    expect(screen.queryByText(/напишите в пожеланиях/)).toBeNull();
+    const select = await screen.findByRole('combobox', { name: /Количество участников/ });
+    const options = select.querySelectorAll('option');
+    expect(options).toHaveLength(100);
+    expect(options[99]!.getAttribute('value')).toBe('100');
+    expect(screen.queryByText(/Группа не ограничена/)).toBeNull();
   });
 });
 
@@ -156,8 +158,8 @@ describe('/zh: переводной конспект называет групп
     expect(groupZh(12, false)).toBe('最多 12 人');
     expect(groupZh(12)).toBe('最多 12 人');
     expect(zhFactDescription({ base_price: null, price_unit: null, duration_hours: null, max_participants: 10, group_size_unlimited: true }))
-      .toContain('人数不限（网站单次申请最多 10 人）');
+      .not.toMatch(/人数|10 人/);
     expect(zhFactDescription({ base_price: null, price_unit: null, duration_hours: null, max_participants: 10 }))
-      .toContain('最多 10 人');
+      .not.toMatch(/10 人/);
   });
 });

@@ -27,7 +27,7 @@
  * снимок только называется: что из названного ещё не проверено, решает
  * lib/safety/road-basis.ts, а приносит фото раннер второй ходкой.
  */
-import { detectRoadRestriction, mchs_zones, saveEvent, type ParseResult, type SeismicEvent } from '@/lib/services/safety/seismic-parser';
+import { detectRoadRestriction, isPastOnlyRoadClosure, mchs_zones, saveEvent, type ParseResult, type SeismicEvent } from '@/lib/services/safety/seismic-parser';
 import { keepingScheduleTerms, withoutOpeningScheduleTerms } from '@/lib/safety/schedule-terms';
 import { detectParkRouteOpening, parkRouteOpeningTitle, unrecognisedOpeningOf, type UnrecognisedRouteOpening } from '@/lib/safety/park-closure';
 import { decodeHtmlEntities } from '@/lib/html/entities';
@@ -154,6 +154,13 @@ const WORD_HOURS: Readonly<Record<string, number>> = {
   семи: 7, восьми: 8, девяти: 9, десяти: 10, одиннадцати: 11, двенадцати: 12,
 };
 
+/**
+ * «До утра» без часа: [1] — «завтрашнего», [2] — «завтра» или «следующего дня»
+ * сразу после. Дальше — конец фразы, причина, знак или подпись: число и любое
+ * другое слово могут назвать день, которого правило не знает.
+ */
+const MORNING_RE = /до\s+(завтрашнего\s+)?утра(?![а-яё])([^\S\n]+(?:завтра(?:шнего\s+дня)?|следующего\s+дня)(?![а-яё]))?(?![\s,(]*\d)(?:(?=[^\S\n]+(?:из-за|в\s+связи|по\s+причине)(?![а-яё]))|(?![^\S\n]+[а-яё]))/;
+
 function to24h(h: number, part: string | undefined): number {
   const p = (part ?? '').toLowerCase();
   if (p.startsWith('вечер') && h < 12) return h + 12;
@@ -192,8 +199,58 @@ export function closureUntil(text: string, publishedAt: Date): Date | null {
     }
     return new Date(candidate);
   }
+  // «До утра» без часа (пост 31.12: «Дорога закрыта до утра»): конец утра —
+  // ближайший полдень. Вверх, а не вниз: час открытия канал не назвал.
+  // Назван другой день («до утра 3 января», «до утра понедельника») — не
+  // считаем: остаётся срок по умолчанию, как раньше.
+  const morning = MORNING_RE.exec(t);
+  if (morning) {
+    const local = new Date(publishedAt.getTime() + KAMCHATKA_OFFSET_MS);
+    const noon = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), 12) - KAMCHATKA_OFFSET_MS;
+    return new Date(noon + (morning[1] || morning[2] || noon <= publishedAt.getTime() ? 24 * 3_600_000 : 0));
+  }
   if (/на\s+сутки/.test(t)) return new Date(publishedAt.getTime() + 24 * 3_600_000);
   return null;
+}
+
+/** Текст говорит об ограничении проезда — общее правило или оборот канала. */
+function roadRestrictionOf(text: string): ReturnType<typeof detectRoadRestriction> {
+  return detectRoadRestriction(text)
+    ?? (CHANNEL_ROAD_RE.test(withoutOpeningScheduleTerms(text)) ? { severity: 2 as const } : null);
+}
+
+/** «Сроки открытия и закрытия» — оговорка, а не закрытие. */
+const SCHEDULE_PAIR_RE = /открыти[а-яё]*\s+(?:и|или)\s+закрыти[а-яё]*|закрыти[а-яё]*\s+(?:и|или)\s+открыти[а-яё]*/gi;
+/** «При ограниченной видимости» — погода, а не ограничение проезда. */
+const LOW_VISIBILITY_RE = /ограниченн[а-яё]*\s+видимост[а-яё]*/gi;
+
+/**
+ * Строка поста называет закрытие сама, без соседних строк. «Движение было
+ * ограничено» — пояснение в новости об открытии (пост 19198, 14.12), а не
+ * закрытие: вперёд «возобновили движение» такая строка не встаёт. «Закрыли» рядом с
+ * «было ограничено» — закрытие: этих глаголов правило прошедшего не знает.
+ */
+function lineNamesClosure(line: string): boolean {
+  const said = line.replace(SCHEDULE_PAIR_RE, ' ').replace(LOW_VISIBILITY_RE, ' ');
+  if (isPastOnlyRoadClosure(said) && !CHANNEL_ROAD_RE.test(said)) return false;
+  return roadRestrictionOf(said) !== null;
+}
+
+/**
+ * Заголовок строки ленты. Канал начинает пост и шуткой: 31.12 первой строкой
+ * стояло «Надеемся, вам сегодня ночью не нужно в Усть-Камчатск», а «Дорога
+ * закрыта до утра» — второй, и в сводке дня закрытия не было видно вовсе.
+ * Первая строка об ограничении молчит — вперёд встаёт строка, которая его
+ * называет; первая остаётся следом: место часто названо только в ней. Слова
+ * канала, своих не добавляем. Закрытие видно лишь по всему тексту сразу —
+ * первая строка, как раньше.
+ */
+function roadPostTitle(clean: string): string {
+  const lines = clean.split('\n').map((l) => l.trim().replace(/[,;:\s]+$/, '')).filter((l) => l !== '');
+  const first = lines[0] ?? '';
+  const closure = lines.find(lineNamesClosure);
+  const title = !closure || lineNamesClosure(first) ? first : `${closure.replace(/\.$/, '')}. ${first}`;
+  return clipAtWord(title, 199) || 'Ограничение проезда';
 }
 
 /** Пост канала → событие ленты, или null: не ограничение проезда, происшествие, городская улица, открытие. */
@@ -206,8 +263,7 @@ export function classifyRoadChannelPost(post: ChannelPost): SeismicEvent | null 
   // В посте с зачёркнутым пара остаётся: зачёркнутое «Перевал открыт» —
   // открытие, которое канал снял (находка проверки 10.12). Так же — в посте,
   // где край цитаты склеил строки (`keepsScheduleTerms`).
-  const road = keepingScheduleTerms(keepsScheduleTerms(post), () => detectRoadRestriction(text)
-    ?? (CHANNEL_ROAD_RE.test(withoutOpeningScheduleTerms(text)) ? { severity: 2 as const } : null));
+  const road = keepingScheduleTerms(keepsScheduleTerms(post), () => roadRestrictionOf(text));
   if (!road) return null;
   const publishedAt = new Date(post.datetime);
   if (Number.isNaN(publishedAt.getTime())) return null;
@@ -225,7 +281,7 @@ export function classifyRoadChannelPost(post: ChannelPost): SeismicEvent | null 
     severity: road.severity,
     // По границе слова с многоточием (10.12, скриншот владельца): срез на
     // 200-м знаке дал пуш «…шинами низкого давл.» — пуш дописал к обрывку точку.
-    title: clipAtWord(clean.split('\n')[0].replace(/[,;:\s]+$/, ''), 199) || 'Ограничение проезда',
+    title: keepingScheduleTerms(keepsScheduleTerms(post), () => roadPostTitle(clean)),
     description: clean.slice(0, 800),
     affected_zones: mchs_zones(clean),
     expires_hours: hours,

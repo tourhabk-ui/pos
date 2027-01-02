@@ -10,14 +10,14 @@
  */
 
 import { searchTerms } from '@/lib/search/query-words';
-import { fuzzyMatchSql, normRu } from '@/lib/search/fuzzy';
+import { everyWordSql, normRu } from '@/lib/search/fuzzy';
 import { maxFreeSpotsSql, nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { computeTourPartyBuckets, type PartySizeBucket } from '@/lib/search/catalog-facets';
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
 import { keepsScheduleSql } from '@/lib/tours/schedule';
 import { compareTourOffers, offerOrderDay, orderOffersByCompanyTurns, pinnedOfferDay } from '@/lib/tours/offer-order';
 import { z } from 'zod';
-import { unstable_cache } from 'next/cache';
+import { unstable_cache } from '@/lib/cache/display-cache';
 import { pool } from '@/lib/db-pool';
 import { tourHeroImageSql } from '@/lib/tours/hero-image';
 import { publicTourSql } from '@/lib/tours/public-visibility';
@@ -235,8 +235,9 @@ export async function queryMarketplaceTours(filters: MarketplaceToursFilters): P
   if (search) {
     // Плюс нечётко по словам в названии (lib/search/fuzzy, 21.11): и/ы, е/ё/э,
     // опечатки. Нечёткая ветка требует все слова запроса.
-    const norms = searchTerms(search).map(normRu);
-    const fuzzy = norms.map((_, i) => fuzzyMatchSql('ot.title', `$${idx + 1 + i}`)).join(' AND ');
+    const terms = searchTerms(search);
+    const norms = terms.map(normRu);
+    const fuzzy = everyWordSql('ot.title', terms, idx + 1, "ot.location_type = 'volcano'");
     conditions.push(`(ot.title ILIKE $${idx} OR ot.description ILIKE $${idx}${norms.length ? ` OR (${fuzzy})` : ''})`);
     params.push(`%${search}%`, ...norms);
     idx += 1 + norms.length;

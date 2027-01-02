@@ -92,7 +92,7 @@ describe('отказ называет время', () => {
     vi.advanceTimersByTime(18_000);
     const { result } = await weather();
     expect(result.content[0]!.text).toBe('Слишком много запросов с этого адреса: лимит 30 вызовов в минуту. Повторите через 42 с.');
-    expect(result.structuredContent).toEqual({ reason: 'rate_limited', retryAfterSeconds: 42, limitPerMinute: 30 });
+    expect(result.structuredContent).toEqual({ reason: 'rate_limited', retryAfterSeconds: 42, limitPerMinute: 30, text: result.content[0]!.text });
     vi.advanceTimersByTime(41_000);
     expect((await weather()).result.isError).toBe(true);
     vi.advanceTimersByTime(1_000);

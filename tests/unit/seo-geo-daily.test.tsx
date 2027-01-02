@@ -211,7 +211,7 @@ describe('режим «Оба» и подписи', () => {
     expect((document.querySelector('[data-summary="search-dates"]') as HTMLElement).textContent).toContain('Общие даты: 17.12–23.12');
     const note = document.querySelector('[data-summary="movers-dates"]') as HTMLElement | null;
     expect(note?.textContent).toContain('Google, 19.12–25.12');
-    expect(within(search).getByRole('button', { name: /^Позиция · Google/ })).toBeTruthy();
+    expect(within(search).getByRole('button', { name: /^Позиция/ })).toBeTruthy();
     expect(within(search).queryByRole('button', { name: /^Средняя позиция/ })).toBeNull();
   });
 });

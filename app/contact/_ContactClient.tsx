@@ -11,6 +11,7 @@ import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadConta
 import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
 import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
 import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
+import { PhoneInput } from '@/components/shared/PhoneInput';
 
 const ACTIVITIES = [
   { value: 'volcano',    label: 'Вулканы' },
@@ -171,11 +172,12 @@ export default function ContactClient() {
 
           {/* Phone */}
           <div>
-            <label className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-1.5 mb-1.5">
+            <label htmlFor="contact-phone" className="text-sm font-medium text-[var(--text-primary)] flex items-center gap-1.5 mb-1.5">
               <Phone size={14} />
               Телефон <span style={{ color: 'var(--danger)' }}>*</span>
             </label>
-            <input
+            <PhoneInput
+              id="contact-phone"
               type="tel"
               value={phone}
               onChange={e => setPhone(e.target.value)}

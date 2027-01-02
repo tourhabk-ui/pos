@@ -725,7 +725,7 @@ export default function SafetyClient({ live, pushConfigured }: {
           live=null (сбой сервера) — секции честно нет, остальная страница работает.
           Карточка подписки — ниже радара, не над ним. */}
       {live && (
-        <section className="kh-live" style={{ marginBottom: 24 }}>
+        <section className="kh-live kh-safety" style={{ marginBottom: 24 }}>
           <style dangerouslySetInnerHTML={{ __html: LIVE_STATUS_CSS }} />
           <RadarScope
             hazards={live.radar.hazards}
@@ -733,7 +733,7 @@ export default function SafetyClient({ live, pushConfigured }: {
             degraded={live.radar.degraded}
             action={refreshIcon}
           />
-          <p role="status" aria-live="polite" style={{ margin: '8px 4px 0', fontSize: 11, textAlign: 'right', color: refreshState === 'failed' ? 'var(--warning)' : 'var(--text-muted)' }}>
+          <p role="status" aria-live="polite" style={{ margin: '8px 4px 0', fontSize: 12, textAlign: 'right', color: refreshState === 'failed' ? 'var(--warning)' : 'var(--text-muted)' }}>
             {refreshStatus}
           </p>
           {/* Промпт подписки на push. Прежде кнопка жила только в
@@ -872,12 +872,12 @@ export default function SafetyClient({ live, pushConfigured }: {
             const action = actionLabel(z.recommended_action);
             return (
               <div key={z.zone} className="ds-card" style={{ padding: '12px 14px' }}>
-                <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 4 }}>{z.zone_name}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 4 }}>{z.zone_name}</div>
                 <div style={{ fontSize: 16, fontWeight: 700, color, marginBottom: 2 }}>
                   Риск: {z.risk_score} <span style={{ fontSize: 12, fontWeight: 600 }}>из 100</span>
                 </div>
-                <div style={{ fontSize: 11, color }}>{RISK_LABELS[z.risk_level] ?? z.risk_level}</div>
-                {action && <div style={{ fontSize: 10, color: 'var(--warning)', marginTop: 4 }}>{action}</div>}
+                <div style={{ fontSize: 12, color }}>{RISK_LABELS[z.risk_level] ?? z.risk_level}</div>
+                {action && <div style={{ fontSize: 12, color: 'var(--warning)', marginTop: 4 }}>{action}</div>}
               </div>
             );
           })}
@@ -907,7 +907,7 @@ export default function SafetyClient({ live, pushConfigured }: {
           <span style={{ flex: 1, fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
             Обновить данные
           </span>
-          <span style={{ fontSize: 11, color: refreshState === 'failed' ? 'var(--warning)' : 'var(--text-muted)', textAlign: 'right' }}>
+          <span style={{ fontSize: 12, color: refreshState === 'failed' ? 'var(--warning)' : 'var(--text-muted)', textAlign: 'right' }}>
             {refreshStatus}
           </span>
         </button>
@@ -929,7 +929,7 @@ export default function SafetyClient({ live, pushConfigured }: {
           {checkinState === 'sent' ? 'Отметка отправлена' : checkinState === 'sending' ? 'Отправляем...' : 'Отметить: я в порядке'}
         </span>
         {checkinState === 'error' && (
-          <span style={{ fontSize: 11, color: 'var(--danger)' }}>Не отправилось, попробуйте ещё раз</span>
+          <span style={{ fontSize: 12, color: 'var(--danger)' }}>Не отправилось, попробуйте ещё раз</span>
         )}
       </button>
 
@@ -943,11 +943,11 @@ export default function SafetyClient({ live, pushConfigured }: {
             <Activity size={16} color="var(--ocean)" />
             <span style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: 14 }}>Сейсмика</span>
             {seismic.length > 0 && (
-              <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+              <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                 {seismic.length} {plural(seismic.length, 'событие', 'события', 'событий')} ({seismicSource === 'kbgsras' ? 'КБГС РАН' : 'USGS'})
               </span>
             )}
-            {!seismicKnown && <span style={{ fontSize: 11, color: 'var(--warning)' }}>не загрузилась</span>}
+            {!seismicKnown && <span style={{ fontSize: 12, color: 'var(--warning)' }}>не загрузилась</span>}
           </div>
           {seismicOpen ? <ChevronUp size={15} color="var(--text-secondary)" /> : <ChevronDown size={15} color="var(--text-secondary)" />}
         </button>
@@ -970,7 +970,7 @@ export default function SafetyClient({ live, pushConfigured }: {
                     <span style={{ color: 'var(--text-secondary)', fontSize: 12, marginLeft: 8 }}>{ev.depth} км глубина</span>
                     <p style={{ margin: '2px 0 0', color: 'var(--text-primary)', fontSize: 12 }}>{ev.place}</p>
                   </div>
-                  <span style={{ color: 'var(--text-muted)', fontSize: 11, whiteSpace: 'nowrap' }}>{timeAgo(ev.time)}</span>
+                  <span style={{ color: 'var(--text-muted)', fontSize: 12, whiteSpace: 'nowrap' }}>{timeAgo(ev.time)}</span>
                 </div>
               ))
             )}
@@ -990,9 +990,9 @@ export default function SafetyClient({ live, pushConfigured }: {
             {/* Считаем ДЕЙСТВУЮЩИЕ. Роут отдаёт ещё и неделю истории, и счётчик
                 по всему списку обещал бы угрозы, которых уже нет. */}
             {volcanicActive > 0 && (
-              <span style={{ fontSize: 11, background: 'color-mix(in srgb, var(--accent) 15%, transparent)', color: 'var(--accent)', padding: '2px 6px', borderRadius: 10 }}>{volcanicActive}</span>
+              <span style={{ fontSize: 12, background: 'color-mix(in srgb, var(--accent) 15%, transparent)', color: 'var(--accent)', padding: '2px 6px', borderRadius: 10 }}>{volcanicActive}</span>
             )}
-            {!volcanicKnown && <span style={{ fontSize: 11, color: 'var(--warning)' }}>не загрузились</span>}
+            {!volcanicKnown && <span style={{ fontSize: 12, color: 'var(--warning)' }}>не загрузились</span>}
           </div>
           {volcanicOpen ? <ChevronUp size={15} color="var(--text-secondary)" /> : <ChevronDown size={15} color="var(--text-secondary)" />}
         </button>
@@ -1020,10 +1020,10 @@ export default function SafetyClient({ live, pushConfigured }: {
                     <div key={`kvert-${v.name}`} style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
                         <span style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: 13 }}>{v.name}</span>
-                        <span style={{ fontSize: 11, color: meta.token }}>КВЕРТ: {meta.short}{v.ash_height_m ? ` · пепел до ${(v.ash_height_m / 1000).toFixed(1)} км` : ''}</span>
+                        <span style={{ fontSize: 12, color: meta.token }}>КВЕРТ: {meta.short}{v.ash_height_m ? ` · пепел до ${(v.ash_height_m / 1000).toFixed(1)} км` : ''}</span>
                       </div>
                       {v.summary && <p style={{ color: 'var(--text-secondary)', fontSize: 12, margin: 0 }}>{v.summary}</p>}
-                      <p style={{ color: stale ? 'var(--warning)' : 'var(--text-muted)', fontSize: 11, margin: '4px 0 0' }}>
+                      <p style={{ color: stale ? 'var(--warning)' : 'var(--text-muted)', fontSize: 12, margin: '4px 0 0' }}>
                         {ageDays == null ? 'дата наблюдения не передана' : formatObservationAge(ageDays)}
                         {stale ? ' — устарело' : ''}
                       </p>
@@ -1041,7 +1041,7 @@ export default function SafetyClient({ live, pushConfigured }: {
                   <div key={ev.id} style={{ padding: '12px 16px', borderBottom: '1px solid var(--border)', opacity: past ? 0.6 : 1 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
                       <span style={{ fontWeight: 600, color: past ? 'var(--text-secondary)' : 'var(--text-primary)', fontSize: 13 }}>{ev.title}</span>
-                      <span style={{ fontSize: 11, color: sevColor }}>{past ? 'Завершено' : `Уровень ${ev.severity}`}</span>
+                      <span style={{ fontSize: 12, color: sevColor }}>{past ? 'Завершено' : `Уровень ${ev.severity}`}</span>
                     </div>
                     {ev.description && <p style={{ color: 'var(--text-secondary)', fontSize: 12, margin: 0 }}>{ev.description}</p>}
                     {ev.affected_zones.length > 0 && (
@@ -1050,7 +1050,7 @@ export default function SafetyClient({ live, pushConfigured }: {
                             предупреждении про Мутновский читался как ошибка тегирования,
                             хотя это верная зона. Человеку — русское имя зоны. */}
                         {ev.affected_zones.map(z => (
-                          <span key={z} style={{ fontSize: 10, padding: '2px 6px', background: 'var(--bg-hover)', color: 'var(--text-secondary)', borderRadius: 6 }}>{zoneName(z)}</span>
+                          <span key={z} style={{ fontSize: 12, padding: '2px 6px', background: 'var(--bg-hover)', color: 'var(--text-secondary)', borderRadius: 6 }}>{zoneName(z)}</span>
                         ))}
                       </div>
                     )}

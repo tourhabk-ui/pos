@@ -1,11 +1,12 @@
 'use client';
 
+import { funnelBeacon } from '@/lib/funnel/beacon';
 import { photoSrc } from '@/lib/images/variant';
 import type { RouteClosure } from '@/lib/routes/closures';
 import { ClosureNotice } from '@/components/routes/ClosureNotice';
 import { seasonLabel } from '@/lib/routes/season-label';
 import { shownElevationGainM } from '@/lib/routes/elevation-gain-display';
-import { createElement, useState, useEffect, useCallback, useMemo, type ReactNode } from 'react';
+import { createElement, useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
@@ -15,7 +16,7 @@ import { activityIcon } from '@/lib/tours/activity-icons';
 import Image from 'next/image';
 import { HeroPhoto } from '@/components/media/HeroPhoto';
 import {
-  MapPin, Clock, Calendar, AlertTriangle, Users, Send,
+  MapPin, Clock, Calendar, AlertTriangle, Send,
   Star, CheckCircle, Phone, ChevronLeft, ChevronRight,
   MessageSquare,
   Download, Navigation, ShieldAlert, ExternalLink, FileText,
@@ -47,6 +48,8 @@ import type { RouteTourPhoto } from '@/lib/routes/tour-photos';
 import { RecordModified } from '@/components/seo/RecordModified';
 import { planRouteMap, saveRouteMap, type RouteMapProgress } from '@/lib/offline/route-map-save';
 import { parseSavedMap, savedMapKey } from '@/lib/offline/saved-map';
+import { autoSaveRouteMap, SAVED_MAP_EVENT } from '@/lib/offline/auto-maps';
+import { RouteAutoMap } from '@/components/Offline/RouteAutoMap';
 import { probeCoverage } from '@/lib/offline/coverage';
 import { routeMapReadiness } from '@/lib/offline/route-map-readiness';
 import { checkRouteMapFreshness } from '@/lib/offline/map-freshness';
@@ -75,6 +78,8 @@ import { routeFactLead } from '@/lib/routes/fact-lead';
 import { verdictInlineNote, verdictLook } from '@/lib/routes/verdict-presentation';
 import { routeCardVerdict, routePlaceAlerts, kmWords } from '@/lib/routes/route-card-status';
 import { routeFactCells } from '@/lib/routes/route-facts-grid';
+import { RouteDaylightNote } from '@/components/routes/RouteDaylightNote';
+import { roundTripHours } from '@/lib/weather/daylight';
 import { MCHS_DEADLINE_SHORT, MCHS_CHANNELS, MCHS_REQUIRED_DATA, MCHS_SOURCE } from '@/lib/safety/mchs-registration';
 // Типы мест — один список на платформу (lib/places/location-types).
 // Здесь лежала своя копия на 19 ключей из 24: `pass`, `plateau`,
@@ -85,7 +90,7 @@ import { WaypointTypeCaption } from '@/components/routes/WaypointTypeCaption';
 import BottomNav from '@/components/shared/BottomNav';
 import { useCatalogReturnHref } from '@/hooks/use-catalog-return';
 import { KUZMICH_MAX_URL, KUZMICH_TELEGRAM_URL } from '@/components/shared/KuzmichActions';
-import { groupRangeShort } from '@/lib/tours/group-size';
+import { publicRouteDetail } from '@/lib/routes/public-route-detail';
 import { offerShownPrice } from '@/lib/routes/route-tour-price';
 
 const LeafletMap = dynamic(() => import('@/components/shared/LeafletMap'), { ssr: false });
@@ -179,16 +184,15 @@ interface Offer {
   priceBase: number | null; priceOld: number | null; priceUnit: string | null;
   durationHours: number | null; durationType: string | null; multiDayCount: number | null;
   difficulty: string | null;
-  maxGroupSize: number | null; minGroupSize: number | null;
-  /** Группа тура не ограничена (1342); нет поля — FALSE. */
-  groupSizeUnlimited?: boolean;
   rating: number | null; reviewCount: number | null;
   included: string[];
   seasonStart: string | null; seasonEnd: string | null;
   operator: { id: string; name: string; slug: string | null; isPublic: boolean | null; rating: number | null; reviewCount: number | null; verified: boolean; };
   tourImage: string | null; operatorHeroImage: string | null;
   /** Ближайшая свободная дата и места на неё — из того же батча, что порядок (правило 1в). */
-  nextDeparture: string | null; nextSlots: number | null;
+  nextDeparture: string | null;
+  /** Порядок сортировки по наличию мест и признак малого числа мест — без чисел мест. */
+  availabilityRank?: number | null; lowAvailability?: boolean;
   /**
    * Ближайшую дату открыл Ведар, а не оператор (метка 1543): числа мест нет
    * (`nextSlots` — null), есть слова сервера — пометка у даты и строка для
@@ -256,7 +260,7 @@ export interface RouteDetail {
   sourceUrl: string | null; sourceName: string | null;
   season: string | null; difficulty: string | null;
   durationDays: number | null; bestMonths: number[] | null;
-  altitude: number | null; groupSizeMax: number | null; dangerLevel: string | null;
+  altitude: number | null; groupSizeMax?: number | null; dangerLevel: string | null;
   equipment: string[] | null; kuzmichReview: string | null;
   photos: string[] | null; offers: Offer[];
   /** Есть реальное фото (wikimedia) в хранилище — AI-генерации не показываются */
@@ -384,30 +388,26 @@ function OfferCard({ offer, activityType, onBook }: {
   const duration = offer.durationHours
     ? formatDuration(offer.durationHours, offer.durationType, offer.multiDayCount)
     : null;
-  const isLowSlots = offer.nextSlots != null && offer.nextSlots > 0 && offer.nextSlots <= 3;
+  const isLowSlots = offer.lowAvailability === true;
   const cardImage = offer.tourImage || offer.operatorHeroImage;
   const seasonStr = formatSeasonDates(offer.seasonStart, offer.seasonEnd);
-  // Группа — общим правилом с карточкой тура (lib/tours/group-size, 1342):
-  // у тура без предела «не ограничена», а не «1–12».
-  const groupLabel = groupRangeShort({
-    min_participants: offer.minGroupSize, max_participants: offer.maxGroupSize,
-    group_size_unlimited: offer.groupSizeUnlimited === true,
-  });
-
+  // Фото сбоку — только на планшете, где карточка во всю ширину. С lg она стоит в
+  // колонке 360px: в ряд там цена ломалась по одной цифре в строке.
   return (
     <div
-      className="ds-card overflow-hidden hover:shadow-lg transition-all duration-200 cursor-pointer group flex flex-col md:flex-row md:gap-4"
+      data-offer-card
+      className="ds-card overflow-hidden hover:shadow-lg transition-all duration-200 cursor-pointer group flex flex-col md:max-lg:flex-row md:max-lg:gap-4"
       onClick={onBook}
     >
-      {/* Фото — полная ширина на мобильном, сбоку на десктопном */}
-      <div className="relative w-full md:w-40 md:flex-shrink-0 h-48 md:h-auto overflow-hidden">
+      {/* Фото — полная ширина на телефоне и в боковой колонке, сбоку на планшете */}
+      <div className="relative w-full md:max-lg:w-40 flex-shrink-0 h-48 md:max-lg:h-auto overflow-hidden">
         {cardImage ? (
           <Image
             src={photoSrc(cardImage, 640)}
             alt={offer.tourName}
             fill
             className="object-contain group-hover:scale-110 transition-transform duration-300"
-            sizes="(max-width: 768px) 100vw, 160px"
+            sizes="(max-width: 767px) 100vw, (max-width: 1023px) 160px, 360px"
           />
         ) : (
           <div
@@ -442,7 +442,7 @@ function OfferCard({ offer, activityType, onBook }: {
       </div>
 
       {/* Контент */}
-      <div className="flex-1 p-4 md:p-0 md:py-1 flex flex-col justify-between gap-3">
+      <div className="flex-1 min-w-0 p-4 md:max-lg:p-0 md:max-lg:py-3 md:max-lg:pr-4 flex flex-col justify-between gap-3">
         {/* Оператор + рейтинг */}
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -486,12 +486,6 @@ function OfferCard({ offer, activityType, onBook }: {
               {duration}
             </span>
           )}
-          {groupLabel && (
-            <span className="flex items-center gap-1">
-              <Users className="w-3.5 h-3.5" style={{ color: accentColor }} />
-              {groupLabel}
-            </span>
-          )}
           {seasonStr && (
             <span className="flex items-center gap-1">
               <Calendar className="w-3.5 h-3.5" style={{ color: accentColor }} />
@@ -518,10 +512,10 @@ function OfferCard({ offer, activityType, onBook }: {
 
         {/* Цена + кнопка */}
         <div className="flex items-end justify-between gap-3 mt-auto pt-2 border-t border-[var(--border)]">
-          <div>
+          <div className="min-w-0">
             {price != null && price > 0 ? (
               <div className="flex items-baseline gap-1.5">
-                <span className="font-bold text-lg text-[var(--text-primary)]">
+                <span className="font-bold text-lg text-[var(--text-primary)] whitespace-nowrap">
                   {price.toLocaleString('ru-RU')} ₽
                 </span>
                 {offer.priceUnit && (
@@ -549,7 +543,7 @@ function OfferCard({ offer, activityType, onBook }: {
                 {isLowSlots
                   ? <AlertTriangle className="w-3 h-3 inline mr-0.5" />
                   : <CheckCircle className="w-3 h-3 inline mr-0.5" />
-                }{isLowSlots ? `${offer.nextSlots} мест · ` : ''}{nextDate}
+                }{isLowSlots ? 'мало мест · ' : ''}{nextDate}
               </p>
             ))}
             {offer.datesState === 'failed' && (
@@ -617,12 +611,17 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   const [dlProgress, setDlProgress] = useState<RouteMapProgress>({ done: 0, total: 0, unit: 'МБ' });
   /** Итог закачки словами: причина отказа, недокачанное или вес сохранённого. */
   const [dlNote, setDlNote] = useState<string | null>(null);
+  const [savedTick, setSavedTick] = useState(0);
+  /** Закачка кнопкой: пока она идёт, запись не перечитываем; missed — за это время карта легла сама. */
+  const manualDl = useRef({ run: 0, busy: false, missed: false });
   const regionPacks = useMemo(() => builtRegionPacks(mapPackBaseUrl), [mapPackBaseUrl]);
 
   // Карта уже в телефоне (с этой кнопки или с полевого экрана — запись одна).
   // Запись — заявление закачки; на месте ли карта сейчас, говорит проба
   // Cache Storage (#2558, #2789): неполная или вычищенная — «Повторить».
   useEffect(() => {
+    if (manualDl.current.busy) { manualDl.current.missed = true; return; }
+    const { run } = manualDl.current;
     let rec: ReturnType<typeof parseSavedMap> = null;
     try {
       rec = parseSavedMap(localStorage.getItem(savedMapKey(id)));
@@ -631,7 +630,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
     const saved = rec;
     let alive = true;
     const show = (coverage: Awaited<ReturnType<typeof probeCoverage>> | null) => {
-      if (!alive) return;
+      if (!alive || manualDl.current.run !== run) return;
       const r = routeMapReadiness(saved, coverage);
       setDlState(r.state === 'redo' ? 'error' : 'done');
       setDlNote(r.note);
@@ -643,12 +642,18 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
       // клетка), видно только со связью — по сегодняшнему плану (#2808,
       // lib/offline/map-freshness). Без связи строка выше остаётся как есть.
       const fresh = await checkRouteMapFreshness(id, regionPacks).catch(() => null);
-      if (!alive || !fresh || fresh.state !== 'behind') return;
+      if (!alive || manualDl.current.run !== run || !fresh || fresh.state !== 'behind') return;
       setDlState('error');
       setDlNote(fresh.note);
     });
     return () => { alive = false; };
-  }, [id, regionPacks]);
+  }, [id, regionPacks, savedTick]);
+  // Карта легла сама (#5022) — перечитать запись, не трогая идущую закачку.
+  useEffect(() => {
+    const bump = (e: Event) => { if ((e as CustomEvent).detail === id) setSavedTick((n) => n + 1); };
+    window.addEventListener(SAVED_MAP_EVENT, bump);
+    return () => window.removeEventListener(SAVED_MAP_EVENT, bump);
+  }, [id]);
 
   /**
    * «Скачать для похода» — свои пакеты карты тем же правилом, что полевой
@@ -658,17 +663,23 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
    */
   const downloadOfflineBundle = useCallback(async () => {
     if (dlState === 'downloading' || dlState === 'loading') return;
-    setDlState('loading');
-    setDlNote(null);
-    const planned = await planRouteMap(id, regionPacks);
-    if (!planned.ok) { setDlState('error'); setDlNote(planned.error); return; }
-    setDlState('downloading');
-    const saved = await saveRouteMap(id, planned.plan, setDlProgress);
-    if (!saved.ok) { setDlState('error'); setDlNote(saved.error); return; }
-    // Легло не всё — это не «готово»: запись есть, но кнопка зовёт повторить.
-    if (saved.warning) { setDlState('error'); setDlNote(saved.warning); return; }
-    setDlState('done');
-    setDlNote(`Карта маршрута в телефоне: ${saved.rec.mb} МБ`);
+    manualDl.current = { run: manualDl.current.run + 1, busy: true, missed: false };
+    try {
+      setDlState('loading');
+      setDlNote(null);
+      const planned = await planRouteMap(id, regionPacks);
+      if (!planned.ok) { setDlState('error'); setDlNote(planned.error); return; }
+      setDlState('downloading');
+      const saved = await saveRouteMap(id, planned.plan, setDlProgress);
+      if (!saved.ok) { setDlState('error'); setDlNote(saved.error); return; }
+      // Легло не всё — это не «готово»: запись есть, но кнопка зовёт повторить.
+      if (saved.warning) { setDlState('error'); setDlNote(saved.warning); return; }
+      setDlState('done');
+      setDlNote(`Карта маршрута в телефоне: ${saved.rec.mb} МБ`);
+    } finally {
+      manualDl.current.busy = false;
+      if (manualDl.current.missed) setSavedTick((n) => n + 1);
+    }
   }, [id, dlState, regionPacks]);
 
   const CACHE_KEY = `route_cache_${id}`;
@@ -682,8 +693,9 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
       .then(r => r.json())
       .then(j => {
         if (j.success) {
-          setRoute(j.data);
-          try { localStorage.setItem(CACHE_KEY, JSON.stringify({ data: j.data, ts: Date.now() })); } catch { /* игнорируем */ }
+          const fresh = publicRouteDetail(j.data as RouteDetail);
+          setRoute(fresh);
+          try { localStorage.setItem(CACHE_KEY, JSON.stringify({ data: fresh, ts: Date.now() })); } catch { /* игнорируем */ }
         } else if (!initialRoute) {
           setNotFound(true);
         }
@@ -696,7 +708,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
           const raw = localStorage.getItem(CACHE_KEY);
           if (raw) {
             const { data, ts } = JSON.parse(raw) as { data: RouteDetail; ts: number };
-            if (Date.now() - ts < CACHE_TTL) { setRoute(data); setFromCache(true); return; }
+            if (Date.now() - ts < CACHE_TTL) { setRoute(publicRouteDetail(data)); setFromCache(true); return; }
           }
         } catch { /* игнорируем */ }
         setNotFound(true);
@@ -725,8 +737,10 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   const handleStartNavigation = useCallback(() => {
     if (!route) return;
     try { localStorage.setItem('active_trail_route_id', route.id); } catch { /* ignore */ }
+    funnelBeacon('tool_route_start', route.id);
+    void autoSaveRouteMap(id, regionPacks); // само проверит, разрешено ли
     router.push('/planning?mode=trail');
-  }, [route, router]);
+  }, [route, router, id, regionPacks]);
 
   /**
    * Точки ПУТИ и места РЯДОМ — разные вещи, и с 874 это записано в данных.
@@ -986,6 +1000,8 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   const primaryPlace = primaryPlaceWp?.placeSlug
     ? { slug: primaryPlaceWp.placeSlug, name: primaryPlaceWp.placeName }
     : null;
+  // Точка для расчёта солнца: координата маршрута, без неё — первая точка пути.
+  const daylightAt = [route, ...pathWaypoints].find((p) => p.lat != null && p.lng != null) ?? null;
   const placeAlerts = routePlaceAlerts(route.operationalAlerts ?? []);
   const descParagraphs = route.description?.split('\n').filter(p => p.trim()) ?? [];
   const factLead = descParagraphs.length === 0 ? routeFactLead({
@@ -1175,6 +1191,13 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
       {cardVerdict && (
         <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pt-3">
           <RouteVerdict routeId={route.id} data={cardVerdict} cardWording />
+        </div>
+      )}
+
+      {/* Светлое время и «начните до…» (#5036): считает устройство, без сети. */}
+      {daylightAt && (
+        <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pt-3">
+          <RouteDaylightNote lat={daylightAt.lat} lng={daylightAt.lng} hours={route.durationDays != null && route.durationDays > 1 ? null : roundTripHours(route)} />
         </div>
       )}
 
@@ -1525,7 +1548,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                     max={maxPrice}
                     value={priceRange[1]}
                     onChange={e => setPriceRange([priceRange[0], Math.max(priceRange[0], Number(e.target.value))])}
-                    className="w-full"
+                    className="w-full accent-[var(--accent)]"
                   />
                 </div>
 
@@ -1681,7 +1704,6 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                       tourId: o.tourId,
                       tourName: o.tourName,
                       nextDeparture: o.nextDeparture,
-                      nextSlots: o.nextSlots,
                     }))}
                     onDateSelect={(date, tourId) => {
                       setCalendarDate(date);
@@ -1848,6 +1870,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
                   {dlNote && (
                     <p className="text-xs" style={{ color: dlState === 'error' ? 'var(--danger)' : 'var(--text-muted)' }}>{dlNote}</p>
                   )}
+                  <RouteAutoMap routeId={id} regionPacks={regionPacks} />
                 </div>
               </section>
             )}
@@ -2090,8 +2113,6 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
           priceBase={bookingOffer.priceBase}
           priceUnit={bookingOffer.priceUnit}
           duration={{ multi_day_count: bookingOffer.multiDayCount, duration_hours: bookingOffer.durationHours }}
-          maxGroupSize={bookingOffer.maxGroupSize}
-          groupSizeUnlimited={bookingOffer.groupSizeUnlimited === true}
           nextDeparture={calendarDate ?? bookingOffer.nextDeparture}
           vedarSeats={bookingOffer.bookingVedarSeats ?? null}
         />

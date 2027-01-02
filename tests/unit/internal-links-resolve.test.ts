@@ -66,7 +66,9 @@ describe('литеральные внутренние ссылки', () => {
 
   it('карточка места зовёт Кузьмича по живому адресу', () => {
     const src = readFileSync(join(ROOT, 'components/places/PlaceKuzmich.tsx'), 'utf-8');
-    expect(src).toMatch(/`\/kuzmich\?context=place/);
+    // Адрес строит placeQuestionHref (#5035); рендер ссылки судит
+    // tests/unit/kuzmich-place-question.test.tsx. Здесь — запрет /chat.
+    expect(src).toMatch(/placeQuestionHref\(/);
     expect(src).not.toMatch(/\/chat\?/);
   });
 });

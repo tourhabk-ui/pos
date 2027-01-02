@@ -9,7 +9,9 @@
  * индексируемые) и реестр посадочных из кода.
  */
 import { pool } from '@/lib/database';
+import { titleWithoutGroupSize, metaWithoutGroupSize } from '@/lib/articles/no-group-size';
 import { isArticleIndexable } from '@/lib/articles/noindex';
+import { isRedirectedArticle } from '@/lib/articles/article-redirects';
 import { LANDINGS } from '@/lib/landings/landings';
 
 export interface FeedItem {
@@ -100,11 +102,11 @@ export async function articleFeedItems(base: string): Promise<FeedItem[]> {
      LIMIT 200
   `);
   return rows
-    .filter((r) => isArticleIndexable(r.slug, r.source_url))
+    .filter((r) => isArticleIndexable(r.slug, r.source_url) && !isRedirectedArticle(r.slug))
     .map((r) => ({
-      title: r.meta_title?.trim() || r.title,
+      title: titleWithoutGroupSize(r.meta_title?.trim() && metaWithoutGroupSize(r.meta_title.trim()) || r.title),
       link: `${root}/articles/${r.slug}`,
-      description: r.meta_description?.trim() || '',
+      description: metaWithoutGroupSize(r.meta_description?.trim() || '') ?? '',
       updated: new Date(r.updated_at as string | Date).toISOString(),
     }));
 }

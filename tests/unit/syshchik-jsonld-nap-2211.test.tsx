@@ -51,7 +51,7 @@ describe('ItemList /medvedi-kamchatki', () => {
     expect(ld.numberOfItems).toBe(tours.length);
     expect(ld.itemListElement).toHaveLength(tours.length);
     const { container } = render(<LandingContent landing={landing} tours={tours as never} showH1={false} />);
-    const visible = [...container.querySelectorAll('[data-landing-tour]')];
+    const visible = [...container.querySelectorAll('[data-tour-id]')];
     expect(visible).toHaveLength(tours.length);
     ld.itemListElement.forEach((el, i) => {
       expect(el.position).toBe(i + 1);

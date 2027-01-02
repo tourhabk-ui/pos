@@ -4,6 +4,7 @@ import { topToursByActivity, toursByIds, type TopTour } from '@/lib/tours/top-to
 import { readSharedPlan } from '@/lib/trips/shared-plan';
 import type { TripDayAvailability } from '@/lib/trips/day-availability';
 import { readDayAvailability, readDayForecast, type TripDayForecast } from '@/lib/trips/day-fresh';
+import { loadBeforeTrip } from '@/lib/trips/before-trip';
 import { safetyNotesForSharedDays, type SharedSafetyDay } from '@/lib/trips/plan-page-safety';
 
 export const dynamic = 'force-dynamic';
@@ -141,14 +142,16 @@ export async function GET(
         description: d.description, dayWarnings: d.dayWarnings,
       }];
     });
-    const safetyNotes = await safetyNotesForSharedDays(
-      safetyDays,
-      typeof plan.arrival_date === 'string' ? plan.arrival_date : null,
-    );
+    const arrivalDate = typeof plan.arrival_date === 'string' ? plan.arrival_date : null;
+    const [safetyNotes, beforeTrip] = await Promise.all([
+      safetyNotesForSharedDays(safetyDays, arrivalDate),
+      // «Перед выездом» (#5033): только за три дня до начала, иначе null.
+      loadBeforeTrip({ arrival_date: arrivalDate, days, weather }),
+    ]);
 
     return NextResponse.json({
       success: true,
-      data: { ...plan, top_tours: topTours, day_tours: dayTours, availability, weather, plan_b: planB, safety_notes: safetyNotes },
+      data: { ...plan, top_tours: topTours, day_tours: dayTours, availability, weather, plan_b: planB, safety_notes: safetyNotes, ...(beforeTrip ? { before_trip: beforeTrip } : {}) },
     });
   } catch (err) {
     // Отказ не глушится (§4.0): причина — в лог, без данных плана.

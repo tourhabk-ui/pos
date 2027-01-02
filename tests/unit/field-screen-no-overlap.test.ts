@@ -24,7 +24,10 @@ const BAR = read('components/field/FieldActionBar.tsx');
 
 describe('нижний лист не поднимается выше приборного ряда', () => {
   it('ряд с масштабом и компасом измеряется, а не угадывается', () => {
-    expect(CLIENT).toMatch(/<div ref=\{instrumentRowRef\} className="relative z-20 flex justify-between/);
+    expect(CLIENT).toMatch(/<div ref=\{instrumentRowRef\} className=\{`relative flex justify-between/);
+    // Развёрнутый лист лежит поверх приборов: на низком экране «Включить компас»
+    // накрывала SOS в листе (31.12).
+    expect(CLIENT).toMatch(/\$\{sheetOpen \? 'z-0' : 'z-20'\}`\}>/);
     expect(CLIENT).toMatch(/getBoundingClientRect\(\)\.bottom/);
     expect(CLIENT).toMatch(/new ResizeObserver\(measure\)/);
   });
@@ -76,16 +79,18 @@ describe('масштаб и действия не вылезают за свои
   it('панель делит ширину, а не режет последнее действие', () => {
     // Обе раскладки делят ширину поровну: развёрнутая — плитка с подписью
     // под ней, свёрнутая (26.09) — плитка в строку на всю долю ширины.
-    expect(BAR).toMatch(/\{ flex: '1 1 0', minWidth: 72, maxWidth: 96 \}/);
+    // 31.12: 72 → ширина кружка: при 72 меню «+» на экране 360 px было уже действий.
+    expect(BAR).toMatch(/\{ flex: '1 1 0', minWidth: TAP \+ 8, maxWidth: 96 \}/);
     expect(BAR).toMatch(/flex: '1 1 0', minWidth: 0, height: TAP/);
   });
 });
 
 describe('макет владельца 24.09 («делай по макету»)', () => {
   it('предупреждения — плашкой стекла с кромкой цвета предупреждения, по строке, с кнопкой «Сохранить»', () => {
-    expect(CLIENT).toMatch(/Карта не сохранена — офлайн не откроется/);
+    // Коротко на экране (31.12: на телефоне резалось до «офлай…»), целиком — в подсказке.
+    expect(CLIENT).toMatch(/title="Карта не сохранена — без связи не откроется">Карта не сохранена</);
     const at = CLIENT.indexOf('Предупреждения — отдельной НЕПРОЗРАЧНОЙ плашкой');
-    const block = CLIENT.slice(at, at + 3600);
+    const block = CLIENT.slice(at, at + 4600);
     // Решение владельца 26.09: предупреждения поверх карты — стекло.
     expect(block).toMatch(/data-theme="dark" className="fx-glass-dense mx-3/);
     expect(block).toMatch(/border: '1px solid color-mix\(in srgb, var\(--warning\) 55%, transparent\)'/);

@@ -22,11 +22,10 @@ import {
   Phone, Send, AlertTriangle, Check, Video, Globe, MessageCircle, RotateCcw, ArrowUpRight, HelpCircle,
 } from 'lucide-react';
 import { shareLink, shareOutcomeMessage } from '@/lib/share';
-import { pickupForCard } from '@/lib/tours/pickup';
+import { pickupForCard, pickupStartLine } from '@/lib/tours/pickup';
 import TourReviewForm from '@/components/marketplace/TourReviewForm';
 import { isTallPhoto, photoSrc, photoSrcSet } from '@/lib/images/variant';
-import BookingFormClient from '@/components/marketplace/BookingFormClient';
-import TourDatesCompact, { scrollToDates } from '@/components/tours/TourDatesCompact';
+import TourRequestFormV3 from '@/components/marketplace/TourRequestFormV3';
 import { TourDateProvider, useTourDate } from '@/components/tours/TourDateContext';
 import { chipLabel, type CompactDates } from '@/lib/tours/compact-dates';
 import { requestCtaLabel } from '@/lib/tours/multi-dates';
@@ -40,6 +39,7 @@ import { tourPhotoCaptions, tourPhotoCreditLine } from '@/lib/tours/photo-credit
 import type { SeasonWindowView } from '@/lib/tours/request-window';
 import type { TourClip } from '@/lib/tours/tour-clips';
 import { TourClips } from '@/components/tours/TourClips';
+import { TourActionRow } from '@/components/tours/TourActionRow';
 import { PlaceOffersLine, type PlaceOffersView } from '@/components/tours/PlaceOffersLine';
 import MessageOperatorButton from '@/components/marketplace/MessageOperatorButton';
 import SafetyWarnings from '@/components/safety/SafetyWarnings';
@@ -77,9 +77,10 @@ import { aboutEmptyText, cardDuration } from '@/lib/tours/card-facts';
 import { tourSeasonWords, SEASON_NOT_RECORDED, type CalendarRange } from '@/lib/tours/season-words';
 import { programSteps } from '@/lib/tours/describe';
 import { tourCancellation } from '@/lib/tours/cancellation-words';
-import { useOptionalAuth } from '@/contexts/AuthContext';
 import { tourFaq, tourPaymentLine, tourRequestNote, type CuratedTourFaq } from '@/lib/tours/tour-faq';
 import FaqSection from '@/components/faq/FaqSection';
+import PartnerContactLink from '@/components/operators/PartnerContactLink';
+import type { ContactChannel } from '@/lib/funnel/contact-channel';
 import RegistryLine from '@/components/guides/RegistryLine';
 import type { GuidePerformer } from '@/lib/guides/registry-performer';
 import { NEUTRAL_PERFORMER_LINE } from '@/lib/guides/registry-235fz';
@@ -208,7 +209,7 @@ interface TourReview {
 
 /* ─── Helpers ─── */
 
-interface OperatorContact { label: string; href: string; icon: 'phone' | 'telegram' | 'video' | 'site' | 'whatsapp' | 'max' }
+interface OperatorContact { label: string; href: string; channel: ContactChannel; icon: 'phone' | 'telegram' | 'video' | 'site' | 'whatsapp' | 'max' }
 
 /**
  * Контакты оператора из partners.contacts. Показываем только то, что реально
@@ -232,17 +233,17 @@ function toContacts(v: unknown): OperatorContact[] {
   // кнопки «Позвонить» не говорят, чем отличаются, а турист в поле может
   // дозвониться только по одному из них.
   if (phone.length >= 11 && phone2.length >= 11) {
-    out.push({ label: formatPhone(phone), href: `tel:${phone}`, icon: 'phone' });
-    out.push({ label: formatPhone(phone2), href: `tel:${phone2}`, icon: 'phone' });
+    out.push({ label: formatPhone(phone), href: `tel:${phone}`, channel: 'phone', icon: 'phone' });
+    out.push({ label: formatPhone(phone2), href: `tel:${phone2}`, channel: 'phone', icon: 'phone' });
   } else if (phone.length >= 11) {
-    out.push({ label: 'Позвонить', href: `tel:${phone}`, icon: 'phone' });
+    out.push({ label: 'Позвонить', href: `tel:${phone}`, channel: 'phone', icon: 'phone' });
   }
 
   // WhatsApp (contacts.whatsapp, 844) — привычный канал туриста; номер в
   // E.164, wa.me принимает цифры без плюса.
   const wa = typeof o.whatsapp === 'string' ? o.whatsapp.replace(/[^\d]/g, '') : '';
   if (/^\d{10,15}$/.test(wa)) {
-    out.push({ label: 'WhatsApp', href: `https://wa.me/${wa}`, icon: 'whatsapp' });
+    out.push({ label: 'WhatsApp', href: `https://wa.me/${wa}`, channel: 'whatsapp', icon: 'whatsapp' });
   }
 
   // Личный чат менеджера (contacts.telegram_contact, 841) — куда писать;
@@ -251,19 +252,19 @@ function toContacts(v: unknown): OperatorContact[] {
   // с 29.09 это номер Анатолия, как на их сайте.
   const tgcHref = telegramContactHref(o.telegram_contact);
   if (tgcHref) {
-    out.push({ label: 'Написать в Telegram', href: tgcHref, icon: 'telegram' });
+    out.push({ label: 'Написать в Telegram', href: tgcHref, channel: 'telegram', icon: 'telegram' });
   }
 
   const tg = typeof o.telegram_channel === 'string' ? o.telegram_channel : '';
   if (tg.startsWith('https://t.me/')) {
-    out.push({ label: tgcHref ? 'Telegram-канал' : 'Telegram', href: tg, icon: 'telegram' });
+    out.push({ label: tgcHref ? 'Telegram-канал' : 'Telegram', href: tg, channel: 'telegram_channel', icon: 'telegram' });
   }
 
   // Живой канал с уловами и сплавами продаёт лучше любого текста — показываем,
   // если у партнёра он есть (владелец 07.08: TikTok «Камчатской рыбалки»).
   const tiktok = typeof o.tiktok === 'string' ? o.tiktok.trim().replace(/^@/, '') : '';
   if (/^[\w.]{2,24}$/.test(tiktok)) {
-    out.push({ label: 'TikTok', href: `https://www.tiktok.com/@${tiktok}`, icon: 'video' });
+    out.push({ label: 'TikTok', href: `https://www.tiktok.com/@${tiktok}`, channel: 'video', icon: 'video' });
   }
 
   // MAX (contacts.max) — мессенджер, на который переходят в РФ. Ссылки по
@@ -273,14 +274,14 @@ function toContacts(v: unknown): OperatorContact[] {
   // адрес max.ru: выдуманный адрес — это мёртвая кнопка на карточке.
   const max = typeof o.max === 'string' ? o.max.trim() : '';
   if (/^https:\/\/max\.ru\/[A-Za-z0-9_@.\-/]{2,64}$/.test(max)) {
-    out.push({ label: 'Написать в MAX', href: max, icon: 'max' });
+    out.push({ label: 'Написать в MAX', href: max, channel: 'max', icon: 'max' });
   }
 
   // Сайт оператора (contacts.website, 842) — прозрачность партнёрства:
   // турист вправе сверить предложение с первоисточником (аудит 08.08, п.8).
   const site = typeof o.website === 'string' ? o.website.trim() : '';
   if (/^https:\/\/[a-z0-9.-]+\.[a-z]{2,}/i.test(site)) {
-    out.push({ label: 'Сайт оператора', href: site, icon: 'site' });
+    out.push({ label: 'Сайт оператора', href: site, channel: 'site', icon: 'site' });
   }
 
   return out;
@@ -364,6 +365,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
   const [wishlisted, setWishlisted] = useState(false);
   const [wishlistLoading, setWishlistLoading] = useState(false);
   const [wishlistError, setWishlistError] = useState<string | null>(null);
+  const [requestSent, setRequestSent] = useState(false);
   const [shareStatus, setShareStatus] = useState<string | null>(null);
   // Страница оператора (решение владельца 13.10: «отсюда открывать лендинг»):
   // имя и логотип в «Кто проводит» ведут на неё. Закрыта или без адреса —
@@ -463,8 +465,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
   const barLift = useLiftAboveConsent(barRef, barShown);
   const pickedDate = sharedDate?.date ?? '';
   // Гостю дата не нужна (заявка без входа, 30.12): панель ведёт его сразу к форме.
-  const auth = useOptionalAuth();
-  const askDate = Boolean(compactDates) && !datesOnRequest && !pickedDate && !(auth !== undefined && !auth.user);
+  void askSeatsFirst;
   const basePath = tourPath({ id: tour.id, slug: (tour as { slug?: string | null }).slug ?? null });
   const requestLabel = pickedDate ? `Оставить заявку на ${chipLabel(pickedDate).long.replace(/ \d{4}$/, '')}` : 'Оставить заявку';
 
@@ -603,6 +604,8 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
     seasonRecorded ? seasonStrip : null,
     placeShown ? placeText : null,
   ].filter((v): v is string => typeof v === 'string' && v.trim() !== '' && !/не указан|не записан/i.test(v)).join(' · ');
+  // Где и когда начало — в первом экране: от рейса в 10:00 зависит день, а сам блок лежит в конце страницы.
+  const startLine = pickupStartLine(tour.pickup_type, tour.pickup_details, tour.meeting_point);
   // «Входит: …» под ценой: первые пункты состава, остальное — по ссылке на полный список.
   const INCLUDED_SHOWN = 4;
   const includedShown = included.map(s => String(s).trim()).filter(Boolean).slice(0, INCLUDED_SHOWN);
@@ -697,6 +700,13 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
           {factsLine && (
             <p data-testid="tour-facts" className="mt-1.5 text-sm text-[var(--text-secondary)] tabular-nums" style={NUMS}>{factsLine}</p>
           )}
+          {startLine && (
+            <a href="#pickup" data-testid="tour-start-line" className="mt-1.5 flex min-h-[44px] max-w-[80ch] items-center gap-2 text-sm leading-snug text-[var(--text-secondary)] hover:text-[var(--text-primary)]">
+              <MapPin className="w-4 h-4 shrink-0 text-[var(--ocean)]" aria-hidden />
+              <span className="min-w-0 flex-1 line-clamp-3"><span className="text-[var(--text-primary)]">Начало:</span> {startLine}</span>
+              <ChevronRight className="w-4 h-4 shrink-0" aria-hidden />
+            </a>
+          )}
           {rating > 0 && (
             <p className="mt-1.5 flex items-center gap-1.5 text-sm text-[var(--text-secondary)]">
               <Star className="w-4 h-4 text-[var(--warning)] fill-[var(--warning)]" aria-hidden />
@@ -715,6 +725,16 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
               <span className="text-[var(--text-primary)] tabular-nums" style={{ fontFamily: FT, fontWeight: 700, fontSize: 26, letterSpacing: '-0.02em', ...NUMS }}>{priceText}</span>
               <span className="text-sm text-[var(--text-secondary)]">{priceLabel}</span>
             </div>
+            <TourActionRow
+              tourId={Number(tour.id)}
+              wishlisted={wishlisted}
+              wishlistLoading={wishlistLoading}
+              onWishlist={handleWishlist}
+              onShare={handleShare}
+              shareStatus={shareStatus}
+              wishlistError={wishlistError}
+              className="mt-3"
+            />
             {includedShown.length > 0 && (
               <p data-testid="tour-included-line" className="mt-1 text-sm leading-snug text-[var(--text-secondary)]">
                 Входит: {includedShown.join(', ')}
@@ -727,9 +747,6 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
             <p className="mt-2 text-xs leading-snug text-[var(--text-secondary)]">
               {tourRequestNote(platformAcceptsPayments())}
             </p>
-            {compactDates && (
-              <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="m" priceUnit={tour.price_unit} basePrice={price} onRequest={datesOnRequest} />
-            )}
           </div>
 
           {/* Спокойные ссылки вместо серой плашки без данных: погода и сводка
@@ -998,7 +1015,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
               const pickup = pickupForCard(tour.pickup_type, tour.pickup_details, tour.meeting_point);
               if (!pickup) return null;
               return (
-                <section>
+                <section id="pickup" className="scroll-mt-24">
                   <SectionTitle icon={MapPin}>{pickup.title}</SectionTitle>
                   <div className="ds-card p-5 space-y-2.5">
                     <p className="text-sm text-[var(--text-secondary)]">{pickup.summary}</p>
@@ -1016,7 +1033,7 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
             {/* Старая точка сбора: показывается только там, где новое поле не
                 заполнено, иначе один и тот же ответ звучал бы дважды. */}
             {!tour.pickup_type && tour.meeting_point && (
-              <section>
+              <section id="pickup" className="scroll-mt-24">
                 <SectionTitle icon={MapPin}>Точка сбора</SectionTitle>
                 <div className="ds-card p-5 space-y-2.5">
                   {tour.meeting_point.split('\n').filter(l => l.trim()).map((line, i) => (
@@ -1088,15 +1105,17 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
                   <div className="mt-4 pt-4 border-t border-[var(--border)]">
                     <div className="flex flex-wrap gap-2">
                       {primaryContacts.map(c => (
-                        <a
+                        <PartnerContactLink
                           key={c.href}
                           href={c.href}
+                          channel={c.channel}
+                          entityId={String(tour.id)}
                           {...(c.icon !== 'phone' ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
                           className="ds-btn ds-btn-secondary text-sm inline-flex items-center gap-2"
                         >
                           {c.icon === 'phone' ? <Phone className="w-4 h-4 text-[var(--ocean)]" /> : c.icon === 'video' ? <Video className="w-4 h-4 text-[var(--ocean)]" /> : c.icon === 'site' ? <Globe className="w-4 h-4 text-[var(--ocean)]" /> : c.icon === 'whatsapp' ? <MessageCircle className="w-4 h-4 text-[var(--success)]" /> : c.icon === 'max' ? <MessageSquare className="w-4 h-4 text-[var(--ocean)]" /> : <Send className="w-4 h-4 text-[var(--ocean)]" />}
                           {c.label}
-                        </a>
+                        </PartnerContactLink>
                       ))}
                       {moreContacts.length > 0 && (
                         <button
@@ -1115,15 +1134,17 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
                     {contactsOpen && moreContacts.length > 0 && (
                       <div id="operator-more-contacts" className="flex flex-wrap gap-2 mt-2">
                         {moreContacts.map(c => (
-                          <a
+                          <PartnerContactLink
                             key={c.href}
                             href={c.href}
+                            channel={c.channel}
+                            entityId={String(tour.id)}
                             {...(c.icon !== 'phone' ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
                             className="ds-btn ds-btn-secondary text-sm inline-flex items-center gap-2"
                           >
                             {c.icon === 'phone' ? <Phone className="w-4 h-4 text-[var(--ocean)]" /> : c.icon === 'video' ? <Video className="w-4 h-4 text-[var(--ocean)]" /> : c.icon === 'site' ? <Globe className="w-4 h-4 text-[var(--ocean)]" /> : c.icon === 'whatsapp' ? <MessageCircle className="w-4 h-4 text-[var(--success)]" /> : c.icon === 'max' ? <MessageSquare className="w-4 h-4 text-[var(--ocean)]" /> : <Send className="w-4 h-4 text-[var(--ocean)]" />}
                             {c.label}
-                          </a>
+                          </PartnerContactLink>
                         ))}
                       </div>
                     )}
@@ -1260,12 +1281,19 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
                   <span className="text-[var(--accent)]" style={{ fontFamily: FT, fontWeight: 700, fontSize: 30, letterSpacing: '-0.02em', ...NUMS }}>{priceText}</span>
                 </div>
                 <p className="text-sm text-[var(--text-secondary)] mb-4">{priceLabel}</p>
+                <TourActionRow
+                tourId={Number(tour.id)}
+                wishlisted={wishlisted}
+                wishlistLoading={wishlistLoading}
+                onWishlist={handleWishlist}
+                onShare={handleShare}
+                shareStatus={shareStatus}
+                wishlistError={wishlistError}
+                className="mt-3 hidden lg:block"
+            />
 
                 {/* Ближайшие даты — сразу под ценой в правой колонке (десктоп);
                     на телефоне тот же блок стоит в карточке решения. */}
-                {compactDates && (
-                  <TourDatesCompact data={compactDates} basePath={basePath} tourId={Number(tour.id)} tourTitle={tour.title} variant="d" priceUnit={tour.price_unit} basePrice={price} onRequest={datesOnRequest} />
-                )}
 
                 {/* Действие — сразу под ценой, в первом экране десктопа. Без него
                     на 1440×900 цена стояла на y≈605, а первая кнопка (submit) —
@@ -1280,49 +1308,40 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
 
                 {/* Щит — НАД формой: главная гарантия стоит до действия, а не
                     после кнопки (аудит П6, #144). */}
-                <div className="mb-5 rounded-lg border border-[var(--border)] bg-[var(--bg-hover)] p-3 flex items-start gap-2">
+                {!requestSent && <div className="mb-5 rounded-lg border border-[var(--border)] bg-[var(--bg-hover)] p-3 flex items-start gap-2">
                   <Shield className="w-4 h-4 text-[var(--success)] shrink-0 mt-0.5" />
                   <p className="text-xs leading-relaxed text-[var(--text-secondary)]">{platformAcceptsPayments()
                     ? 'Оплата — только после того, как оператор подтвердит детали, погоду и даты. Без скрытых комиссий.'
                     : 'Оплата — напрямую оператору, после того как он подтвердит детали, погоду и даты. Ведар платежи не принимает.'}</p>
-                </div>
+                </div>}
 
                 {/* scroll-mt: на якорь ведут карточка решения и нижняя панель —
                     без отступа форма уходит под фиксированную шапку. */}
                 <div id="booking" ref={bookingRef} className="scroll-mt-24" data-tour-id={tour.id} data-tour-slug={(tour as { slug?: string | null }).slug ?? undefined}>
                   {/* Про оплату говорит щит над формой — здесь вторая плашка с тем же
                       («оплата только после подтверждения») была дублем (Эскиз 13.12). */}
-                  <p className="mb-2 text-sm text-gray-600" data-testid="request-not-booking">Заявка — не бронь: оператор подтвердит даты и места.</p>
-                  <BookingFormClient datesAbove={compactDates !== null} dateOnRequest={datesOnRequest !== null} initialGuests={prefill.guests} initialDate={prefill.date} tourId={tour.id} basePrice={price} tourTitle={tour.title}
+                  <TourRequestFormV3
+                    basePath={basePath}
+                    dateOnRequest={datesOnRequest !== null}
+                    initialGuests={prefill.guests}
+                    initialDate={prefill.date}
+                    tourId={tour.id}
+                    basePrice={price}
+                    tourTitle={tour.title}
                     priceUnit={tour.price_unit}
-                    askSeatsFirst={askSeatsFirst}
+                    compactDates={compactDates}
                     seasonWindow={seasonWindow}
                     seasonNote={seasonNote}
                     anyDate={anyDate}
-                    vedarSeats={compactDates?.vedar ? { dateNote: compactDates.vedar.dateNote, dates: compactDates.vedar.dates } : null}
-                    cancellationTerms={{
-                      freeDays: tour.cancellation_free_days ?? null,
-                      lateRefundPercent: tour.cancellation_late_refund_percent ?? null,
-                    }}
+                    vedarSeats={compactDates?.vedar ? { dates: compactDates.vedar.dates } : null}
                     cancellationFacts={{ cancellation_policy: tour.cancellation_policy, safety_notes: tour.safety_notes ?? null }}
-                    duration={{ multi_day_count: tour.multi_day_count, duration_hours: tour.duration_hours == null ? null : Number(tour.duration_hours) }} />
+                    notIncluded={notIncluded}
+                    duration={{ multi_day_count: tour.multi_day_count, duration_hours: tour.duration_hours == null ? null : Number(tour.duration_hours) }}
+                    onSentChange={setRequestSent}
+                  />
                 </div>
               </div>
 
-              <div className="flex gap-2">
-                <button onClick={handleShare} className="flex-1 ds-card flex items-center justify-center gap-2 py-2.5 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer" style={{ minHeight: 44 }}>
-                  <Share2 className="w-4 h-4" /> Поделиться
-                </button>
-                <button onClick={handleWishlist} disabled={wishlistLoading} className="flex-1 ds-card flex items-center justify-center gap-2 py-2.5 text-sm transition-colors cursor-pointer disabled:opacity-50" style={{ minHeight: 44, ...(wishlisted ? { color: 'var(--danger)' } : { color: 'var(--text-secondary)' }) }}>
-                  <Heart className={`w-4 h-4 ${wishlisted ? 'fill-current' : ''}`} />{wishlisted ? 'В избранном' : 'В избранное'}
-                </button>
-              </div>
-              {shareStatus && (
-                <p className="mt-2 text-xs text-[var(--text-secondary)] text-center" aria-live="polite">{shareStatus}</p>
-              )}
-              {wishlistError && (
-                <p className="mt-2 text-xs text-[var(--danger)] text-center">{wishlistError}</p>
-              )}
             </div>
           </aside>
         </div>
@@ -1374,13 +1393,12 @@ function TourDetailInner({ guidePerformer = null, compactDates = null, tour, rev
           </div>
           {/* Вошедшему без даты — к датам (#dates); с датой и гостю — к форме. */}
           <a
-            href={askDate ? '#dates' : '#booking'}
-            onClick={askDate ? (e) => { e.preventDefault(); scrollToDates(); } : undefined}
+            href="#booking"
             tabIndex={barShown ? undefined : -1}
             className="ds-btn ds-btn-primary text-sm flex-1 min-w-0 !whitespace-normal text-center leading-tight"
             style={{ minHeight: 44 }}
           >
-            {askDate ? 'Выбрать дату' : requestLabel}
+            {requestLabel}
           </a>
         </div>
       </div>

@@ -21,6 +21,7 @@
  * отсутствует по построению (403), и без сети их «нет в кэше» неотличимо
  * от «не существует» (см. planRouteMap).
  */
+import { missingFromCache } from '@/lib/offline/pack-cache';
 import type { PackFile, PackFileKind } from '@/lib/offline/pack-files';
 import { planRouteMapFiles } from '@/lib/offline/route-map-save';
 import type { RegionPack } from '@/lib/map/field-base-map';
@@ -51,34 +52,6 @@ export function missingKindsWords(missing: readonly PackFile[]): string {
     words.push(KIND_WORDS[f.kind]);
   }
   return words.join(', ');
-}
-
-/**
- * Какие файлы плана Cache Storage НЕ отдаёт. Ошибка похода в хранилище — не
- * отсутствие файла: такие адреса не считаются ни туда, ни сюда (`unchecked`).
- */
-export async function missingFromCache(
-  files: readonly PackFile[],
-  cachesApi: CacheStorage | undefined = typeof caches !== 'undefined' ? caches : undefined,
-): Promise<{ missing: PackFile[]; checked: number; unchecked: number } | null> {
-  if (!cachesApi) return null;
-  const hits = await Promise.all(files.map(async (f) => {
-    try {
-      // Request объектом, не строкой — см. probeCoverage (CodeQL).
-      return (await cachesApi.match(new Request(f.url))) !== undefined;
-    } catch {
-      return null;
-    }
-  }));
-  const missing: PackFile[] = [];
-  let checked = 0;
-  let unchecked = 0;
-  hits.forEach((h, i) => {
-    if (h === null) { unchecked++; return; }
-    checked++;
-    if (!h) missing.push(files[i]);
-  });
-  return { missing, checked, unchecked };
 }
 
 export function freshnessFromMissing(

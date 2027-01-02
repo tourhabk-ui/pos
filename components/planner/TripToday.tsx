@@ -7,6 +7,7 @@
  * предупреждения дня, запасные туры на непогоду. Дата «сегодня» считается
  * после монтирования: сервер и браузер не спорят о сутках.
  */
+import { hidePlanCapacity } from '@/lib/planner/hide-plan-capacity';
 import { useEffect, useState } from 'react';
 import { CalendarClock, CloudSnow, AlertTriangle, Umbrella } from 'lucide-react';
 import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
@@ -50,7 +51,7 @@ export function TripToday({ days, arrival, zoneLabel }: {
               <p className="mt-0.5 text-[var(--text-secondary)]">При непогоде: {it.day.planB.slice(0, 2).join('; ')}.</p>
             )}
             {(it.day.dayWarnings ?? []).slice(0, 3).map((w) => (
-              <p key={w} className="mt-1 flex items-start gap-1 text-[var(--warning)]"><AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" />{w}</p>
+              <p key={w} className="mt-1 flex items-start gap-1 text-[var(--warning)]"><AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" />{hidePlanCapacity(w)}</p>
             ))}
           </div>
         ))}

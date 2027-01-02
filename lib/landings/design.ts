@@ -86,8 +86,7 @@ export interface LandingDesign {
   /** Промежуточный уровень в BreadcrumbList (например, карточка места перед гайдом). */
   breadcrumbParent?: { name: string; path: string };
   /**
-   * Фото сразу после лида, перед блоком туров (план Сыщика 14.12). Действует
-   * только вместе с toursAfterLead.
+   * Фото сразу после лида, до блока туров, если он есть (план Сыщика 14.12).
    */
   afterLeadPhoto?: LandingFigure;
   /**
@@ -95,11 +94,6 @@ export interface LandingDesign {
    * первые N разделов H2 → блок туров → остальной текст. Без флага порядок прежний.
    */
   toursAfterH2?: number;
-  /**
-   * UX-ревью #4357: карточка тура без просмотренной обложки — компактная, без
-   * блока картинки (без синей заглушки). Чужих фото не подставляем.
-   */
-  hideMissingTourCover?: boolean;
   /** UX-ревью #4357: ниже синяя шапка без фото, чтобы «Коротко» было на первом экране телефона. */
   shortPlainHero?: boolean;
 }
@@ -223,7 +217,6 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
   'propusk-ustoj-m-vilyuchinskij-pereval': {
     hero: { ...VILYUCH, caption: 'Вулкан Вилючинский, карточка места на Ведаре. Это не пункт пропуска «Устой-М».' },
     itemListOffers: true,
-    hideMissingTourCover: true,
     breadcrumbParent: { name: 'Вилючинский перевал', path: '/places/vilyuchinskij-pereval' },
     callouts: [
       { starts: 'Порядок может измениться: перед поездкой проверьте', kind: 'tip' },
@@ -243,7 +236,6 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
   'svyaz-i-internet-na-kamchatke': { hero: null, og: og('svyaz-i-internet-na-kamchatke', 'Стела с фигурами медведей, за ней заснеженные вулканы', OWNER) },
   'komandorskie-ostrova-kak-popast': {
     toursAfterLead: true,
-    hideMissingTourCover: true,
     itemListOffers: true,
     breadcrumbParent: { name: 'Национальный парк «Командорские острова»', path: '/park/komandorskiy' },
     hero: BERINGA_LETO,
@@ -262,7 +254,6 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
     hero: AVACHA,
     itemListOffers: true,
     toursAfterLead: true,
-    hideMissingTourCover: true,
     callouts: [{ starts: 'Региональный портал называет регистрацию туристического маршрута в МЧС обязательной', kind: 'tip' }],
   },
   // Хабы.
@@ -316,13 +307,10 @@ export const LANDING_DESIGN: Readonly<Record<string, LandingDesign>> = {
   // Новые страницы 14.12 (план Сыщика).
   'severnoe-siyanie-na-kamchatke': {
     hero: null,
-    toursAfterH2: 3,
-    hideMissingTourCover: true,
     shortPlainHero: true,
-    itemListOffers: true,
     afterLeadPhoto: AURORA_OWNER_PLAIN,
   },
-  'kamchatka-za-3-dnya-zimoy': { hero: null, toursAfterH2: 1, hideMissingTourCover: true, shortPlainHero: true, itemListOffers: true },
+  'kamchatka-za-3-dnya-zimoy': { hero: null, toursAfterH2: 1, shortPlainHero: true, itemListOffers: true },
   'gde-ostanovitsya-na-kamchatke': { hero: POOLS_STAY, og: og('gde-ostanovitsya-na-kamchatke', 'Бассейны под открытым небом у домиков, вдали вулкан', LAGUNA) },
 };
 
@@ -342,67 +330,4 @@ export function allLandingPhotos(): Array<{ slug: string; photo: LandingPhoto }>
 /** Самый крупный готовый вариант кадра (для og:image и Article.image). */
 export function landingOgImagePath(photo: LandingPhoto): string {
   return photoSrc(photo.src, 1280);
-}
-
-
-/**
- * Обложки туров, просмотренные глазами 21.11 (обложка — та же, что в
- * каталоге, lib/tours/hero-image). В список не вошли: люди крупным планом
- * (рыбаки с уловом, группы в лодке и у стола), машины с номерами, тяжёлые
- * исходники без нарезки (0,3–4,7 МБ на карточку ниже складки). Сменил
- * оператор обложку — карточка рисует градиент, пока новую не просмотрят.
- * Туров оператора на паузе здесь нет.
- */
-export const REVIEWED_TOUR_COVERS: Readonly<Record<string, string>> = {
-  'lagexp-chasovaya-progulka': '/api/images/s3/photos/laguna-expedition/chasovaya-progulka-cover.jpg',
-  'lagexp-dukh-kamchatki': '/api/images/s3/photos/laguna-expedition/dukh-kamchatki-cover.jpg',
-  'lagexp-k-domashnim-vulkanam-na-vezdekhode-sever-truck': '/api/images/s3/photos/laguna-expedition/k-domashnim-vulkanam-na-vezdekhode-sever-truck-cover.jpg',
-  'lagexp-kamchatka-letnij-ekspress': '/api/images/s3/photos/laguna-expedition/kamchatka-letnij-ekspress-cover.jpg',
-  'lagexp-kamchatka-na-maksimum-letnij-marshrut': '/api/images/s3/photos/laguna-expedition/kamchatka-na-maksimum-letnij-marshrut-cover.jpg',
-  'lagexp-kamchatka-na-maksimum-zimnij-marshrut': '/api/images/s3/photos/laguna-expedition/kamchatka-na-maksimum-zimnij-marshrut-cover.jpg',
-  'lagexp-kamchatka-termalnyj-marshrut': '/api/images/s3/photos/laguna-expedition/kamchatka-termalnyj-marshrut-cover.jpg',
-  'lagexp-kanon-opasnyj': '/api/images/s3/photos/laguna-expedition/kanon-opasnyj-cover.jpg',
-  'lagexp-karymshinskie-termalnye-istochniki': '/api/images/s3/photos/laguna-expedition/karymshinskie-termalnye-istochniki-cover.jpg',
-  'lagexp-konnaya-progulka': '/api/images/s3/photos/laguna-expedition/konnaya-progulka-cover.jpg',
-  'lagexp-malkinskie-dikie-goryachie-mineralnye-istochniki': '/api/images/s3/photos/laguna-expedition/malkinskie-dikie-goryachie-mineralnye-istochniki-cover.jpg',
-  'lagexp-mys-mayachnyj': '/api/images/s3/photos/laguna-expedition/mys-mayachnyj-cover.jpg',
-  'lagexp-mys-mayachnyj-khalaktyrskij-plyazh': '/api/images/s3/photos/laguna-expedition/mys-mayachnyj-khalaktyrskij-plyazh-cover.jpg',
-  'lagexp-na-kraj-sveta-mys-mayachnyj': '/api/images/s3/photos/laguna-expedition/na-kraj-sveta-mys-mayachnyj-cover.jpg',
-  'lagexp-novogodnie-vulkany-kamchatki-laguna-4': '/api/images/s3/photos/laguna-expedition/novogodnie-vulkany-kamchatki-laguna-4-cover.jpg',
-  'lagexp-novogodnie-vulkany-kamchatki-sanatorij-zhemchuzhina-kamchatki': '/api/images/s3/photos/laguna-expedition/novogodnie-vulkany-kamchatki-sanatorij-zhemchuzhina-kamchatki-cover.jpg',
-  'lagexp-novyj-god-na-kamchatke': '/api/images/s3/photos/laguna-expedition/novyj-god-na-kamchatke-cover.jpg',
-  'lagexp-obljot-avachinskoj-bukhty-i-avachinskogo-vulkana-timonovskie-istochniki': '/api/images/s3/photos/laguna-expedition/obljot-avachinskoj-bukhty-i-avachinskogo-vulkana-timonovskie-istochniki-cover.jpg',
-  'lagexp-obljot-vulkanov-vilyuchinskij-mutnovskij-i-gorelyj-vertoljotnaya-ekskursiya': '/api/images/s3/photos/laguna-expedition/obljot-vulkanov-vilyuchinskij-mutnovskij-i-gorelyj-vertoljotnaya-ekskursiya-cover.jpg',
-  'lagexp-pervyj-rassvet': '/api/images/s3/photos/laguna-expedition/pervyj-rassvet-cover.jpg',
-  'lagexp-pogruzhenie-v-kulturu-severa': '/api/images/s3/photos/laguna-expedition/pogruzhenie-v-kulturu-severa-cover.jpg',
-  'lagexp-siti-tur-tuda-gde-vstaet-solntse': '/api/images/s3/photos/laguna-expedition/siti-tur-tuda-gde-vstaet-solntse-cover.jpg',
-  'lagexp-vulkany-kamchatki-4-dnya': '/api/images/s3/photos/laguna-expedition/vulkany-kamchatki-4-dnya-cover.jpg',
-  'lagexp-vulkany-kamchatki-4-dnya-novogodnie-prazdniki': '/api/images/s3/photos/laguna-expedition/vulkany-kamchatki-4-dnya-novogodnie-prazdniki-cover.jpg',
-  'lagexp-zelenovskie-ozerki': '/api/images/s3/photos/laguna-expedition/zelenovskie-ozerki-cover.jpg',
-  'semejnyj-nedelnyj-tur': '/api/images/s3/photos/fishingkam/2025-01-09_114531_1.jpg',
-  'splav-bystraya': '/api/images/s3/photos/tours/bystraya-rafting/01-river-volcanoes.jpg',
-  'volcanoesland-dolina-geyzerov-kaldera-uzon': '/api/images/s3/photos/volcanoesland/dolina-geyzerov-kaldera-uzon-03.jpg',
-  'volcanoesland-kruiz-komandorskie-ostrova': '/api/images/s3/photos/volcanoesland/kruiz-komandorskie-ostrova-04.jpg',
-  'volcanoesland-kurilskoe-ozero-dolina-geyzerov-gorelyy-avacha': '/api/images/s3/photos/volcanoesland/kurilskoe-ozero-dolina-geyzerov-gorelyy-avacha-02.jpg',
-  'volcanoesland-ploskiy-tolbachik': '/api/images/s3/photos/volcanoesland/ploskiy-tolbachik-01.jpg',
-  'volcanoesland-treking-karymskiy-malyy-semyachik-nalychevo': '/api/images/s3/photos/volcanoesland/treking-karymskiy-malyy-semyachik-nalychevo-01.jpg',
-  'volcanoesland-treking-podnozhie-klyuchevskoy': '/api/images/s3/photos/volcanoesland/treking-podnozhie-klyuchevskoy-01.jpg',
-  'volcanoesland-treking-vokrug-ploskogo-tolbachika': '/api/images/s3/photos/volcanoesland/treking-vokrug-ploskogo-tolbachika-01.jpg',
-  'volcanoesland-voskhozhdenie-klyuchevskaya-sopka': '/api/images/s3/photos/volcanoesland/voskhozhdenie-klyuchevskaya-sopka-01.jpg',
-  'zaporozhets-kanyon-opasnyy-dachnye': '/api/images/s3/photos/zaporozhets/opasny-canyon-waterfall.jpg',
-  'zaporozhets-kurilskoe-ozero-3-dnya': '/api/images/s3/photos/zaporozhets/kurilskoe-bears-river.jpg',
-  'zaporozhets-kurilskoe-ozero-4-dnya': '/api/images/s3/photos/zaporozhets/kurilskoe-bears-river.jpg',
-  'zaporozhets-tolbachik-4-dnya': '/api/images/s3/photos/zaporozhets/tolbachik-plosky-view.jpg',
-  'zaporozhets-vulkan-gorelyy': '/api/images/s3/photos/zaporozhets/gorely-crater-lake.jpg',
-};
-
-function sitePath(src: string): string {
-  return src.replace(/^https:\/\/(?:www\.)?vedarai\.ru(?=\/)/, '').split(/[?#]/)[0];
-}
-
-/** Обложка тура для карточки посадочной: только просмотренная и та же, что сейчас в базе. */
-export function reviewedTourCover(slug: string | null | undefined, cover: string | null | undefined): string | null {
-  if (!slug || !cover) return null;
-  const known = REVIEWED_TOUR_COVERS[slug];
-  return known && sitePath(cover) === known ? known : null;
 }

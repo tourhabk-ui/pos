@@ -1,9 +1,12 @@
 'use client';
 
+import { TILES_MISSING_RU } from '@/lib/map/offline-map-words';
+import { watchTilesBack } from '@/lib/map/tiles-back';
 import { useEffect, useRef, useState } from 'react';
 import {
   type MapBaseLayer,
   type MapOverlayPoint,
+  PROTECTED_AREAS_COLOR,
   SCHEME_TILE_URL,
   RELIEF_TILE_URL,
   SATELLITE_TILE_URL,
@@ -11,6 +14,7 @@ import {
   baseLayerLeafletAttributionHtml,
   isNetworkOnline,
 } from '@/lib/map/map-layers';
+import type { ProtectedAreasData } from '@/lib/map/protected-areas';
 import type { Layer as LLayer, Map as LMap } from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 // markercluster 2 сложил базовые стили кластера в Default.css.
@@ -24,6 +28,7 @@ import { placeMarkerSvg } from '@/lib/map/place-marker-icons';
 // Цвета пинов — общая таблица (22.10): из неё же берёт цвет легенда
 // планировщика, и легенда показывает ровно тот цвет, каким нарисован пин.
 import { resolveMarkerColor } from '@/lib/map/marker-colors';
+import { handMark, onHandGesture, placesOnScreen, type MapAreaSource } from '@/lib/map/places-in-view';
 import { labelPinHtml, labelPinBox } from '@/lib/map/label-pin';
 import { fitDecision, fitPaddingTop, cornerRefitTop } from '@/lib/map/fit-when-sized';
 import { geolocationWatch } from '@/lib/geo/current-position';
@@ -78,6 +83,10 @@ interface LeafletMapProps {
    * снизу, и встаёт выше.
    */
   bottomInset?: number;
+  /** Положение словами называет сам экран — своя плашка «не определено» противоречила бы ему. */
+  positionNoteOutside?: boolean;
+  /** Подложка не пришла ни с одного источника (true) или снова есть (false): экран, чьи панели закрывают карту, говорит об этом у себя. */
+  onTilesMissing?: (missing: boolean) => void;
   /**
    * Панель вызывающего, лежащая поверх ВЕРХА карты (легенда планировщика на
    * телефоне). Подгонка вида под маркеры оставляет её нижний край над
@@ -140,6 +149,8 @@ interface LeafletMapProps {
    * что сейчас в mapRef).
    */
   onZoomHandle?: (handle: LeafletZoomHandle | null) => void;
+  /** Ручка нужна, а свои кнопки масштаба не нарисованы: остаются встроенные (карта без связи). */
+  builtInZoom?: boolean;
   /**
    * Кластеры в палитре «Океан» и без кластеров с зума 8 (/map v2, PR 2).
    * По умолчанию — прежний вид кластеров и прежний порог.
@@ -160,10 +171,12 @@ interface LeafletMapProps {
   closurePoints?: MapOverlayPoint[];
   /** Топ-16 МЧС поверх карты (/map v2, PR 3). */
   top16Points?: MapOverlayPoint[];
+  /** Границы заповедников и парков (#5038); тап мимо меток отдаёт `onMapClick`. */
+  protectedAreas?: ProtectedAreasData | null;
 }
 
 /** Ручка карты — та же форма, что у VedarMapHandle: масштаб для VedarZoomButtons и показ места. */
-export interface LeafletZoomHandle {
+export interface LeafletZoomHandle extends MapAreaSource {
   zoomIn(): void;
   zoomOut(): void;
   getZoom(): number;
@@ -253,6 +266,8 @@ export default function LeafletMap({
   attributionPosition,
   topInset = 0,
   bottomInset = 0,
+  positionNoteOutside = false,
+  onTilesMissing,
   fitClearOf,
   focus = null,
   onMarkerClick,
@@ -261,6 +276,7 @@ export default function LeafletMap({
   locationPriority = 'highAccuracy',
   autoPanDoneRef,
   onZoomHandle,
+  builtInZoom = false,
   clusterVariant = 'default',
   highlightMarkerId = null,
   onMarkerHover,
@@ -270,6 +286,7 @@ export default function LeafletMap({
   onQuakeClick,
   closurePoints,
   top16Points,
+  protectedAreas,
 }: LeafletMapProps) {
   const baseLayerRef = useRef<MapBaseLayer | undefined>(baseLayer);
   baseLayerRef.current = baseLayer;
@@ -278,6 +295,8 @@ export default function LeafletMap({
   const onQuakeClickRef = useRef(onQuakeClick);
   onQuakeClickRef.current = onQuakeClick;
   const tileLayerRef = useRef<unknown>(null);
+  /** Подложка пришла целиком: слой меняет и переключатель основы, поэтому ref. */
+  const tilesBackRef = useRef<(() => void) | null>(null);
   const overlaysDrawnRef = useRef<Array<{ remove: () => void }>>([]);
   const clusterVariantRef = useRef(clusterVariant);
   clusterVariantRef.current = clusterVariant;
@@ -295,26 +314,41 @@ export default function LeafletMap({
   zoomPropRef.current = zoom;
   const onZoomHandleRef = useRef(onZoomHandle);
   onZoomHandleRef.current = onZoomHandle;
-  const ownZoomButtons = onZoomHandle !== undefined;
+  const ownZoomButtons = onZoomHandle !== undefined && !builtInZoom;
+  const handMoveListenersRef = useRef(new Set<() => void>());
+  // Карту двинул человек: Leaflet в moveend этого не говорит, причина отмечается заранее.
+  const [hand] = useState(handMark);
   useEffect(() => {
     const report = onZoomHandleRef.current;
     if (!report) return;
     const handle: LeafletZoomHandle = {
-      zoomIn: () => { mapRef.current?.zoomIn(); },
-      zoomOut: () => { mapRef.current?.zoomOut(); },
+      zoomIn: () => { hand.mark(); mapRef.current?.zoomIn(); },
+      zoomOut: () => { hand.mark(); mapRef.current?.zoomOut(); },
       getZoom: () => mapRef.current?.getZoom() ?? zoomPropRef.current,
       onZoom: (cb) => {
         zoomListenersRef.current.add(cb);
         return () => { zoomListenersRef.current.delete(cb); };
       },
+      onHandMove: (cb) => {
+        handMoveListenersRef.current.add(cb);
+        return () => { handMoveListenersRef.current.delete(cb); };
+      },
+      placesInView: (places, cover) => {
+        const map = mapRef.current;
+        if (!map) return new Set();
+        return placesOnScreen(places, (lat, lng) => map.latLngToContainerPoint([lat, lng]), map.getContainer(), cover);
+      },
       centerOn: (lat, lng, minZoom) => {
+        hand.drop();
         focusMinZoomRef.current = minZoom;
         if (mapRef.current) applyFocusRef.current(mapRef.current, [[lat, lng]]);
         else pendingFocusRef.current = [[lat, lng]];
       },
     };
+    const container = containerRef.current;
+    const stopGestures = container ? onHandGesture(container, hand.mark) : null;
     report(handle);
-    return () => { report(null); };
+    return () => { stopGestures?.(); report(null); };
   }, []);
   const clusterRef = useRef<unknown>(null);
   /**
@@ -392,6 +426,8 @@ export default function LeafletMap({
    * Положения точек читаются сразу после fitBounds, поэтому с панелью
    * подгонка без анимации: анимированный зум отдал бы прежний вид.
    */
+  const onTilesMissingRef = useRef(onTilesMissing);
+  useEffect(() => { onTilesMissingRef.current = onTilesMissing; });
   const bottomInsetRef = useRef(bottomInset);
   useEffect(() => { bottomInsetRef.current = bottomInset; });
   const fitViewRef = useRef((map: LMap, points: [number, number][]) => {
@@ -492,6 +528,20 @@ export default function LeafletMap({
     let userLocationWatchId: number | null = null;
     // Tile error overlay — вынесен наверх чтобы cleanup мог его удалить
     let errorOverlay: HTMLDivElement | null = null;
+    // Связь вернулась или карта пересоздаётся: слова и тёмный фон сняты вместе.
+    const clearTilesMissing = () => {
+      if (!errorOverlay) return;
+      if (errorOverlay.parentElement) errorOverlay.parentElement.style.background = '';
+      errorOverlay.remove();
+      errorOverlay = null;
+      onTilesMissingRef.current?.(false);
+    };
+    let tileErrors = 0;
+    tilesBackRef.current = () => {
+      if (!errorOverlay) return;
+      tileErrors = 0;
+      clearTilesMissing();
+    };
     // ResizeObserver — вынесен наверх, чтобы cleanup его отключил
     let resizeObserver: ResizeObserver | null = null;
 
@@ -617,6 +667,13 @@ export default function LeafletMap({
         zoomListenersRef.current.forEach(cb => cb(z));
       });
 
+      map.on('dragstart', hand.mark);
+      map.on('movestart', hand.started);
+      map.on('moveend', () => {
+        if (!hand.ended()) return;
+        handMoveListenersRef.current.forEach(cb => cb());
+      });
+
       // Отступ верхних углов (topInset) ставит свой эффект ниже — он
       // переживает смену высоты чужой панели, а инициализация бежит раз.
 
@@ -644,7 +701,6 @@ export default function LeafletMap({
         'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
       ];
       let sourceIdx = 0;
-      let tileErrors = 0;
       const initialBase = baseLayerRef.current;
       const initialUrl =
         initialBase === 'relief' ? RELIEF_TILE_URL : TILE_URLS[0];
@@ -655,19 +711,25 @@ export default function LeafletMap({
       const tileLayer = L.tileLayer(initialUrl, {
         maxZoom: 17,
         attribution: initialAttrib,
-      }).addTo(map);
+      });
+      watchTilesBack(tileLayer, () => tilesBackRef.current?.());
+      tileLayer.addTo(map);
       tileLayerRef.current = tileLayer;
+      let sourceAnswered = false;
+      tileLayer.on('tileload', () => { sourceAnswered = true; });
       tileLayer.on('tileerror', () => {
         tileErrors++;
         if (tileErrors < 4) return;
-        // Есть ещё непробованный источник — молча переключаемся на него
-        if (sourceIdx < TILE_URLS.length - 1) {
+        // Есть ещё непробованный источник — молча переключаемся на него. Но не
+        // без связи и не с источника, от которого что-то пришло: смена адреса
+        // снимает все тайлы, и сохранённые в телефоне пропали бы с карты.
+        if (sourceIdx < TILE_URLS.length - 1 && !sourceAnswered && isNetworkOnline()) {
           sourceIdx++;
           tileErrors = 0;
           tileLayer.setUrl(TILE_URLS[sourceIdx]);
           return;
         }
-        // Все источники исчерпаны — оверлей о ТАЙЛАХ.
+        // Источники исчерпаны или менять их нельзя — оверлей о ТАЙЛАХ.
         //
         // Он говорит только о том, что знает сам: подложка не пришла, а
         // точки и линии рисуются не из неё. Про GPS здесь не сказано ни
@@ -686,16 +748,22 @@ export default function LeafletMap({
         console.error('[LeafletMap] init failed', { code: 'tile_unavailable' });
         if (!errorOverlay && containerRef.current) {
           errorOverlay = document.createElement('div');
+          // Плашка, а не пелена на всю карту (01.01): пелена закрывала на 82%
+          // те самые точки, линии и границы, про которые говорит «на месте».
+          // Чуть ниже середины: верх и низ карты заняты панелями экранов
+          // (легенда планера, приборы на маршруте), а в центре — «вы здесь».
+          errorOverlay.setAttribute('role', 'status');
+          errorOverlay.dataset.tilesMissing = '';
           errorOverlay.style.cssText =
-            'position:absolute;top:0;left:0;right:0;bottom:0;' +
-            'display:flex;align-items:center;justify-content:center;' +
-            'background:rgba(13,17,23,0.82);z-index:1000;border-radius:inherit;pointer-events:none;';
-          errorOverlay.innerHTML =
-            '<div style="text-align:center;padding:20px;color:#8b949e">' +
-            '<div style="font-size:13px;font-weight:700;color:#f0f6fc;margin-bottom:6px">Карта недоступна</div>' +
-            '<div style="font-size:12px;line-height:1.5">Подложка не загрузилась ни с одного источника.<br>Точки и линии маршрута остаются на месте — они не из тайлов.</div>' +
-            '</div>';
+            'position:absolute;left:12px;right:12px;top:calc(50% + 28px);margin:0 auto;width:fit-content;text-align:center;' +
+            'padding:4px 10px;border-radius:8px;font-size:12px;line-height:1.4;' +
+            'background:rgba(13,17,23,0.92);color:#f0f6fc;z-index:1000;pointer-events:none;';
+          errorOverlay.textContent = TILES_MISSING_RU;
+          onTilesMissingRef.current?.(true);
           containerRef.current.style.position = 'relative';
+          // Фон без тайлов — тёмный: на сером #ddd Leaflet стеклянные панели
+          // экранов не читались. Он ПОД точками и линиями, не поверх.
+          containerRef.current.style.background = '#2A3642';
           containerRef.current.appendChild(errorOverlay);
         }
       });
@@ -960,10 +1028,7 @@ export default function LeafletMap({
         resizeObserver.disconnect();
         resizeObserver = null;
       }
-      if (errorOverlay) {
-        errorOverlay.remove();
-        errorOverlay = null;
-      }
+      clearTilesMissing();
       if (mapRef.current) {
         // Запоминаем вид ДО разрушения — следующий прогон эффекта решит,
         // восстанавливать его (ремонт из-за маркеров) или взять из пропов
@@ -1291,7 +1356,9 @@ export default function LeafletMap({
         maxZoom: opts.maxZoom,
         ...(opts.maxNativeZoom ? { maxNativeZoom: opts.maxNativeZoom } : {}),
         attribution: attribution !== false ? opts.attributionHtml : '',
-      }).addTo(map);
+      });
+      watchTilesBack(nextLayer, () => tilesBackRef.current?.());
+      nextLayer.addTo(map);
       tileLayerRef.current = nextLayer;
 
       if (opts.isSatellite) {
@@ -1381,6 +1448,20 @@ export default function LeafletMap({
 
     const drawn: Array<{ remove: () => void }> = [];
 
+    if (protectedAreas) {
+      // Линия и заливка не ловят палец: тап по земле решает страница, тап по метке — метка.
+      // Светлая подложка под пунктиром: без тайлов фон чёрный, и один тёмно-зелёный на нём не виден.
+      drawn.push(L.geoJSON(protectedAreas as never, {
+        interactive: false,
+        style: { color: '#FFFFFF', weight: 4, opacity: 0.75, fill: false },
+      }).addTo(map));
+      const areas = L.geoJSON(protectedAreas as never, {
+        interactive: false,
+        style: { color: PROTECTED_AREAS_COLOR, weight: 1.5, dashArray: '6 4', fillColor: PROTECTED_AREAS_COLOR, fillOpacity: 0.08 },
+      }).addTo(map);
+      drawn.push(areas);
+    }
+
     for (const pt of closurePoints ?? []) {
       // Закрытый парк — янтарное кольцо, закрытое место — красный круг (#4807).
       const park = pt.closure === 'park';
@@ -1414,6 +1495,7 @@ export default function LeafletMap({
       const radius = Math.max(4, Math.min(16, ((q.magnitude ?? q.mag) || 3) * 2.2));
       const c = L.circleMarker([q.lat, q.lng], {
         pane: 'vedar-quakes-pane',
+        bubblingMouseEvents: false,
         radius,
         color: '#FFFFFF',
         weight: 1.5,
@@ -1425,7 +1507,7 @@ export default function LeafletMap({
     }
 
     overlaysDrawnRef.current = drawn;
-  }, [quakes, closurePoints, top16Points, mapEpoch]);
+  }, [quakes, closurePoints, top16Points, protectedAreas, mapEpoch]);
 
   return (
     // isolation: слои Leaflet (тайлы и маркеры — z-index 400 и 1000, углы
@@ -1436,7 +1518,7 @@ export default function LeafletMap({
     // поверх шапки сайта с кнопкой SOS (замер 22.10).
     <div style={{ height, position: 'relative', isolation: 'isolate' }} className={`overflow-hidden ${className}`}>
       <div ref={containerRef} style={{ height: '100%' }} />
-      {showUserLocation && geoDenied && !initFailed && (
+      {showUserLocation && geoDenied && !positionNoteOutside && !initFailed && (
         <div
           role="status"
           style={{

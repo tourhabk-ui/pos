@@ -144,7 +144,7 @@ describe('GET /api/routes/[id] — reviews + pdfUrl (объединение ка
 });
 
 describe('GET /api/routes/[id] — туры по маршруту знают признак группы (1342)', () => {
-  it('group_size_unlimited читается из тура и уходит в предложение; нет — FALSE', async () => {
+  it('group_size_unlimited читается на сервере и не уходит в публичный ответ', async () => {
     const offer = {
       tour_id: 77, tour_name: 'Курильское озеро, 3 дня', min_group_size: 1, max_group_size: 12,
       operator_id: 'p-77', operator_name: 'Андрей Запорожец', operator_verified: false, included: [],
@@ -158,8 +158,8 @@ describe('GET /api/routes/[id] — туры по маршруту знают п�
     // у туров без даты он меняется раз в сутки, поэтому признак сверяется по
     // номеру тура, а не по месту в списке.
     const byTour = Object.fromEntries(
-      json.data.offers.map((o: { tourId: number; groupSizeUnlimited: boolean }) => [o.tourId, o.groupSizeUnlimited]),
+      json.data.offers.map((o: { tourId: number; groupSizeUnlimited: boolean }) => [o.tourId, Object.keys(o).filter((k) => /group|participants|slots/i.test(k))]),
     );
-    expect(byTour).toEqual({ 77: true, 79: false });
+    expect(byTour).toEqual({ 77: [], 79: [] });
   });
 });

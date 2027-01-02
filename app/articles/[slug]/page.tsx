@@ -24,6 +24,7 @@ import { formatRecordDate, recordDateIso, webPageModifiedJsonLd } from '@/lib/se
 import { brandedTitle } from '@/lib/seo/title-fit';
 import { parseArticleMarkdown, faqFromBlocks } from '@/lib/articles/markdown';
 import { articleJsonLd } from '@/lib/articles/article-jsonld';
+import { articleHref } from '@/lib/articles/article-redirects';
 import { ArticleMarkdown } from '@/components/articles/ArticleMarkdown';
 import { ARTICLE_TOURS_AFTER_SECTION, loadArticleTours } from '@/lib/articles/article-tours';
 import { TopicTours } from '@/components/tours/TopicTours';
@@ -166,7 +167,7 @@ export default async function ArticlePage({ params }: Props) {
           )}
 
           {blocks ? (
-            <ArticleMarkdown blocks={blocks} inset={tours ? { afterSection: ARTICLE_TOURS_AFTER_SECTION, node: tours } : undefined} />
+            <ArticleMarkdown blocks={blocks} slug={article.slug} inset={tours ? { afterSection: ARTICLE_TOURS_AFTER_SECTION, node: tours } : undefined} />
           ) : paragraphs.length === 0 ? (
             // Текста нет — так и сказано. Пустая страница читалась бы как сбой.
             <p className="text-[var(--text-secondary)]">
@@ -215,7 +216,7 @@ export default async function ArticlePage({ params }: Props) {
               {next.map((a) => (
                 <li key={a.slug}>
                   <Link
-                    href={`/articles/${a.slug}`}
+                    href={articleHref(a.slug)}
                     className="ds-card block h-full p-4 transition-all duration-200 hover:bg-[var(--bg-hover)]"
                   >
                     {a.topic && (

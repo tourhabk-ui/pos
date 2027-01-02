@@ -13,11 +13,12 @@
  */
 
 import { searchTerms } from '@/lib/search/query-words';
-import { fuzzyMatchSql, normRu } from '@/lib/search/fuzzy';
-import { unstable_cache } from 'next/cache';
+import { everyWordSql, normRu } from '@/lib/search/fuzzy';
+import { unstable_cache } from '@/lib/cache/display-cache';
 import { z } from 'zod';
 import { query } from '@/lib/database';
 import { routeDurationDays } from '@/lib/routes/route-days';
+import { activityRouteCategories, activitySpellings } from '@/lib/tours/labels';
 import { lineGradeForList, type PassportGrade } from '@/lib/routes/passport';
 import { lineRankSql } from '@/lib/map/line-standard';
 import { shownPhotoSql } from '@/lib/images/origin';
@@ -388,6 +389,11 @@ export interface CatalogItem {
    */
   onRoute: boolean | null;
   /**
+   * Номер места в слое карты (`places.id`): слой собран по нему, а `id` выдачи
+   * у места — `places.ark_id`. null — не место.
+   */
+  placeId: string | null;
+  /**
    * Зона записи как она стоит в базе (kamchatka_routes.zone / places.zone):
    * одна из четырёх зон планировщика или метка района вне них
    * (`krai_koryak`, `kuril_north`…); null — не записана. Добавлено 22.10 для
@@ -446,8 +452,9 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
     // Строка целиком — в названии или описании, как раньше; плюс нечётко по
     // словам в названии (lib/search/fuzzy, 21.11): «дигерен» находит
     // «Дыгерен-Оленгендэ». Нечёткая ветка требует ВСЕ слова запроса.
-    const norms = searchTerms(q).map(normRu);
-    const fuzzy = norms.map((_, i) => fuzzyMatchSql('ark.title', `$${idx + 2 + i}`)).join(' AND ');
+    const terms = searchTerms(q);
+    const norms = terms.map(normRu);
+    const fuzzy = everyWordSql('ark.title', terms, idx + 2, "ark.location_type = 'volcano'");
     conditions.push(`(ark.title ILIKE $${idx} OR ark.description ILIKE $${idx + 1}${norms.length ? ` OR (${fuzzy})` : ''})`);
     params.push(`%${q}%`, `%${q}%`, ...norms);
     idx += 2 + norms.length;
@@ -468,9 +475,12 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
     idx++;
   }
   if (activity_type) {
-    conditions.push(`ark.activity_type = $${idx}`);
-    params.push(activity_type);
-    idx++;
+    // Занятие не записано — маршрут ищется по категории, как подписана его плитка.
+    conditions.push(`(ark.activity_type = ANY($${idx}::text[])
+      OR (ark.kind = 'route' AND NULLIF(btrim(ark.activity_type), '') IS NULL
+          AND ark.category = ANY($${idx + 1}::text[])))`);
+    params.push(activitySpellings(activity_type), activityRouteCategories(activity_type));
+    idx += 2;
   }
   if (hasCoords === 'true') {
     conditions.push(`ark.lat IS NOT NULL AND ark.lng IS NOT NULL`);
@@ -757,6 +767,9 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
             WHERE pp.ark_id = ark.id AND ${placeOnLiveRouteSql('pp.id')}
          ) END AS on_route,
          CASE WHEN ark.kind = 'place' THEN (
+           SELECT p_lay.id::text FROM places p_lay WHERE p_lay.ark_id = ark.id
+         ) END AS place_id,
+         CASE WHEN ark.kind = 'place' THEN (
            SELECT NULLIF(btrim(p_acc.access_info), '')
              FROM places p_acc
             WHERE p_acc.ark_id = ark.id
@@ -879,6 +892,7 @@ export async function queryCatalog(filters: CatalogFilters, internal: CatalogInt
           )
         : null,
       onRoute: r.on_route == null ? null : Boolean(r.on_route),
+      placeId: (r.place_id as string | null) ?? null,
       zone:    typeof r.zone === 'string' && r.zone.trim() !== '' ? r.zone.trim() : null,
       accessInfo: typeof r.access_info === 'string' && r.access_info.trim() !== '' ? r.access_info.trim() : null,
     };

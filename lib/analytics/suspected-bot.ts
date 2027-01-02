@@ -4,7 +4,7 @@
  * is_bot и is_self остаются как записаны. Признак считается по окну выборки плюс
  * сутки до него, чтобы повтор на границе окна не потерялся. ip_hash наружу не отдаётся.
  *
- * Три причины, видны в журнале (suspected_reason), в CSV остаётся прежний булев столбец:
+ * Четыре причины, видны в журнале (suspected_reason), в CSV остаётся прежний булев столбец:
  *   - empty — прежнее правило: пустой одностраничный заход (нет источника, нет
  *     предыдущей страницы, нет видимого времени, один просмотр) повторён с одного
  *     адреса за камчатские сутки не меньше SUSPECTED_MIN_REPEATS раз;
@@ -12,7 +12,9 @@
  *     разных визитах, даже если время на странице записано или предыдущая страница
  *     есть. Обновления страницы в одной вкладке — один визит, а не серия;
  *   - probe — адрес проверки, который вернул 404 (шаблон, лишний знак, известный
- *     проверочный путь). Обычный 404 живого посетителя сам по себе не метит.
+ *     проверочный путь). Обычный 404 живого посетителя сам по себе не метит;
+ *   - seo — визит пришёл из сервиса SEO-аналитики (SEO_TOOL_SUFFIXES, #4944).
+ *     Сильный признак человека эту причину не снимает.
  *
  * Сильный признак человека снимает все три и действует на весь визит, а не на одну его
  * строку: переход из поиска, ChatGPT или Дзена (адрес источника или метка ссылки),
@@ -22,6 +24,19 @@
  * Проверки команды по тем же меткам, что у зрителей ролика, отдельно не помечаются:
  * надёжного признака «это команда, а не зритель» в строке нет. Свой заход уже лежит в is_self.
  */
+
+/**
+ * Правило «живой турист» (#4944): одно на все отчёты о людях — Пульс, сводку
+ * суток в админке, дайджест в Telegram и вкладку «Люди» журнала. Не бот (сюда же
+ * аномалия по адресу: она ставит is_bot), не свой заход (владелец, а также
+ * админ или оператор с живой сессией — `staff-visit`), не подозрение на
+ * автоматику (серия, пустой повтор, проверка, SEO-сервис).
+ *
+ * Читается только поверх SUSPECTED_CTE: колонки suspected_bot в page_views нет,
+ * её считает запрос. До 31.12 Пульс и сводка брали лишь is_bot и is_self, а
+ * дайджест — ещё и подозрение: одна неделя «людей» давала три числа.
+ */
+export const LIVE_TOURIST = `(NOT is_bot AND NOT is_self AND NOT COALESCE(suspected_bot, FALSE))`;
 
 /** Столько повторов с одного адреса за сутки — уже серия, а не одиночный заход. */
 export const SUSPECTED_MIN_REPEATS = 3;
@@ -48,18 +63,46 @@ export const HUMAN_SOURCE_SUFFIXES = [
 /** Короткие метки ссылки без точки: utm_source=dzen, а не хост. */
 export const HUMAN_UTM_EXACT = ['dzen', 'yandex', 'google', 'bing', 'chatgpt', 'ya'] as const;
 
-export type SuspectReason = 'probe' | 'series' | 'empty';
+/**
+ * Сервисы SEO-аналитики (#4944). Переход оттуда — специалист, который смотрит
+ * сайт в отчёте о конкурентах, или проверка самого сервиса, но не турист.
+ * В выгрузке 31.12 шесть визитов из `keys.so` стояли среди людей. Метка — на
+ * весь визит, и сильный признак человека её не снимает: долгое чтение
+ * SEO-специалиста туристом его не делает.
+ */
+export const SEO_TOOL_SUFFIXES = [
+  'keys.so',
+  'serpstat.com',
+  'semrush.com',
+  'ahrefs.com',
+  'pr-cy.ru',
+  'be1.ru',
+  'megaindex.ru',
+  'spywords.ru',
+  'rush-analytics.ru',
+  'arsenkin.ru',
+  'xtool.ru',
+  'similarweb.com',
+  'seranking.com',
+  'sitechecker.pro',
+  'majestic.com',
+  'spyfu.com',
+] as const;
+
+export type SuspectReason = 'probe' | 'series' | 'empty' | 'seo';
 
 export const SUSPECT_REASON_LABEL: Record<SuspectReason, string> = {
   probe: 'проверочный адрес с ответом 404',
   series: 'серия повторов одной страницы с того же адреса',
   empty: 'пустой одностраничный заход, повторённый с того же адреса',
+  seo: 'переход из сервиса SEO-аналитики',
 };
 
 export const SUSPECT_REASON_SHORT: Record<SuspectReason, string> = {
   probe: 'проверка',
   series: 'серия',
   empty: 'пустой повтор',
+  seo: 'SEO-сервис',
 };
 
 /** Подпись причины для журнала. Неизвестная метка — null, а не выдуманный текст. */
@@ -147,9 +190,20 @@ function humanHostSql(hostExpr: string): string {
   return `EXISTS (SELECT 1 FROM unnest(ARRAY[${list}]::text[]) AS suf(s) WHERE ${hostExpr} = suf.s OR ${hostExpr} LIKE '%.' || suf.s)`;
 }
 
+function referrerHostSql(referrerExpr: string): string {
+  return `regexp_replace(substring(lower(COALESCE(${referrerExpr}, '')) from '^[a-z][a-z0-9+.-]*://([^/?#:]+)'), '^www\\.', '')`;
+}
+
 function humanReferrerSql(referrerExpr: string): string {
-  const host = `regexp_replace(substring(lower(COALESCE(${referrerExpr}, '')) from '^[a-z][a-z0-9+.-]*://([^/?#:]+)'), '^www\\.', '')`;
-  return humanHostSql(host);
+  return humanHostSql(referrerHostSql(referrerExpr));
+}
+
+/** Источник визита — сервис SEO-аналитики: по хосту ссылки или по метке ссылки. */
+function seoToolSql(referrerExpr: string, sourceExpr: string): string {
+  const list = SEO_TOOL_SUFFIXES.map(sqlLiteral).join(', ');
+  const match = (h: string) => `EXISTS (SELECT 1 FROM unnest(ARRAY[${list}]::text[]) AS seo(s) WHERE ${h} = seo.s OR ${h} LIKE '%.' || seo.s)`;
+  const mark = `regexp_replace(lower(btrim(COALESCE(${sourceExpr}, ''))), '^www\\.', '')`;
+  return `(${match(referrerHostSql(referrerExpr))} OR ${match(mark)})`;
 }
 
 /** Метка ссылки человека: короткое слово или хост из того же списка. */
@@ -160,32 +214,53 @@ function humanUtmSql(sourceExpr: string): string {
 }
 
 /**
- * CTE для журнала: строки окна [$1 часов] вместе с сутками до окна.
+ * CTE признака автоматики: строки окна вместе с сутками до него (повтор на
+ * границе окна не теряется). Начало окна — выражение SQL `fromExpr` (номер
+ * параметра или NOW() минус часы), порог повтора — номер параметра.
  * Колонки наружу: всё из page_views + suspected_bot + suspected_reason.
- * ip_hash наружу не отдаётся. $2 — SUSPECTED_MIN_REPEATS.
+ * ip_hash наружу не отдаётся. Порог — SUSPECTED_MIN_REPEATS.
+ * Признаки сессии (несколько страниц, источник, долгое чтение) копятся по
+ * суткам по Камчатке: строка видит свои сутки и все прежние сутки сессии, но
+ * не следующие. Вход из поиска или SEO-сервиса вчера действует и на сегодняшние
+ * страницы той же вкладки, а сегодняшние просмотры не меняют закрытое «вчера»,
+ * и оно одинаково во воронке, сводке и дайджесте (Bugbot на PR 4956).
+ * Рамка окна при ORDER BY — от начала до текущих суток включительно (RANGE, с
+ * равными), поэтому внутри суток сессия видна целиком.
+ * Конец окна `untilExpr` — для закрытого окна (вчера, прошлая дата): без него
+ * признаки сессии считались бы и по поздним просмотрам, и прошедший день
+ * менял бы свои числа задним числом (Bugbot на PR 4956).
  * Метка ссылки берётся через to_jsonb: колонки может не быть (миграция 1565), и запрос
  * обязан выполниться без неё — тогда метки просто нет.
  */
-export const SUSPECTED_CTE = `
+export function suspectedCte(fromExpr: string, thresholdParam: string, untilExpr?: string): string {
+  if (!/^\$\d+$/.test(thresholdParam)) throw new Error('порог автоматики — номер параметра');
+  return `
   WITH win AS (
     SELECT p.*,
            COALESCE(p.session_id, 'id:' || p.id::text) AS session_key,
            split_part(split_part(p.path, '?', 1), '#', 1) AS norm_path,
            (p.created_at AT TIME ZONE 'Asia/Kamchatka')::date AS kday,
            to_jsonb(p) ->> 'utm_source' AS link_mark,
-           COUNT(*) OVER (PARTITION BY COALESCE(p.session_id, 'id:' || p.id::text)) AS session_views,
+           COALESCE((to_jsonb(p) ->> 'via_offline_sos')::boolean, FALSE) AS offline_sos,
+           COUNT(*) OVER (
+             PARTITION BY COALESCE(p.session_id, 'id:' || p.id::text)
+             ORDER BY (p.created_at AT TIME ZONE 'Asia/Kamchatka')::date
+           ) AS session_views,
            COUNT(*) OVER (
              PARTITION BY COALESCE(p.session_id, 'id:' || p.id::text),
                           split_part(split_part(p.path, '?', 1), '#', 1)
+             ORDER BY (p.created_at AT TIME ZONE 'Asia/Kamchatka')::date
            ) AS session_same_path
       FROM page_views p
-     WHERE p.created_at >= NOW() - make_interval(hours => $1::int) - INTERVAL '24 hours'
+     WHERE p.created_at >= (${fromExpr}) - INTERVAL '24 hours'${untilExpr ? `
+       AND p.created_at < (${untilExpr})` : ''}
   ),
   marked AS (
     SELECT w.*,
            (w.session_views > w.session_same_path) AS multi_page,
-           BOOL_OR(${humanReferrerSql('w.referrer')} OR ${humanUtmSql('w.link_mark')}) OVER (PARTITION BY w.session_key) AS human_source,
-           COALESCE(MAX(w.dwell_ms) OVER (PARTITION BY w.session_key), 0) >= ${LONG_READ_MS} AS long_read
+           BOOL_OR(${humanReferrerSql('w.referrer')} OR ${humanUtmSql('w.link_mark')}) OVER (PARTITION BY w.session_key ORDER BY w.kday) AS human_source,
+           BOOL_OR(${seoToolSql('w.referrer', 'w.link_mark')}) OVER (PARTITION BY w.session_key ORDER BY w.kday) AS seo_source,
+           COALESCE(MAX(w.dwell_ms) OVER (PARTITION BY w.session_key ORDER BY w.kday), 0) >= ${LONG_READ_MS} AS long_read
       FROM win w
   ),
   flagged AS (
@@ -213,16 +288,29 @@ export const SUSPECTED_CTE = `
   ),
   judged AS (
     SELECT c.*,
-           ((c.empty_landing AND c.ip_hash IS NOT NULL AND c.address_empty_hits >= $2::int)
-             OR (c.series_candidate AND c.ip_hash IS NOT NULL AND c.series_hits >= $2::int)
-             OR c.probe_hit) AS suspected_bot,
+           ((c.empty_landing AND c.ip_hash IS NOT NULL AND c.address_empty_hits >= ${thresholdParam}::int)
+             OR (c.series_candidate AND c.ip_hash IS NOT NULL AND c.series_hits >= ${thresholdParam}::int)
+             OR c.probe_hit
+             OR (c.seo_source AND NOT c.is_bot AND NOT c.is_self)) AS suspected_bot,
            NULLIF(concat_ws('+',
              CASE WHEN c.probe_hit THEN 'probe' END,
-             CASE WHEN c.series_candidate AND c.ip_hash IS NOT NULL AND c.series_hits >= $2::int THEN 'series' END,
-             CASE WHEN c.empty_landing AND c.ip_hash IS NOT NULL AND c.address_empty_hits >= $2::int THEN 'empty' END
+             CASE WHEN c.seo_source AND NOT c.is_bot AND NOT c.is_self THEN 'seo' END,
+             CASE WHEN c.series_candidate AND c.ip_hash IS NOT NULL AND c.series_hits >= ${thresholdParam}::int THEN 'series' END,
+             CASE WHEN c.empty_landing AND c.ip_hash IS NOT NULL AND c.address_empty_hits >= ${thresholdParam}::int THEN 'empty' END
            ), '') AS suspected_reason
       FROM counted c
   )`;
+}
+
+/**
+ * Имя последнего шага suspectedCte: строки окна с признаком автоматики.
+ * Читатель вне этого файла пишет `FROM ${SUSPECTED_ROWS}` — CTE объявлен здесь,
+ * и перепись схемы (lib/db/schema-coverage) не принимает его за таблицу.
+ */
+export const SUSPECTED_ROWS = 'judged';
+
+/** CTE журнала: окно — последние $1 часов, порог повтора — $2. */
+export const SUSPECTED_CTE = suspectedCte('NOW() - make_interval(hours => $1::int)', '$2');
 
 /**
  * Колонки строки журнала, посчитанные из page_views. Алиасов time_utc и
@@ -250,7 +338,7 @@ const J_SHAPED = `
 export const EXPORT_SQL = `${SUSPECTED_CTE},
   j AS (
     ${SHAPED},
-         created_at, utm_source, utm_medium, utm_campaign, target_step, suspected_bot
+         created_at, utm_source, utm_medium, utm_campaign, target_step, suspected_bot, offline_sos
       FROM judged
      WHERE created_at >= NOW() - make_interval(hours => $1::int)
   ),
@@ -262,7 +350,7 @@ export const EXPORT_SQL = `${SUSPECTED_CTE},
   )
   SELECT ${J_SHAPED},
          j.utm_source, j.utm_medium, j.utm_campaign, j.target_step,
-         g.visit_target, j.suspected_bot
+         g.visit_target, j.suspected_bot, j.offline_sos
     FROM j LEFT JOIN goals g ON g.session_id = j.session_id
    ORDER BY j.created_at
    LIMIT $3`;
@@ -283,7 +371,7 @@ export const EXPORT_SQL_NO_UTM = `${SUSPECTED_CTE}
 export type VisitLogTab = 'people' | 'suspected' | 'ai' | 'search' | 'self';
 
 const TAB_WHERE: Record<VisitLogTab, string> = {
-  people: `NOT is_self AND NOT is_bot AND NOT suspected_bot`,
+  people: LIVE_TOURIST,
   suspected: `NOT is_self AND (suspected_bot OR anomaly_bot)`,
   ai: `NOT is_self AND is_bot AND ua_family = ANY ($4::text[])`,
   search: `NOT is_self AND NOT suspected_bot AND (is_bot OR anomaly_bot) AND (ua_family IS NULL OR NOT (ua_family = ANY ($4::text[])))`,
@@ -336,7 +424,7 @@ export function visitLogSql(tab: VisitLogTab, utmOnly: boolean, nfOnly: boolean,
 
 /** Счётчики вкладок. $1 часы, $2 порог, $3 семейства ИИ. */
 export const VISIT_LOG_COUNTS_SQL = `${SUSPECTED_CTE}
-  SELECT COUNT(*) FILTER (WHERE NOT is_self AND NOT is_bot AND NOT suspected_bot)::int AS people,
+  SELECT COUNT(*) FILTER (WHERE ${LIVE_TOURIST})::int AS people,
          COUNT(*) FILTER (WHERE NOT is_self AND (suspected_bot OR anomaly_bot))::int AS suspected,
          COUNT(*) FILTER (WHERE NOT is_self AND is_bot AND ua_family = ANY ($3::text[]))::int AS ai,
          COUNT(*) FILTER (WHERE NOT is_self AND NOT suspected_bot AND (is_bot OR anomaly_bot) AND (ua_family IS NULL OR NOT (ua_family = ANY ($3::text[]))))::int AS search,
@@ -358,6 +446,6 @@ export const VISITS_IN_PERIOD_SQL = `${SUSPECTED_CTE}
          COUNT(*) FILTER (WHERE NOT human AND NOT is_self)::int                        AS robot_views,
          COUNT(*) FILTER (WHERE is_self)::int                                          AS own_views
     FROM (SELECT visitor_hash, dwell_ms, is_self,
-                 (NOT is_bot AND NOT is_self AND NOT COALESCE(suspected_bot, FALSE)) AS human
+                 ${LIVE_TOURIST} AS human
             FROM judged
            WHERE created_at >= $3::timestamptz AND created_at < $4::timestamptz) v`;

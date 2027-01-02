@@ -44,7 +44,8 @@ import { applyOverviewLandCover, overviewOceanId, type OverviewLandCoverMap } fr
 import { ON_ROUTE_FILTER } from '@/lib/places/on-route';
 import { maplibreWorkerUrl } from '@/lib/map/maplibre-worker';
 import { placeMarkerSvg, PLACE_MARKER_SIZE } from '@/lib/map/place-marker-icons';
-import { placeKindFilterExpr } from '@/lib/map/place-filter';
+import { placeLayerFilterExpr } from '@/lib/map/place-filter';
+import { handMark, onHandGesture, placesOnScreen, type MapAreaSource } from '@/lib/map/places-in-view';
 import {
   PLACE_CLUSTER_CIRCLE_LAYER,
   PLACE_CLUSTER_COUNT_LAYER,
@@ -56,6 +57,7 @@ import {
   PLACE_HOVER_SOURCE,
   PLACE_HOVER_LAYER,
   filterPlaceCollection,
+  isFilteredPlaceLayer,
   isPlaceCollection,
   placeClusterLayers,
   placeHoverLayers,
@@ -73,8 +75,13 @@ import {
   MCHS_CLOSURES_LAYER_ID,
   MCHS_TOP16_SOURCE_ID,
   MCHS_TOP16_LAYER_ID,
+  PROTECTED_AREAS_SOURCE_ID,
+  PROTECTED_AREAS_FILL_ID,
+  PROTECTED_AREAS_LINE_ID,
+  PROTECTED_AREAS_COLOR,
   isNetworkOnline,
 } from '@/lib/map/map-layers';
+import type { ProtectedAreasData } from '@/lib/map/protected-areas';
 import { placeIconColors, placeIconResolver, rasterizePlaceIcon } from '@/lib/map/place-icon-raster';
 import type { MapUnavailableReason } from '@/components/map/MapFallbackNotice';
 import { Minus, Plus } from 'lucide-react';
@@ -86,6 +93,7 @@ import { Minus, Plus } from 'lucide-react';
  * своя карта была картинкой, а не картой.
  */
 import 'maplibre-gl/dist/maplibre-gl.css';
+import { MapStatusNote } from '@/components/map/MapStatusNote';
 import { geolocationWatch } from '@/lib/geo/current-position';
 
 export interface VedarMapLine {
@@ -148,6 +156,10 @@ interface VedarMapProps {
   zoom?: number;
   lines?: VedarMapLine[];
   showUserLocation?: boolean;
+  /** Сколько низа карты закрыто экраном вокруг, px: над ним встаёт «Своё положение не определено». */
+  bottomInset?: number;
+  /** Положение словами называет сам экран — своя плашка «не определено» противоречила бы ему. */
+  positionNoteOutside?: boolean;
   height?: string;
   /**
    * Отчёт карты о себе — наружу, в дополнение к собственному оверлею.
@@ -240,6 +252,8 @@ interface VedarMapProps {
    * базовый слой и на все подложенные соседей, включая ещё не загруженные.
    */
   placesFilter?: string | null;
+  /** Только эти места, по `id` слоя (#4941); складывается с `placesFilter`. Список держать стабильным (useMemo). */
+  placesOnly?: readonly string[] | null;
   /**
    * Показывать ли слой мест платформы (у своего района и у соседей). По
    * умолчанию — да: прежние потребители карты этого поля не знают. Полевой
@@ -265,6 +279,8 @@ interface VedarMapProps {
   closurePoints?: MapOverlayPoint[];
   /** Слой Топ-16 МЧС поверх карты. */
   top16Points?: MapOverlayPoint[];
+  /** Границы заповедников и парков (#5038); тап мимо мест отдаёт `onMapClick`. */
+  protectedAreas?: ProtectedAreasData | null;
   /**
    * Только /map: за краем обзорного пакета фон цвета воды, под океаном —
    * суша без прямых краёв в кадре зума 4. На рельефе закрыта заливка тайлов
@@ -274,7 +290,7 @@ interface VedarMapProps {
   overviewEdges?: boolean;
 }
 
-export interface VedarMapHandle {
+export interface VedarMapHandle extends MapAreaSource {
   zoomIn(): void;
   zoomOut(): void;
   /** Текущий зум карты — для числа рядом с кнопками (владелец 05.09). */
@@ -302,7 +318,7 @@ export interface VedarMapHandle {
  * (закрывала маркер на плотном зуме), но подстрока безопасна и без нужды
  * менять её на префикс.
  */
-function applyPlacesFilter(map: MLMap, filter: string | null | undefined): void {
+function applyPlacesFilter(map: MLMap, filter: string | null | undefined, only: readonly string[] | null): void {
   const layers = map.getStyle()?.layers ?? [];
   const onRoute = filter === ON_ROUTE_FILTER;
   // «С маршрутом» (29.09) — не род места, а признак из слоя: `on_route`
@@ -311,11 +327,9 @@ function applyPlacesFilter(map: MLMap, filter: string | null | undefined): void 
   // идут с самого нижнего зума, а обзорные точки не рисуются вовсе.
   // Чип — набор родов (lib/map/place-filter): «Леса и парки» — это и
   // природные парки, и заповедники, а не только `forest` (14.10).
-  const expr = onRoute
-    ? ['==', ['get', 'on_route'], true]
-    : filter ? placeKindFilterExpr(filter) : null;
+  const expr = placeLayerFilterExpr(filter, only);
   for (const l of layers) {
-    if (!l.id.includes('vedar-place')) continue;
+    if (!isFilteredPlaceLayer(l.id)) continue;
     const isDots = l.id.startsWith('vedar-places-dots');
     try {
       map.setFilter(l.id, (isDots && onRoute ? ['boolean', false] : expr) as never);
@@ -344,15 +358,18 @@ function applyPlacesVisibility(map: MLMap, visible: boolean): void {
   }
 }
 
+/** Пометка движения, которое человек заказал кнопкой или нажатием: у жеста её ставит сама MapLibre (`originalEvent`). */
+const BY_HAND = { byHand: true } as const;
+
 /**
  * Одна ручка на оба места, где стоят кнопки: на самой карте и в приборном
  * ряду снаружи. Второй объект с теми же методами разошёлся бы при следующей
  * правке (§12 — про три экрана и три правила).
  */
-function handleFor(map: MLMap): VedarMapHandle {
+export function handleFor(map: MLMap): VedarMapHandle {
   return {
-    zoomIn: () => map.zoomIn(),
-    zoomOut: () => map.zoomOut(),
+    zoomIn: () => map.zoomIn(undefined, BY_HAND),
+    zoomOut: () => map.zoomOut(undefined, BY_HAND),
     getZoom: () => map.getZoom(),
     onZoom: (cb) => {
       const tick = () => cb(map.getZoom());
@@ -370,6 +387,17 @@ function handleFor(map: MLMap): VedarMapHandle {
       map.on('moveend', tick);
       return () => { map.off('moveend', tick); };
     },
+    onHandMove: (cb) => {
+      const hand = handMark();
+      const stopGestures = onHandGesture(map.getContainer(), hand.mark);
+      const tick = (e: { originalEvent?: unknown; byHand?: boolean }) => {
+        if (hand.ended() || Boolean(e.originalEvent) || e.byHand === true) cb();
+      };
+      map.on('movestart', hand.started);
+      map.on('moveend', tick);
+      return () => { stopGestures(); map.off('movestart', hand.started); map.off('moveend', tick); };
+    },
+    placesInView: (places, cover) => placesOnScreen(places, (lat, lng) => map.project([lng, lat]), map.getContainer(), cover),
     fitLine: (coordinates) => {
       if (coordinates.length < 2) return;
       let west = Infinity; let south = Infinity; let east = -Infinity; let north = -Infinity;
@@ -673,6 +701,8 @@ export default function VedarMap({
   lines = [],
   points = [],
   showUserLocation = false,
+  bottomInset = 0,
+  positionNoteOutside = false,
   height = '100%',
   onDiagnostic,
   onUnavailable,
@@ -688,6 +718,7 @@ export default function VedarMap({
   onQuakeClick,
   pin = null,
   placesFilter = null,
+  placesOnly = null,
   placesVisible = true,
   onControls,
   clusterPlaces = false,
@@ -697,6 +728,7 @@ export default function VedarMap({
   onSatelliteError,
   closurePoints,
   top16Points,
+  protectedAreas,
   overviewEdges = false,
 }: VedarMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -712,6 +744,8 @@ export default function VedarMap({
   quakesRef.current = quakes;
   const placesFilterRef = useRef(placesFilter);
   placesFilterRef.current = placesFilter;
+  const placesOnlyRef = useRef(placesOnly);
+  placesOnlyRef.current = placesOnly;
   const placesVisibleRef = useRef(placesVisible);
   placesVisibleRef.current = placesVisible;
   const placesFilterNowRef = useRef(placesFilter);
@@ -907,7 +941,7 @@ export default function VedarMap({
             const [clng, clat] = clusterHit.geometry.coordinates as [number, number];
             clusterSrc?.getClusterExpansionZoom(clusterId)
               .then((z) => {
-                if (mapRef.current === map) map.easeTo({ center: [clng, clat], zoom: Math.max(z, map.getZoom() + 1), duration: 500 });
+                if (mapRef.current === map) map.easeTo({ center: [clng, clat], zoom: Math.max(z, map.getZoom() + 1), duration: 500 }, BY_HAND);
               })
               .catch((err: unknown) => {
                 console.error('[VedarMap] зум раскрытия кластера не получен:', err instanceof Error ? err.message : String(err));
@@ -1239,8 +1273,8 @@ export default function VedarMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready) return;
-    applyPlacesFilter(map, placesFilter);
-  }, [ready, placesFilter]);
+    applyPlacesFilter(map, placesFilter, placesOnly);
+  }, [ready, placesFilter, placesOnly]);
 
   // Видимость мест — отдельным эффектом по той же причине: тумблер «Места»
   // обязан сработать сразу, а не со следующим перемещением карты.
@@ -1261,7 +1295,7 @@ export default function VedarMap({
     const install = (data: PlaceCollection) => {
       if (cancelled || !mapRef.current) return;
       placesDataRef.current = data;
-      const filtered = filterPlaceCollection(data, placesFilterNowRef.current);
+      const filtered = filterPlaceCollection(data, placesFilterNowRef.current, placesOnlyRef.current);
       try {
         const existing = map.getSource(PLACE_CLUSTER_SOURCE) as GeoJSONSource | undefined;
         if (existing) {
@@ -1323,7 +1357,7 @@ export default function VedarMap({
     if (!clusterPlaces || !map || !ready || !clusterDataReady) return;
     const data = placesDataRef.current;
     const src = map.getSource(PLACE_CLUSTER_SOURCE) as GeoJSONSource | undefined;
-    if (data && src) src.setData(filterPlaceCollection(data, placesFilter) as never);
+    if (data && src) src.setData(filterPlaceCollection(data, placesFilter, placesOnly) as never);
     // Ниже зума 8 места рисует источник кластеров: обзорные точки и значки
     // стиля (значки «С маршрутом» идут с нижнего зума) там прячем.
     for (const l of map.getStyle()?.layers ?? []) {
@@ -1368,7 +1402,7 @@ export default function VedarMap({
       map.off('moveend', reapply);
       map.off('sourcedata', reapply);
     };
-  }, [clusterPlaces, ready, clusterDataReady, placesFilter, placesVisible]);
+  }, [clusterPlaces, ready, clusterDataReady, placesFilter, placesOnly, placesVisible]);
 
   // ── Подсветка места при наведении (десктоп) ─────────────────────────────
   // Кольцо — отдельный источник из одной точки: карта не перерисовывает
@@ -1571,6 +1605,7 @@ export default function VedarMap({
             l.id.startsWith('vedar-places') ||
             l.id.startsWith('vedar-cluster') ||
             l.id === QUAKES_LAYER ||
+            l.id === PROTECTED_AREAS_FILL_ID ||
             l.id === MCHS_CLOSURES_LAYER_ID ||
             l.id === MCHS_TOP16_LAYER_ID ||
             l.id === PLACE_HOVER_LAYER,
@@ -1611,6 +1646,37 @@ export default function VedarMap({
       map.off('sourcedata', keepSatClean);
     };
   }, [ready, baseLayer]);
+
+  // ── Границы заповедников и парков (#5038) ───────────────────────────────
+  // Под местами и подписями: граница — фон решения «куда идти», а не метка.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    try {
+      const src = map.getSource(PROTECTED_AREAS_SOURCE_ID) as GeoJSONSource | undefined;
+      const fc = protectedAreas ?? { type: 'FeatureCollection', features: [] };
+      if (src) { src.setData(fc as never); return; }
+      if (!protectedAreas) return;
+      map.addSource(PROTECTED_AREAS_SOURCE_ID, { type: 'geojson', data: fc as never });
+      const before = (map.getStyle()?.layers ?? []).find((l) =>
+        l.type === 'symbol' || l.id.startsWith('vedar-places') || l.id.startsWith('vedar-cluster')
+        || l.id === MCHS_CLOSURES_LAYER_ID || l.id === MCHS_TOP16_LAYER_ID || l.id === QUAKES_LAYER)?.id;
+      map.addLayer({
+        id: PROTECTED_AREAS_FILL_ID, type: 'fill', source: PROTECTED_AREAS_SOURCE_ID,
+        paint: { 'fill-color': PROTECTED_AREAS_COLOR, 'fill-opacity': 0.08 },
+      }, before);
+      map.addLayer({
+        id: PROTECTED_AREAS_LINE_ID, type: 'line', source: PROTECTED_AREAS_SOURCE_ID,
+        layout: { 'line-join': 'round' },
+        paint: {
+          'line-color': PROTECTED_AREAS_COLOR,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 4, 1, 9, 2],
+          'line-dasharray': [3, 2],
+          'line-opacity': 0.9,
+        },
+      }, before);
+    } catch { /* стиль ещё не готов */ }
+  }, [ready, protectedAreas]);
 
   // ── Оверлеи поверх карты: МЧС-закрытия и Топ-16 МЧС (/map v2, PR 3) ─────
   useEffect(() => {
@@ -1792,7 +1858,7 @@ export default function VedarMap({
             // Сосед мог принести свой слой мест — фильтр действующий на
             // экране применяется сразу, а не только со следующей сменой
             // фильтра (владелец 06.09, «нет точек мест»).
-            applyPlacesFilter(map, placesFilterRef.current);
+            applyPlacesFilter(map, placesFilterRef.current, placesOnlyRef.current);
             applyPlacesVisibility(map, placesVisibleRef.current);
           } catch (err) {
             // Не молчим: район, который не подложился, — это «не смог», а не
@@ -1991,10 +2057,10 @@ export default function VedarMap({
           style={{
             position: 'absolute', left: 12, right: 12, top: 12, zIndex: 5,
             padding: '8px 12px', borderRadius: 10,
-            background: 'rgba(13,17,23,0.9)', color: '#fff', fontSize: 11,
+            background: 'rgba(13,17,23,0.9)', color: '#fff', fontSize: 12,
             lineHeight: 1.4,
           }}>
-          {mapError ?? diag}
+          <MapStatusNote diag={mapError ?? diag ?? ''} isOffline={false} />
           {/* Имя файла пакета — чтобы отчёт из поля называл, ЧТО не пришло,
               а не только что «не пришло». Один взгляд вместо переписки. */}
           {!mapError && diag && (
@@ -2004,10 +2070,10 @@ export default function VedarMap({
           )}
         </div>
       )}
-      {showUserLocation && geoDenied && (
+      {showUserLocation && geoDenied && !positionNoteOutside && (
         <div role="status"
           style={{
-            position: 'absolute', left: 12, right: 12, bottom: 12, zIndex: 5,
+            position: 'absolute', left: 12, right: 12, bottom: 12 + bottomInset, zIndex: 5, pointerEvents: 'none',
             padding: '8px 12px', borderRadius: 10, textAlign: 'center',
             background: 'rgba(13,17,23,0.85)', color: '#fff', fontSize: 12,
           }}>

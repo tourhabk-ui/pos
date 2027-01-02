@@ -103,7 +103,7 @@ export default function PlaceCatalogCard({ route, eager = false }: { route: Rout
             <h2 className="text-[17px] font-semibold leading-[1.25] text-[var(--text-primary)]">{route.title}</h2>
             <p className="mt-1 text-sm text-[var(--text-secondary)] tabular-nums">
               {label}
-              {km != null && <> · {km} км {anchorLabel}</>}
+              {km != null && <> · {km.toLocaleString('ru-RU')} км {anchorLabel}</>}
             </p>
             {closed && (
               <span

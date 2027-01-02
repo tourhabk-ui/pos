@@ -124,6 +124,19 @@ export function shortDateOutcome(
   return groupOverSeats(facts, { tourId: 0, participants: a.participants, remaining: a.remaining, hasSchedule: true }) ? 'request' : 'refuse';
 }
 
+/** Та же запись для публичного ответа агенту — без числа мест и предела группы. */
+export function publicGroupOverSeats(g: GroupOverSeats): Omit<GroupOverSeats, 'seats_on_date' | 'tour_max'> {
+  const { seats_on_date: _seats, tour_max: _max, ...rest } = g;
+  return rest;
+}
+
+export function publicGroupOverSeatsLine(g: GroupOverSeats): string {
+  const seats = g.seats_origin === SLOTS_ORIGIN_PLATFORM
+    ? `на дату ${VEDAR_SEATS_TAG} (дату открыл Ведар)`
+    : g.seats_on_date === null ? 'расписания у тура в системе нет' : 'на эту дату по календарю мест на всю группу не хватает';
+  return `${seats}, а в группе ${g.participants} чел.`;
+}
+
 /** Строка о местах в ответе и в заявке оператору. */
 export function groupOverSeatsLine(g: GroupOverSeats): string {
   const seats = g.seats_origin === SLOTS_ORIGIN_PLATFORM

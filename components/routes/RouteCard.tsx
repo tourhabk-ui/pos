@@ -52,6 +52,11 @@ export interface RouteItem {
   distanceNote?: string | null;
   elevationGainM?: number | null;
   durationHours?: number | null;
+  /**
+   * Карточка страницы вида (без `kind`) — о маршруте: вместо слова «Место» —
+   * сложность, длина, набор и время, той же строкой, что в каталоге (01.01).
+   */
+  pathFigures?: boolean;
   bestMonths?: number[] | null;
   offerCount?: number;
   topOperatorName?: string;
@@ -96,7 +101,7 @@ function pluralTours(n: number) {
 }
 
 import PlaceCard from './PlaceCard';
-import RoutePathCard from './RoutePathCard';
+import RoutePathCard, { RouteCardFacts } from './RoutePathCard';
 import TourCard from './TourCard';
 
 export default function RouteCard({ route, eager = false, compactNoPhoto = false }: { route: RouteItem; eager?: boolean; compactNoPhoto?: boolean }) {
@@ -177,7 +182,9 @@ function LegacyCard({ route }: { route: RouteItem }) {
         <RouteTourPriceLine price={route.tourPrice} />
 
         <div className="flex items-center justify-between">
-          {isTourOrRoute ? (
+          {route.pathFigures ? (
+            <RouteCardFacts route={route} />
+          ) : isTourOrRoute ? (
             <span className="text-xs text-[var(--text-secondary)] flex items-center gap-1">
               {route.durationDays != null && <>{route.durationDays} {route.durationDays === 1 ? 'день' : route.durationDays < 5 ? 'дня' : 'дней'}</>}
               {route.durationDays != null && route.difficulty && <span className="mx-1">·</span>}
@@ -192,7 +199,7 @@ function LegacyCard({ route }: { route: RouteItem }) {
               {route.topOperatorName ?? 'Место'}
             </span>
           )}
-          {route.lat != null && (
+          {route.lat != null && !route.pathFigures && (
             <MapPin className="w-3 h-3 text-[var(--text-muted)]" />
           )}
         </div>

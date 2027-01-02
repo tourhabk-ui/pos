@@ -42,6 +42,9 @@ function Code({ code }: { code: string | null }) {
 }
 
 const ROW = 'grid grid-cols-[minmax(0,1fr)_88px_88px] items-center gap-2';
+/** Столбец уже назван «Вулкан»: слово в строке съедало место у самого имени. */
+const shortName = (name: string) => name.replace(/^вулкан\s+/i, '');
+
 const LINE = { borderColor: 'rgba(255,255,255,0.08)' };
 
 export function DeskVolcanoBoard({ volcanoes }: { volcanoes: Svodka['volcanoes'] }) {
@@ -78,12 +81,14 @@ export function DeskVolcanoBoard({ volcanoes }: { volcanoes: Svodka['volcanoes']
             <span className="sr-only">. </span>
           </div>
           {volcanoes.items.slice(0, 5).map((v, i, arr) => (
-            <div role="row" key={v.name} className={`${ROW} py-3 ${i < arr.length - 1 ? 'border-b' : ''}`} style={LINE}>
-              <span role="cell" className="flex min-w-0 flex-col gap-0.5">
-                <span className="truncate font-playfair text-lg font-semibold">{v.name}<span className="sr-only">, </span></span>
+            <div role="row" key={v.name} className={`${ROW} gap-y-1 py-3 ${i < arr.length - 1 ? 'border-b' : ''}`} style={LINE}>
+              {/* На телефоне и в узкой панели (1024–1279 px) имя занимает всю строку, коды — под ним в своих
+                  столбцах: рядом с ними имени оставалось 64–126 px. */}
+              <span role="cell" className="col-span-3 flex min-w-0 flex-col gap-0.5 sm:col-span-1 lg:col-span-3 xl:col-span-1">
+                <span className="break-words font-playfair text-lg font-semibold">{shortName(v.name)}<span className="sr-only">, </span></span>
                 {v.ashKm != null && <span className="fx-dark-muted text-xs">пепел до {v.ashKm} км<span className="sr-only">, </span></span>}
               </span>
-              <span role="cell"><span className="sr-only">пепел: </span><Code code={v.ashCode} /><span className="sr-only">; </span></span>
+              <span role="cell" className="col-start-2 sm:col-start-auto lg:col-start-2 xl:col-start-auto"><span className="sr-only">пепел: </span><Code code={v.ashCode} /><span className="sr-only">; </span></span>
               <span role="cell"><span className="sr-only">КФ ЕГС: </span><Code code={v.tremorCode} /><span className="sr-only">. </span></span>
             </div>
           ))}

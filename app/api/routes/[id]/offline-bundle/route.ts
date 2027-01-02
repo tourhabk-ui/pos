@@ -1,9 +1,10 @@
 import { query } from '@/lib/database';
 import { lonToTile, latToTile, TILE_HOST } from '@/lib/offline/tiles';
 import { planCorridor, estimateTilesMb, CORRIDOR_ZOOMS, type TrackPoint } from '@/lib/offline/route-corridor';
+import { extractTrackpoints } from '@/lib/routes/track';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { alertLineIsTitleSql } from '@/lib/safety/alert-line';
-import { OFFLINE_BUNDLE_WAYPOINTS_SQL, offlineBundleWaypoints } from '@/lib/offline/bundle-sql';
+import { OFFLINE_BUNDLE_ROUTE_SQL, OFFLINE_BUNDLE_WAYPOINTS_SQL, offlineBundleWaypoints } from '@/lib/offline/bundle-sql';
 
 // AUTH: Public — данные маршрута публичные, тайлы публичные
 export const dynamic = 'force-dynamic';
@@ -31,19 +32,17 @@ function tilesForBbox(n: number, s: number, e: number, w: number): string[] {
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/i.test(id)) {
-    return Response.json({ error: 'Invalid ID' }, { status: 400 });
+    return Response.json({ error: 'номер маршрута записан неверно' }, { status: 400 });
   }
 
-  const [routeRes, wpRes, alertRes] = await Promise.all([
-    query(
-      `SELECT id, title, description, lat, lng, difficulty, distance_km,
-              elevation_gain_m, duration_hours, season, hazards, equipment,
-              mchs_registration_required, mchs_phone, park_name, geometry
-       FROM kamchatka_routes WHERE id = $1 AND (is_visible = TRUE OR is_visible IS NULL)`,
-      [id],
-    ),
+  // Сначала сама строка: в адресе номер карточки, а точки и предупреждения
+  // привязаны к номеру строки (lib/offline/bundle-sql.ts).
+  const routeRes = await query(OFFLINE_BUNDLE_ROUTE_SQL, [id.toLowerCase()]);
+  const rowId = (routeRes.rows[0]?.id as string | undefined) ?? id;
+
+  const [wpRes, alertRes] = await Promise.all([
     // Точки — с расстоянием до медпомощи у места (lib/offline/bundle-sql.ts).
-    query(OFFLINE_BUNDLE_WAYPOINTS_SQL, [id]),
+    query(OFFLINE_BUNDLE_WAYPOINTS_SQL, [rowId]),
     // Действующие предупреждения по точкам маршрута.
     //
     // До этого офлайн-пакет нёс карту, трек, снаряжение и телефон МЧС — но
@@ -65,7 +64,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
           AND ea.expires_at > ${UTC_WALL_NOW_SQL}
         ORDER BY ea.severity DESC
         LIMIT 20`,
-      [id],
+      [rowId],
     ),
   ]);
 
@@ -89,7 +88,12 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     r = arkRes.rows[0];
   }
 
-  if (!r) return Response.json({ error: 'Not found' }, { status: 404 });
+  if (!r) return Response.json({ error: 'маршрут не найден' }, { status: 404 });
+
+  const track: TrackPoint[] = extractTrackpoints(
+    r.geometry as Parameters<typeof extractTrackpoints>[0],
+    r.payload as Record<string, unknown> | null,
+  ).map((p): TrackPoint => [p.lat, p.lng]);
 
   const lats: number[] = [];
   const lngs: number[] = [];
@@ -100,7 +104,11 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     lngs.push(Number(wp.lng));
   }
 
-  if (lats.length === 0) return Response.json({ error: 'No coordinates' }, { status: 422 });
+  // Линия есть, а точек нет — рамка по линии, а не отказ.
+  if (lats.length === 0 && track.length >= 2) {
+    for (const [la, ln] of track) { lats.push(la); lngs.push(ln); }
+  }
+  if (lats.length === 0) return Response.json({ error: 'нет ни линии, ни точек с координатами' }, { status: 422 });
 
   const bbox = {
     north: Math.max(...lats) + PAD_LAT,
@@ -121,16 +129,6 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
    * Коридор решает всё три: вчетверо меньше веса, детализация до 15 зума и
    * отказ, названный вслух.
    */
-  const geo = r.geometry as { coordinates?: unknown } | null;
-  const track: TrackPoint[] = Array.isArray(geo?.coordinates)
-    ? (geo.coordinates as unknown[]).flatMap((c): TrackPoint[] => {
-        if (!Array.isArray(c) || c.length < 2) return [];
-        const lng = Number(c[0]);
-        const lat = Number(c[1]);
-        return Number.isFinite(lat) && Number.isFinite(lng) ? [[lat, lng]] : [];
-      })
-    : [];
-
   const corridor = track.length >= 2 ? planCorridor(track) : null;
 
   // Рамка маршрута по линии И точкам, без полей (24.09): по ней экран выбирает
@@ -149,7 +147,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 
   return Response.json({
     route: {
-      id: r.id, title: r.title, description: r.description,
+      // Под тем номером, под которым просили: им телефон подписывает
+      // сохранённую карту и факты маршрута.
+      id, title: r.title, description: r.description,
       lat: r.lat, lng: r.lng, difficulty: r.difficulty,
       distance_km: r.distance_km, elevation_gain_m: r.elevation_gain_m,
       duration_hours: r.duration_hours, season: r.season,

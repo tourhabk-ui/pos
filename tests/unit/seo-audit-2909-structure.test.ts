@@ -141,7 +141,10 @@ describe('Н1: карточки несут текст в HTML', () => {
     expect(page).toMatch(/loadPlaceDetail\(arkId, \{ countView: false \}\)/);
     // tripster и sutochnoLodging — серверные блоки (loadPlaceTripsterBlock,
     // loadPlaceSutochnoBlock), не клиентский догруз.
-    expect(page).toMatch(/<PlaceDetailClient id=\{arkId\} slug=\{canonicalId\} initialPlace=\{initialPlace\}( ownHeading=\{[^}]+\})?( landingHeading=\{[^}]+\})?( closure=\{[^}]+\})?( leadAnswer=\{leadAnswer\})?( mapNote=\{mapNote\})?( mapRef=\{canonicalId\})?( tripster=\{tripster\})?( sutochnoLodging=\{sutochnoLodging\})?( video=\{video\})?( noTours=\{noToursBlock\})?>/);
+    expect(page).toMatch(/<PlaceDetailClient id=\{arkId\} slug=\{canonicalId\} initialPlace=\{initialPlace\}( ownHeading=\{[^}]+\})?( landingHeading=\{[^}]+\})?( closure=\{[^}]+\})?( leadAnswer=\{leadAnswer\})?( mapNote=\{mapNote\})?( mapRef=\{canonicalId\})?( tripster=\{tripsterFollowsArticleTours\(landing \? landingTours\?\.length : 0\) \? null : tripster\})?( sutochnoLodging=\{sutochnoLodging\})?( video=\{video\})?( noTours=\{noToursBlock\})?>/);
+    // #4991: если в тексте места есть туры Ведара, серверный блок Tripster идёт
+    // сразу после них; в карточку он тогда не передаётся, чтобы не было дубля.
+    expect(page).toMatch(/afterTours=\{tripsterFollowsArticleTours\(landingTours\?\.length\) && tripster\s*\? <PlaceTripsterExcursions data=\{tripster\} embedded \/>\s*: undefined\}/);
     const client = code('app/places/[id]/_PlaceDetailClient.tsx');
     for (const c of ['PlaceHero', 'PlaceDescription', 'PlaceFacts', 'PlaceRoutes']) {
       expect(client, `${c} снова только на клиенте`).not.toMatch(new RegExp(`const ${c}\\s+= dynamic\\([^\\n]*ssr: false`));

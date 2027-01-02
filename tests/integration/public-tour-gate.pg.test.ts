@@ -258,6 +258,8 @@ withPg('витрина туров: снятый тур не в плане и н�
   it('каталог и его сводка после снятия второго канона: те же два живых тура', async () => {
     const { queryMarketplaceTours, queryCatalogSummary, MarketplaceToursQuerySchema } = await import('@/lib/search/tour-search');
     const r = await queryMarketplaceTours(MarketplaceToursQuerySchema.parse({ limit: 100 }));
+    // Запрос с «сопкой» исполняется на настоящей схеме: тип тура — часть условия (01.01.2027).
+    expect((await queryMarketplaceTours(MarketplaceToursQuerySchema.parse({ limit: 100, search: 'небывалая сопка' }))).total).toBe(0);
     expect(r.tours.filter((t) => t.operator_id === OPERATOR.id).map((t) => String(t.id)).sort()).toEqual(live());
     const s = await queryCatalogSummary();
     const ours = s.byActivity.filter((b) => b.activity_type.startsWith('w2pt_')).map((b) => b.activity_type).sort();
@@ -615,6 +617,21 @@ withPg('витрина туров: снятый тур не в плане и н�
     const evening = firstOfferDay() > await day(0);
     expect(got[d]).toBe(evening ? null : await day(0));
 
+    // Дни поездки в каталоге (01.01.2027): та же занятость, одним запросом на витрину.
+    const { loadToursForTrip } = await import('@/lib/tours/trip-dates');
+    const trip = async (from: number, to: number) => {
+      const r = await loadToursForTrip({ from: await day(from), to: await day(to) });
+      if (r.state !== 'ok') throw new Error('туры на дни поездки не прочитаны');
+      return r.tours;
+    };
+    const wide = await trip(1, 9);
+    expect(wide[a]).toBe(await day(5));          // +1 отменена, +2 удалена, +3 занята
+    expect(b in wide).toBe(false);               // календарь есть, дат в эти дни нет
+    expect(wide[c]).toBeNull();                  // календаря нет — дату подтвердит оператор
+    expect(a in await trip(1, 3)).toBe(false);
+    expect(wide[id.live]).toBeNull();
+    for (const gone of hidden()) expect(gone in wide).toBe(false);
+
     // Каталог сайта судит «даты есть» тем же условием.
     const { hasAvailabilitySql } = await import('@/lib/search/tour-search');
     const has = (await pool.query<{ id: string; h: boolean }>(
@@ -841,10 +858,12 @@ withPg('витрина туров: снятый тур не в плане и н�
         const res = await month.GET(new NextRequest(`http://localhost/api/availability?month=${d.slice(0, 7)}&activity=vseats_store`));
         const body = await res.json() as { days: Array<{ date: string; freeSlots: number | null }> };
         expect(res.status, JSON.stringify(body)).toBe(200);
-        return body.days.find((x) => x.date === d)?.freeSlots;
+        const found = body.days.find((x) => x.date === d);
+        if (found) expect(found).not.toHaveProperty('freeSlots');
+        return found ? found.date : undefined;
       };
-      expect(await monthDay(d2)).toBeNull();
-      expect(await monthDay(d4)).toBe(5);
+      expect(await monthDay(d2)).toBe(d2);
+      expect(await monthDay(d4)).toBe(d4);
       const dayRoute = await import('@/app/api/availability/day/route');
       const dayTour = async (d: string) => {
         const res = await dayRoute.GET(new NextRequest(`http://localhost/api/availability/day?date=${d}&activity=vseats_store`));
@@ -852,8 +871,10 @@ withPg('витрина туров: снятый тур не в плане и н�
         expect(res.status, JSON.stringify(body)).toBe(200);
         return body.tours.find((t) => String(t.tourId) === tour);
       };
-      expect(await dayTour(d2)).toMatchObject({ availableSlots: null, bookedSlots: null, freeSlots: null, maxParticipants: 6, vedarSeats: { tag: VEDAR_SEATS_TAG, dateNote: VEDAR_SEATS_DATE_TEXT } });
-      expect(await dayTour(d4)).toMatchObject({ availableSlots: 5, freeSlots: 5, vedarSeats: null });
+      expect(await dayTour(d2)).toMatchObject({ availabilityLevel: null, vedarSeats: { tag: VEDAR_SEATS_TAG, dateNote: VEDAR_SEATS_DATE_TEXT } });
+      for (const k of ['availableSlots','bookedSlots','freeSlots','maxParticipants','minParticipants']) expect(await dayTour(d2)).not.toHaveProperty(k);
+      expect(await dayTour(d4)).toMatchObject({ availabilityLevel: 'many', vedarSeats: null });
+      for (const k of ['availableSlots','bookedSlots','freeSlots','maxParticipants','minParticipants']) expect(await dayTour(d4)).not.toHaveProperty(k);
       // Форма заявки: в ней дату можно сменить, и дата Ведара тура приходит и в день оператора.
       expect((await dayTour(d2))!.bookingVedarSeats).toEqual({ dateNote: VEDAR_SEATS_DATE_TEXT, dates: [d2] });
       expect((await dayTour(d4))!.bookingVedarSeats).toEqual({ dateNote: VEDAR_SEATS_DATE_TEXT, dates: [d2] });
@@ -864,8 +885,10 @@ withPg('витрина туров: снятый тур не в плане и н�
       const abody = await ares.json() as { data: { availability: Array<{ date: string; spotsLeft: number | null; seatsNote?: string }> } };
       expect(ares.status, JSON.stringify(abody)).toBe(200);
       const at = new Map(abody.data.availability.map((a) => [a.date, a]));
-      expect(at.get(d2)).toMatchObject({ spotsLeft: null, seatsNote: VEDAR_SEATS_TAG });
-      expect(at.get(d4)).toMatchObject({ spotsLeft: 6 });
+      expect(at.get(d2)).toMatchObject({ seatsNote: VEDAR_SEATS_TAG });
+      expect(at.get(d2)).not.toHaveProperty('spotsLeft');
+      expect(at.get(d4)).toBeDefined();
+      expect(at.get(d4)).not.toHaveProperty('spotsLeft');
       expect(at.get(d4)!.seatsNote).toBeUndefined();
 
       // Поиск туров агента-партнёра.
@@ -1475,26 +1498,14 @@ withPg('витрина туров: снятый тур не в плане и н�
       expect(headIds(await cmp({ tours: `${tourIds[6]}, ${tourIds[0]}` }))).toEqual([tourIds[6], tourIds[0]]);
       expect(headIds(await cmp({ tours: `${tourIds[0]}, ${tourIds[6]}` }))).toEqual([tourIds[0], tourIds[6]]);
 
-      // Итог за людей — тем же расчётом и на ту же дату, что первая строка
-      // get_tour_availability с people; ступень цены делает его не равным
-      // base_price × 2.
-      const avail = await executeKuzmichTool('get_tour_availability', { tour: tourIds[4], people: '2' });
-      const firstSlot = /^- \d\d\.\d\d \((\d{4}-\d{2}-\d{2})\): [^\n]*итого за 2 чел\.: ([^\n]+ ₽)$/m.exec(avail);
-      expect(firstSlot, avail).not.toBeNull();
-      const { longDay } = await import('@/lib/tours/request-window');
+      // Число людей сравнение не учитывает (02.01.2027): итог на компанию и
+      // «мест хватит на N чел.» в ответе сравнения не называются — итог на
+      // компанию считает форма заявки и get_tour_availability.
       const priced = await cmp({ tours: `${tourIds[4]}, ${tourIds[0]}`, criteria: 'цена', people: '2' });
-      expect(priced).toContain(`- ID${tourIds[4]}: итого за 2 чел.: ${firstSlot![2]} — на ${longDay(firstSlot![1])} (первая дата, где мест хватит на 2 чел.)`);
-      const base4 = Number((await pool.query<{ p: string }>(`SELECT base_price::text AS p FROM operator_tours WHERE id::text = $1`, [tourIds[4]])).rows[0].p);
-      expect(firstSlot![2]).not.toBe(`${(base4 * 2).toLocaleString('ru-RU')} ₽`);
-      // Тур без календаря — на первую дату заявки, и это названо.
-      expect(priced).toMatch(new RegExp(`- ID${tourIds[0]}: итого за 2 чел\\.: 4\u00a0000 ₽ — на [^(]+\\(первая дата для заявки; расписания нет\\)`));
-      // Ревью 29.10: дата на группу — первая, где мест хватит на ВСЕХ. У Беты
-      // одна дата на 6 мест: семерым её нет, и итог на неё не считается.
+      expect(priced).toContain('Число людей сравнение не учитывает');
+      expect(priced).not.toMatch(/итого за \d+ чел|мест хватит|Цена за \d+ чел/);
       const seven = await cmp({ tours: `${tourIds[4]}, ${tourIds[0]}`, criteria: 'ближайшая дата, цена', people: '7' });
-      expect(seven).toContain(`- ID${tourIds[4]}: в пределах года нет даты, где мест хватит на 7 чел.`);
-      expect(seven).toContain(`- ID${tourIds[4]}: итог не посчитан: в пределах года нет даты, где мест хватит на 7 чел.`);
-      expect(seven).not.toMatch(new RegExp(`- ID${tourIds[4]}: [^\\n]*свободно 6`));
-      // Чего итог не включает — без «трансферы не включены»: у части туров он в цене.
+      expect(seven).not.toMatch(/\d+ чел\.|мест хватит|свободно \d/);
       expect(priced).not.toMatch(/трансфер/i);
 
       // «Не записано» вместо нуля и выдумки; проверка оператора — из partners.
@@ -1511,10 +1522,12 @@ withPg('витрина туров: снятый тур не в плане и н�
       expect(facts).not.toMatch(/лучш|дешевл|дороже|рекоменд|рейтинг|балл/i);
 
       // Витрина: черновик и удалённый не сравниваются и названы словами соседей.
-      const gate = await cmp({ tours: `${tourIds[0]}, ${id.unpublished}, ${id.deleted}, ${tourIds[3]}` });
-      expect(headIds(gate)).toEqual([tourIds[0], tourIds[3]]);
-      for (const h of [id.unpublished, id.deleted]) expect(gate).toContain(`Тур по запросу "${h}" не найден среди активных — в сравнение не взят.`);
-      expect(gate).not.toMatch(/W2PT тур (unpublished|deleted)/);
+      for (const h of [id.unpublished, id.deleted]) {
+        const gate = await cmp({ tours: `${tourIds[0]}, ${h}, ${tourIds[3]}` });
+        expect(headIds(gate)).toEqual([tourIds[0], tourIds[3]]);
+        expect(gate).toContain(`Тур по запросу "${h}" не найден среди активных — в сравнение не взят.`);
+        expect(gate).not.toMatch(/W2PT тур (unpublished|deleted)/);
+      }
       expect(await cmp({ tours: `${tourIds[0]}, ${id.inactive}` })).toMatch(/^Сравнивать нечего: на витрине из названных остался один тур/);
 
       // Неоднозначное имя — сравнения нет, номера туров разных компаний.
@@ -1532,9 +1545,15 @@ withPg('витрина туров: снятый тур не в плане и н�
       expect(dup).toContain(`один и тот же тур ID${tourIds[0]}; в сравнении он один раз.`);
       expect(dup).toMatch(/^Сравнивать нечего/);
 
-      // MCP — тот же исполнитель и тот же текст.
+      // MCP — тот же исполнитель и тот же текст; в чате строкой больше — адрес страницы (#5021).
       const chatText = await cmp({ tours: `${tourIds[6]}, ${tourIds[0]}`, criteria: 'отмена, оператор' });
-      expect(await cmp({ tours: `${tourIds[6]}, ${tourIds[0]}`, criteria: 'отмена, оператор' }, 'mcp')).toBe(chatText);
+      expect(await cmp({ tours: `${tourIds[6]}, ${tourIds[0]}`, criteria: 'отмена, оператор' }, 'mcp'))
+        .toBe(chatText.replace(/\nЭта же таблица на сайте[^\n]*/, ''));
+      expect(chatText).toContain(`/catalog/compare?ids=${tourIds[6]},${tourIds[0]}`);
+      // Снимки страницы сравнения — тем же шлюзом.
+      const { loadComparePhotos } = await import('@/lib/tours/compare-load');
+      await pool.query(`UPDATE operator_tours SET tour_image = '/images/x.jpg' WHERE id::text = ANY($1::text[])`, [[tourIds[0], id.unpublished]]);
+      expect([...await loadComparePhotos([Number(tourIds[0]), Number(id.unpublished)])]).toEqual([[Number(tourIds[0]), '/images/x.jpg']]);
     } finally {
       vi.useRealTimers();
       await pool.query(`DELETE FROM tour_availability WHERE operator_tour_id::text = ANY($1::text[])`, [[tourIds[4], farId]]);

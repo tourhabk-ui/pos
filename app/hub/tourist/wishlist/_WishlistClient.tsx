@@ -8,6 +8,8 @@ import { Heart, Loader2, ExternalLink, Mountain } from 'lucide-react';
 import { useApiFetch } from '@/hooks/use-api-fetch';
 import { WISHLIST_TYPE_LABELS, wishlistHref, isWishlistType } from '@/lib/wishlist/contract';
 import { photoSrc } from '@/lib/images/variant';
+import { CompareToggle } from '@/components/tours/CompareToggle';
+import { CompareBar } from '@/components/tours/CompareBar';
 
 interface WishlistItem {
   id: string;
@@ -201,6 +203,10 @@ export default function WishlistClient({ anyRole = false }: { anyRole?: boolean 
                       Добавлено: {new Date(item.created_at).toLocaleDateString('ru-RU')}
                     </p>
 
+                    {item.item_type === 'tour' && detail && /^\d+$/.test(item.item_id) && (
+                      <CompareToggle tourId={Number(item.item_id)} hint={false} className="mt-auto" />
+                    )}
+
                     <div className="flex gap-2 mt-auto">
                       <Link
                         href={href}
@@ -228,6 +234,7 @@ export default function WishlistClient({ anyRole = false }: { anyRole?: boolean 
           </div>
         )}
       </div>
+      <CompareBar />
     </Protected>
   );
 }

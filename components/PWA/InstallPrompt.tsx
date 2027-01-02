@@ -164,7 +164,7 @@ export function InstallPrompt() {
           <p className="text-sm text-[var(--text-secondary)] mt-1">
             {iosTip && !deferredPrompt
               ? 'Чтобы открыть офлайн как приложение: нажмите «Поделиться» внизу Safari, затем «На экран Домой».'
-              : 'Установите приложение для офлайн-доступа к маршрутам и SOS.'}
+              : 'Маршруты и SOS будут открываться без связи. А постом о Камчатке можно будет поделиться прямо в Ведар: Кузьмич подскажет, где это.'}
           </p>
           <div className="flex gap-2 mt-3">
             {deferredPrompt && (

@@ -7,7 +7,7 @@
  * Обвязка — как у сквозной приёмки планера (planner-calendar-days-ui):
  * навигация и динамические куски подменены, ответы API — заглушкой fetch.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import React from 'react';
 
@@ -34,7 +34,11 @@ vi.mock('framer-motion', async (importOriginal) => {
 });
 
 import { PlannerClient } from '@/app/planner/_PlannerClient';
+import { loadDayDragKit } from '@/components/planner/day-drag-kit';
 import { tripFactsOf, tripRequestLines } from '@/lib/planner/trip-request-lines';
+
+// Перетаскивание дней грузится отдельно (planner-lazy-weight): здесь — заранее.
+beforeAll(async () => { await loadDayDragKit(); });
 
 const ARRIVAL = '2030-07-10';
 const day = (n: number, type: string, title: string, extra: Record<string, unknown> = {}) => ({

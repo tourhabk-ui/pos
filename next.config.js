@@ -280,6 +280,23 @@ const nextConfig = {
 
   webpack: (config, { isServer, dev }) => {
     config.resolve.fallback = { fs: false, net: false, tls: false };
+    if (!isServer) {
+      // Исправление React #418 при повторной гидрации после приостановки.
+      const path = require('path');
+      const loaderPath = path.join(__dirname, 'scripts', 'react-hydration-loader.js');
+      const target = /[\\/]next[\\/]dist[\\/]compiled[\\/]react-dom[\\/]cjs[\\/]react-dom-(client|profiling)\.(development|production|profiling)\.js$/;
+      const dir = path.join(path.dirname(require.resolve('next/package.json', { paths: [__dirname] })), 'dist', 'compiled', 'react-dom', 'cjs');
+      const file = path.join(dir, dev ? 'react-dom-client.development.js' : 'react-dom-client.production.js');
+      if (!target.test(file) || !require('fs').existsSync(file)) {
+        throw new Error('Cannot apply the React hydration patch: React DOM target file not found: ' + file);
+      }
+      require(loaderPath).patchReactHydration(require('fs').readFileSync(file, 'utf8'));
+      config.module.rules.push({
+        test: target,
+        enforce: 'pre',
+        use: [loaderPath]
+      });
+    }
     // Общие части сайта — из макета, а не из чужой страницы: иначе каждая
     // страница тянет скрипты главной (scripts/next-shared-chunks-plugin.js).
     if (!isServer && !dev) config.plugins.push(new (require('./scripts/next-shared-chunks-plugin').SharedChunksPlugin)());
@@ -402,6 +419,9 @@ const nextConfig = {
       // 1547) отдавала 404 без редиректа с 12.12. Живая страница восхождения —
       // /routes/voshozhdenie-na-avachinskij-vulkan. 301, как просил Сыщик.
       { source: '/routes/vulkan-avachinskiy-a6d00a8e', destination: '/routes/voshozhdenie-na-avachinskij-vulkan', statusCode: 301 },
+      // Сыщик 01.01.2027: статья и посадочная отвечают на один вопрос о сезоне.
+      // Google не принял canonical от статьи, поэтому постоянный редирект.
+      { source: '/articles/kogda-luchshe-ehat-na-kamchatku', destination: '/kogda-ehat-na-kamchatku', statusCode: 301 },
       // Журнал просмотров 19–21.11.2026: /vulkan-mutnovskij-zakryt отдавал 404.
       // Текст «Мутновский закрыт» — апгрейд карточки /places/vulkan-mutnovskij
       // (slug посадочной не является публичным адресом).

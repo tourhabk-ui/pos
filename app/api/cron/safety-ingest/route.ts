@@ -15,6 +15,7 @@ import { pruneRejectedGenres, type PruneResult } from '@/lib/services/safety/ale
 import { capDatedWarnings, type DatedCapResult } from '@/lib/services/safety/dated-warning-cap';
 import { holdParkClosures, type ParkHoldResult } from '@/lib/services/safety/park-closure-hold';
 import { parkClosureKinds } from '@/lib/services/safety/park-season';
+import { kraiAvalancheKeys } from '@/lib/services/safety/avalanche-notices';
 import { ALERT_LINE_WITH_QUAKE_DEPTH_SQL } from '@/lib/safety/quake-depth';
 import { applyParkReopenings, markParkStatusUnknown, type ParkReopeningResult, type ParkStatusUnknownResult } from '@/lib/services/safety/park-reopening';
 import { bindParkRouteOpenings, parkRouteOpeningsReport, type ParkRouteOpeningBindResult } from '@/lib/services/safety/park-route-opening';
@@ -367,6 +368,7 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
     // Закрытия парков (#3487, #3607) — до транзакции: отказ чтения даёт
     // пустые списки (все красные), а не обрыв пересчёта.
     const closures = await parkClosureKinds(query);
+    const avalanches = await kraiAvalancheKeys(query);
     const r = await transaction(async (client) => {
     await client.query(`SET LOCAL statement_timeout = ${RT_STATUS_STATEMENT_TIMEOUT_MS}`);
     await client.query(`SET LOCAL lock_timeout = ${RT_STATUS_LOCK_TIMEOUT_MS}`);
@@ -412,6 +414,9 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
                     AND cardinality(COALESCE(ea.affected_parks, '{}')) > 0
                THEN array_to_string(ARRAY(SELECT DISTINCT p FROM unnest(ea.affected_parks) AS p ORDER BY p), ',')
           END AS park_set,
+          -- Одно лавинное объявление по краю в разных словах (#5108): ключ —
+          -- его даты (kraiAvalancheKey, lib/safety/feed-filter).
+          av.key AS avalanche_key,
           COALESCE(ea.last_published_at, ea.created_at) AS published
         FROM location_real_time_status lrs
         LEFT JOIN agent_route_knowledge ark ON ark.id = lrs.agent_route_id
@@ -419,6 +424,7 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
           ON ea.expires_at > ${UTC_WALL_NOW_SQL}
           AND (${ALERT_MATCH_SQL})
         LEFT JOIN unnest($4::text[], $5::text[]) AS hz(id, phrase) ON hz.id = ea.id::text
+        LEFT JOIN unnest($6::text[], $7::text[]) AS av(id, key) ON av.id = ea.id::text
       ),
       dedup AS (
         -- DISTINCT: RSS-перепубликации одного предупреждения (разные guid,
@@ -438,6 +444,8 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
           SELECT t.*,
                  CASE WHEN t.park_set IS NOT NULL
                       THEN 'park:' || t.park_set || '|' || t.severity || '|' || t.zonal || '|' || t.mountain_ban || '|' || t.park_unknown || '|' || t.park_season
+                      WHEN t.avalanche_key IS NOT NULL
+                      THEN 'avalanche:' || t.avalanche_key || '|' || t.severity || '|' || t.zonal || '|' || t.mountain_ban
                       ELSE 'title:' || t.title
                  END AS dedup_key
             FROM (
@@ -592,7 +600,7 @@ async function updateRealTimeStatus(): Promise<{ updated: number; error?: string
         updated_at = NOW()
       FROM decided
       WHERE decided.lrs_id = lrs.id
-    `, [VOLCANO_STALE_DAYS, KFEGS_MAX_AGE_DAYS + 1, closures.seasonal, closures.hazardIds, closures.hazardPhrases]);
+    `, [VOLCANO_STALE_DAYS, KFEGS_MAX_AGE_DAYS + 1, closures.seasonal, closures.hazardIds, closures.hazardPhrases, avalanches.ids, avalanches.keys]);
     });
     // Safety Decision Ledger (925): одно событие на прогон (с 30.12 — не чаще раза в час), не на алерт — сам
     // SQL агрегатный (array_agg/MAX(severity) по CTE), per-alert разбивка

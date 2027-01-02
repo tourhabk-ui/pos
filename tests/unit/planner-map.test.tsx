@@ -66,7 +66,7 @@
  *   — смена ширины экрана (matchMedia change) меняет правило легенды
  *     у незаменяемого дня без перезагрузки.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor, within, act } from '@testing-library/react';
 import React from 'react';
 import type { MapMarker } from '@/components/shared/leaflet-types';
@@ -92,6 +92,7 @@ vi.mock('@/hooks/useMyReferralCode', () => ({ useMyReferralCode: () => null }));
 vi.mock('@/lib/funnel/beacon', () => ({ funnelBeacon: vi.fn() }));
 
 import { PlannerClient } from '@/app/planner/_PlannerClient';
+import { loadDayDragKit } from '@/components/planner/day-drag-kit';
 import {
   PlannerMapOverlay, MAP_TEXT, editActionText, editFailedText, emptyKindsText, byDefaultText, emptyText,
   partialText, truncatedText,
@@ -99,6 +100,9 @@ import {
 import { resolveMarkerColor } from '@/lib/map/marker-colors';
 import { plannerLegend } from '@/lib/planner/map-markers';
 import { NO_ZONE_PIN, ZONE_PIN } from '@/lib/planner/zone-style';
+
+// Перетаскивание дней грузится отдельно (planner-lazy-weight): здесь — заранее.
+beforeAll(async () => { await loadDayDragKit(); });
 
 /** Каталог: по маршруту в каждой из четырёх зон и один без зоны. */
 const CATALOG = [

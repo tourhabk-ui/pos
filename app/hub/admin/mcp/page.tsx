@@ -35,6 +35,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plug, RefreshCw, AlertTriangle, ChevronDown } from 'lucide-react';
 import JournalExport, { type ExportFile } from '@/components/admin/JournalExport';
+import AgentClients from './_AgentClients';
 import McpDayBreakdown, { type BreakdownRequest } from './_McpDayBreakdown';
 
 interface ToolRow {
@@ -218,6 +219,8 @@ export default function AdminMcpPage() {
       </p>
 
       <JournalExport files={EXPORT_FILES} note={EXPORT_NOTE} />
+
+      <AgentClients />
 
       {loading && (
         <div className="ds-skeleton h-24 rounded-lg" />

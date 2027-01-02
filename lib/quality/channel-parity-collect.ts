@@ -16,7 +16,7 @@ import { catalogAvailability, tourDays } from '@/lib/tours/catalog-availability'
 import { HOME_ALERTS_LIMIT } from '@/lib/home/radar-summary';
 import { volcanoStem } from '@/lib/services/safety/volcano-match';
 import {
-  SEATS_BY_VEDAR, TOUR_FIELDS, VOLCANO_FIELDS, contractParams, diffFields, emptyTour, emptyVolcano,
+  SEATS_AVAILABLE, SEATS_BY_VEDAR, TOUR_FIELDS, sameSeats, VOLCANO_FIELDS, contractParams, diffFields, emptyTour, emptyVolcano,
   parseAvailabilityText, parseEgsPhrase, parseKvertPhrase, parseSafetyText,
   parseToursText, parseVolcanoAggregates, parseVolcanoText,
   type ContractTool, type Diff, type NotCompared, type SafetyFacts, type SeatsFact, type TourFacts, type VolcanoFacts,
@@ -262,7 +262,7 @@ export async function collectChannelParity(deps: ParityDeps): Promise<ParityRepo
       const a = availMcp.find((x) => x.date === d);
       const b = uiWindow.find((x) => x.date === d);
       if (!a || !b) diffs.push({ scope: `availability:${PARITY_AVAILABILITY_TOUR_ID}`, field: `date:${d}`, mcp: a ? a.seats : 'нет даты', ui: b ? b.seats : 'нет даты' });
-      else if (a.seats !== b.seats) diffs.push({ scope: `availability:${PARITY_AVAILABILITY_TOUR_ID}`, field: `seats:${d}`, mcp: a.seats, ui: b.seats });
+      else if (!(a.seats === SEATS_AVAILABLE ? sameSeats(a.seats, b.seats) : a.seats === b.seats)) diffs.push({ scope: `availability:${PARITY_AVAILABILITY_TOUR_ID}`, field: `seats:${d}`, mcp: a.seats, ui: b.seats });
     }
   }
 

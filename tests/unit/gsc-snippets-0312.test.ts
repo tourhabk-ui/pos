@@ -42,10 +42,10 @@ describe('/raznica-vo-vremeni-kamchatka-moskva: «разница с Камчат
   const l = landingBySlug('raznica-vo-vremeni-kamchatka-moskva');
 
   it('title со словами «во времени», description без примера с полуднем, H1 прежний', () => {
-    expect(l.title).toBe('Разница во времени: Камчатка и Москва — 9 часов');
+    expect(l.title).toBe('Время на Камчатке и разница с Москвой — 9 часов');
     expect((l.title + BRAND_SUFFIX).length).toBeLessThanOrEqual(TITLE_MAX);
     expect(l.description).toBe(
-      'Камчатка на 9 часов впереди Москвы (МСК+9, UTC+12) круглый год. Таблица разницы с городами России, прилёт из Москвы на следующий день и время для звонков.',
+      'Время на Камчатке — МСК+9 (UTC+12). Разница во времени между Камчаткой и Москвой — 9 часов зимой и летом. Таблица разницы с другими городами России.',
     );
     expect(l.description.length).toBeGreaterThanOrEqual(DESC_MIN);
     expect(l.description.length).toBeLessThanOrEqual(DESC_MAX);
@@ -84,7 +84,8 @@ describe('/fish/kundzha: латынь убрана из title, сезон не �
     expect((meta!.title + BRAND_SUFFIX).length).toBeLessThanOrEqual(TITLE_MAX);
     expect(meta!.description.startsWith('Сезон:')).toBe(false);
     expect(meta!.description).toMatch(/хищный голец/);
-    expect(meta!.description).toMatch(/Сезон — июль — сентябрь\.$/);
+    expect(meta!.description).toMatch(/Сезон ловли — июль–сентябрь/);
+    expect(meta!.description).toMatch(/кунжа/);
     expect(meta!.description.length).toBeGreaterThanOrEqual(DESC_MIN);
     expect(meta!.description.length).toBeLessThanOrEqual(DESC_MAX);
     expect(`${meta!.title}\n${meta!.description}`).not.toMatch(/₽|руб/);

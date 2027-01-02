@@ -93,10 +93,11 @@ export type SweepQuery = (sql: string, params: unknown[]) => Promise<{ rows: Arr
 
 const poolQuery: SweepQuery = (sql, params) => pool.query(sql, params);
 
+/** Сутки итога — камчатские, как во всей статистике: сеанс базы живёт по Москве (#4947). */
 export const SWEEP_PENDING_SQL = `DELETE FROM mcp_pending_requests
         WHERE expires_at < NOW() OR sent_at < NOW() - ${SENT_KEPT_SQL}
        RETURNING tool, via, is_self,
-                 created_at::date::text AS day,
+                 (created_at AT TIME ZONE 'Asia/Kamchatka')::date::text AS day,
                  (opened_at IS NOT NULL) AS opened,
                  (sent_at IS NOT NULL) AS sent,
                  (sent_at IS NULL) AS expired`;

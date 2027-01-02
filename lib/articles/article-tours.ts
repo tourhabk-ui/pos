@@ -10,12 +10,13 @@
  * (publicTourSql и пауза оператора), тему судит `tourMatchesSpec`, порядок —
  * правило 1в кругом компаний. Подходящих туров нет — блока в статье нет.
  */
-import { loadPublicTours, tourMatchesSpec, type LandingBlockTour } from '@/lib/landings/tours';
-import type { LandingTourSpec } from '@/lib/landings/landings';
+import { LANDING_TOURS_MAX, loadPublicTours, tourMatchesSpec, type LandingBlockTour } from '@/lib/landings/tours';
+import { HOT_SPRINGS, type LandingTourSpec } from '@/lib/landings/landings';
+import { VOLCANO_NAME } from '@/lib/seo/query-landings-data';
 import { orderOffersByCompanyTurns } from '@/lib/tours/offer-order';
 
-/** Сколько туров видно в статье: подсказка по теме, а не витрина. */
-export const ARTICLE_TOURS_MAX = 3;
+/** Сколько туров отдаёт блок статьи — как у посадочной. Видно сразу три, остальные под «Ещё N туров». */
+export const ARTICLE_TOURS_MAX = LANDING_TOURS_MAX;
 
 /** После какого раздела статьи стоит блок. */
 export const ARTICLE_TOURS_AFTER_SECTION = 2;
@@ -29,6 +30,10 @@ export type ArticleToursPlan =
 const SEA = /^(?!.*обл[её]т).*(морск[а-яё]*\s+прогулк|катер|бухт[а-яё]*\s+русск|авачинск[а-яё]*\s+бухт|старичков|командор)/i;
 // «Малая Долина гейзеров» — Дачные источники у Мутновского, а не заповедник.
 const PARKS = /^(?!.*мал[а-яё]*\s+долин).*(налыч|вачкаж|курильск[а-яё]*\s+озер|долин[а-яё]*\s+гейзер)/i;
+// Тур назван по вулкану или идёт к нему. Дачные источники лежат у Мутновского, но едут туда к воде.
+const TO_VOLCANO = new RegExp(`^(?!.*дачн).*?${VOLCANO_NAME.source}`, 'i');
+// Юг полуострова: Курильское озеро и озеро Толмачёва.
+const SOUTH = /(курильск[а-яё]*\s+озер|толмач[её]в)/i;
 const RIVER = /(^|[^а-яё])(рыбал|рыболов|сплав)/i;
 const NOT_A_TRIP = 'справка о природе или истории: тура по этой теме в каталоге нет';
 
@@ -36,15 +41,15 @@ export const ARTICLE_TOURS: Readonly<Record<string, ArticleToursPlan>> = {
   'buhty': { heading: 'Выйти в море', spec: { kind: 'text', pattern: SEA } },
   'morskoj-mir-kamchatki': { heading: 'Выйти в море', spec: { kind: 'text', pattern: SEA } },
   'dolina-gejzerov': { heading: 'Туры в Долину гейзеров', spec: { kind: 'topic', topic: 'geysers' } },
-  'goryachie-istochniki': { heading: 'Туры к горячим источникам', spec: { kind: 'text', pattern: /(термал|горяч[а-яё]*\s+(минеральн[а-яё]*\s+)?источник|дачн[а-яё]*\s+источник|зеленовск)/i } },
+  'goryachie-istochniki': { heading: 'Туры к горячим источникам', spec: { kind: 'text', pattern: HOT_SPRINGS } },
   'kogda-luchshe-ehat-na-kamchatku': { heading: 'Туры на Ведаре', spec: { kind: 'all' } },
   'ozera': { heading: 'Туры к озёрам', spec: { kind: 'text', pattern: /(^|[^а-яё])оз[её]р(о|а|у|ом|е|ам|ами|ах)?(?![а-яё])/i } },
   'parki': { heading: 'Туры в парки и заповедники', spec: { kind: 'text', pattern: PARKS } },
   'reki': { heading: 'Сплавы и рыбалка', spec: { kind: 'text', pattern: RIVER } },
   'reka-kamchatka': { heading: 'Сплавы и рыбалка на Камчатке', spec: { kind: 'text', pattern: RIVER } },
-  'relef-kamchatki': { heading: 'Туры к вулканам', spec: { kind: 'topic', topic: 'volcano' } },
-  'vulkany-kamchatki': { heading: 'Туры к вулканам', spec: { kind: 'topic', topic: 'volcano' } },
-  'ug': { heading: 'Туры на Курильское озеро', spec: { kind: 'topic', topic: 'kurile' } },
+  'relef-kamchatki': { heading: 'Туры к вулканам', spec: { kind: 'text', pattern: TO_VOLCANO } },
+  'vulkany-kamchatki': { heading: 'Туры к вулканам', spec: { kind: 'text', pattern: TO_VOLCANO } },
+  'ug': { heading: 'Туры на юг Камчатки', spec: { kind: 'text', pattern: SOUTH } },
   'vodopady': { heading: 'Туры к водопадам', spec: { kind: 'text', pattern: /(^|[^а-яё])водопад/i } },
   'zhivotnye': { heading: 'Туры к медведям', spec: { kind: 'topic', topic: 'bears' } },
   'zima': { heading: 'Зимние туры', spec: { kind: 'winter' } },

@@ -45,7 +45,7 @@ const TOUR = {
 /** Числа в выпадающем списке «Количество участников». */
 function participantOptions(container: HTMLElement): number[] {
   const select = container.querySelector('#booking-participants') as HTMLSelectElement | null;
-  return select ? Array.from(select.options).map((o) => Number(o.value)) : [];
+  return select && select.options ? Array.from(select.options).map((o) => Number(o.value)) : [];
 }
 
 const range = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
@@ -68,10 +68,11 @@ describe('форма заявки принимает группу, котору�
     cleanup();
   });
 
-  it('карточка тура: предел тура форме не передан — общий счётчик 1–12 и подсказка без числа', () => {
+  it('карточка тура: предел тура форме не передан — степпер без списка мест и без числа группы', () => {
     const { container } = render(<TourDetailClient tour={TOUR} reviews={[]} />);
-    expect(participantOptions(container)).toEqual(range(12));
-    expect(container.textContent).toContain('Нужно больше мест, чем в списке');
+    expect(participantOptions(container)).toEqual([]);
+    expect(container.querySelector('#booking-participants')?.textContent).toBe('1 чел.');
+    expect(container.textContent).not.toMatch(/до \d+ чел|Больше 12 человек/);
     cleanup();
   });
 

@@ -5,7 +5,7 @@
  * день с туром, а цена плана оставалась прежней. Теперь смета считается из
  * дней после правки — тем же lib/planner/estimate, что у движка и Кузьмича.
  */
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from 'vitest';
 import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import React from 'react';
 
@@ -19,6 +19,10 @@ vi.mock('@/hooks/useMyReferralCode', () => ({ useMyReferralCode: () => null }));
 vi.mock('@/lib/funnel/beacon', () => ({ funnelBeacon: vi.fn() }));
 
 import { PlannerClient } from '@/app/planner/_PlannerClient';
+import { loadDayDragKit } from '@/components/planner/day-drag-kit';
+
+// Перетаскивание дней грузится отдельно (planner-lazy-weight): здесь — заранее.
+beforeAll(async () => { await loadDayDragKit(); });
 
 const day = (n: number, type: string, extra: Record<string, unknown> = {}) => ({
   day: n, type, zone: 'avachinsky', title: `День ${n}`, description: '', activityType: 'volcano',

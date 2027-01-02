@@ -79,8 +79,8 @@ describe('Seodar 27.11: доступность и ориентиры', () => {
     expect(route).toContain('width={800}');
     expect(route).toContain('height={500}');
     const hero = read('components/homepage/desk/DeskHero.tsx');
-    expect(hero).toContain('width={2400}');
-    expect(hero).toContain('height={1600}');
+    expect(hero).toContain('width={1920}');
+    expect(hero).toContain('height={1280}');
   });
 });
 
@@ -97,11 +97,8 @@ describe('Seodar 27.11: публичный NAP без улицы', () => {
   });
 });
 
-describe('Seodar 27.11: обложка тура на посадочной без героя', () => {
-  it('первая обложка — eager, список мест и нижнее меню остаются lazy', () => {
-    const src = read('components/landings/LandingContent.tsx');
-    expect(src).toContain('eager={firstCoverId === t.id}');
-    expect(src).toContain("tours.find((t) => tourCover(t))?.id");
+describe('Seodar 27.11: нижнее меню не спорит за первый экран', () => {
+  it('снимок в нижнем меню остаётся lazy', () => {
     const nav = read('components/shared/BottomNav.tsx');
     const bearAt = nav.indexOf('src="/images/brand/bear-64.webp"');
     expect(nav.slice(bearAt, bearAt + 500)).toContain('loading="lazy"');

@@ -180,7 +180,7 @@ export function EquipmentClient() {
               {open && !selectedRoute && (
                 <div id="gear-route-list" className="absolute z-10 w-full mt-1 bg-[var(--bg-card)] border border-[var(--border)] rounded-lg overflow-hidden shadow-lg">
                   {!query.trim() && suggestions.length > 0 && (
-                    <p className="px-4 pt-3 pb-1 text-[10px] uppercase tracking-[0.2em] text-[var(--text-muted)]">Популярные маршруты</p>
+                    <p className="px-4 pt-3 pb-1 text-[10px] uppercase tracking-[0.2em] text-[var(--text-muted)]">Маршруты из каталога</p>
                   )}
                   {suggestions.map((s) => (
                     <button

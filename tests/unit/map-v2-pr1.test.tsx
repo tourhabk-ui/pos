@@ -60,7 +60,7 @@ describe('monument → «Памятники»', () => {
 
 describe('форматирование статуса в шторке места (без слова «проверенным»)', () => {
   it('без отдельных ограничений и при N > 0 выдаёт точный текст Гло с динамическим N', () => {
-    const text = formatPlaceSheetStatus({ regionalAlertCount: 38 });
+    const text = formatPlaceSheetStatus({ regionalAlertCount: 38, checked: 'ok' });
     expect(text).toBe(
       'По этому месту отдельные ограничения не зафиксированы. По краю сейчас 38 предупреждений МЧС — подробности в сводке сверху.',
     );
@@ -68,7 +68,7 @@ describe('форматирование статуса в шторке места
   });
 
   it('при N === 0 выдаёт спокойную формулировку без тревог и без «проверенным»', () => {
-    const text = formatPlaceSheetStatus({ regionalAlertCount: 0 });
+    const text = formatPlaceSheetStatus({ regionalAlertCount: 0, checked: 'ok' });
     expect(text).toContain('отдельные ограничения не зафиксированы');
     expect(text).toContain('действующих предупреждений МЧС сейчас нет');
     expect(text.toLowerCase()).not.toContain('проверенн');
@@ -80,6 +80,7 @@ describe('форматирование статуса в шторке места
       source: 'МЧС',
       updatedAt: '2026-12-26T08:00:00Z',
       regionalAlertCount: 12,
+      checked: 'ok',
     });
     expect(text).toBe('Тропа закрыта из-за лавинной опасности (МЧС, 26.12.2026)');
     expect(text.toLowerCase()).not.toContain('проверенн');

@@ -17,8 +17,11 @@ export const PLACE_PHOTO_UPLOAD_ANCHOR = 'place-photo-upload';
  * Без JS ссылка остаётся якорем: браузер сам раскрывает <details>, внутри
  * которого лежит цель перехода. С JS — раскрываем явно (Safari старше 17
  * этого не делает) и прокручиваем.
+ *
+ * `cover` — та же ссылка на пустой обложке места (31.12): в подвале её никто не
+ * видел, а без фото стоит семь мест из десяти.
  */
-export default function AddPhotoLink() {
+export default function AddPhotoLink({ cover = false }: { cover?: boolean }) {
   return (
     <a
       href={`#${PLACE_PHOTO_UPLOAD_ANCHOR}`}
@@ -30,9 +33,11 @@ export default function AddPhotoLink() {
         if (details) details.open = true;
         target.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }}
-      className="inline-flex items-center gap-1.5 hover:text-[var(--ocean)] transition-colors"
+      className={cover
+        ? 'inline-flex min-h-[44px] items-center gap-2 rounded-full border border-white/20 bg-[rgba(15,23,42,0.85)] px-4 text-sm font-semibold text-white transition-colors hover:bg-[rgba(15,23,42,0.95)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white'
+        : 'inline-flex items-center gap-1.5 hover:text-[var(--ocean)] transition-colors'}
     >
-      <Camera className="w-3 h-3" aria-hidden />
+      <Camera className={cover ? 'h-4 w-4' : 'w-3 h-3'} aria-hidden />
       Был тут? Добавь фото
     </a>
   );

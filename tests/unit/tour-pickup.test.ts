@@ -119,7 +119,7 @@ describe('перепись готовности судит по ответу, а
 
 describe('карточка тура', () => {
   it('рисует ответ через общий словарь, а не собирает слова заново', () => {
-    expect(CARD).toMatch(/import \{ pickupForCard \} from '@\/lib\/tours\/pickup'/);
+    expect(CARD).toMatch(/import \{[^}]*\bpickupForCard\b[^}]*\} from '@\/lib\/tours\/pickup'/);
     expect(CARD).toMatch(/pickupForCard\(tour\.pickup_type, tour\.pickup_details, tour\.meeting_point\)/);
   });
 

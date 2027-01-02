@@ -65,24 +65,23 @@ describe('мета /fish', () => {
 });
 
 describe('текст /fish', () => {
-  it('первый абзац сразу называет виды рыбы Камчатки', () => {
+  it('первый абзац называет три формата рыбалки, виды остаются в разделе ниже', () => {
     expect(FISH_PAGE_H1).toBe('Рыба Камчатки: названия, виды и рыбалка');
-    expect(FISH_LEAD).toMatch(/^На Камчатке водятся тихоокеанские лососи/);
-    expect(FISH_LEAD).toMatch(/лосос/);
+    expect(FISH_LEAD).toMatch(/^Рыбалка на Камчатке бывает речной, морской и зимней подлёдной/);
+    expect(FISH_LEAD).toMatch(/лосос/i);
     expect(FISH_LEAD).toMatch(/путёвк/);
-    expect(FISH_LEAD).toMatch(/палтус/);
-    expect(FISH_LEAD).toMatch(/навагу/);
-    for (const v of ['чавыча', 'нерка', 'кижуч', 'горбуша', 'кета', 'сима', 'микижа', 'хариус', 'кунджа', 'голец', 'треску']) {
-      expect(FISH_LEAD).toContain(v);
+    expect(FISH_LEAD).toMatch(/подлёдн/);
+    const species = FISH_SECTIONS.find((s) => s.id === 'kakuyu-rybu')!.paragraphs.join(' ');
+    for (const v of ['чавыча', 'нерка', 'кижуч', 'горбуша', 'кета', 'сима', 'микижа', 'хариус', 'кунджа', 'голец']) {
+      expect(species).toContain(v);
     }
   });
 
   it('прямой ответ умещается в первые 40 слов, H2 разделов — вопросы, текст в серверном HTML', () => {
     const first = words(`${FISH_PAGE_H1} ${FISH_LEAD}`).slice(0, 40).join(' ');
-    expect(first).toMatch(/На Камчатке водятся тихоокеанские лососи/);
-    expect(first).toMatch(/лосос/);
+    expect(first).toMatch(/Рыбалка на Камчатке бывает речной, морской и зимней подлёдной/);
+    expect(first).toMatch(/лосос/i);
     expect(first).toMatch(/путёвк/);
-    expect(first).toMatch(/чавыча/);
     expect(first).toMatch(/названия, виды/);
     expect(words(FISH_LEAD).length).toBeLessThanOrEqual(40);
     for (const s of FISH_SECTIONS) {

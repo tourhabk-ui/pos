@@ -339,7 +339,7 @@ describe('настоящая заявка: ключ, страница и под�
     const r = await call('create_booking_request', { ...ARGS.create_booking_request, tour: 'Несуществующий тур' });
     // Причина — кодом, а не только текстом (#4466): агент не разбирает фразу.
     expect(r.structuredContent).toEqual({
-      test: false, accepted: 0, requests: [],
+      test: false, accepted: 0, requests: [], text: r.content.map((c) => c.text).join(''),
       error: { code: 'tour_not_found', message: expect.stringContaining('заявка не создана') },
     });
   });

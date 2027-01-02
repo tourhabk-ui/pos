@@ -5,6 +5,7 @@
  * названием, описанием, зоной/координатами и ссылкой на vedarai.ru.
  * Чистый модуль: работает в браузере без сети и в юнит-тестах.
  */
+import { hidePlanCapacity } from '@/lib/planner/hide-plan-capacity';
 import { ZONE_NAMES, type ZoneId } from './constants';
 
 export interface IcsPlanDay {
@@ -160,7 +161,7 @@ export function buildPlanIcs(input: ExportIcsInput): string {
     if (day.description?.trim()) descParts.push(day.description.trim());
     if (day.realTour?.operatorName) descParts.push(`Оператор: ${day.realTour.operatorName}`);
     if (day.dayWarnings && day.dayWarnings.length > 0) {
-      descParts.push(`Важно: ${day.dayWarnings.join(' ')}`);
+      descParts.push(`Важно: ${day.dayWarnings.map(hidePlanCapacity).join(' ')}`);
     }
     descParts.push(`Подробнее на Ведаре: ${url}`);
 

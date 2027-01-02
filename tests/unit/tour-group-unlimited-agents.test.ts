@@ -120,11 +120,12 @@ const FETCH_ROW = {
 };
 
 describe('MCP fetch tour:', () => {
-  it('TRUE — «Группа не ограничена (одна заявка на сайте — до 10 человек).»', async () => {
+  it('TRUE — публичный fetch не называет размер группы', async () => {
     query.mockResolvedValueOnce({ rows: [{ ...FETCH_ROW, group_size_unlimited: true }] });
     const doc = await fetchDocument('tour:78', 'https://vedarai.ru');
     expect(query.mock.calls[0][0]).toContain('ot.group_size_unlimited');
-    expect(doc.text).toContain('Группа не ограничена (одна заявка на сайте — до 10 человек).');
+    expect(doc.text).not.toContain('Группа не ограничена');
+    expect(doc.text).not.toContain('одна заявка на сайте — до 10 человек');
   });
   it('FALSE — о группе молчит, как до 1342 (число не выдаётся агенту фактом)', async () => {
     query.mockResolvedValueOnce({ rows: [{ ...FETCH_ROW, max_participants: 15, group_size_unlimited: false }] });
@@ -140,11 +141,12 @@ describe('пост канала и фид Яндекса', () => {
     base_price: 95000, price_unit: 'per_person', duration_hours: null, multi_day_count: 3, max_participants: 12,
     difficulty: null, activity_type: 'jeep', location: 'Курильское озеро', photos: null, operator_name: 'Андрей Запорожец',
   };
-  it('пост: TRUE — «группа не ограничена», FALSE — «до 12 чел.»', () => {
-    const on = buildTourPostText({ ...post, group_size_unlimited: true }, 'https://vedarai.ru');
-    expect(on).toContain('группа не ограничена');
-    expect(on).not.toContain('до 12 чел.');
-    expect(buildTourPostText({ ...post, group_size_unlimited: false }, 'https://vedarai.ru')).toContain('до 12 чел.');
+  it('пост не публикует размер группы (02.01.2027)', () => {
+    for (const unlimited of [true, false]) {
+      const text = buildTourPostText({ ...post, group_size_unlimited: unlimited }, 'https://vedarai.ru');
+      expect(text).toContain('Курильское озеро');
+      expect(text).not.toMatch(/группа не ограничена|до 12 чел\./i);
+    }
   });
 
   const channelTour: ChannelTour = {
@@ -154,16 +156,15 @@ describe('пост канала и фид Яндекса', () => {
     season_start: null, season_end: null,
     tripster_experience_id: null, avito_listing_id: null, sputnik8_product_id: null,
   };
-  it('фид Яндекса: TRUE — «не ограничен» в параметре и «не ограничена» в описании', () => {
-    const xml = generateYandexYmlFeed([{ ...channelTour, group_size_unlimited: true }]);
-    expect(xml).toContain('<param name="Размер группы">не ограничен</param>');
-    expect(xml).toContain(UNLIMITED_12);
-    expect(xml).not.toContain('Группа до 12');
-  });
-  it('фид Яндекса: FALSE — «до 12 чел.»', () => {
-    const xml = generateYandexYmlFeed([{ ...channelTour, group_size_unlimited: false }]);
-    expect(xml).toContain('<param name="Размер группы">до 12 чел.</param>');
-    expect(xml).toContain('Группа до 12 человек.');
+  it('фид Яндекса не публикует размер группы (02.01.2027)', () => {
+    for (const unlimited of [true, false]) {
+      const xml = generateYandexYmlFeed([{ ...channelTour, group_size_unlimited: unlimited }]);
+      expect(xml).toContain('<price>95000</price>');
+      expect(xml).not.toContain('Размер группы');
+      expect(xml).not.toContain(UNLIMITED_12);
+      expect(xml).not.toContain('Группа до 12');
+      expect(xml).not.toContain('Группа не ограничена');
+    }
   });
 });
 
@@ -175,14 +176,15 @@ describe('фид Авито и экспорт /api/tours-feed', () => {
     season_start: null, season_end: null,
     tripster_experience_id: null, avito_listing_id: null, sputnik8_product_id: null,
   };
-  it('Авито: TRUE — «не ограничено», FALSE — «до 10 чел.»', () => {
-    expect(generateAvitoXmlFeed([{ ...avitoTour, group_size_unlimited: true }]).xml)
-      .toContain('name="Количество участников">не ограничено<');
-    expect(generateAvitoXmlFeed([{ ...avitoTour, group_size_unlimited: false }]).xml)
-      .toContain('name="Количество участников">до 10 чел.<');
+  it('Авито не публикует количество участников (02.01.2027)', () => {
+    for (const unlimited of [true, false]) {
+      const xml = generateAvitoXmlFeed([{ ...avitoTour, group_size_unlimited: unlimited }]).xml;
+      expect(xml).toContain('Морская прогулка в бухту Русскую');
+      expect(xml).not.toContain('Количество участников');
+    }
   });
 
-  it('экспорт для площадок: признак полем group.unlimited, max — потолок заявки', async () => {
+  it('экспорт для площадок не передаёт размер группы', async () => {
     const row = {
       id: '78', name: 'Морская прогулка', description: '', price: '14000', duration: 10.5, difficulty: 'easy',
       category: 'boat_trip', max_group_size: 10, min_group_size: 1, op_name: 'Андрей Запорожец', op_slug: 'zaporozhets',
@@ -192,10 +194,8 @@ describe('фид Авито и экспорт /api/tours-feed', () => {
     const res = await toursFeed(new Request('http://localhost/api/tours-feed') as never);
     const body = await res.json() as { tours: Array<{ group: { min: number; max: number; unlimited: boolean } }> };
     expect(String(query.mock.calls[0][0])).toContain('t.group_size_unlimited');
-    expect(body.tours.map((t) => t.group)).toEqual([
-      { min: 1, max: 10, unlimited: true },
-      { min: 1, max: 10, unlimited: false },
-    ]);
+    expect(body.tours).toHaveLength(2);
+    for (const tour of body.tours) expect(tour).not.toHaveProperty('group');
   });
 });
 
@@ -210,7 +210,7 @@ describe('плашка группы в блоке «Туры по маршрут
 });
 
 describe('/api/availability/day — модалка брони /calendar получает признак', () => {
-  it('t.group_size_unlimited в выборке и groupSizeUnlimited в ответе; NULL — FALSE', async () => {
+  it('t.group_size_unlimited читается на сервере и не уходит в публичный ответ', async () => {
     const row = {
       tour_id: '77', title: 'Курильское озеро, 3 дня', description: null, activity_type: 'jeep', location_name: null,
       base_price: '95000', price_override: null, price_unit: 'per_person', duration_hours: '72', duration_type: 'multi_day',
@@ -224,7 +224,7 @@ describe('/api/availability/day — модалка брони /calendar полу
     expect(String(query.mock.calls[0][0])).toContain('t.group_size_unlimited');
     // Порядок туров дня — жребий дня (правило 1в, 16.11), поэтому по id, а не по месту.
     const byId = new Map(body.tours.map((t) => [t.tourId, t.groupSizeUnlimited]));
-    expect(byId.get(77)).toBe(true);
-    expect(byId.get(79)).toBe(false);
+    expect([...byId.keys()].sort()).toEqual([77, 79]);
+    for (const t of body.tours) expect(t).not.toHaveProperty('groupSizeUnlimited');
   });
 });

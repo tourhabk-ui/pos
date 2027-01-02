@@ -15,6 +15,8 @@ export interface MapOverlaysState {
   mchsClosures: boolean;
   earthquakes: boolean;
   mchsTop16: boolean;
+  /** Границы заповедников и парков (#5038). Включены сразу: кто о них не знает, слой искать не станет. */
+  protectedAreas: boolean;
 }
 
 export const DEFAULT_BASE_LAYER: MapBaseLayer = 'relief';
@@ -23,6 +25,7 @@ export const DEFAULT_OVERLAYS: MapOverlaysState = {
   mchsClosures: true,
   earthquakes: false,
   mchsTop16: false,
+  protectedAreas: true,
 };
 
 export interface MapOverlayPoint {
@@ -65,6 +68,12 @@ export const MCHS_CLOSURES_LAYER_ID = 'vedar-mchs-closures-layer';
 export const MCHS_TOP16_SOURCE_ID = 'vedar-mchs-top16';
 export const MCHS_TOP16_LAYER_ID = 'vedar-mchs-top16-layer';
 
+export const PROTECTED_AREAS_SOURCE_ID = 'vedar-protected-areas';
+export const PROTECTED_AREAS_FILL_ID = 'vedar-protected-areas-fill';
+export const PROTECTED_AREAS_LINE_ID = 'vedar-protected-areas-line';
+/** Граница территории: тёмно-зелёный, не цвет тревоги, — заповедник не опасность. */
+export const PROTECTED_AREAS_COLOR = '#2F6B4F';
+
 export const BASE_LAYER_OPTIONS: ReadonlyArray<{ id: MapBaseLayer; label: string }> = [
   { id: 'scheme', label: 'Схема' },
   { id: 'relief', label: 'Рельеф' },
@@ -75,6 +84,7 @@ export const OVERLAY_OPTIONS: ReadonlyArray<{ id: keyof MapOverlaysState; label:
   { id: 'mchsClosures', label: 'Закрытия' },
   { id: 'earthquakes', label: 'Землетрясения' },
   { id: 'mchsTop16', label: 'Топ-16 МЧС' },
+  { id: 'protectedAreas', label: 'Заповедники и парки' },
 ];
 
 export function baseLayerLeafletAttributionHtml(base: MapBaseLayer): string {

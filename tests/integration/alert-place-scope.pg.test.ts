@@ -44,7 +44,7 @@ import { meteoalertEvents } from '@/lib/services/safety/meteoalert';
 import { ZONE_CENSUS_SQL, summarizeZoneCensus, zoneProbes, type ZoneCensusRow } from '@/lib/places/zone-census';
 import { readFileSync } from 'node:fs';
 import { holdParkClosures } from '@/lib/services/safety/park-closure-hold';
-import { OFFLINE_BUNDLE_WAYPOINTS_SQL, offlineBundleWaypoints } from '@/lib/offline/bundle-sql';
+import { OFFLINE_BUNDLE_ROUTE_SQL, OFFLINE_BUNDLE_WAYPOINTS_SQL, ROUTE_BY_CARD_ID_WHERE_SQL, offlineBundleWaypoints } from '@/lib/offline/bundle-sql';
 import { applyParkReopenings, markParkStatusUnknown, rejectParkReopening } from '@/lib/services/safety/park-reopening';
 import { bindParkRouteOpenings, rejectParkRouteOpening } from '@/lib/services/safety/park-route-opening';
 import { bindApprovedRoutePlaces } from '@/lib/parks/approved-route-places';
@@ -57,6 +57,7 @@ import { KFEGS_MAX_AGE_DAYS } from '@/lib/services/safety/volcano-scales';
 import { sameParksParam, sameParksSql } from '@/lib/services/safety/push-same-kind';
 import { PARK_CLOSURE_HOLD_HOURS } from '@/lib/safety/park-closure';
 import { parkClosureKinds } from '@/lib/services/safety/park-season';
+import { kraiAvalancheKeys } from '@/lib/services/safety/avalanche-notices';
 import { alertLineIsTitleSql } from '@/lib/safety/alert-line';
 import {
   ALERT_LINE_WITH_QUAKE_DEPTH_SQL, alertLineWithQuakeDepth, alertLineWithQuakeDepthSql, quakeDepthPhrase, quakeDepthPhraseSql,
@@ -849,6 +850,28 @@ withPg('кого накрывает предупреждение', () => {
         expect(far.volcanoes, 'коды вулканов не прочитаны').not.toBeNull();
         expect(far.volcanoes!.map((v) => v.acc)).not.toContain('orange');
       });
+
+      it('вторая шкала — последняя сводка КФ ЕГС, вулкан одной строкой; старое наблюдение KVERT помечено (#5107)', async () => {
+        const read = async () => (await collectRouteSignals(ROUTE_NAMED, { query: q, month: 10 })).volcanoes!
+          .filter((v) => v.acc === 'orange');
+        const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+        try {
+          for (const [ago, color] of [[2, 'green'], [1, 'yellow']] as const) {
+            await pool.query(
+              `INSERT INTO volcano_bulletin_kfegs (observed_date, volcano_name, place_ark_id, color, color_raw)
+               VALUES ($1::date, 'Шивелуч (тест 5107)', $2::uuid, $3, 'тест')`, [day(ago), SHIVELUCH.ark, color]);
+          }
+          await pool.query(`UPDATE volcano_status SET observed_at = NOW() WHERE name_normalized = 'шивелуч-тест-4087'`);
+          const fresh = await read();
+          expect(fresh).toHaveLength(1);
+          expect(fresh[0]).toMatchObject({ kfegs: { color: 'yellow', date: day(1) } });
+          expect(fresh[0].accStale).toBeUndefined();
+          await pool.query(`UPDATE volcano_status SET observed_at = NOW() - INTERVAL '20 days' WHERE name_normalized = 'шивелуч-тест-4087'`);
+          expect((await read())[0].accStale).toBe(true);
+        } finally {
+          await pool.query(`DELETE FROM volcano_bulletin_kfegs WHERE volcano_name = 'Шивелуч (тест 5107)'`);
+        }
+      });
     });
 
     it('извержение (охват по умолчанию) маршрут рядом по-прежнему накрывает кольцом', async () => {
@@ -1451,6 +1474,19 @@ withPg('кого накрывает предупреждение', () => {
       ['weather', 'Так, в районе 11280 (Олюторский район) ожидается ветер скоростью до 25–30 метров в секунду'],
       ['weather', 'Экстренное предупреждение на 30 ноября - 2 декабря 2026 г. (штормовой ветер на акваториях и опасное волнение моря)'],
       ['weather', 'Сильный ветер на акваториях и метель на побережье'],
+      // #5106: «ураганный» — ветер, сам «ураган» и названная суша — нет.
+      ['weather', 'Экстренное предупреждение на 2 января 2027 г. (ураганный ветер на акваториях)'],
+      ['weather', 'Ветер ураганной силы на акваториях'],
+      ['weather', 'Ураган на акваториях'],
+      ['weather', 'Ураганный ветер на акваториях и побережье'],
+      ['weather', 'Экстренное предупреждение (ураганный ветер на акваториях и опасное волнение моря)'],
+      ['weather', 'Ураганный ветер на акваториях и горных перевалах'],
+      ['weather', 'Экстренное предупреждение на 2 января 2027 г. (очень сильный ветер, ураганный ветер на акваториях)'],
+      ['weather', 'Сильный ветер и ураганный ветер на акваториях'],
+      ['weather', 'На акватории у побережья Елизовского округа ожидается сильный ветер'],
+      ['weather', 'Сильный ветер на акваториях и побережье'],
+      ['weather', 'Экстренное предупреждение на 30 ноября - 2 декабря 2026 г. (ураганный ветер на акваториях)'],
+      ['weather', 'В районах 11220 (акватория у побережья Усть-Большерецкого округа) и 11250 (акватория у побережья Вилючинского городского округа) прогнозируется ветер…'],
       ['weather', 'Сильный ветер в районе Ключей'],
     ];
     for (const [type, title] of cases) {
@@ -2776,7 +2812,8 @@ withPg('кого накрывает предупреждение', () => {
       });
       // Закрытия парков — тем же чтением, что крон перед пересчётом (#3487, #3607).
       const closures = await parkClosureKinds(q);
-      await pool.query(sql, [VOLCANO_STALE_DAYS, KFEGS_MAX_AGE_DAYS + 1, closures.seasonal, closures.hazardIds, closures.hazardPhrases]);
+      const avalanches = await kraiAvalancheKeys(q);
+      await pool.query(sql, [VOLCANO_STALE_DAYS, KFEGS_MAX_AGE_DAYS + 1, closures.seasonal, closures.hazardIds, closures.hazardPhrases, avalanches.ids, avalanches.keys]);
     }
     const statusOf = async (ark: string) => (await pool.query<{ status: string; alerts: string[]; sev: number; reason: string | null }>(
       `SELECT recommender_status AS status, active_alerts AS alerts, alert_severity::int AS sev, status_reason AS reason
@@ -3385,6 +3422,41 @@ withPg('кого накрывает предупреждение', () => {
       }
     }, 30_000);
 
+    // #5108 (01.01): одна лавинная опасность стояла у места тремя строками.
+    // Сводятся только объявления по краю с теми же датами и того же уровня.
+    it('одно лавинное объявление разными словами — одна строка у места; другие даты и место — свои', async () => {
+      const ark = 'c0000000-0000-4000-8000-0000000000e1';
+      const id = 'Лавинный склон (тест 5108)';
+      const AV = [
+        'О лавинной опасности, которая будет действовать на территории края со 2 по 5 января',
+        'Со 2 по 5 января на территории края будет действовать лавинная опасность',
+        'Экстренное предупреждение на 2-5 января 2027 г. (лавинная опасность)',
+      ];
+      const LATER = 'Со 7 по 9 января на территории края будет действовать лавинная опасность';
+      const KRONOTSKY = 'Кроме того, лавинная опасность объявлена на территориях Кроноцкого заповедника';
+      await pool.query(`INSERT INTO places (id, name, lat, lng, ark_id, location_type, zone, is_visible) VALUES ($1, $1, 56.3, 160.9, $2, 'mountain', 'test5108', TRUE)`, [id, ark]);
+      await pool.query(`INSERT INTO location_real_time_status (agent_route_id) VALUES ($1)`, [ark]);
+      try {
+        for (const [i, title] of [...AV, LATER, KRONOTSKY].entries()) {
+          const r = await pool.query<{ id: string }>(
+            `INSERT INTO external_alerts (alert_type, severity, title, description, affected_zones, expires_at, source_url, external_id)
+             VALUES ('avalanche', 2, $1, '', ARRAY['test5108'], (NOW() AT TIME ZONE 'UTC') + INTERVAL '1 day', 'https://t.me/s/x/1', $2)
+             RETURNING id::text AS id`, [title, `test5108/${i}`]);
+          made.push(r.rows[0]!.id);
+        }
+        await recomputeStatus();
+        const s = await statusOf(ark);
+        expect(s.alerts.filter((a) => AV.includes(a))).toHaveLength(1);
+        expect(s.alerts).toEqual(expect.arrayContaining([LATER, KRONOTSKY]));
+        expect(s.alerts).toHaveLength(3);
+        expect(s).toMatchObject({ status: 'yellow', reason: 'regional_mchs', sev: 2 });
+      } finally {
+        await pool.query(`DELETE FROM external_alerts WHERE external_id LIKE 'test5108/%'`);
+        await pool.query(`DELETE FROM location_real_time_status WHERE agent_route_id = $1`, [ark]);
+        await pool.query(`DELETE FROM places WHERE id = $1`, [id]);
+      }
+    }, 30_000);
+
     // #4244 (08.12): у мест под закрытием парков стояли две строки рядом —
     // сводка 03.12 «…— маршруты закрыты» и прежняя «…— закрыты на осенний
     // период». Закрытие тех же парков того же уровня — одно событие: у места
@@ -3793,6 +3865,56 @@ withPg('кого накрывает предупреждение', () => {
         await pool.query(`DELETE FROM places WHERE id = ANY($1::text[])`, [places.map((p) => p[0])]);
         await pool.query(`DELETE FROM kamchatka_routes WHERE id = $1::uuid`, [route]);
       }
+    });
+  });
+
+  // 01.01.2027: 59 маршрутов из 324 отвечали «Not found» — в адресе номер
+  // карточки COALESCE(ark_id, id), а пакет искал только по id строки.
+  describe('офлайн-пакет маршрута: номер карточки и линия карточки', () => {
+    const ID = '0b1e0000-0000-4000-8000-00000000d001';
+    const CARD = '0b1e0000-0000-4000-8000-00000000d002';
+    const COPY = '0b1e0000-0000-4000-8000-00000000d003';
+    const HIDDEN = '0b1e0000-0000-4000-8000-00000000d004';
+    const DONOR = '0b1e0000-0000-4000-8000-00000000d005';
+    const SRC = 'https://example.test/passports/t-two-numbers.pdf';
+    const LINE = { type: 'LineString', coordinates: [[158.7, 53.3], [158.9, 53.5]] };
+    beforeAll(async () => {
+      for (const [id, ark, title, visible, src, geometry, metadata] of [
+        [ID, CARD, 'Т Два номера', true, SRC, null, {}],
+        [COPY, CARD, 'Т Слитая копия', true, null, null, {}],
+        [HIDDEN, null, 'Т Скрытый', false, null, null, {}],
+        [DONOR, null, 'Т Донор линии', true, SRC, LINE, {}],
+      ] as const) {
+        await pool.query(
+          `INSERT INTO kamchatka_routes (id, ark_id, category, title, zone, is_visible, source_url, geometry, metadata)
+           VALUES ($1::uuid, $2::uuid, 'hiking', $3, 'southern', $4, $5, $6::jsonb, $7::jsonb)`,
+          [id, ark, title, visible, src, geometry && JSON.stringify(geometry), JSON.stringify(metadata)],
+        );
+      }
+      await pool.query(`UPDATE kamchatka_routes SET merged_into_id = $1::uuid WHERE id = $2::uuid`, [ID, COPY]);
+    });
+    afterAll(async () => {
+      await pool.query(`UPDATE kamchatka_routes SET merged_into_id = NULL WHERE id = $1::uuid`, [COPY]);
+      await pool.query(`DELETE FROM route_geometry_archive WHERE route_id = ANY($1::uuid[])`, [[ID, COPY, HIDDEN, DONOR]]);
+      await pool.query(`DELETE FROM kamchatka_routes WHERE id = ANY($1::uuid[])`, [[ID, COPY, HIDDEN, DONOR]]);
+    });
+    const ask = async (id: string) => (await pool.query(OFFLINE_BUNDLE_ROUTE_SQL, [id])).rows;
+
+    it('находит маршрут по номеру карточки и по своему; слитую копию не берёт', async () => {
+      for (const id of [CARD, ID]) expect((await ask(id)).map((r) => r.id)).toEqual([ID]);
+      expect(await ask(COPY)).toEqual([]);
+      const ready = await pool.query(`SELECT kr.title FROM kamchatka_routes kr ${ROUTE_BY_CARD_ID_WHERE_SQL}`, [CARD]);
+      expect(ready.rows).toEqual([{ title: 'Т Два номера' }]);
+    });
+
+    it('скрытый маршрут в пакет не утекает', async () => {
+      expect(await ask(HIDDEN)).toEqual([]);
+    });
+
+    it('своей линии нет — линия записи того же источника, как на карточке; отметка «не показывать» её снимает', async () => {
+      expect((await ask(CARD))[0].geometry).toEqual(LINE);
+      await pool.query(`UPDATE kamchatka_routes SET metadata = '{"line_source":"owner-decision"}' WHERE id = $1::uuid`, [ID]);
+      expect((await ask(CARD))[0].geometry).toBeNull();
     });
   });
 });

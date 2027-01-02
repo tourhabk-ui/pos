@@ -58,6 +58,24 @@ export default function ThirdPartyScripts() {
 
   const pathname = usePathname();
 
+  // «На маршруте» (/planning?mode=trail) — экран высотой ровно в телефон.
+  // Полоса согласия на телефоне стоит в потоке под ним: страница становилась
+  // выше экрана на 222 px и уезжала вместе с кнопкой SOS (31.12). Здесь не
+  // спрашиваем; без ответа счётчики и так не грузятся, а вопрос задаст
+  // следующая обычная страница. Признак тот же, что у InstallPrompt.
+  const [onTrail, setOnTrail] = useState(false);
+  useEffect(() => {
+    if (pathname !== '/planning') { setOnTrail(false); return; }
+    const check = () => setOnTrail(new URLSearchParams(window.location.search).get('mode') === 'trail');
+    check();
+    window.addEventListener('popstate', check);
+    window.addEventListener('vedar:planning-tab', check);
+    return () => {
+      window.removeEventListener('popstate', check);
+      window.removeEventListener('vedar:planning-tab', check);
+    };
+  }, [pathname]);
+
   // Виджет партнёра (iframe на его сайте): посетитель пришёл к партнёру, а не
   // к Ведару. Ни баннера — он закрывал имя и телефон в форме заявки, — ни
   // счётчиков: Метрика в iframe писала визит Ведару за каждый просмотр
@@ -86,7 +104,7 @@ export default function ThirdPartyScripts() {
         <ThirdPartyTag key={tp.id} id={tp.id} pathname={pathname} />
       ))}
 
-      {!asked && (
+      {!asked && !onTrail && (
         <div
           role="dialog"
           data-consent-banner
