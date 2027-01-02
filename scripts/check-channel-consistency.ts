@@ -48,15 +48,22 @@ async function main(): Promise<void> {
   // переводятся в адреса у самого сайта, иначе каналы не с чем сравнить.
   const mcpIds = mcpTourIds(read('mcp.json'));
   const mcpKeys = await resolveMcpTourKeys(mcpIds, lookupTour);
-  const channels: ChannelTours[] = [
+  // Файл не скачался (files.problem, #5177) — канал не снят, а не пуст: «0
+  // адресов» было бы выдумкой о живой карте сайта.
+  const missed = read('files.problem').split('\n').filter(Boolean);
+  const isMissed = (f: string): boolean => missed.some((l) => l.startsWith(`${f} `));
+  const all: ChannelTours[] = [
     { channel: 'mcp', ids: mcpKeys.keys },
     // Компактный llms.txt ≤64 КБ (#4414) называет не все туры; полный перечень
-    // у llms-full.txt (#4426). Нет полного файла — сверяем по компактному.
-    { channel: 'llms', ids: urlTourKeys(read('llms-full.txt') || read('llms.txt')) },
+    // у llms-full.txt (#4426). По компактному не сверяем: чего в нём нет, вышло
+    // бы ложным расхождением.
+    { channel: 'llms', ids: urlTourKeys(read('llms-full.txt')) },
     { channel: 'sitemap', ids: urlTourKeys(sitemap) },
   ];
+  const source: Record<string, string> = { llms: 'llms-full.txt', sitemap: 'sitemap.xml' };
+  const channels = all.filter((c) => !isMissed(source[c.channel] ?? c.channel));
 
-  const problems: string[] = [];
+  const problems: string[] = missed.map((l) => `не смог снять ${l}: три попытки`);
 
   console.log(
     'туры по каналам: ' +
@@ -102,10 +109,12 @@ async function main(): Promise<void> {
   const diverged = findDivergences(mcpIncomplete ? channels.filter((c) => c.channel !== 'mcp') : channels);
   if (diverged.length > 0) problems.push(formatDivergences(diverged));
 
-  const urls = sitemapUrlCount(sitemap);
-  console.log(`адресов в карте сайта: ${urls} (порог ${minSitemapUrls})`);
-  if (urls < minSitemapUrls) {
-    problems.push(`карта сайта похудела: ${urls} адресов при пороге ${minSitemapUrls}`);
+  if (!isMissed('sitemap.xml')) {
+    const urls = sitemapUrlCount(sitemap);
+    console.log(`адресов в карте сайта: ${urls} (порог ${minSitemapUrls})`);
+    if (urls < minSitemapUrls) {
+      problems.push(`карта сайта похудела: ${urls} адресов при пороге ${minSitemapUrls}`);
+    }
   }
 
   const altCode = Number(read('alt.code').trim() || 0);
