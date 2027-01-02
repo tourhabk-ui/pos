@@ -185,12 +185,11 @@ withPg('даты тура одним выражением (P3-14)', () => {
     expect(back.rows).toEqual([{ deleted_at: null, company_opened_via: 'cabinet' }]);
   });
 
-  it('мини-приложение: повторный тап открывает закрытый день и записывает дверь', async () => {
-    const { pool: appPool } = await import('@/lib/db-pool');
-    const { reopenTourDay } = await import('@/lib/miniapp/partner');
+  it('календарь занятости: «Открыть снова» открывает закрытый день и записывает дверь', async () => {
+    const { openPlainDay } = await import('@/lib/tours/closures/service');
     await pool.query(
       `INSERT INTO tour_availability (operator_tour_id, date, available_slots, is_cancelled) VALUES ($1, '2029-06-01', 5, TRUE)`, [tourId]);
-    await reopenTourDay((sql, params) => appPool.query(sql, params) as never, [tourId], '2029-06-01');
+    expect((await openPlainDay({ partnerIds: [operatorId], userId: null, via: 'miniapp' }, [tourId], '2029-06-01', '2029-05-01')).outcome).toBe('opened');
     const { rows: r } = await pool.query(
       `SELECT is_cancelled, company_opened_via FROM tour_availability WHERE operator_tour_id = $1 AND date = '2029-06-01'`, [tourId]);
     expect(r).toEqual([{ is_cancelled: false, company_opened_via: 'miniapp' }]);

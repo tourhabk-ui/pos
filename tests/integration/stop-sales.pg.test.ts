@@ -74,7 +74,7 @@ withPg('стоп-продажи на настоящем PostgreSQL', () => {
     const before = await countTourDates(Number(tour));
     const ask = (await stopSalesPress({ ...base, partnerId: op, payload: `ss:a:${tour}:7` }))!;
     expect(ask.text).toMatch(/Закроются 1 дат/);
-    expect(ask.text).toMatch(/с бронями остаются открытыми/);
+    expect(ask.text).toMatch(/с бронями и заявками остаются открытыми/);
 
     expect((await stopSalesPress({ ...base, partnerId: other, payload: `ss:y:${tour}:7` }))!.text).toMatch(/среди ваших нет/);
 

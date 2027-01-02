@@ -34,7 +34,7 @@ import { getPublicBaseUrl } from '@/lib/config';
 import { kamchatkaDate, shiftDate } from '@/lib/analytics/kamchatka-day';
 import { failedScreen, noticeScreen, type CabinetScreen } from '@/lib/chat-cabinet/screens';
 import type { CabinetPress } from '@/lib/chat-cabinet/payload';
-import { openGuideTourDates, closeGuideTourDates, OPERATOR_CLOSE_REASON } from '@/lib/guides/own-dates';
+import { openGuideTourDates } from '@/lib/guides/own-dates';
 import { tourHiddenText } from '@/lib/tours/availability-open';
 import { tourPath } from '@/lib/tours/tour-url';
 import { readPublishGate, setOwnTourOnSite } from '@/lib/guides/own-tour-publish';
@@ -203,17 +203,17 @@ function blockedText(b: DraftBlocked): string {
 }
 
 type TourPress = Extract<CabinetPress, {
-  kind: 'my_tours' | 'calendar' | 'tour' | 'tour_dates' | 'date_open' | 'date_close' | 'schedule_kind' | 'tour_hint' | 'edit_save' | 'edit_cancel' | 'edit_tour'
+  kind: 'my_tours' | 'calendar' | 'tour' | 'tour_dates' | 'date_open' | 'schedule_kind' | 'tour_hint' | 'edit_save' | 'edit_cancel' | 'edit_tour'
     | 'tour_new' | 'create_save' | 'create_cancel' | 'tour_publish' | 'tour_unpublish';
 }>;
 
 export const GUIDE_TOUR_PRESS_KINDS: ReadonlySet<CabinetPress['kind']> = new Set([
-  'my_tours', 'calendar', 'tour', 'tour_dates', 'date_open', 'date_close', 'schedule_kind', 'tour_hint', 'edit_save', 'edit_cancel', 'edit_tour',
+  'my_tours', 'calendar', 'tour', 'tour_dates', 'date_open', 'schedule_kind', 'tour_hint', 'edit_save', 'edit_cancel', 'edit_tour',
   'tour_new', 'create_save', 'create_cancel', 'tour_publish', 'tour_unpublish',
 ]);
 
 /** Кнопки календаря оператора: туры и их даты. */
-const OPERATOR_CALENDAR_KINDS: ReadonlySet<CabinetPress['kind']> = new Set(['calendar', 'tour_dates', 'date_open', 'date_close', 'schedule_kind']);
+const OPERATOR_CALENDAR_KINDS: ReadonlySet<CabinetPress['kind']> = new Set(['calendar', 'tour_dates', 'date_open', 'schedule_kind']);
 /** Кнопки правки фразой (09.11): выбор тура, «Сохранить», «Отмена» — больше ничего. */
 const OPERATOR_EDIT_KINDS: ReadonlySet<CabinetPress['kind']> = new Set(['edit_tour', 'edit_save', 'edit_cancel']);
 
@@ -305,7 +305,6 @@ export async function guideTourPress(press: TourPress, who: {
     case 'tour_dates':
       return datesPage(partner.partnerId, press.tourId, press.page, today, undefined, back);
     case 'date_open':
-    case 'date_close':
       return dateToggle(partner.partnerId, press, today, back);
     case 'schedule_kind':
       return scheduleKindPress(partner.partnerId, press, today, back);
@@ -446,31 +445,13 @@ const OPEN_WORDS: Readonly<Record<string, string>> = {
 
 async function dateToggle(
   partnerId: string,
-  press: Extract<CabinetPress, { kind: 'date_open' | 'date_close' }>,
+  press: Extract<CabinetPress, { kind: 'date_open' }>,
   today: string,
   back: DatesBack = 'tour',
 ): Promise<CabinetScreen> {
   const day = `${press.date.slice(8, 10)}.${press.date.slice(5, 7)}`;
   const page = Math.min(pageOf(press.date, today), 12);
   if (press.date < today) return datesPage(partnerId, press.tourId, 0, today, `${day}: дата прошла — ничего не изменил.`, back);
-  if (press.kind === 'date_close') {
-    // Гид и оператор (план, п.3): дату с бронями кнопкой не закрываем — отказ с причиной.
-    const d = await readTourDays(partnerId, press.tourId, press.date, press.date);
-    if (d.outcome === 'db_error') return failedScreen(`${day}: не закрылась — база не ответила. Ничего не изменено.`);
-    if (d.outcome === 'not_found') return noticeScreen(EDIT_TEXT.tourNotFound);
-    const taken = d.days[0]?.taken ?? 0;
-    if (taken > 0) {
-      return datesPage(partnerId, press.tourId, page, today, `${day}: не закрыта — на неё записано ${taken}. Сначала решите с этими бронями.`, back);
-    }
-  }
-  if (press.kind === 'date_close') {
-    const r = await closeGuideTourDates({
-      partnerId, tourId: press.tourId, dates: [press.date], reason: back === 'calendar' ? OPERATOR_CLOSE_REASON : undefined,
-    });
-    if (!r.ok && r.reason === 'tour_not_found') return back === 'calendar' ? noticeScreen(EDIT_TEXT.tourNotFound) : toursWithNotice(partnerId, EDIT_TEXT.tourNotFound);
-    if (!r.ok) return failedScreen(`${day}: не закрылась — база не ответила. Ничего не изменено.`);
-    return datesPage(partnerId, press.tourId, page, today, `${day}: закрыта для продажи. Брони на неё не отменены.`, back);
-  }
   const t = await readEditTour(partnerId, press.tourId);
   if (t.outcome === 'db_error') return failedScreen(EDIT_TEXT.toursFailed);
   if (t.outcome === 'not_found') return back === 'calendar' ? noticeScreen(EDIT_TEXT.tourNotFound) : toursWithNotice(partnerId, EDIT_TEXT.tourNotFound);

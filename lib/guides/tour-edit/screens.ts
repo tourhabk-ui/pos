@@ -99,6 +99,9 @@ export function newTourHintScreen(): CabinetScreen {
   return screen(['<b>Новый тур</b>', ...NEW_TOUR_LINES], [[{ text: '‹ Мои туры', payload: cabinetPayload.myTours() }]]);
 }
 
+/** Закрыть даты сразу у нескольких туров и увидеть уже закрытые (#5013). */
+const CLOSE_ROW: CabinetButton[] = [{ text: 'Закрыть даты', payload: cabinetPayload.closureNew() }, { text: 'Закрытые даты', payload: cabinetPayload.closureList() }];
+
 export function myToursScreen(tours: readonly ChatTour[], siteBase: string, notice?: string | null): CabinetScreen {
   if (tours.length === 0) {
     return screen(
@@ -111,7 +114,7 @@ export function myToursScreen(tours: readonly ChatTour[], siteBase: string, noti
   lines.push('<b>Мои туры</b>');
   for (const t of tours) lines.push(`• ${escapeLine(t.title)} — ${storefrontWords(t)} · ${priceWords(t.basePrice, t.priceUnit)}`);
   lines.push('Нажмите тур: даты, правка текста и цены, на сайт или с сайта. «Новый тур» — завести ещё один.');
-  return screen(lines, [...tours.slice(0, 12).map((t) => [{ text: buttonText(t.title), payload: cabinetPayload.tour(t.id) }]), NEW_TOUR_ROW]);
+  return screen(lines, [...tours.slice(0, 12).map((t) => [{ text: buttonText(t.title), payload: cabinetPayload.tour(t.id) }]), CLOSE_ROW, NEW_TOUR_ROW]);
 }
 
 function filled(t: ChatTour, f: EditField): string {
@@ -379,8 +382,8 @@ export function calendarScreen(tours: readonly ChatTour[]): CabinetScreen {
     lines.push('Своих действующих туров нет — открывать даты нечему.');
     return screen(lines, []);
   }
-  lines.push('Нажмите тур — его даты на 14 дней: открыть на всю группу или закрыть для продажи. Брони при закрытии не отменяются.');
-  const rows: CabinetButton[][] = live.slice(0, 20).map((t) => [{ text: t.title.slice(0, 40), payload: cabinetPayload.tourDates(t.id) }]);
+  lines.push('«Закрыть даты» — день, период или дни недели у всех туров или выбранных. Или нажмите тур — его даты на 14 дней: открыть на всю группу или закрыть. Брони при закрытии не отменяются.');
+  const rows: CabinetButton[][] = [CLOSE_ROW, ...live.slice(0, 20).map((t) => [{ text: t.title.slice(0, 40), payload: cabinetPayload.tourDates(t.id) }])];
   if (live.length > 20) lines.push(`Показаны первые 20 туров из ${live.length}.`);
   return screen(lines, rows);
 }

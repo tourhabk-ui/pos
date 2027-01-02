@@ -60,6 +60,8 @@
 .vm .al.am { background: var(--vm-am); }
 .vm .al.in { border-left-color: var(--vm-ac); background: var(--vm-in); }
 .vm .al.in > .ic { color: var(--vm-ac); }
+.vm .al.ok { border-left-color: var(--vm-ok); }
+.vm .al.ok > .ic { color: var(--vm-ok); }
 .vm .al.rd { border-left-color: var(--vm-dg); }
 .vm .al.rd > .ic, .vm .al.rd b { color: var(--vm-dg); }
 
@@ -179,3 +181,28 @@
   .vm .card.wide .vcal-grid { gap: 0; }
   .vm .card.wide .vcal-d small { font-size: 9px; letter-spacing: -.02em; }
 }
+
+/* #5013: календарь занятости. Каждая кнопка и клетка — не меньше 44×44 px, в том числе на 320 px. */
+.vm .vseg { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.vm .vseg button { flex: 1 1 auto; min-width: 44px; min-height: 44px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--vm-bd); background: var(--vm-card); color: var(--vm-tp); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+.vm .vseg button.on { background: var(--vm-ac); border-color: var(--vm-ac); color: var(--vm-onac); }
+.vm .vweek { display: grid; grid-template-columns: repeat(7, minmax(44px, 1fr)); gap: 4px; margin: 0 0 10px; }
+.vm .vweek button { min-height: 44px; border-radius: 8px; border: 1px solid var(--vm-bd); background: var(--vm-card); color: var(--vm-tp); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+.vm .vweek button.on { background: var(--vm-ac); border-color: var(--vm-ac); color: var(--vm-onac); }
+@media (max-width: 400px) { .vm .vweek { grid-template-columns: repeat(4, minmax(44px, 1fr)); } }
+.vm .vopt { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 8px 12px; margin: 0 0 8px; border: 1px solid var(--vm-bd); border-radius: 8px; cursor: pointer; font-size: 16px; font-weight: 600; }
+.vm .vopt:last-child { margin-bottom: 0; }
+.vm .vopt input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--vm-ac); }
+.vm .vopt span { min-width: 0; overflow-wrap: anywhere; }
+.vm .vopt small { display: block; font-size: 13px; font-weight: 400; line-height: 1.35; color: var(--vm-ts); }
+.vm .vopt.on { border-color: var(--vm-ac); background: var(--vm-in); }
+.vm .vopt:focus-within { outline: 3px solid var(--vm-ac); outline-offset: 2px; }
+.vm .vrange { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0 0 10px; }
+.vm .vrange label { font-size: 13px; color: var(--vm-ts); }
+.vm .vrange input { display: block; width: 100%; min-width: 0; min-height: 44px; margin-top: 4px; padding: 6px 8px; border: 1px solid var(--vm-bd); border-radius: 8px; background: var(--vm-card); color: var(--vm-tp); font: inherit; font-size: 16px; }
+.vm .vbusy .vcal-d { min-height: 58px; justify-content: flex-start; padding-top: 5px; gap: 2px; }
+.vm .vbusy .vcal-d small { font-size: 9px; line-height: 1.05; letter-spacing: -.02em; text-align: center; }
+.vm .vbusy .vcal-d.s-part { border-style: dashed; border-color: var(--vm-tp); }
+.vm .vbusy .vcal-d.on { outline: 3px solid var(--vm-ac); outline-offset: -3px; }
+.vm .vbusy .vcal-d.td:not(.on) > span { text-decoration: underline; text-underline-offset: 2px; }
+.vm .vbusy .vcal-d.td:not(.on) { outline: 0; }

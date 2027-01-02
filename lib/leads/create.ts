@@ -6,6 +6,7 @@
  *   3. Уведомление админу (fire-and-forget, не блокирует ответ)
  */
 
+import { isPartnerClosedError, TourDateClosedError } from '@/lib/tours/closed-days';
 import { pool } from '@/lib/db-pool';
 import { oneLine } from '@/lib/security/one-line';
 import { computeQuickScore, classifyLead, LOW_QUALITY_SCORE } from '@/lib/leads/scoring';
@@ -334,6 +335,8 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
     // catch здесь означает не «лида нет», а «не узнаем никогда, почему».
     // Тот же класс дефекта уже стоил funnel_events и operator_commissions
     // всех записей — там тоже был пустой catch на месте, где нельзя молчать.
+    // Не сбой записи, а отказ: дату тура закрыл партнёр (триггер 1678). Вызывающий говорит это словами.
+    if (isPartnerClosedError(err)) throw new TourDateClosedError();
     const e = err as { code?: string; message?: string };
     console.error('[leads] INSERT не выполнился:', `channel=${sourceChannel}`, `sqlstate=${e?.code ?? 'нет'}`, e?.message ?? String(err));
     return null;

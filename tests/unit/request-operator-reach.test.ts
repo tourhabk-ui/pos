@@ -19,6 +19,9 @@ const reachMock = vi.hoisted(() => vi.fn());
 const slotsMock = vi.hoisted(() => vi.fn());
 const TOUR = { id: '7', title: 'Мутновский (тест)', operator_id: 'op-1' };
 
+vi.mock('@/lib/tours/closed-days', async (orig) => ({
+  ...(await orig<typeof import('@/lib/tours/closed-days')>()), hitsPartnerClosure: async () => false,
+}));
 vi.mock('@/lib/leads/create', () => ({
   createLead: async () => 'lead-1',
   createLeadDetailed: async () => ({ id: 'lead-1', created: true }),

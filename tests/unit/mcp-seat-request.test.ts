@@ -21,6 +21,11 @@ const slotsMock = vi.hoisted(() => vi.fn());
 const TOUR_PLAIN = { id: '7', title: 'Тур без календаря' };
 const tourMock = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 
+/** Закрыл ли дату сам партнёр (#5013): по умолчанию — нет. */
+const partnerClosed = vi.hoisted(() => ({ hit: false as boolean | null }));
+vi.mock('@/lib/tours/closed-days', async (original) => ({
+  ...(await original<typeof import('@/lib/tours/closed-days')>()), hitsPartnerClosure: async () => partnerClosed.hit,
+}));
 vi.mock('@/lib/leads/create', () => ({
   createLead: (...a: unknown[]) => createLeadMock(...(a as [])),
   createLeadDetailed: async (...a: unknown[]) => { const id = await createLeadMock(...(a as [])); return id ? { id, created: true } : null; },

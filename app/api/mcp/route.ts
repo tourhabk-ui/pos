@@ -752,6 +752,12 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
     );
   }
   const parkNote = park.note;
+  // День, который закрыл сам партнёр (#5013): ни заявки, ни запроса мест — и у тура без календаря.
+  const { hitsPartnerClosure } = await import('@/lib/tours/closed-days');
+  const partnerClosed = await hitsPartnerClosure(tour.id, date);
+  if (partnerClosed === null) {
+    throw new McpUserError('Не удалось проверить дату тура — заявка не создана, попробуйте позже.', 'schedule_lookup_failed');
+  }
 
   const placeNote = await tourPlaceForRequest(ctx, BOOKING_REQUEST_TOOL.name, Number(tour.id));
 
@@ -776,7 +782,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
       await otherCompaniesInTime(() => loadOtherOffers({ tourId: tour.id, date, people: participants })), date, participants, opts,
     );
   };
-  if (remaining < participants) {
+  if (remaining < participants || partnerClosed) {
     // Расписание есть, а мест на дату нет — честный отказ ниже. Расписания
     // нет вовсе (оператор берёт туристов без календаря) — «нет мест» было бы
     // ложью, и вместо отказа уходит запрос оператору.
@@ -797,14 +803,14 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
       }
     }
     const facts = await loadTourGroupFacts(Number(tour.id));
-    group = groupOverSeats(facts, { tourId: Number(tour.id), participants, remaining, hasSchedule: keepsSchedule, vedarSeats });
+    group = partnerClosed ? null : groupOverSeats(facts, { tourId: Number(tour.id), participants, remaining, hasSchedule: keepsSchedule, vedarSeats });
     if (group) {
       ctx.group = group;
       groupActivity = facts?.activityType ?? null;
-    } else if (!keepsSchedule) {
+    } else if (!keepsSchedule && !partnerClosed) {
       // Строки о парке (#3156) и о главном месте тура (08.11) — до ссылки статуса.
       return requestSeatsFromOperator({ ctx, tourId: Number(tour.id), tourTitle: tour.title, date, participants, name, phone, hasComment: Boolean(comment), consent: parsed.data.consent, notifyUrl: parsed.data.notify_url, parkNote: parkNote + placeNote });
-    } else if (remaining === 0 && (await isClosedByPlatform(tour.id, date)) === true) {
+    } else if (!partnerClosed && remaining === 0 && (await isClosedByPlatform(tour.id, date)) === true) {
       // Мест на дате никто не занимал: её закрыл Ведар по описанию тура, оператора
       // не спрашивали. «Нет мест» было бы неправдой — заявка идёт оператору вопросом.
       platformClosed = true;
@@ -821,7 +827,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
       // Вместо «предложите другой тур» — компании, чьи туры идут к тому же месту
       // и по календарю могут принять на эту дату (этап 6). Нет таких — прежние слова.
       const others = await othersOnDate({ vedarNoteGiven: vedarNearest });
-      const short = remaining === 0 ? 'нет свободных мест'
+      const short = partnerClosed ? 'дата недоступна' : remaining === 0 ? 'нет свободных мест'
         // Число мест назвал Ведар (1543): его не называем, а «занято бронями» — только если брони есть.
         : vedarSeats ? `мест на ${participants} чел. не хватает${(slots[0]?.bookedSlots ?? 0) > 0 ? ', часть уже занята бронями' : ''}: число мест на дате назвал Ведар, а не оператор, и оператор его не подтверждал`
         : isPublicTourOutput() ? `мест на ${participants} чел. не хватает`

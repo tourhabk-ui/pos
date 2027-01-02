@@ -7,7 +7,7 @@
  * информация — синяя (правило красного, светлый набор §4).
  */
 import Link from 'next/link';
-import { ChevronLeft, ChevronRight, ExternalLink, AlertTriangle, Info, Ban } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink, AlertTriangle, Info, Ban, CircleCheck } from 'lucide-react';
 import { MiniAppCallFallback, MiniAppCoordsLine, MiniAppSosButton } from '@/components/shared/EmergencyAction';
 import { BotLink, ExtLink } from './links';
 
@@ -50,9 +50,9 @@ export function Skeleton({ label, height, bars = 2 }: { label: string; height: n
 }
 
 export function Alert({ kind, title, text, source, icon: I }: {
-  kind: 'am' | 'in' | 'rd'; title: string; text?: React.ReactNode; source?: React.ReactNode; icon?: Icon;
+  kind: 'am' | 'in' | 'rd' | 'ok'; title: string; text?: React.ReactNode; source?: React.ReactNode; icon?: Icon;
 }) {
-  const Ic: Icon = I ?? (kind === 'rd' ? Ban : kind === 'in' ? Info : AlertTriangle);
+  const Ic: Icon = I ?? (kind === 'rd' ? Ban : kind === 'in' ? Info : kind === 'ok' ? CircleCheck : AlertTriangle);
   return (
     <div className={`al ${kind}`} data-alert={kind}>
       <Ic size={22} aria-hidden className="ic" />

@@ -45,6 +45,33 @@ export async function loadClosedDays(tourId: number | string, from: string, to: 
   }
 }
 
+/** SQLSTATE отказа базы: новая заявка на дату, закрытую партнёром (триггеры 1678). */
+export const PARTNER_CLOSED_SQLSTATE = 'TD001';
+export const isPartnerClosedError = (err: unknown): boolean => (err as { code?: unknown } | null)?.code === PARTNER_CLOSED_SQLSTATE;
+
+/** Заявка не записана: дату тура закрыл партнёр. Причину закрытия ошибка не несёт. */
+export class TourDateClosedError extends Error {
+  constructor() {
+    super('дата тура закрыта партнёром');
+    this.name = 'TourDateClosedError';
+  }
+}
+
+/**
+ * Задевает ли поездка с `start` день, закрытый партнёром (не Ведаром), —
+ * тем же правилом, что триггеры базы. Отказ базы — null (§4.0).
+ */
+export async function hitsPartnerClosure(tourId: number | string, start: string): Promise<boolean | null> {
+  try {
+    const { rows } = await pool.query<{ hit: boolean }>('SELECT tour_trip_hits_partner_closure($1::bigint, $2::date) AS hit', [String(tourId), start]);
+    return typeof rows[0]?.hit === 'boolean' ? rows[0].hit : null;
+  } catch (err) {
+    const code = (err as { code?: unknown } | null)?.code;
+    console.error('[closed-days] закрыта ли дата партнёром, не прочитано', { tourId: String(tourId), sqlstate: typeof code === 'string' ? code : null });
+    return null;
+  }
+}
+
 /** Последний день поездки, начатой `start`, длиной `days` календарных дней. */
 export function tripEnd(start: string, days: number): string {
   return addDays(start, Math.max(1, days) - 1);

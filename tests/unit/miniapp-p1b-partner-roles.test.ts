@@ -10,10 +10,8 @@ vi.mock('@/lib/rental/car-calendar-store', () => ({
   setOperatorMark: vi.fn(async () => 'saved'),
   loadCalendarCars: vi.fn(async () => ({ outcome: 'ok', cars: [] })),
 }));
-vi.mock('@/lib/tours/availability-close', () => ({ closeTourDates: vi.fn(async () => ({ ok: true, closed: 1 })) }));
 
 import { setObjectBusy } from '@/lib/stay/busy-flow';
-import { closeTourDates } from '@/lib/tours/availability-close';
 
 const SECRET = 'x'.repeat(48);
 const env = { ...process.env, JWT_SECRET: SECRET } as NodeJS.ProcessEnv;
@@ -59,8 +57,9 @@ describe('P1b: помощники', () => {
   });
 
   it('разбор записи: только известные роли, действия и настоящие даты', () => {
-    expect(parseWrite({ role: 'guide', action: 'toggle_day', date: '2027-07-05' })).toMatchObject({ role: 'guide' });
-    expect(parseWrite({ role: 'guide', action: 'toggle_day', date: '2027-02-30' })).toBeNull();
+    // Дни тура закрывает только календарь занятости: он сначала показывает заявки (#5013).
+    for (const role of ['guide', 'operator']) for (const action of ['toggle_day', 'close_date']) expect(parseWrite({ role, action, date: '2027-07-05', resource: '42' })).toBeNull();
+    expect(parseWrite({ role: 'stay', action: 'toggle_day', date: '2027-02-30', resource: ACC })).toBeNull();
     expect(parseWrite({ role: 'stay', action: 'toggle_day', date: '2027-07-05' })).toBeNull();
     expect(parseWrite({ role: 'stay', action: 'toggle_day', date: '2027-07-05', resource: ACC })).toMatchObject({ role: 'stay', resource: ACC });
     expect(parseWrite({ role: 'carrier', action: 'toggle_vehicle', resource: 'bad' })).toBeNull();
@@ -108,26 +107,15 @@ describe('P1b: чтение экрана роли', () => {
 describe('P1b: запись в 1 тап', () => {
   it('без сессии — guest, ничего не пишется', async () => {
     const { q, calls } = fakeQuery(() => []);
-    const r = await writePartner(new Headers(), { role: 'guide', action: 'toggle_day', date: '2026-12-25', resource: null }, { query: q, now: NOW, env });
+    const r = await writePartner(new Headers(), { role: 'stay', action: 'toggle_day', date: '2026-12-25', resource: ACC }, { query: q, now: NOW, env });
     expect(r.outcome).toBe('guest');
     expect(calls).toHaveLength(0);
   });
 
   it('прошедший день не меняется', async () => {
     const { q } = fakeQuery(() => []);
-    const r = await writePartner(cookie(), { role: 'guide', action: 'toggle_day', date: '2026-12-01', resource: null }, { query: q, now: NOW, env });
+    const r = await writePartner(cookie(), { role: 'stay', action: 'toggle_day', date: '2026-12-01', resource: ACC }, { query: q, now: NOW, env });
     expect(r.outcome).toBe('past');
-  });
-
-  it('гид: открытый день закрывается по всем своим турам', async () => {
-    const { q } = fakeQuery((sql) => {
-      if (sql.includes('FROM partners p')) return [{ id: GUIDE, category: 'guide', title: 'Гид' }];
-      if (sql.includes('t.operator_id::text AS owner')) return [{ id: '10', title: 'A', owner: GUIDE }, { id: '11', title: 'B', owner: GUIDE }];
-      return [];
-    });
-    const r = await writePartner(cookie(), { role: 'guide', action: 'toggle_day', date: '2026-12-25', resource: null }, { query: q, now: NOW, env });
-    expect(r).toEqual({ outcome: 'saved', state: 'closed' });
-    expect(closeTourDates).toHaveBeenCalledTimes(2);
   });
 
   it('жильё: чужой объект — not_partner, занятость не пишется', async () => {

@@ -1509,6 +1509,9 @@ export const ERASE_KEEP: Readonly<Record<string, KeepEntry>> = {
   'departure_reschedule_offers.warning_snapshot': {
     reason: 'ссылка created_by — на владельца кабинета; снимок предупреждений МЧС, KVERT и прогноза на день выезда — о погоде и месте, не о человеке',
   },
+  'tour_closures.reason': {
+    reason: 'ссылка created_by — на того, кто закрыл даты в кабинете; значение — одна из трёх причин закрытия (нет мест, не работаю, погода), а не данные этого человека',
+  },
   'transfer_charter_price_edits.price_note': {
     reason: 'ссылка moderated_by — на администратора; примечание — к цене строки прайса («плюс переправы»), о машине и дороге, а не о человеке',
   },

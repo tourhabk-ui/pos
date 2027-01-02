@@ -14,6 +14,11 @@ const m = vi.hoisted(() => ({
   query: vi.fn(), avail: vi.fn(), schedule: vi.fn(), closed: vi.fn(), park: vi.fn(), facts: vi.fn(),
   recent: vi.fn(), create: vi.fn(), notify: vi.fn(), verify: vi.fn(), entry: vi.fn(), key: vi.fn(), user: vi.fn(),
 }));
+/** Закрыл ли дату сам партнёр (#5013): по умолчанию — нет. */
+const partnerClosed = vi.hoisted(() => ({ hit: false as boolean | null }));
+vi.mock('@/lib/tours/closed-days', async (original) => ({
+  ...(await original<typeof import('@/lib/tours/closed-days')>()), hitsPartnerClosure: async () => partnerClosed.hit,
+}));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: m.query } }));
 vi.mock('@/lib/planner/data', () => ({ createPlannerCache: () => ({}), fetchAvailabilityForTour: m.avail }));
 vi.mock('@/lib/seat-requests/service', () => ({ tourKeepsSchedule: m.schedule }));
@@ -86,6 +91,19 @@ describe('что записано', () => {
     expect(await sendTourRequest({ ...INPUT, verifiedVia: 'max' })).toMatchObject({ state: 'sent', leadId: 'l0', created: false });
     expect(m.recent).toHaveBeenCalledWith(INPUT.phone, tourRequestPrefix('Мутновский', '27', DAY), { releasedOnly: true });
     expect(m.create).not.toHaveBeenCalled();
+  });
+
+  it('дату закрыл сам партнёр: заявки нет и у тура без расписания; не прочиталось — «не знаю»; закрыл в миг записи — тоже отказ', async () => {
+    m.schedule.mockResolvedValue(false);
+    partnerClosed.hit = true;
+    expect(await sendTourRequest(INPUT)).toEqual({ state: 'no_seats', remaining: 0 });
+    partnerClosed.hit = null;
+    expect(await sendTourRequest(INPUT)).toEqual({ state: 'unknown' });
+    partnerClosed.hit = false;
+    expect(m.create).not.toHaveBeenCalled();
+    const { TourDateClosedError } = await import('@/lib/tours/closed-days');
+    m.create.mockRejectedValueOnce(new TourDateClosedError());
+    expect(await sendTourRequest(INPUT)).toMatchObject({ state: 'no_seats' });
   });
 
   it('гость чужую заявку по телефону не находит: своя заявка каждый раз', async () => {
