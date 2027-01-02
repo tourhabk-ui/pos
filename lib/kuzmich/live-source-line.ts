@@ -94,9 +94,15 @@ const PRELOAD_USED: Partial<Record<LiveKind, RegExp>> = {
 
 /** Погода не прочитана — цифр нет: о ней говорим, только если о погоде говорит ответ. */
 const WEATHER_TALK = /погод|температур|прогноз|weather|天气/iu;
-const AIR_WORDS = /погод|воздух|мороз|ощуща|снег|снеж|дожд|ясно|облач|пасмур|вет(?:ер|р)|порыв|weather|\bair\b|wind|snow|rain|天气/iu;
-/** Градусы не воздуха: вода, источник, спальник. */
-const NOT_AIR_WORDS = /(?:^|[^\p{L}])(?:вод[аыеуо]|источник|купальн|бассейн|ванн|термальн|мор[еяю]|океан|спальник|комфорт)|\b(?:water|spring|pool|sea)/iu;
+/**
+ * Часть фразы о градусах воды или спальника. Слова целиком: «водопад», «season»
+ * и «у горячего источника −4» — это воздух. Своего слова о воздухе не требуем:
+ * число уже совпало с загруженным.
+ */
+const NOT_AIR_RE = new RegExp(
+  String.raw`(?:^|[^\p{L}])(?:вод(?:а|ы|е|у|ой)|(?:в|во)\s+(?:\p{L}+\s+)?(?:источник|купальн|бассейн|ванн|мор|океан)\p{L}*`
+  + String.raw`|температур\p{L}*\s+(?:моря|океана|источник\p{L}*)|спальн\p{L}*\s+меш\p{L}*|спальник\p{L}*`
+  + String.raw`|water|sleeping\s+bag|in\s+(?:the\s+)?(?:hot\s+)?(?:springs?|pools?|sea))(?!\p{L})`, 'iu');
 const WIND_WORDS = /вет(?:ер|р)|порыв|wind|gust|风/iu;
 
 const NUM = String.raw`\d+(?:[.,]\d+)?`;
@@ -110,16 +116,17 @@ const NOT_DEGREES_RE = /^[\s(]*(?:\d|%|₽|\$|(?:м|км|см|мм|кг|г|л|ч
 
 /**
  * Ответ назвал цифры ЭТОЙ погоды — «+5C», «−4 °C», «минус 4», «ветер 12 км/ч».
- * Судится каждая фраза: вода источника, предел скорости и телефон погодой не
+ * Судится каждая часть фразы: вода источника, предел скорости и телефон погодой не
  * становятся, даже если число совпало.
  */
 function usesWeather(answer: string, values: WeatherValues): boolean {
-  return answer.split(/[.!?;](?=\s|$)|\n/u).some((phrase) =>
-    namesTemperature(phrase, values.tempC) || namesWind(phrase, values.windKmh));
+  const phrases = answer.split(/[.!?;](?=\s|$)|\n/u);
+  return phrases.some((p) => namesWind(p, values.windKmh))
+    || phrases.flatMap((p) => p.split(/,(?=\s)|\s(?:и|а|но|and|but)\s/iu)).some((part) => namesTemperature(part, values.tempC));
 }
 
 function namesTemperature(phrase: string, tempC: readonly number[]): boolean {
-  if (NOT_AIR_WORDS.test(phrase) && !AIR_WORDS.test(phrase)) return false;
+  if (NOT_AIR_RE.test(phrase)) return false;
   for (const m of phrase.matchAll(TEMPERATURE_RE)) {
     const value = Math.round(Number(m[4].replace(',', '.')));
     const sign = m[2] === '+' || /^плюс$/i.test(m[3] ?? '') ? 1 : m[2] || m[3] ? -1 : 0;
