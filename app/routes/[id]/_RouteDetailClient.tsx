@@ -4,6 +4,7 @@ import { funnelBeacon } from '@/lib/funnel/beacon';
 import { photoSrc } from '@/lib/images/variant';
 import type { RouteClosure } from '@/lib/routes/closures';
 import { ClosureNotice } from '@/components/routes/ClosureNotice';
+import { RouteEmergencyLine } from '@/components/routes/RouteEmergencyLine';
 import { seasonLabel } from '@/lib/routes/season-label';
 import { shownElevationGainM } from '@/lib/routes/elevation-gain-display';
 import { createElement, useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
@@ -79,7 +80,6 @@ import { verdictInlineNote, verdictLook } from '@/lib/routes/verdict-presentatio
 import { routeCardVerdict, routeEmergencyLine, routePlaceAlerts, kmWords } from '@/lib/routes/route-card-status';
 import { routeFactCells } from '@/lib/routes/route-facts-grid';
 import { RouteDaylightNote } from '@/components/routes/RouteDaylightNote';
-import { RouteEmergencyLine } from '@/components/routes/RouteEmergencyLine';
 import { roundTripHours } from '@/lib/weather/daylight';
 import { MCHS_DEADLINE_SHORT, MCHS_CHANNELS, MCHS_REQUIRED_DATA, MCHS_SOURCE } from '@/lib/safety/mchs-registration';
 // Типы мест — один список на платформу (lib/places/location-types).
