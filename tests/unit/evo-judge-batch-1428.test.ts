@@ -30,6 +30,7 @@ import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { escapeLike, containsPattern } from '@/lib/db/like';
+import { placeNameOrAliasSearchSql } from '@/lib/places/name-match';
 
 const ROOT = process.cwd();
 const read = (p: string) => readFileSync(join(ROOT, p), 'utf-8');
@@ -122,7 +123,6 @@ describe('6а. ILIKE во всех инструментах агента (ауд
   const TOOLS = [
     'lib/kuzmich/guardian-context.ts',
     'lib/kuzmich/place-info-tool.ts',
-    'lib/kuzmich/weather-tool.ts',
     'lib/kuzmich/tour-availability-tool.ts',
     'lib/kuzmich/accommodation-search.ts',
   ];
@@ -130,5 +130,10 @@ describe('6а. ILIKE во всех инструментах агента (ауд
     const src = read(f);
     expect(src).toContain('containsPattern(');
     expect(src, 'шаблон снова склеен руками').not.toMatch(/`%\$\{[^`]*\}%`/);
+  });
+
+  // Погода, справка и страж ищут имя места общим правилом: знаки шаблона в нём — буквы.
+  it.each([['%', '%\\%%'], ['__', '%\\_\\_%']])('имя места «%s» — не «любое место»', (junk, pattern) => {
+    expect(placeNameOrAliasSearchSql('p', junk, 1).params).toEqual([pattern]);
   });
 });
