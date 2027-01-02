@@ -25,12 +25,13 @@ export const INBOX_KINDS = [
   'guide_review',
   'tour_review',
   'stay_review',
+  'reschedule_request',
 ] as const;
 export type InboxKind = (typeof INBOX_KINDS)[number];
 
 /** Что ждёт ответа у роли. Порядок — порядок разделов на экране. */
 export const INBOX_BY_CATEGORY: Readonly<Record<PartnerCategory, readonly InboxKind[]>> = {
-  operator: ['seat_request', 'operator_booking', 'lead', 'tour_review'],
+  operator: ['seat_request', 'reschedule_request', 'operator_booking', 'lead', 'tour_review'],
   // Заявка хозяину (1206) — у объекта «через владельца»: номеров и кабинета
   // нет, отвечают кнопкой в MAX или звонком (1349).
   stay: ['stay_request', 'accommodation_booking', 'stay_review'],
@@ -49,7 +50,7 @@ export const INBOX_BY_CATEGORY: Readonly<Record<PartnerCategory, readonly InboxK
   // по `operator_id` — карточке гида. На бронь и заявку он отвечает в разделе
   // «Свои туры» (заявка — с 29.10, `PATCH /api/guide/own/leads/[id]`), на
   // запрос мест — кнопками здесь же. Гиду без своих туров эти виды пусты.
-  guide: ['seat_request', 'operator_booking', 'lead', 'guide_invite', 'guide_review'],
+  guide: ['seat_request', 'reschedule_request', 'operator_booking', 'lead', 'guide_invite', 'guide_review'],
   agent: [],
   // Прокат автомобилей (23.11): заявка на прокат ждёт ответа в разделе
   // «Прокат» кабинета и кнопками под заявкой в мессенджере — своего вида во
@@ -129,6 +130,7 @@ export const INBOX_KIND_LABELS: Readonly<Record<InboxKind, string>> = {
   guide_review: 'Отзыв без ответа',
   tour_review: 'Отзыв о туре без ответа',
   stay_review: 'Отзыв гостя без ответа',
+  reschedule_request: 'Заявка на перенос',
 };
 
 export interface InboxAction {
@@ -177,6 +179,9 @@ const ACTION_BY_KIND: Readonly<Record<InboxKind, InboxAction>> = {
   guide_review: { href: '/hub/guide/reviews', hint: 'Ответить в «Отзывах»' },
   tour_review: { href: '/hub/operator/reviews', hint: 'Ответить в «Отзывах»' },
   stay_review: { href: '/hub/stay/reviews', hint: 'Ответить в «Отзывах»' },
+  // Турист выбрал другую дату выезда (#5013): это заявка, дату меняет только
+  // «Подтвердить» — здесь (components/crm/RescheduleActions), в MAX или в /m.
+  reschedule_request: { href: null, hint: 'Это заявка, не бронь: дата изменится только после вашего подтверждения — здесь, в чате MAX или в мини-приложении' },
 };
 
 /**
@@ -205,7 +210,7 @@ export function inboxActionFor(category: PartnerCategory, kind: InboxKind): Inbo
  */
 export const RESPONSE_METRIC_KINDS: ReadonlySet<InboxKind> = new Set<InboxKind>([
   'operator_booking', 'seat_request', 'lead', 'accommodation_booking', 'stay_request',
-  'gear_rental', 'charter_request', 'guide_invite',
+  'gear_rental', 'charter_request', 'guide_invite', 'reschedule_request',
 ]);
 
 /** Окно медианы и порог: меньше пяти ответов — «мало данных», а не число. */

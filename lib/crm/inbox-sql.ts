@@ -274,4 +274,19 @@ export const INBOX_SQL: Readonly<Record<InboxKind, string>> = {
       JOIN accommodations a ON a.id = r.accommodation_id
      WHERE a.partner_id = $1 AND r.is_visible IS NOT FALSE
        AND ((r.owner_reply IS NULL AND r.created_at >= $3) OR r.created_at >= $2)`,
+
+  // Ответ туриста на предложение перенести выезд (1672). Ждёт, пока не
+  // прошли оба дня, исходный и выбранный; «заменено новым предложением» — тоже ответ партнёра.
+  reschedule_request: `
+    SELECT q.id::text AS item_id, q.created_at,
+           (t.title || CASE WHEN q.to_date IS NULL THEN ' · не сможет в предложенные даты'
+                            ELSE ' · было ' || to_char(q.from_date, 'DD.MM') END) AS title,
+           COALESCE(q.to_date, q.from_date)::text AS item_date, NULL::int AS people,
+           (q.status = 'pending' AND GREATEST(q.from_date, q.to_date) >= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date) AS waiting,
+           q.decided_at AS responded_at,
+           ${NO_CONTACT}
+      FROM departure_reschedule_requests q
+      JOIN operator_tours t ON t.id = q.tour_id
+     WHERE q.partner_id = $1
+       AND ((q.status = 'pending' AND GREATEST(q.from_date, q.to_date) >= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date) OR q.created_at >= $2)`,
 };

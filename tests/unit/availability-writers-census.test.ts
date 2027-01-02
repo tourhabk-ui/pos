@@ -19,6 +19,7 @@ const WRITERS: Readonly<Record<string, string>> = {
   'lib/operators/stop-sales.ts': 'дверь: снятие стоп-продажи в чате',
   'lib/miniapp/partner.ts': 'дверь: тап в мини-приложении',
   'lib/tours/availability-close.ts': 'закрытие: дату не открывает',
+  'lib/requests/reschedule/offers.ts': 'закрытие: дата выезда закрывается причиной «Погода», ничего не открывает',
   'lib/services/operators/operator-tour-scraper.ts': 'импорт с сайта компании: даты положил Ведар, а не компания',
   'lib/payments/slot-counter.ts': 'счётчик оплаченных мест',
   'app/api/hub/operator/payments/webhook/route.ts': 'счётчик оплаченных мест',

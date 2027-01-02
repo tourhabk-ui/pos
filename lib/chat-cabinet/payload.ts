@@ -92,6 +92,7 @@ export const INBOX_KIND_CODE: Readonly<Record<InboxKind, string>> = {
   guide_review: 'gv',
   tour_review: 'tv',
   stay_review: 'sv',
+  reschedule_request: 'rq',
 };
 
 const CODE_KIND = new Map(Object.entries(INBOX_KIND_CODE).map(([kind, code]) => [code, kind as InboxKind]));
@@ -166,7 +167,13 @@ export type CabinetPress =
   | { kind: 'mchs' }
   | { kind: 'mchs_group'; tourId: string; date: string }
   /** Письмо с данными выезда (10.11): вопрос и отправка. Пока тест — получатель ящик Ведара. */
-  | { kind: 'mchs_letter_ask' | 'mchs_letter_send'; tourId: string; date: string };
+  | { kind: 'mchs_letter_ask' | 'mchs_letter_send'; tourId: string; date: string }
+  /** Перенос выезда (#5013): начать, выбрать даты, проверить, отправить, кто ответил, подтвердить. */
+  | { kind: 'reschedule_start' | 'reschedule_who'; tourId: string; date: string }
+  | { kind: 'reschedule_toggle'; offerId: string; date: string }
+  | { kind: 'reschedule_dates' | 'reschedule_review' | 'reschedule_cancel' | 'reschedule_send' | 'reschedule_answers'; offerId: string }
+  | { kind: 'reschedule_confirm'; requestId: string; despite: boolean }
+  | { kind: 'reschedule_other'; requestId: string };
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 /** Номер предмета «Входящих»: bigint брони строкой или uuid заявки. */
@@ -190,6 +197,10 @@ function ymdOf(d: string): string | null {
   const t = Date.parse(`${iso}T00:00:00Z`);
   return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === iso ? iso : null;
 }
+
+const RESCHEDULE_OFFER: Readonly<Record<string, 'reschedule_dates' | 'reschedule_review' | 'reschedule_cancel' | 'reschedule_send' | 'reschedule_answers'>> = {
+  d: 'reschedule_dates', v: 'reschedule_review', x: 'reschedule_cancel', g: 'reschedule_send', w: 'reschedule_answers',
+};
 
 const FORMS: ReadonlyArray<[RegExp, (m: RegExpExecArray) => CabinetPress | null]> = [
   [/^cb:m$/, () => ({ kind: 'more' })],
@@ -284,6 +295,17 @@ const FORMS: ReadonlyArray<[RegExp, (m: RegExpExecArray) => CabinetPress | null]
   [new RegExp(`^cb:q:f:(${UUID}):([0-5])$`), (m) => ({ kind: 'doc_save', draftId: m[1]!, field: Number(m[2]) })],
   [new RegExp(`^cb:q:x:(${UUID})$`), (m) => ({ kind: 'doc_cancel', draftId: m[1]! })],
   [new RegExp(`^cb:q:t:(${UUID}):([0-7])$`), (m) => ({ kind: 'doc_tour', draftId: m[1]!, index: Number(m[2]) })],
+  [new RegExp(`^cb:mv:([su]):(${TOUR}):(\\d{8})$`), (m) => {
+    const date = ymdOf(m[3]!);
+    return date ? { kind: m[1] === 's' ? 'reschedule_start' : 'reschedule_who', tourId: m[2]!, date } : null;
+  }],
+  [new RegExp(`^cb:mv:t:(${UUID}):(\\d{6})$`), (m) => {
+    const date = ymdOf(`20${m[2]!}`);
+    return date ? { kind: 'reschedule_toggle', offerId: m[1]!, date } : null;
+  }],
+  [new RegExp(`^cb:mv:([dvxgw]):(${UUID})$`), (m) => ({ kind: RESCHEDULE_OFFER[m[1]!]!, offerId: m[2]! })],
+  [new RegExp(`^cb:mv:([cf]):(${UUID})$`), (m) => ({ kind: 'reschedule_confirm', requestId: m[2]!, despite: m[1] === 'f' })],
+  [new RegExp(`^cb:mv:o:(${UUID})$`), (m) => ({ kind: 'reschedule_other', requestId: m[1]! })],
 ];
 
 export function isCabinetPayload(payload: string): boolean {
@@ -390,6 +412,17 @@ export const cabinetPayload = {
   /** Письмо с данными выезда: вопрос (чтение) и отправка (запись — с подписью). */
   mchsLetterAsk: (tourId: string, date: string): string => `cb:mc:q:${tourId}:${date.replace(/-/g, '')}`,
   mchsLetterSend: (tourId: string, date: string): string => signPayload(`cb:mc:s:${tourId}:${date.replace(/-/g, '')}`),
+  /** Перенос выезда (#5013). Запись наружу — отправка и подтверждение — с подписью; черновик без неё. */
+  rescheduleStart: (tourId: string | number, date: string): string => `cb:mv:s:${tourId}:${date.replace(/-/g, '')}`,
+  rescheduleWho: (tourId: string | number, date: string): string => `cb:mv:u:${tourId}:${date.replace(/-/g, '')}`,
+  rescheduleToggle: (offerId: string, date: string): string => `cb:mv:t:${offerId}:${date.slice(2).replace(/-/g, '')}`,
+  rescheduleDates: (offerId: string): string => `cb:mv:d:${offerId}`,
+  rescheduleReview: (offerId: string): string => `cb:mv:v:${offerId}`,
+  rescheduleCancel: (offerId: string): string => `cb:mv:x:${offerId}`,
+  rescheduleAnswers: (offerId: string): string => `cb:mv:w:${offerId}`,
+  rescheduleSend: (offerId: string): string => signPayload(`cb:mv:g:${offerId}`),
+  rescheduleConfirm: (requestId: string, despiteWarning = false): string => signPayload(`cb:mv:${despiteWarning ? 'f' : 'c'}:${requestId}`),
+  rescheduleOther: (requestId: string): string => `cb:mv:o:${requestId}`,
 } as const;
 
 /** Самый длинный payload кабинета — в лимите callback_data Telegram (64 байта). */

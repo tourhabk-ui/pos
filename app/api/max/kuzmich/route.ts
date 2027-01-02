@@ -112,6 +112,7 @@ import { MCHS_CHAT_BUTTON, MCHS_TOURIST_PAYLOAD, mchsTouristLinks, mchsTouristTe
 import { chatHasRequests } from '@/lib/requests/chat-links';
 import { MY_TRIP_BUTTON, isMyTripAsk, myTripMessage } from '@/lib/requests/my-trip';
 import { isMyTripWritePayload, pressMyTripWrite } from '@/lib/requests/my-trip-write';
+import { isReschedulePress } from '@/lib/requests/reschedule/rules';
 import { isMyTripCancelPayload, isMyTripDatePayload } from '@/lib/requests/my-trip-ask';
 import { getPublicBaseUrl } from '@/lib/config';
 import { leadVerifyReplyText, leadVerifyTokenFromStart } from '@/lib/leads/contact-verify';
@@ -1059,6 +1060,12 @@ async function handleActionPress(
     if (isMyTripCancelPayload(payload)) {
       const { pressMyTripCancel } = await import('@/lib/requests/my-trip-cancel');
       await sendChatReplies(chatId, [await pressMyTripCancel(payload, 'max', chatId)]);
+      return;
+    }
+    // Ответ туриста на предложение перенести выезд (#5013): номер получателя в кнопке, право — его чат.
+    if (isReschedulePress(payload)) {
+      const { pressReschedule } = await import('@/lib/requests/reschedule/answers');
+      await sendChatReplies(chatId, [await pressReschedule({ payload, channel: 'max', chatId, presserId })]);
       return;
     }
     const press = parseChatPress(payload);

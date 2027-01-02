@@ -55,6 +55,7 @@ import { matchTouristButton, touristReplyMarkup, touristRentalText, TOURIST_ASK_
 import { chatHasRequests } from '@/lib/requests/chat-links';
 import { isMyTripAsk, myTripMessage } from '@/lib/requests/my-trip';
 import { isMyTripCancelPayload, isMyTripDatePayload } from '@/lib/requests/my-trip-ask';
+import { isReschedulePress } from '@/lib/requests/reschedule/rules';
 import { MCHS_CHAT_BUTTON, mchsTouristLinks, mchsTouristText } from '@/lib/safety/mchs-chat';
 import { catalogFacts, loadShowcaseTours } from '@/lib/telegram/tourist-tours';
 import { touristOperatorsList } from '@/lib/telegram/operators-list';
@@ -2034,6 +2035,19 @@ async function deliverTelegramUpdate(update: TelegramUpdate): Promise<void> {
       }
       const { pressMyTripCancel } = await import('@/lib/requests/my-trip-cancel');
       await sendChatReplyTg(String(pressChat.id), await pressMyTripCancel(data, 'telegram', pressChat.id));
+      return;
+    }
+
+    // Ответ туриста на предложение перенести выезд (#5013): только личный чат, право — чат получателя.
+    if (isReschedulePress(data)) {
+      await telegramService.answerCallback(cq.id);
+      const pressChat = cq.message?.chat;
+      if (!pressChat || pressChat.type !== 'private') {
+        await sendHTML(callbackChatId, 'На предложение отвечают в личном диалоге с ботом. Здесь ничего не изменено.');
+        return;
+      }
+      const { pressReschedule } = await import('@/lib/requests/reschedule/answers');
+      await sendChatReplyTg(String(pressChat.id), await pressReschedule({ payload: data, channel: 'telegram', chatId: pressChat.id }));
       return;
     }
 

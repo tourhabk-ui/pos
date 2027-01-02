@@ -225,17 +225,22 @@ export async function maxSendDm(
 export async function maxSendToUser(
   userId: number | string,
   text: string,
-  opts?: { buttons?: Array<{ text: string; url: string }> },
+  opts?: { buttons?: MaxButton[]; format?: 'html' },
 ): Promise<{ ok: boolean; error?: string }> {
   const api = getApi();
   if (!api) return { ok: false, error: 'MAX_BOT_TOKEN not set' };
   const id = typeof userId === 'string' ? parseInt(userId, 10) : userId;
   if (isNaN(id)) return { ok: false, error: 'invalid user_id' };
+  const format = opts?.format ? { format: opts.format } : undefined;
   try {
     if (opts?.buttons?.length) {
       const { Keyboard } = await import('@maxhub/max-bot-api');
-      const keyboard = Keyboard.inlineKeyboard(opts.buttons.map((b) => [Keyboard.button.link(b.text, b.url)]));
-      await api.sendMessageToUser(id, text, { attachments: [keyboard] });
+      const keyboard = Keyboard.inlineKeyboard(opts.buttons.map((b) => [
+        'url' in b ? Keyboard.button.link(b.text, b.url) : Keyboard.button.callback(b.text, b.payload),
+      ]));
+      await api.sendMessageToUser(id, text, { ...format, attachments: [keyboard] });
+    } else if (format) {
+      await api.sendMessageToUser(id, text, format);
     } else {
       await api.sendMessageToUser(id, text);
     }

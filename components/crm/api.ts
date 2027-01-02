@@ -53,3 +53,9 @@ export const CRM_CHARTER_ANSWER_API = '/api/hub/crm/charter-requests';
  * «Поездка состоялась» / «Не состоялась» в карточке кабинета в чате.
  */
 export const CRM_RIDE_OUTCOME_API = '/api/hub/crm/charter-rides';
+
+/**
+ * Решение по заявке «перенос» (#5013): `${CRM_RESCHEDULE_API}/<id>`.
+ * Та же функция, что «Подтвердить 6 января» в чате и в мини-приложении.
+ */
+export const CRM_RESCHEDULE_API = '/api/hub/crm/reschedule-requests';

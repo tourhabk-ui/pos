@@ -50,7 +50,7 @@ import { detectEmergency } from '@/lib/safety/sos-detector';
 import { isWatchTrigger } from '@/lib/kuzmich/watch-flow';
 import { escapeLine } from '@/lib/text/escape-html';
 import { fmtKamchatka, kamchatkaDate, shiftDate } from '@/lib/analytics/kamchatka-day';
-import { liveSeatsForItem, loadDepartures } from '@/lib/operators/live-seats';
+import { liveSeatsForItem } from '@/lib/operators/live-seats';
 import { parseCabinetPress, type CabinetPress, type DigestMode, type RemindWhen, type TouchOutcome } from '@/lib/chat-cabinet/payload';
 import { countCabinetUse, type CabinetUsageAction } from '@/lib/chat-cabinet/usage';
 import { findMemberByChat } from '@/lib/operators/member-chat';
@@ -63,7 +63,9 @@ import {
   type CabinetChannel, type CabinetPartner, type CabinetScreen, type CabinetSeat,
   type TodayDeparture,
 } from '@/lib/chat-cabinet/screens';
-import { readStoredSituations } from '@/lib/trips/situation-read';
+import { loadTodayTrips } from '@/lib/requests/reschedule/today';
+import { looksLikeDates } from '@/lib/requests/reschedule/rules';
+import { requestScreen, rescheduleDatesText, reschedulePress, type RescheduleCtx } from '@/lib/chat-cabinet/reschedule-flow';
 import { MCHS_CHAT_TEXT, MCHS_WINDOW_DAYS } from '@/lib/safety/mchs-chat';
 import { loadMchsDepartures, loadMchsGroup } from '@/lib/chat-cabinet/mchs-store';
 import { mchsGroupScreen, mchsLetterAskScreen, mchsLetterResultScreen, mchsListScreen } from '@/lib/chat-cabinet/mchs-screens';
@@ -168,24 +170,19 @@ async function readInbox(c: Ctx, nowMs: number): Promise<Inbox | null> {
 }
 
 /** «Сегодня» (план CRM): новое за сутки по дате, задачи; у оператора — и выезды. Все роли. */
-async function todayView(c: Ctx, nowMs: number): Promise<CabinetScreen> {
+async function todayView(c: Ctx, channel: CabinetChannel, nowMs: number): Promise<CabinetScreen> {
   const inbox = await readInbox(c, nowMs);
   if (!inbox) return failedScreen(CABINET_TEXT.inboxFailed);
   const today = kamchatkaDate(new Date(nowMs));
   const tomorrow = shiftDate(today, 1);
-  const loaded = c.partner.role === 'operator' ? await loadDepartures(c.ctx.partnerId, [today, tomorrow]) : null;
-  // Обстановка на выезды (#2969): записанная кроном строка на тур и день.
-  let situationsFailed = false;
-  let departures: TodayDeparture[] | 'failed' | null = loaded;
-  if (Array.isArray(loaded) && loaded.length > 0) {
-    const stored = await readStoredSituations([...new Set(loaded.map((d) => d.tourId))], [today, tomorrow]);
-    if (stored === 'failed') situationsFailed = true;
-    else {
-      const by = new Map(stored.map((s) => [`${s.tourId}|${s.date}`, s]));
-      departures = loaded.map((d) => {
-        const s = by.get(`${d.tourId}|${d.date}`);
-        return { ...d, situation: s ? { kind: s.kind, line: s.line, checkedAt: s.checkedAt } : null };
-      });
+  // Выезды — и по броням, и по заявкам; обстановка проверяется сейчас (#5013).
+  let departures: TodayDeparture[] | 'failed' | null = null;
+  if (c.partner.role === 'operator') {
+    try {
+      departures = (await loadTodayTrips([c.ctx.partnerId], new Date(nowMs))).trips;
+    } catch (err) {
+      logFail('выезды', err);
+      departures = 'failed';
     }
   }
   let tasks: { overdue: number; today: number; total: number } | null;
@@ -196,7 +193,7 @@ async function todayView(c: Ctx, nowMs: number): Promise<CabinetScreen> {
     logFail('задачи', err);
     tasks = null;
   }
-  return todayScreen({ inbox, departures, today, tomorrow, nowMs, tasks, situationsFailed });
+  return todayScreen({ inbox, departures, today, tomorrow, nowMs, tasks, owner: c.partner.seat === 'owner', channel });
 }
 
 /** У кого в кабинете чата есть «Регистрация в МЧС»: у тех, кто водит группы. */
@@ -343,7 +340,20 @@ async function clientView(c: Ctx, channel: CabinetChannel, contactId: string, no
   }
 }
 
-async function itemView(c: Ctx, channel: CabinetChannel, press: Extract<CabinetPress, { kind: 'item' }>, nowMs: number): Promise<CabinetScreen> {
+/** Перенос выезда (#5013): решает владелец карточки, у которой свои туры. */
+const rescheduleCtx = (c: Ctx, channel: CabinetChannel, chatId: number, nowMs: number): RescheduleCtx => ({
+  partnerId: c.ctx.partnerId, userId: c.ctx.userId, owner: c.partner.seat === 'owner', channel, chatId, nowMs,
+});
+
+async function itemView(c: Ctx, channel: CabinetChannel, press: Extract<CabinetPress, { kind: 'item' }>, chatId: number, nowMs: number): Promise<CabinetScreen> {
+  if (press.item === 'reschedule_request') {
+    try {
+      return await requestScreen(rescheduleCtx(c, channel, chatId, nowMs), press.id);
+    } catch (err) {
+      logFail('заявка на перенос', err);
+      return failedScreen(CABINET_TEXT.dbFailed);
+    }
+  }
   const inbox = await readInbox(c, nowMs);
   if (!inbox) return failedScreen(CABINET_TEXT.inboxFailed);
   const item = inbox.items.find((i) => i.kind === press.item && i.id.toLowerCase() === press.id);
@@ -368,7 +378,7 @@ export type CabinetSection = 'inbox' | 'tasks' | 'clients' | 'more' | 'busy' | '
 
 async function sectionView(c: Ctx, channel: CabinetChannel, section: CabinetSection, nowMs: number): Promise<CabinetScreen> {
   if (section === 'inbox') return inboxView(c, 0, nowMs);
-  if (section === 'today') return todayView(c, nowMs);
+  if (section === 'today') return todayView(c, channel, nowMs);
   if (section === 'tasks') return tasksView(c, channel, 0, nowMs);
   if (section === 'clients') return clientsView(c, channel, 0);
   if (section === 'busy') return busyView(c, nowMs);
@@ -785,7 +795,7 @@ export async function dropCabinetSearch(chatId: number): Promise<void> {
  * ожидание уже исполнено.
  */
 export const SEARCH_WAIT_SQL = `
-  SELECT w.id::text AS id, w.partner_id::text AS partner_id,
+  SELECT w.id::text AS id, w.partner_id::text AS partner_id, w.purpose, w.offer_id::text AS offer_id,
          (EXISTS (SELECT 1 FROM partner_chat_actions a
                    WHERE a.channel = 'max' AND a.chat_id = w.chat_id AND a.created_at > w.created_at)
           OR EXISTS (SELECT 1 FROM request_chat_waits r
@@ -815,9 +825,10 @@ export async function captureCabinetSearch(input: {
 }): Promise<CabinetScreen | null> {
   const text = input.text.trim();
   if (!text || text.startsWith('/') || roleMenuAsk(text) !== null) return null;
-  let wait: { id: string; partner_id: string; newer: boolean } | undefined;
+  interface Wait { id: string; partner_id: string; newer: boolean; purpose?: string; offer_id?: string | null }
+  let wait: Wait | undefined;
   try {
-    ({ rows: [wait] } = await pool.query<{ id: string; partner_id: string; newer: boolean }>(
+    ({ rows: [wait] } = await pool.query<Wait>(
       SEARCH_WAIT_SQL, [String(input.chatId)],
     ));
   } catch (err) {
@@ -831,8 +842,11 @@ export async function captureCabinetSearch(input: {
   if (!wait) return null;
   const g = withPartner(input.partner, input.seat ?? 'owner');
   // Чужое ожидание, беда, контроль выхода — сообщение идёт своим путём.
+  // Ожидание дат переноса — не поиск: вопрос помощнику без дат идёт своим путём.
+  const offerId = wait.purpose === 'reschedule_dates' ? wait.offer_id ?? null : null;
   const passOn = !g.ok || wait.partner_id !== input.partner.partnerId
-    || detectEmergency(text).detected || isWatchTrigger(text);
+    || detectEmergency(text).detected || isWatchTrigger(text)
+    || (offerId !== null && (wait.newer || (!looksLikeDates(text) && !CANCEL_WORDS.test(normWords(text)))));
   const cancel = !passOn && !wait.newer && CANCEL_WORDS.test(normWords(text));
   if (passOn || wait.newer || cancel) {
     try {
@@ -844,6 +858,7 @@ export async function captureCabinetSearch(input: {
       logFail('снятие ожидания поиска', err);
     }
     if (passOn || !g.ok) return null;
+    if (cancel && offerId) return reschedulePress({ kind: 'reschedule_cancel', offerId }, rescheduleCtx(g, 'max', input.chatId, input.nowMs ?? Date.now()));
     if (cancel) return clientsView(g, 'max', 0, 'Поиск отменён.');
     // Позже нажата кнопка брони или заявки, её ожидание уже исполнено. Это
     // сообщение могло быть запросом поиска (подсказка поиска стоит выше), и
@@ -863,6 +878,7 @@ export async function captureCabinetSearch(input: {
     logFail('ожидание поиска', err);
     return failedScreen(CABINET_TEXT.dbFailed);
   }
+  if (offerId) return rescheduleDatesText(rescheduleCtx(g, 'max', input.chatId, input.nowMs ?? Date.now()), offerId, text);
   const query = text.slice(0, SEARCH_QUERY_MAX);
   let out: CabinetScreen;
   try {
@@ -935,7 +951,7 @@ export async function handleCabinetPress(input: {
   let out: CabinetScreen;
   switch (press.kind) {
     case 'more': out = await moreView(g); break;
-    case 'today': out = await todayView(g, nowMs); break;
+    case 'today': out = await todayView(g, ch, nowMs); break;
     case 'report': out = await reportView(g, press.period, nowMs); break;
     // «Регистрация в МЧС» (10.11): выезды и срок; выезд — текст для формы МЧС.
     case 'mchs': out = await mchsView(g, nowMs); break;
@@ -945,7 +961,7 @@ export async function handleCabinetPress(input: {
     case 'digest': out = await digestView(g); break;
     case 'digest_set': out = await setDigest(g, press.mode, nowMs); break;
     case 'inbox': out = await inboxView(g, press.page, nowMs); break;
-    case 'item': out = await itemView(g, ch, press, nowMs); break;
+    case 'item': out = await itemView(g, ch, press, input.chatId, nowMs); break;
     case 'tasks': out = await tasksView(g, ch, press.page, nowMs); break;
     case 'task_done': out = await taskDone(g, ch, press.taskId, nowMs); break;
     case 'task_tomorrow': out = await taskTomorrow(g, ch, press.taskId, nowMs); break;
@@ -958,6 +974,9 @@ export async function handleCabinetPress(input: {
     case 'fleet': out = await fleetView(g); break;
     case 'vehicle_active': out = await vehicleActive(g, press); break;
     case 'carrier_summary': out = await carrierSummaryView(g); break;
+    case 'reschedule_start': case 'reschedule_who': case 'reschedule_toggle': case 'reschedule_dates': case 'reschedule_review':
+    case 'reschedule_cancel': case 'reschedule_send': case 'reschedule_answers': case 'reschedule_confirm': case 'reschedule_other':
+      out = await reschedulePress(press, rescheduleCtx(g, ch, input.chatId, nowMs)); break;
     case 'busy': out = await busyView(g, nowMs); break;
     case 'busy_release':
     case 'busy_block': out = await busyRelease(g, press, ch, nowMs); break;

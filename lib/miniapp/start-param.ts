@@ -130,6 +130,9 @@ export function miniAppScreenForStartParam(payload: string | null): string | nul
   if (exact) return exact;
   const route = new RegExp('^route[_-](' + UUID + ')$').exec(p);
   if (route) return '/m/route/' + route[1];
+  // «Открыть календарь» в боте: выбор дат переноса этого выезда (#5013), mv_<тур>_<ГГГГММДД>.
+  const move = /^mv_(\d{1,18}_\d{8})$/.exec(p);
+  if (move) return '/m/cabinet/operator/move/' + move[1];
   if (/^(?:trip|tour|site_tour|guide_trip)[_-].+$/.test(p)) return '/m/trip';
   if (/^(?:site_)?place[_-].+$/.test(p)) return '/m/solo';
   if (/^site_[a-z0-9_]+$/.test(p)) return '/m';

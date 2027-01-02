@@ -7,14 +7,12 @@
  *  - туристу — только при риске, без совета отменить; повтор — только при
  *    изменении; без канала — «нет канала» в журнал, а не тишина;
  *  - оператору — при риске, решение за ним;
- *  - строка в «Сегодня» оператора есть всегда: и «спокойно», и «не проверялась»,
- *    и «не прочиталась».
+ *  - строку в «Сегодня» оператора держит chat-cabinet-today-departures.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   judgeSituation, situationLine, situationFingerprint, touristSituationText, operatorSituationText,
 } from '@/lib/trips/situation';
-import { departureSituationLine, todayScreen } from '@/lib/chat-cabinet/screens';
 
 const alert = (over: Record<string, unknown> = {}) => ({
   id: 1, alert_type: 'weather', severity: 2, title: 'Штормовое предупреждение: ветер до 25 м/с',
@@ -92,30 +90,6 @@ describe('слова туристу и оператору', () => {
     expect(o).toMatch(/Решение о выезде — за вами: Ведар ничего не отменяет и не переносит\./);
     expect(o).toMatch(/ушла: 2/);
     expect(operatorSituationText({ tourTitle: 'А', date: '2099-11-05', situation: s, travellers: 1, touristsInformed: 0 })).toMatch(/ничего не отправил/);
-  });
-});
-
-describe('«Сегодня» оператора: строка обстановки на каждый выезд — всегда', () => {
-  const inbox = { items: [], failed: [] } as never;
-  const base = { inbox, today: '2099-11-04', tomorrow: '2099-11-05', nowMs: Date.parse('2099-11-04T00:00:00Z') };
-  it('риск, спокойно, не проверялась — по строке на выезд, с временем проверки', () => {
-    const screen = todayScreen({ ...base, departures: [
-      { date: '2099-11-04', tourId: 1, title: 'Авачинский', people: 4, bookings: 2, situation: { kind: 'risk', line: 'есть риски — погода: ветер до 72 км/ч.', checkedAt: '2099-11-03 05:00:00+00' } },
-      { date: '2099-11-05', tourId: 2, title: 'Мутновский', people: 2, bookings: 1, situation: { kind: 'calm', line: 'спокойно: в прогнозе нет опасной погоды.', checkedAt: '2099-11-03T05:00:00Z' } },
-      { date: '2099-11-05', tourId: 3, title: 'Рыбалка', people: 1, bookings: 1, situation: null },
-    ] });
-    const text = screen.text;
-    expect(text).toContain('— обстановка «Авачинский»: есть риски — погода: ветер до 72 км/ч. (проверено 03.11 17:00 по Камчатке)');
-    expect(text).toContain('— обстановка «Мутновский»: спокойно');
-    expect(text).toContain('— обстановка «Рыбалка»: не проверялась.');
-    expect(text.indexOf('обстановка «Авачинский»')).toBeLessThan(text.indexOf('Завтра'));
-  });
-  it('обстановка не прочиталась — так и сказано у каждого выезда', () => {
-    const screen = todayScreen({ ...base, situationsFailed: true, departures: [{ date: '2099-11-04', tourId: 1, title: 'Авачинский', people: 4, bookings: 2 }] });
-    expect(screen.text).toContain('— обстановка «Авачинский»: не прочиталась, это не «спокойно».');
-  });
-  it('название тура экранируется', () => {
-    expect(departureSituationLine({ date: 'x', title: '<b>X</b>', people: 1, bookings: 1, situation: null }, false)).toContain('«&lt;b&gt;X&lt;/b&gt;»');
   });
 });
 

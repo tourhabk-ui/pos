@@ -179,6 +179,10 @@ type Answer =
   | { kind: 'reads-only'; reason: string; setTemplates?: readonly string[] };
 
 const ANSWERS: Readonly<Record<string, Answer>> = {
+  'lib/requests/reschedule/sources.ts': {
+    kind: 'reads-only',
+    reason: 'перенос выезда (#5013): после подтверждения партнёра меняются даты брони, статус остаётся прежним; отмены здесь нет',
+  },
   // ── Пишут отмену и возвращают места ─────────────────────────────────────
   'app/api/bookings/[id]/cancel/route.ts': {
     kind: 'releases',
