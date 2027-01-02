@@ -19,7 +19,12 @@ if (!PG_URL) {
 
 const TEST_DB = 'source_quality_test';
 const now = new Date();
-const ago = (min: number) => new Date(now.getTime() - min * 60_000).toISOString();
+// Сцена лежит внутри одних камчатских суток (UTC+12): польза засчитывается
+// в те же сутки, и полночь между просмотром и действием разорвала бы пару.
+// В первые три часа после полуночи сцена сдвигается на час до неё.
+const KMT_DAY_START = Math.floor((now.getTime() + 12 * 3_600_000) / 86_400_000) * 86_400_000 - 12 * 3_600_000;
+const sceneAt = now.getTime() - KMT_DAY_START < 3 * 3_600_000 ? KMT_DAY_START - 3_600_000 : now.getTime();
+const ago = (min: number) => new Date(sceneAt - min * 60_000).toISOString();
 
 describe('хост источника', () => {
   it('реферер важнее метки; без реферера — метка ссылки', () => {
