@@ -27,6 +27,58 @@ export interface TaskDraft {
 
 const clean = (s: string, max: number) => redactPII(cutBeforeRedact(s, max).text);
 
+/**
+ * Ответ ИИ — не реплика туриста (#5000): номер статьи в адресе и цена с
+ * разрядами («95 000–140 000 ₽») давали десять цифр подряд и ложились в базу
+ * как «[телефон]». Здесь они остаются, всё прочее идёт через ту же маску.
+ *
+ * Общая маска (lib/security/pii-redact) намеренно не тронута: она стоит перед
+ * зарубежной моделью, и там лишнее вырезанное лучше пропущенного номера.
+ */
+const DASH = '[-\u2010-\u2014\u2212]';
+const SP = '[ \u00A0\u202F]';
+const SUM = `\\d{1,3}(?:${SP}\\d{3}){1,2}`;
+const KEPT = new RegExp(
+  `https?://[^\\s<>"']+|(?:от${SP}+)?${SUM}(?:${SP}*(?:${DASH}|до)${SP}*${SUM})?${SP}*(?:₽|руб|тыс)`,
+  'giu',
+);
+/** Ссылка, по которой пишут или звонят: номер в ней — контакт, а не номер страницы. */
+const CONTACT_LINK = /^https?:\/\/(?:[^/]+\.)?(?:wa\.me|whatsapp\.com|t\.me|telegram\.me|viber\.com|max\.ru)(?:[/:?#]|$)/iu;
+const keepsNumbers = (url: string) => /^https?:\/\/\S+$/i.test(url) && !CONTACT_LINK.test(url)
+  && !/(?:phone|tel|whatsapp)=|tel:/i.test(url)
+  // Почта внутри адреса — тоже контакт; «@имя» в пути (medium.com/@имя) и снимок photo@2x.jpg — нет.
+  && !/[^\s/@]+(?:@|%40)(?![1-4]x\.(?:jpe?g|png|webp|gif|avif)(?![a-z.]))[^\s/@]+\.[a-z\u0430-\u044f]{2,}/iu.test(url);
+/**
+ * Сумма после цифры или «+» может быть концом номера: отделять её могут любые
+ * знаки и пробелы (невидимые, минус, полная ширина). Поэтому цена остаётся,
+ * только если перед ней ничего такого нет или стоит узнанное: номер пункта в
+ * начале строки, оценка («4.8 —»), год («2026 —»). Остальное судит маска.
+ * Буквы, знаки препинания, «|», «%», «₽» и конец строки номер обрывают.
+ */
+const BEFORE_SUM = /[^\p{L},;:!?|%₽\n]*$/u;
+const KNOWN_BEFORE = /(?:^|\n)[ \t]*\d{1,2}[.)][ \t]+$|(?:^|[^\d+.,() \u2013\u2014-])[ ]*(?:\d\.\d|20\d\d)[ ][\u2013\u2014-][ ]$/u;
+function phoneBefore(text: string): boolean {
+  const tail = BEFORE_SUM.exec(text)?.[0] ?? '';
+  return /[\d+\uFF0B]/.test(tail) && !KNOWN_BEFORE.test(text);
+}
+
+export function cleanAnswer(text: string, max: number): string {
+  // «%40» в адресе — та же почта, а общая маска знает только «@».
+  const s = cutBeforeRedact(text, max).text.replace(/%40(?![1-4]x\.(?:jpe?g|png|webp|gif|avif)(?![a-z.]))(?=[^\s/@]+\.[a-z]{2,})/giu, '@');
+  let out = '';
+  let from = 0;
+  for (const m of s.matchAll(KEPT)) {
+    const isUrl = /^https?:/i.test(m[0]);
+    if (isUrl ? !keepsNumbers(m[0]) : phoneBefore(s.slice(from, m.index))) continue;
+    out += redactPII(s.slice(from, m.index)) + m[0];
+    from = m.index + m[0].length;
+  }
+  return out + redactPII(s.slice(from));
+}
+
+/** Адрес источника — как пришёл, кроме ссылок-контактов. Текст после адреса — уже не адрес: судит маска ответа. */
+const cleanSource = (s: string, max: number) => (keepsNumbers(s.trim()) ? cutBeforeRedact(s, max).text : cleanAnswer(s, max));
+
 /** Адрес страницы для хранения: наш — в одном виде и без ключа в пути, чужой — null. */
 export function storedPage(raw: string): string | null {
   const url = ourPage(raw);
@@ -137,7 +189,7 @@ export function aiItems(m: AiMeasurement) {
   return {
     answers: m.answers.map((a, i) => ({
       question_id: a.question_id, question: clean(a.question, QUERY_MAX), run: a.run, outcome: a.outcome,
-      text: clean(a.text, STORED_ANSWER_MAX), sources: a.sources.map((s) => clean(s, 500)),
+      text: cleanAnswer(a.text, STORED_ANSWER_MAX), sources: a.sources.map((s) => cleanSource(s, 500)),
       cited: marks[i].marks?.ours ?? null,
       ...(a.target_url ? { target_url: storedPage(a.target_url) } : {}),
     })),
