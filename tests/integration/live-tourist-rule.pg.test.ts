@@ -69,8 +69,16 @@ withPg('одно правило «живой турист»', () => {
     await view({ at: ago(29), path: '/catalog', hash: 'seo-pro', session: 'sess-seo', ip: 'ip-s', from: '/', dwell: 90_000 });
 
     // Серия: одна страница с одного адреса в трёх визитах.
+    // Повтор считается внутри камчатских суток. С 00:18 до 00:20 три отметки
+    // «20, 19 и 18 минут назад» ложатся по разные стороны полуночи, серия
+    // не набирает порог, и живых становится на три больше (03.01).
+    const DAY = 86_400_000, KMT = 12 * 3_600_000;
+    const todayStart = Math.floor((now.getTime() + KMT) / DAY) * DAY - KMT;
+    const seriesBase = now.getTime() - todayStart < 25 * 60_000
+      ? todayStart - 3 * 3_600_000
+      : now.getTime() - 20 * 60_000;
     for (let i = 0; i < SUSPECTED_MIN_REPEATS; i++) {
-      await view({ at: ago(20 - i), path: '/kamchatka-s-detmi', hash: `series-${i}`, session: `sess-series-${i}`, ip: 'ip-series', dwell: 3_000 });
+      await view({ at: new Date(seriesBase + i * 60_000).toISOString(), path: '/kamchatka-s-detmi', hash: `series-${i}`, session: `sess-series-${i}`, ip: 'ip-series', dwell: 3_000 });
     }
   });
 
