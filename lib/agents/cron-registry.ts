@@ -343,9 +343,17 @@ export const CRON_REGISTRY: CronEntry[] = [
   {
     key: 'trip-reminders', label: 'Trip Situation',
     description: 'Обстановка на день выезда (завтра и послезавтра): запись для «Сегодня» оператора, туристу и оператору — только при риске (#2969).',
+    endpoint: 'trip-reminders',
     workflow: 'cron-trip-reminders.yml', cron: '0 5 * * *', schedule: 'ежедневно · 05:00 UTC',
     // agentId с 03.11 (#2969): роут пишет recordCronRun под этим ключом.
     everyMin: DAY, tier: 'ops', agentId: 'trip-reminders', triggerable: false,
+  },
+  {
+    key: 'wishlist-departures', label: 'Wishlist Departures',
+    description: 'У сохранённого тура появился выезд на дни поездки — одно сообщение туристу, который об этом просил (#5034).',
+    endpoint: 'wishlist-departures',
+    workflow: 'cron-trip-reminders.yml', cron: '0 5 * * *', schedule: 'ежедневно · 05:00 UTC',
+    everyMin: DAY, tier: 'ops', agentId: 'wishlist-departures', triggerable: false,
   },
   {
     key: 'booking-stall', label: 'Booking Stall Alert',
@@ -758,6 +766,8 @@ export const CRON_IDLE_MEANING: Record<string, IdleMeaning> = {
   'booking-auto-complete': 'unknown',
   // Ноль выездов на завтра и послезавтра — норма; отказ чтения отдаёт 500 и 'failed'.
   'trip-reminders': 'normal',
+  // Ноль сообщений — норма: выезд на чьи-то дни появляется не каждый день.
+  'wishlist-departures': 'normal',
   'booking-stall': 'unknown',
   'ssr-sentinel': 'unknown',
 

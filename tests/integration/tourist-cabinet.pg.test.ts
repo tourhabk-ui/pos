@@ -230,6 +230,46 @@ withPg('кабинет туриста на настоящем PostgreSQL', () =>
     expect(prefs.rows[0].language).toBe('ru');
   });
 
+  it('«сообщить о выезде» (#5034): просьба → выезд открыт → одна отправка, повтор — ни одной', async () => {
+    const n = await import('@/lib/wishlist/departure-notice');
+    const { kamchatkaDate, shiftDate } = await import('@/lib/analytics/kamchatka-day');
+    const today = kamchatkaDate(new Date());
+    const trip = { from: shiftDate(today, 100), to: shiftDate(today, 110) };
+    await pool.query(`UPDATE users SET max_user_id = 771100 WHERE id = $1`, [userId]);
+    await pool.query(`INSERT INTO tourist_wishlist (tourist_id, item_type, item_id) VALUES ($1, 'tour', $2)
+      ON CONFLICT (tourist_id, item_type, item_id) DO NOTHING`, [profileId, String(tourId)]);
+
+    expect(await n.askDepartureNotice(userId, profileId, '999999999', trip)).toEqual({ ok: false, why: 'not_saved' });
+    expect(await n.askDepartureNotice(userId, profileId, String(tourId), trip)).toEqual({ ok: true, channel: 'max' });
+    // Те же дни другой поездкой не считаются, другие — считаются.
+    const other = async (from: string, to: string) => (await pool.query(n.OTHER_TRIPS_SQL, [profileId, from, to])).rows[0].n;
+    expect(await other(trip.from, trip.to)).toBe(0);
+    expect(await other(today, trip.to)).toBe(1);
+
+    const waiting = await pool.query(n.WAITING_SQL, [today]);
+    expect(waiting.rows).toHaveLength(1);
+    expect(waiting.rows[0]).toMatchObject({ person: profileId, tour_id: String(tourId), max_user_id: '771100', ...trip });
+    const ids = [waiting.rows[0].id];
+    // Взял один прогон — второму просьба не достаётся.
+    expect((await pool.query(n.TAKE_SQL, [ids, today, trip.to])).rowCount).toBe(0);
+    expect((await pool.query(n.TAKE_SQL, [ids, trip.from, trip.to])).rowCount).toBe(1);
+    expect((await pool.query(n.TAKE_SQL, [ids, trip.from, trip.to])).rowCount).toBe(0);
+    // Дни тем временем сменили — прежняя отправка новую просьбу не гасит.
+    expect((await pool.query(n.DONE_SQL, [ids, today, trip.to])).rowCount).toBe(0);
+    expect((await pool.query(n.DONE_SQL, [ids, trip.from, trip.to])).rowCount).toBe(1);
+    expect((await pool.query(n.WAITING_SQL, [today])).rowCount).toBe(0);
+    const { DELIVERY_SOURCES } = await import('@/lib/agents/agents-outreach-counters');
+    expect((await pool.query(DELIVERY_SOURCES['wishlist-departures'].sql)).rows[0]).toMatchObject({ d7: 1, d30: 1 });
+
+    // Прошедшая поездка снимается, будущая — нет; отмена убирает дни.
+    await n.askDepartureNotice(userId, profileId, String(tourId), trip);
+    expect((await pool.query(n.EXPIRE_SQL, [today])).rowCount).toBe(0);
+    expect((await pool.query(n.EXPIRE_SQL, [shiftDate(today, 111)])).rowCount).toBe(1);
+    expect(await n.cancelDepartureNotice(profileId, String(tourId))).toBe(true);
+    expect((await pool.query(`SELECT notify_from FROM tourist_wishlist WHERE id = $1`, ids)).rows[0].notify_from).toBeNull();
+    await pool.query(`UPDATE users SET max_user_id = NULL WHERE id = $1`, [userId]);
+  });
+
   it('рекомендации выполняются: bigint-id против bigint[] (#1772)', async () => {
     // Турист А бронировал тур 1; Б бронировал тур 1 и тур 2 → «похожие» дают тур 2.
     const recs = await recommend.getRecommendations(userId, 6);

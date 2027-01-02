@@ -20,3 +20,16 @@ jobs:
             "https://vedarai.ru/api/cron/trip-reminders")
           echo "HTTP: $HTTP" && cat /tmp/out.json 2>/dev/null || true
           [ "$HTTP" = "200" ] && echo "OK" || { echo "FAIL $HTTP"; exit 1; }
+
+      # Второй шаг — и после красного первого: эти сообщения друг от друга не зависят.
+      - name: Notify about new departures for saved tours
+        if: ${{ !cancelled() }}
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$CRON_SECRET" ]; then echo "::error::CRON_SECRET не задан в секретах репозитория — эндпоинт не вызван, прогон не состоялся"; exit 1; fi
+          HTTP=$(curl -s -o /tmp/out2.json -w "%{http_code}" --max-time 120 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "https://vedarai.ru/api/cron/wishlist-departures")
+          echo "HTTP: $HTTP" && cat /tmp/out2.json 2>/dev/null || true
+          [ "$HTTP" = "200" ] && echo "OK" || { echo "FAIL $HTTP"; exit 1; }
