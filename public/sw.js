@@ -1162,6 +1162,13 @@ self.addEventListener('message', (event) => {
     return;
   }
 
+  // Первый визит на сайт: страницы, открытые до воркера, — в память.
+  if (event.data.type === 'WARM_PAGES') {
+    const work = warmOpenedPages(event.data.pages, event.data.assets);
+    if (typeof event.waitUntil === 'function') event.waitUntil(work);
+    return;
+  }
+
   // Первая сессия /m: положить текущий экран-оболочку, /m/offline, /m/sos и /emergency.
   if (event.data.type === 'WARM_MINI_SHELL') {
     const work = warmMiniFirstSession(event.data.path);
@@ -1416,6 +1423,66 @@ async function warmDocument(url) {
   } finally {
     warming.delete(url);
   }
+}
+
+/**
+ * Страницы первого визита (#5121). Пока воркер ставится (15–30 с), открытое
+ * человеком идёт мимо памяти; страница называет его сама
+ * (lib/offline/first-visit.ts). Делается сообщением, а не в activate: пока
+ * activate не кончился, переходы стоят в очереди, и закачка на слабой связи
+ * держала бы экран. Что сохранять, решает savedPageEviction, а не сообщение.
+ */
+const MAX_WARM_PAGES = 10;
+const MAX_WARM_ASSETS = 40;
+
+/** Адрес без рекламных меток: из поиска приходят с ними, а ищут страницу без них. */
+const AD_TAG_RE = /^(?:utm_.+|ysclid|yclid|gclid|fbclid|_openstat)$/;
+
+function withoutAdTags(href) {
+  const url = new URL(href, self.location.origin);
+  url.hash = '';
+  const tags = [...url.searchParams.keys()].filter((name) => AD_TAG_RE.test(name));
+  if (tags.length === 0) return url.href;
+  for (const name of tags) url.searchParams.delete(name);
+  return url.href;
+}
+
+/** Свои адреса из сообщения; битый или чужой пропускается (URL.canParse нет в старых Chrome). */
+function ownUrls(list, limit) {
+  const own = [];
+  for (const raw of Array.isArray(list) ? list : []) {
+    try {
+      const url = new URL(raw, self.location.origin);
+      if (url.origin === self.location.origin) own.push(url);
+    } catch { /* не адрес — сохранять нечего */ }
+  }
+  return own.slice(0, limit);
+}
+
+async function warmOpenedPages(pages, assets) {
+  const connection = self.navigator && self.navigator.connection;
+  if (connection && connection.saveData) return;
+  const saved = [...new Set(ownUrls(pages, MAX_WARM_PAGES).map((u) => withoutAdTags(u.href)))].filter((u) => savedPageEviction(u));
+  if (saved.length === 0) return;
+  // Сбой одной страницы не отменяет остальные.
+  const report = (err) => console.error('[SW] страница первого визита не сохранена', err);
+  for (const page of saved) await warmDocument(page).catch(report);
+  await Promise.all(ownUrls(assets, MAX_WARM_ASSETS).map((url) => inBackgroundSlot(() => warmAsset(url)).catch(report)));
+}
+
+/** Снимок или данные карточки: браузер их уже показал, и чаще всего они придут из его же памяти. */
+async function warmAsset(url) {
+  // no-cors: снимок переадресуется на хранилище, как у обычного <img>.
+  const request = new Request(url.href, { mode: 'no-cors' });
+  const writes = [];
+  const event = { waitUntil: (work) => writes.push(work) };
+  if (url.pathname.startsWith('/api/images/')) await handlePhoto(request, event);
+  else if (url.pathname.startsWith('/images/')) await handleSiteImage(request, event);
+  else if (isPlaceApiRequest(url.href) || isTripApiRequest(url.href)) {
+    const response = await fetch(url.href);
+    if (response.ok) writes.push(caches.open(API_CACHE_NAME).then((cache) => cache.put(url.href, response)));
+  }
+  await Promise.all(writes);
 }
 
 /**
@@ -1750,7 +1817,10 @@ function cachedCopy(request) {
   // поэтому копия голого /catalog покажет ровно то, что просили. Так же
   // /share: присланный текст читает из адреса сам телефон. И /map (02.01.2027):
   // карта держит в адресе запрос, фильтр и место на карте (#5064).
-  const alt = SOS_FALLBACK[pathname] || (search && ADDRESS_READ_BY_PAGE.includes(pathname) ? pathname : undefined);
+  const plain = withoutAdTags(request.url);
+  const alt = SOS_FALLBACK[pathname] || (search && ADDRESS_READ_BY_PAGE.includes(pathname) ? pathname : undefined)
+    // Пришли из поиска с меткой в адресе: страница та же, копия лежит без метки.
+    || (plain !== request.url ? plain : undefined);
   return caches.match(request).then((hit) => {
     if (hit || !alt) return hit;
     return caches.match(alt);

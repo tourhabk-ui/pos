@@ -41,10 +41,16 @@ const SILENT_PATHS = ['/sos', '/emergency', '/safety/offline', '/offline'];
  */
 const NO_BAR_PATH = '/sos';
 
+/** Данных дня нет. «Офлайн-карты» под /offline — исключение: списки карт там меняются, дата копии нужна (#5121). */
+function isSilent(pathname: string): boolean {
+  if (pathname === '/offline/manage') return false;
+  return SILENT_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`));
+}
+
 /** Слова полосы; null — полосы нет. */
 export function pageCopyText(offline: boolean, copy: PageCopy | null, pathname: string): string | null {
   if (pathname === NO_BAR_PATH) return null;
-  const known = SILENT_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`)) ? null : copy;
+  const known = isSilent(pathname) ? null : copy;
   const when = known?.savedAt
     ? known.savedAt.toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })
     : null;

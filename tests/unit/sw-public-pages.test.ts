@@ -9,7 +9,7 @@
  * sw.js исполняется в песочнице vm: судится, что получил respondWith, что легло
  * в кэш и сколько раз воркер ходил в сеть.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import vm from 'node:vm';
@@ -74,7 +74,7 @@ function loadWorker(world: World) {
     },
     setTimeout: (fn: () => void, ms: number) => { timers.push({ fn, ms }); return timers.length; },
     clearTimeout: () => undefined,
-    Response, Headers, URL, atob, Uint8Array, Promise, console, Set, Map, Date,
+    Response, Request, Headers, URL, atob, Uint8Array, Promise, console, Set, Map, Date,
   });
   vm.runInContext(SW, context, { filename: 'public/sw.js' });
 
@@ -120,6 +120,14 @@ function loadWorker(world: World) {
       await settle();
       await Promise.all(waits);
       return state;
+    },
+    /** Страница называет воркеру то, что открыли до него. */
+    openedBefore: async (pages: unknown, assets: unknown = []) => {
+      const waits: Promise<unknown>[] = [];
+      for (const fn of listeners.get('message') ?? []) {
+        fn({ data: { type: 'WARM_PAGES', pages, assets }, origin: ORIGIN, source: null, waitUntil: (p: Promise<unknown>) => { waits.push(p); } });
+      }
+      await Promise.all(waits);
     },
     image: async (path: string) => {
       const { state } = ask(path, { mode: 'no-cors', destination: 'image' });
@@ -259,6 +267,65 @@ describe('переход внутри приложения тоже оставл
     const worker = loadWorker({ net: redirected, onLine: true });
     await worker.softNavigate('/tours/korotkaya-ssylka');
     expect(worker.stored.size).toBe(0);
+  });
+});
+
+describe('первый визит: открытое, пока воркер ставился, тоже остаётся в памяти (#5121)', () => {
+  for (const path of ['/places/kurilskoe-ozero', '/routes/visitkamchatka-death-valley', '/weather', '/catalog/tours/122']) {
+    it(`${path}: копия легла вместе с файлами страницы и открывается без сети`, async () => {
+      let online = true;
+      const js = '/_next/static/chunks/app/page-abc.js';
+      const worker = loadWorker({ net: (p) => (online ? (p === js ? new Response('js') : html(`страница<script src="${js}"></script>`)) : drop()), onLine: false });
+      await worker.openedBefore([abs(path)]);
+      expect(worker.has(js)).toBe(true);
+      online = false;
+      expect(await body(await worker.open(path))).toContain('страница');
+    });
+  }
+
+  it('пришли из поиска с меткой: копия лежит без неё и открывается по обоим адресам', async () => {
+    let online = true;
+    const worker = loadWorker({ net: () => (online ? html('страница') : drop()), onLine: false });
+    await worker.openedBefore([abs('/svodka?ysclid=m1&utm_source=ya')]);
+    expect([...worker.stored.keys()]).toEqual([abs('/svodka')]);
+    online = false;
+    for (const url of ['/svodka', '/svodka?ysclid=m1&utm_source=ya']) expect(await body(await worker.open(url)), url).toContain('страница');
+  });
+
+  it('фильтр меткой не считается: копия без него за отфильтрованную не выдаётся', async () => {
+    const worker = loadWorker({ net: drop, onLine: false, stored: { '/routes': html('копия маршрутов'), '/offline': html('Связи нет') } });
+    expect(await body(await worker.open('/routes?difficulty=easy&utm_source=ya'))).toContain('Связи нет');
+  });
+
+  it('личное, чужое и мусор не сохраняются и не запрашиваются', async () => {
+    const worker = loadWorker({ net: () => html('личное'), onLine: true });
+    await worker.openedBefore([...PRIVATE.map(abs), 'https://example.org/places/x', 'http://[', 5, null], [abs('/images/a.webp')]);
+    await worker.openedBefore('не список');
+    expect(worker.fetched).toEqual([]);
+    expect(worker.stored.size + worker.siteImages.size).toBe(0);
+  });
+
+  it('снимки и данные карточки ложатся рядом; чужие и прочие адреса — нет', async () => {
+    const worker = loadWorker({ net: (p) => (p.startsWith('/places/') ? html('страница') : new Response('байты')), onLine: true });
+    await worker.openedBefore([abs('/places/kurilskoe-ozero')], [
+      abs('/images/a.webp'), abs('/api/images/7'), abs('/api/places/kurilskoe-ozero'), abs('/api/auth/me'), 'https://example.org/x.jpg',
+    ]);
+    expect(worker.siteImages.has(abs('/images/a.webp'))).toBe(true);
+    expect(worker.has('/api/images/7')).toBe(true);
+    expect(worker.has('/api/places/kurilskoe-ozero')).toBe(true);
+    expect(worker.fetched.some((p) => p.includes('/api/auth/') || p.includes('x.jpg'))).toBe(false);
+  });
+
+  it('одна страница не пришла — другая всё равно сохранена; экономия трафика — ничего не качаем', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const worker = loadWorker({ net: (p) => (p === '/places/a' ? drop() : html('страница')), onLine: true });
+    await worker.openedBefore([abs('/places/a'), abs('/places/b')]);
+    expect([worker.has('/places/a'), worker.has('/places/b')]).toEqual([false, true]);
+    expect(quiet).toHaveBeenCalled();
+    quiet.mockRestore();
+    const thrifty = loadWorker({ net: () => html('страница'), onLine: true, saveData: true });
+    await thrifty.openedBefore([abs('/places/b')], [abs('/images/a.webp')]);
+    expect(thrifty.fetched).toEqual([]);
   });
 });
 

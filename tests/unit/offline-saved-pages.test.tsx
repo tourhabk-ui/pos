@@ -52,6 +52,14 @@ describe('сохранённые карточки', () => {
     ]);
   });
 
+  it('погода и каталог — в списке, если они в памяти (#5121)', async () => {
+    const pages = await loadSavedPages(storage({ main: [
+      { url: '/weather', title: 'Погода на Камчатке | Ведар', date: D(2) }, { url: '/catalog', title: 'Туры на Камчатку | Ведар', date: D(1) },
+      { url: '/catalog?activity=fishing', title: 'фильтр', date: D(4) }, { url: '/catalog/compare', title: 'сравнение', date: D(4) },
+    ] }));
+    expect(pages!.map((p) => [p.kind, p.title, p.path])).toEqual([['weather', 'Погода на Камчатке', '/weather'], ['catalog', 'Туры на Камчатку', '/catalog']]);
+  });
+
   it('имя тура — без срока и цены: она на день сохранения', () => {
     for (const tail of [': тур 4,5 ч, 7 000 ₽ за человека', ': тур 1 день, 9 000 ₽', ': тур Полдня', ' — 9 000 ₽ за человека']) {
       expect(savedPageTitle(`<title>Халактырский пляж${tail} | Ведар</title><meta property="og:title" content="Халактырский пляж"/>`, 'tour')).toBe('Халактырский пляж');

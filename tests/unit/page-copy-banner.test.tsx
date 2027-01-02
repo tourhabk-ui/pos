@@ -7,7 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
 
 let pathname = '/svodka';
-vi.mock('next/navigation', () => ({ usePathname: () => pathname }));
+vi.mock('next/navigation', () => ({ usePathname: () => pathname, useRouter: () => ({ push: () => undefined }) }));
+vi.mock('@/components/Offline/AutoMapsSection', () => ({ AutoMapsSection: () => null }));
+vi.mock('@/lib/offline/db', () => ({ getStorageEstimate: async () => null, listRegions: async () => [] }));
+vi.mock('@/components/Offline/RegionCard', () => ({ default: () => null }));
 
 import { OfflineBanner } from '@/components/PWA/OfflineBanner';
 import PageNotLoaded from '@/app/offline/not-loaded/page';
@@ -76,6 +79,18 @@ describe('полоса о копии', () => {
     expect(screen.queryByRole('status')).toBeNull();
     await act(async () => { network(false); window.dispatchEvent(new Event('offline')); });
     expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it('«Офлайн-карты» без сети: дата копии названа, SOS · 112 в шапке экрана (#5121)', async () => {
+    pathname = '/offline/manage'; window.history.replaceState(null, '', pathname);
+    network(false); worker({ copy: true, savedAt: SAVED });
+    await show();
+    expect(screen.getByRole('status').textContent).toContain(`Страница сохранена ${savedWords}`);
+    const { default: OfflineManagePage } = await import('@/app/offline/manage/page');
+    const { container } = render(<OfflineManagePage />);
+    const sos = container.querySelector('a[href="/sos"]')!;
+    expect(sos.textContent).toBe('SOS · 112');
+    expect(sos.closest('.sticky')!.querySelector('h1')!.textContent).toContain('Офлайн-карты');
   });
 
   it('передача чужого сигнала (/sos/relay) без сети — полоса есть', async () => {
