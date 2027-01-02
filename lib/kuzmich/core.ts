@@ -116,6 +116,7 @@ import { logText } from '@/lib/log/log-text';
 import { redactPII, redactUserTurns, redactTurnPD } from '@/lib/security/pii-redact';
 import { wrapUntrusted, untrustedField, currentUntrustedMark, untrustedMarkInstructions, withUntrustedRun } from '@/lib/ai/untrusted';
 import { assertDailyLlmBudget, isDailyBudgetStopped, KUZMICH_DAILY_REST_TEXT } from '@/lib/ai/daily-spend-gate';
+import { courtesyReply } from '@/lib/kuzmich/courtesy-reply';
 import { takeMessengerSlot, messengerRestText } from '@/lib/kuzmich/messenger-chat-guard';
 
 /** Потолки чужих полей в строке каталога: колонка short_description — VARCHAR(500). */
@@ -946,6 +947,18 @@ async function buildEnrichment(): Promise<string> {
   return _enrichmentCache;
 }
 
+/** Строки каталога без числа мест. Заменяются только целые строки, собранные каталогом, — слова оператора остаются. */
+function withPublicTourLines(text: string, entries: TourCatalog['entries']): string {
+  const publicLines = new Map<string, string>();
+  for (const entry of entries.values()) {
+    if (entry.publicLine !== undefined) publicLines.set(entry.line, entry.publicLine);
+  }
+  return text.split('\n').map((l) => publicLines.get(l) ?? l).join('\n');
+}
+
+/** Числа мест в строке нет, и «хватит ли на шестерых» по ней не понять. */
+const SEATS_WORD_NOTE = '«Есть места» в строке тура — свободно хотя бы одно. Хватит ли на группу, скажет get_tour_availability с people.';
+
 /** Полный контекст для промпта Кузьмича: дата + каталог + обогащение.
  *  Дата теперь собирается на каждый вызов — кэшированный «СЕГОДНЯ» мог
  *  отставать на весь TTL. */
@@ -961,10 +974,11 @@ export async function buildTourContext(): Promise<string> {
   // берёт get_tours (lib/kuzmich/tour-filter, capTourCatalog).
   const { capTourCatalog } = await import('@/lib/kuzmich/tour-filter');
 
+  const capped = capTourCatalog(catalog);
   return [
     kamchatkaDateContext(),
     '',
-    capTourCatalog(catalog),
+    ...(isPublicTourOutput() ? [withPublicTourLines(capped, (await loadTourCatalogEntries())?.entries ?? new Map()), SEATS_WORD_NOTE] : [capped]),
     '',
     enrichment,
   ].filter(Boolean).join('\n');
@@ -2935,12 +2949,7 @@ async function runTool(name: string, args: Record<string, string>, opts: ToolSur
         text = filterToursByMonth(text, seasons, months).text;
       }
       if (isPublicTourOutput()) {
-        // Заменяем только целые строки, собранные каталогом, — слова оператора остаются.
-        const publicLines = new Map<string, string>();
-        for (const entry of catalog.entries.values()) {
-          if (entry.publicLine !== undefined) publicLines.set(entry.line, entry.publicLine);
-        }
-        text = text.split('\n').map((l) => publicLines.get(l) ?? l).join('\n');
+        text = withPublicTourLines(text, catalog.entries);
       }
       if (wholeInChat) return text;
       const paged = paginateTourText(text, askedPage ? page : 1);
@@ -3216,7 +3225,12 @@ export function journalToolOutput(name: string, content: string): string {
   return content.slice(0, LONG_OUTPUT_TOOLS.has(name) ? PLACE_TOOL_OUTPUT_KEEP : TOOL_OUTPUT_KEEP);
 }
 
-export async function aiChatAgentLoop(
+/** Цикл с инструментами; об их выводе — то же правило, что у данных хода: без числа мест и размера группы (#5002). */
+export function aiChatAgentLoop(...args: Parameters<typeof runAgentLoop>): Promise<string | null> {
+  return withPublicTourOutput(() => runAgentLoop(...args));
+}
+
+async function runAgentLoop(
   userText: string,
   systemContent: string,
   history: ChatMessage[],
@@ -3478,7 +3492,12 @@ export interface KuzmichTurnFacts {
   places?: readonly TurnPlace[];
 }
 
-export async function kuzmichTurnFacts(question: string): Promise<KuzmichTurnFacts> {
+export function kuzmichTurnFacts(question: string): Promise<KuzmichTurnFacts> {
+  // Чат говорит о местах то же, что сайт, MCP и A2A: «есть места» или «нет мест», без числа (#5002).
+  return withPublicTourOutput(() => readTurnFacts(question));
+}
+
+async function readTurnFacts(question: string): Promise<KuzmichTurnFacts> {
   // Отказ одного источника не роняет ответ, но называется в логе (§4.0).
   // Сводка МЧС свой отказ говорит сама — «СВОДКА НЕДОСТУПНА» в тексте блока.
   const soft = (name: string, read: Promise<string>): Promise<string> =>
@@ -3651,6 +3670,16 @@ export async function aiChat(opts: {
     ? historyResult.history
     : [...historyResult.history, { role: 'user', content: userContent }];
   const historySummary = historyResult.summary;
+
+  // «Спасибо» и «ок» — готовой фразой, без модели; вторая вежливость подряд — без ответа (#5002).
+  const courtesy = visionDescription ? null : courtesyReply(text, history);
+  if (courtesy) {
+    if (courtesy.again) return;
+    if (persist) await saveMsg(chatId, mode, 'assistant', courtesy.text, userId, userName);
+    await reply(chatId, courtesy.text);
+    if (afterReply) await afterReply(chatId, courtesy.text);
+    return;
+  }
 
   // Тур, трансфер, жильё и прокат — текстом из витрины этого хода, без модели:
   // модель перечисляла каталог из промпта и расходилась с карточками.

@@ -23,7 +23,7 @@ beforeEach(() => { poolQuery.mockReset(); });
 
 describe('строка «нужен набор группы»', () => {
   it('группа меньше минимума — строка с числами; дотягивает, минимума нет или он 1 — строки нет', () => {
-    expect(groupMinimumNote(4, 1)).toBe('Нужен набор группы от 4 чел.: вас 1. Выезд подтверждает оператор.');
+    expect(groupMinimumNote(4, 1)).toBe('Нужен набор группы: участников у вас 1, и этого может не хватить для выезда. Выезд подтверждает оператор.');
     expect(groupMinimumNote(4, 4)).toBeNull();
     expect(groupMinimumNote(4, 6)).toBeNull();
     expect(groupMinimumNote(1, 1)).toBeNull();
@@ -34,7 +34,7 @@ describe('строка «нужен набор группы»', () => {
   it('строки дня: прежняя снимается, новая — первой; группа дотянула — строки нет', () => {
     const old = groupMinimumNote(6, 2)!;
     expect(withGroupMinimum([old, 'Термальные: не дольше 15 минут'], 6, 3))
-      .toEqual(['Нужен набор группы от 6 чел.: вас 3. Выезд подтверждает оператор.', 'Термальные: не дольше 15 минут']);
+      .toEqual(['Нужен набор группы: участников у вас 3, и этого может не хватить для выезда. Выезд подтверждает оператор.', 'Термальные: не дольше 15 минут']);
     expect(withGroupMinimum([old, 'Термальные: не дольше 15 минут'], 6, 6)).toEqual(['Термальные: не дольше 15 минут']);
     expect(withGroupMinimum(undefined, null, 2)).toEqual([]);
   });
@@ -115,7 +115,7 @@ describe('правка «нас трое» пересчитывает строк
   it('трое — строка «вас 3»; четверо — строки нет; прочие строки дня на месте', async () => {
     const three = await applyPlanEdit(plan(), { kind: 'set_party', adults: 3 }, deps());
     if (!three.ok) throw new Error(three.reason);
-    expect(three.plan.days[1]!.dayWarnings).toEqual(['Нужен набор группы от 4 чел.: вас 3. Выезд подтверждает оператор.', 'Ветер на вершине']);
+    expect(three.plan.days[1]!.dayWarnings).toEqual(['Нужен набор группы: участников у вас 3, и этого может не хватить для выезда. Выезд подтверждает оператор.', 'Ветер на вершине']);
     const four = await applyPlanEdit(plan(), { kind: 'set_party', adults: 4 }, deps());
     if (!four.ok) throw new Error(four.reason);
     expect(four.plan.days[1]!.dayWarnings).toEqual(['Ветер на вершине']);

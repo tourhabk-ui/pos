@@ -76,6 +76,45 @@ describe('«Недавно смотрели»', () => {
     expect(window.localStorage.getItem(RECENT_VIEWS_KEY)).toBeNull();
   });
 
+  it('под фото ленты указан его автор; без автора фото не показывается', async () => {
+    addRecentView({ ...tour(1), photo: '/api/images/s3/photos/test/one.jpg', photoAuthor: 'Лагуна Экспедиция' });
+    addRecentView({ ...tour(2), photo: '/api/images/s3/photos/test/two.jpg' });
+    render(<RecentViews />);
+    const feed = await screen.findByTestId('recent-views');
+    const cards = feed.querySelectorAll('li');
+    expect(cards[0]?.querySelector('img')).toBeNull();
+    expect(cards[0]?.querySelector('[data-testid="recent-photo-placeholder"]')).not.toBeNull();
+    expect(cards[0]?.textContent).not.toContain('Фото:');
+    const credit = screen.getByTestId('recent-photo-credit');
+    expect(credit.textContent).toBe('Фото: Лагуна Экспедиция');
+    expect(cards[1]?.querySelector('img')).not.toBeNull();
+    expect(credit.style.fontSize).toBe('12px');
+    expect(credit.style.color).toBe('rgb(90, 107, 114)');
+    expect(credit.style.textOverflow).toBe('ellipsis');
+    expect(credit.style.whiteSpace).toBe('nowrap');
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Добавить к сравнению' })[0]!);
+    const remove = await screen.findByRole('button', { name: 'Убрать из сравнения' });
+    expect(remove.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(remove);
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Добавить к сравнению' })).toHaveLength(2));
+  });
+
+  it('без сети недоступное фото заменяется подписью по центру', async () => {
+    addRecentView({ ...place, photo: '/api/images/s3/photos/test/place.jpg', photoAuthor: 'Андрей Запорожец' });
+    render(<RecentViews />);
+    const feed = await screen.findByTestId('recent-views');
+    fireEvent(window, new Event('offline'));
+    fireEvent.error(feed.querySelector('img')!);
+    const caption = await screen.findByText('Фото без сети недоступно');
+    expect(caption.className).toContain('text-[13px]');
+    expect(caption.parentElement?.className).toContain('justify-center');
+    expect(caption.parentElement?.className).toContain('text-center');
+    expect(feed.querySelector('img')).toBeNull();
+    fireEvent(window, new Event('online'));
+    await waitFor(() => expect(feed.querySelector('img')).not.toBeNull());
+  });
+
   it('лента стоит в каталоге под быстрыми фильтрами, в местах под поиском и на пустом сравнении, но не на главной', () => {
     const catalog = readFileSync(join(ROOT, 'components/marketplace/MarketplaceClient.tsx'), 'utf-8');
     expect(catalog.indexOf('<RecentViews />')).toBeGreaterThan(catalog.indexOf('presets={CATALOG_QUICK_PRESETS}'));

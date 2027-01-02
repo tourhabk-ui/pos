@@ -41,10 +41,12 @@
             "description": "Catalogue page, 7 tours each, starting at 1; the reply ends with the page count and the next page.",
             "examples": [
               "2"
-            ]
+            ],
+            "pattern": "^[1-9]\\d?$"
           }
         },
-        "required": []
+        "required": [],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -176,6 +178,11 @@
         "destructiveHint": false,
         "idempotentHint": true,
         "openWorldHint": false
+      },
+      "_meta": {
+        "ui": {
+          "resourceUri": "ui://vedar/tours.html"
+        }
       }
     },
     {
@@ -194,7 +201,8 @@
         },
         "required": [
           "name"
-        ]
+        ],
+        "additionalProperties": false
       },
       "title": "Tour details",
       "annotations": {
@@ -221,7 +229,8 @@
         },
         "required": [
           "place"
-        ]
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -429,7 +438,8 @@
         },
         "required": [
           "name"
-        ]
+        ],
+        "additionalProperties": false
       },
       "title": "Place info",
       "annotations": {
@@ -472,10 +482,12 @@
             "description": "Forecast days, 1–7; default 3.",
             "examples": [
               "3"
-            ]
+            ],
+            "pattern": "^[1-7]$"
           }
         },
-        "required": []
+        "required": [],
+        "additionalProperties": false
       },
       "title": "Weather",
       "annotations": {
@@ -500,7 +512,8 @@
             ]
           }
         },
-        "required": []
+        "required": [],
+        "additionalProperties": false
       },
       "title": "Volcano status",
       "annotations": {
@@ -536,7 +549,8 @@
             ]
           }
         },
-        "required": []
+        "required": [],
+        "additionalProperties": false
       },
       "title": "Airport flight board",
       "annotations": {
@@ -558,14 +572,16 @@
             "description": "First day, YYYY-MM-DD, Kamchatka date. Without date_to: that single day. Empty: from today.",
             "examples": [
               "2026-12-26"
-            ]
+            ],
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
           "date_to": {
             "type": "string",
             "description": "Last day inclusive, YYYY-MM-DD.",
             "examples": [
               "2026-12-27"
-            ]
+            ],
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
           "query": {
             "type": "string",
@@ -586,7 +602,8 @@
             ]
           }
         },
-        "required": []
+        "required": [],
+        "additionalProperties": false
       },
       "title": "Sports events",
       "annotations": {
@@ -625,7 +642,8 @@
             ]
           }
         },
-        "required": []
+        "required": [],
+        "additionalProperties": false
       },
       "title": "Stays",
       "annotations": {
@@ -650,7 +668,8 @@
             ]
           }
         },
-        "required": []
+        "required": [],
+        "additionalProperties": false
       },
       "title": "Transfers",
       "annotations": {
@@ -693,17 +712,20 @@
             "description": "Rental start, YYYY-MM-DD: used to count days and the price-list total; the provider confirms availability.",
             "examples": [
               "2026-11-10"
-            ]
+            ],
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
           "date_to": {
             "type": "string",
             "description": "Rental end, YYYY-MM-DD.",
             "examples": [
               "2026-11-14"
-            ]
+            ],
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           }
         },
-        "required": []
+        "required": [],
+        "additionalProperties": false
       },
       "title": "Car rental",
       "annotations": {
@@ -739,7 +761,8 @@
             ]
           }
         },
-        "required": []
+        "required": [],
+        "additionalProperties": false
       },
       "title": "Gear rental",
       "annotations": {
@@ -756,7 +779,8 @@
       "inputSchema": {
         "type": "object",
         "properties": {},
-        "required": []
+        "required": [],
+        "additionalProperties": false
       },
       "title": "Regional safety status",
       "annotations": {
@@ -830,7 +854,8 @@
             ]
           }
         },
-        "required": []
+        "required": [],
+        "additionalProperties": false
       },
       "title": "Trip plan",
       "annotations": {
@@ -932,7 +957,8 @@
         "required": [
           "plan_id",
           "action"
-        ]
+        ],
+        "additionalProperties": false
       },
       "title": "Edit trip plan",
       "annotations": {
@@ -958,26 +984,30 @@
             "description": "Start of the window, a real YYYY-MM-DD in Asia/Kamchatka; default today. An invalid date is an error, not today.",
             "examples": [
               "2027-07-15"
-            ]
+            ],
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
           "days": {
             "type": "string",
             "description": "Window length in days, 1–31; default 14.",
             "examples": [
               "14"
-            ]
+            ],
+            "pattern": "^([1-9]|[12]\\d|3[01])$"
           },
           "people": {
             "type": "string",
             "description": "Number of travellers, 1–30. When given, each date shows the full booking total — the same calculation the booking itself uses; if the window has no seats, the nearest date with seats for all of them.",
             "examples": [
               "2"
-            ]
+            ],
+            "pattern": "^([1-9]|[12]\\d|30)$"
           }
         },
         "required": [
           "tour"
-        ]
+        ],
+        "additionalProperties": false
       },
       "title": "Tour availability",
       "annotations": {
@@ -1013,12 +1043,14 @@
             "description": "Number of travellers, 1-30: the price row then shows the full total for all of them, the same calculation as get_tour_availability, and the nearest-date row the first date with seats for all of them. The tool picks the date of the total and names it per tour: the first date with seats for all of them, or the first date open for a request (tours without a schedule); a total on a date the user named comes from get_tour_availability with date_from and people.",
             "examples": [
               "2"
-            ]
+            ],
+            "pattern": "^([1-9]|[12]\\d|30)$"
           }
         },
         "required": [
           "tours"
-        ]
+        ],
+        "additionalProperties": false
       },
       "title": "Compare tours",
       "annotations": {
@@ -1045,7 +1077,8 @@
         },
         "required": [
           "query"
-        ]
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -1103,7 +1136,8 @@
         },
         "required": [
           "id"
-        ]
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -1154,7 +1188,8 @@
         },
         "required": [
           "key"
-        ]
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -1627,7 +1662,8 @@
             "description": "New tour date, YYYY-MM-DD; required for change_date.",
             "examples": [
               "2027-07-18"
-            ]
+            ],
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
           "test": {
             "type": "boolean",
@@ -1640,7 +1676,8 @@
         "required": [
           "key",
           "action"
-        ]
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",
@@ -1748,7 +1785,8 @@
             "description": "Number of people, 1–30; aliases guests, passengers, participants_count, guest_count are accepted. Default from the plan, otherwise 1.",
             "examples": [
               "5"
-            ]
+            ],
+            "pattern": "^([1-9]|[12]\\d|30)$"
           },
           "tour": {
             "type": "string",
@@ -1759,7 +1797,8 @@
             "description": "Tour date, YYYY-MM-DD.",
             "examples": [
               "2026-11-15"
-            ]
+            ],
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
           "stay": {
             "type": "string",
@@ -1770,14 +1809,16 @@
             "description": "Check-in date, YYYY-MM-DD.",
             "examples": [
               "2026-11-15"
-            ]
+            ],
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
           "check_out": {
             "type": "string",
             "description": "Check-out date, YYYY-MM-DD.",
             "examples": [
               "2026-11-18"
-            ]
+            ],
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
           "transfer_destination": {
             "type": "string",
@@ -1791,11 +1832,13 @@
             "description": "Departure date, YYYY-MM-DD.",
             "examples": [
               "2026-11-15"
-            ]
+            ],
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
           "transfer_date_to": {
             "type": "string",
-            "description": "Last day of the charter, YYYY-MM-DD, if several days."
+            "description": "Last day of the charter, YYYY-MM-DD, if several days.",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
           "carrier": {
             "type": "string",
@@ -1813,14 +1856,16 @@
             "description": "Rental start, YYYY-MM-DD.",
             "examples": [
               "2026-11-10"
-            ]
+            ],
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
           "car_date_to": {
             "type": "string",
             "description": "Rental end, inclusive, YYYY-MM-DD.",
             "examples": [
               "2026-11-14"
-            ]
+            ],
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
           },
           "car_company": {
             "type": "string",
@@ -1880,7 +1925,8 @@
           "name",
           "phone",
           "consent"
-        ]
+        ],
+        "additionalProperties": false
       },
       "outputSchema": {
         "type": "object",

@@ -20,6 +20,7 @@ import { AssistantButton } from '@/components/shared/AssistantButton';
 import { MarkerType, type MapMarkerGeometry } from '@/components/shared/leaflet-types';
 import { PLACE_KIND_COLOR } from '@/lib/map/place-marker-icons';
 import { placeReach } from '@/lib/map/place-reach';
+import { fixTimeWords, mapSosSmsHref } from '@/lib/safety/sos-sms';
 import { photoSrc } from '@/lib/images/variant';
 import { PLACE_GROUPS, placeMatchesFilter } from '@/lib/map/place-filter';
 import type { VedarMapPlaceHit, VedarMapQuake } from '@/components/shared/VedarMap';
@@ -544,6 +545,9 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   // бы спасателям как нынешние.
   const [posLostAt, setPosLostAt] = useState<number | null>(null);
   const lastFixAtRef = useRef<number | null>(null);
+  // Минута последнего определения — для экстренной панели и SMS на 112. До
+  // минуты, чтобы карта не перерисовывалась на каждый сигнал GPS.
+  const [posFixAt, setPosFixAt] = useState<number | null>(null);
   // Отсюда меряются расстояния «от вас»: только свежее место.
   const herePos = showMyLocation && posLostAt === null ? userPos : null;
   // Толчки за сутки — слой поверх мест (владелец 02.10).
@@ -624,6 +628,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     const watchId = geo.watchPosition(
       (pos) => {
         lastFixAtRef.current = Date.now();
+        setPosFixAt(Math.floor(lastFixAtRef.current / 60_000) * 60_000);
         setPosLostAt(null);
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
@@ -1285,15 +1290,17 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
         {userPos && showMyLocation && (
           // Над нижней полосой: на ней координаты ложились на подпись и не читались.
           <div data-testid="offline-my-coords" style={{ bottom: offlineBottomInset + 8 }} className="absolute left-3 z-[500] bg-black/80 border border-white/20 rounded-lg px-3 py-1.5">
-            <p className="text-xs text-white">{posLostAt === null ? 'Вы здесь' : `Место на ${new Date(posLostAt).toLocaleString('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}, сейчас не определено`}</p>
+            <p className="text-xs text-white">{posLostAt === null ? 'Вы здесь' : `Место на ${fixTimeWords(posLostAt)}, сейчас не определено`}</p>
             <p className="text-xs text-white font-mono">{userPos.lat.toFixed(4)}, {userPos.lng.toFixed(4)}</p>
           </div>
         )}
 
         {/* SOS-панель — экстренные номера (tel: ссылки работают без интернета!) */}
         {showSos && (
-          <div className="absolute bottom-24 left-3 right-3 z-[500] rounded-xl bg-black/85  border border-red-500/40 shadow-2xl shadow-red-900/20">
-            <div className="p-4">
+          // Не выше экрана: на 360×640 координаты и звонок 112 уходили за верхний
+          // край. На телефоне стоймя номера прокручиваются, а отправка и SMS на виду.
+          <div className="absolute bottom-2 left-3 right-3 z-[500] max-h-[calc(100%-1rem)] overflow-y-auto flex flex-col rounded-xl bg-black/85  border border-red-500/40 shadow-2xl shadow-red-900/20">
+            <div className="px-4 pt-4 flex-1 min-h-48 overflow-y-auto">
               <div className="flex items-center justify-between mb-3">
                 <h3 className="text-white font-bold text-sm flex items-center gap-2">
                   <AlertTriangle className="w-4 h-4 text-[var(--danger)]" /> Экстренные номера
@@ -1310,6 +1317,11 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                 <div className="mb-3 px-3 py-2 rounded-lg bg-white/5 border border-white/10">
                   <p className="text-[10px] text-white/40 uppercase tracking-wider mb-1">Ваши координаты</p>
                   <p className="text-sm text-white font-mono">{userPos.lat.toFixed(4)}, {userPos.lng.toFixed(4)}</p>
+                  {posFixAt !== null && (
+                    <p className="text-xs text-white mt-1">
+                      Определены {fixTimeWords(posFixAt)}{herePos === null ? '. Сейчас GPS места не даёт' : ''}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -1331,7 +1343,9 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                   </a>
                 ))}
               </div>
+            </div>
 
+            <div className="px-4 pb-4 shrink-0">
               {/* Кнопка: отправить координаты в Telegram */}
               <button
                 onClick={async () => {
@@ -1373,8 +1387,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
                   стоял плейсхолдер +79000000000, сигнал уходил в никуда. */}
               {userPos && (
                 <a
-                  href={`sms:112?body=SOS! Помогите. Мои координаты: ${userPos.lat.toFixed(5)}, ${userPos.lng.toFixed(5)} — vedarai.ru`}
-                  className="w-full mt-2 flex items-center justify-center gap-2 py-3 rounded-lg bg-[var(--bg-hover)] border border-[var(--border)] text-white font-semibold text-sm hover:bg-[var(--bg-card)] transition-all"
+                  href={mapSosSmsHref({ ...userPos, at: posFixAt, current: herePos !== null })}
+                  className="w-full mt-2 flex items-center justify-center gap-2 py-3 rounded-lg bg-[var(--bg-hover)] border border-[var(--border)] text-[var(--text-primary)] dark:text-white font-semibold text-sm hover:bg-[var(--bg-card)] transition-all"
                 >
                   SMS с координатами (без интернета)
                 </a>

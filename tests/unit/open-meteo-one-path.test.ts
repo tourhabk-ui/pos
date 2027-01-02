@@ -206,6 +206,7 @@ describe('запрет: прямой адрес прогноза Open-Meteo — 
   const ALLOWED: Record<string, string> = {
     'lib/planner/intelligence.ts': 'сам общий прогноз',
     'lib/services/safety/zone-weather.ts': 'погода зон: «сейчас» с кэшем 30 мин, не 3 ч; причина в шапке модуля',
+    'lib/weather/summit-forecast.ts': 'та же точка, пересчитанная на высоту вершины (elevation), отдельной строкой рядом с общим прогнозом; осадков не спрашивает, причина в шапке модуля',
   };
   const ROOTS = ['app', 'lib', 'components', 'hooks'];
   const files: string[] = [];

@@ -67,11 +67,12 @@ import { normalizeToolHeadcount } from '@/lib/agent/headcount';
 import { runTripRequest, type TripManagerPart } from '@/lib/agent/trip-request';
 import { TRIP_MANAGER_LEAD_KIND } from '@/lib/leads/followup-scope';
 import { oneLineArgs, readToolArguments, argsRefusal, unreadableArgsNote, type ArgumentsShape, type ReadArguments } from '@/lib/mcp/tool-arguments';
+import { extraArgsRefusal, withExtraArgs } from '@/lib/mcp/strict-args';
 import { legacyRequestKind, resolveToolAliasDetailed, unknownToolResponse, type ToolAliasKind } from '@/lib/mcp/unknown-tool';
 import { normalizePhone, implausiblePhone } from '@/lib/mcp/normalize-phone';
 import {
   CONSENT_ALSO_NOTE, REQUEST_NOT_CREATED, argsRefusalEn, consentProblem, inputRefusalText, phoneProblem, problemsFromIssues,
-  unknownFields, type InputProblem, type PhoneCase, type SchemaIssue,
+  type InputProblem, type PhoneCase, type SchemaIssue,
 } from '@/lib/mcp/input-refusal';
 import { issueTestKey, testRunText, writeStructured, type IssuedWrite, type WriteError } from '@/lib/mcp/test-run';
 import type { TourPlaceEntry } from '@/lib/mcp/place-status-schema';
@@ -344,15 +345,11 @@ function refuseInput(
     if (kind) problems.push(phoneProblem(kind));
   }
   if (!has('consent') && rawArgs.consent === false) problems.push(consentProblem('refused'));
-  // Лишние поля называются рядом с пропавшим обязательным: скорее всего это
-  // оно же под другим именем (tour_id вместо tour).
-  const missing = issues.some((x) => x.code === 'invalid_type' && rawArgs[String(x.path[0] ?? '')] === undefined);
-  const unknown = missing ? unknownFields(rawArgs, Object.keys(schema.shape)) : [];
   // Вызов без единого аргумента — код «пусто», как у читающих инструментов
   // (lib/mcp/tool-arguments). Выгрузка 19–25.12: сканеры каталогов зовут каждую
   // заявку пустой, а журнал писал «invalid_args:name», будто агент забыл имя.
   const blank = Object.keys(rawArgs).length === 0;
-  const text = problems.length > 0 ? inputRefusalText(problems, unknown) : 'Некорректные данные заявки';
+  const text = problems.length > 0 ? inputRefusalText(problems) : 'Некорректные данные заявки';
   // Аргументы пришли не объектом — это не «пусто»: агент что-то передал, и
   // ему надо сказать, что прочитать это нельзя (ревью #4620).
   const unreadable = shape ? unreadableArgsNote(shape) : null;
@@ -1892,6 +1889,13 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
     };
   };
   try {
+    // Лишние поля внешнего агента — отказ с именами (#5112). Чат Кузьмича и
+    // нажатие человека исполняют аргументы, которые собрал сам Ведар.
+    const extra = consentFrom || sentByHuman ? null : extraArgsRefusal(toolName, toolArgs);
+    // Остальные ошибки называются тем же отказом: заявка агента здесь ничего не
+    // пишет (черновик или проба), а негодные поля чтения падают до исполнения.
+    const namesRest = isWrite || !validateToolArgs(toolName, toolArgs as Record<string, string>).ok;
+    if (extra && !namesRest) throw new McpUserError(extra, 'invalid_args:unknown_field');
     // Повтор по ключу агента (lib/mcp/idempotency, #4466). Уже отправленная
     // заявка узнаётся ДО исполнителя: места, которые заняла она сама, иначе
     // ответили бы на повтор «мест нет — заявка не создана».
@@ -1913,7 +1917,9 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
       if (known === 'conflict') throw new McpUserError(IDEMPOTENCY_KEY_REUSED_TEXT, 'idempotency_key_reused');
       if (known === 'sent' || known === 'unconfirmed') return settled(known, identity.token);
     }
-    const text = await executeTool(toolName, execRead, ctx);
+    const text = await executeTool(toolName, execRead, ctx)
+      .catch((err: unknown) => { throw extra ? withExtraArgs(err, extra) : err; });
+    if (extra) throw new McpUserError(extra, 'invalid_args:unknown_field');
 
     // Исполнитель Кузьмича ловит своё падение и возвращает этот текст — для
     // модели в чате. Здесь это отказ: isError, ok=false в журнале (его читают

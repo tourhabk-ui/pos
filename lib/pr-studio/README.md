@@ -10,14 +10,22 @@
 
 ```
 curl -sS -H "Authorization: Bearer <CRON_SECRET>" \
-  "https://vedarai.ru/api/admin/pr-studio/agent/publications?date1=2026-12-01&date2=2026-12-26&platform=habr"
+  "https://vedarai.ru/api/admin/pr-studio/agent/publications?date1=2026-12-01&date2=2026-12-26&platform=habr&limit=100&offset=0"
 ```
+
+`limit` — от 1 до 500, без него 500; `offset` — сколько записей пропустить. В ответе
+`truncated` (есть ещё записи) и `next_offset` (с чего просить дальше; `null` — страница
+последняя).
 
 ## Запись
 
 Идемпотентно по URL публикации. Повтор заполняет пустые поля и не затирает ручные правки
 (снимок `import_snapshot`). Пропущенное в JSON поле записанное не стирает. Ничего не удаляет.
 Площадка и UTM нормализуются тем же кодом, что разбор `publications-list.md`.
+
+Дату старой записи можно дописать тем же запросом: `url`, `platform` и `date`. Пустая дата
+заполнится, записанная не изменится. Если дату не прислать, она берётся из адреса — только
+у постов X и страниц WordPress, где адрес её называет.
 
 ```
 curl -sS -X POST -H "Authorization: Bearer <CRON_SECRET>" \

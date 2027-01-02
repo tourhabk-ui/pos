@@ -91,13 +91,6 @@ export async function GET(request: NextRequest) {
     },
     difficulty: t.difficulty,
     category: t.category,
-    group: {
-      min: t.min_group_size || 1,
-      max: t.max_group_size || 10,
-      // Группа тура не ограничена (1342): max тогда — потолок одной заявки,
-      // а не предел тура; площадке это сказано полем, а не умолчанием.
-      unlimited: t.group_size_unlimited === true,
-    },
     location: {
       city: 'Петропавловск-Камчатский',
       region: 'Камчатский край',

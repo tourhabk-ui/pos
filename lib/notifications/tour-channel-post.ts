@@ -79,7 +79,7 @@ function durationLine(row: TourPostRow): string | null {
 }
 
 /** Тело поста и ссылка на тур — порознь: подпись ужимает тело, ссылку не трогает. */
-function tourPostBlocks(row: TourPostRow, baseUrl: string): { body: string; link: string } {
+function tourPostBlocks(row: TourPostRow, baseUrl: string, legacyDedup = false): { body: string; link: string } {
   // Стандарт постов канала (lib/notifications/channel-style, 27.09): заголовок
   // сам ведёт на тур, «что и где» — курсивом, факты и цена — плашкой. Прежняя
   // строка КАПСОМ над заголовком ушла в подзаголовок.
@@ -89,9 +89,11 @@ function tourPostBlocks(row: TourPostRow, baseUrl: string): { body: string; link
   const facts: string[] = [];
   const dur = durationLine(row);
   if (dur) facts.push(dur);
-  // Группа — общим правилом (lib/tours/group-size): «до N» только у тура с пределом.
-  const group = groupShort(row);
-  if (group) facts.push(group);
+  // Прежний размер группы — только для ключа повторов, в публикацию не идёт.
+  if (legacyDedup) {
+    const group = groupShort(row);
+    if (group) facts.push(group);
+  }
   const diff = difficultyLabel(row.difficulty, true);
   if (row.difficulty && diff) facts.push(escapeHtml(diff));
 
@@ -135,7 +137,7 @@ export function buildTourPostText(row: TourPostRow, baseUrl: string): string {
  * опубликованный до правки (вторая проверка 11.12).
  */
 export function tourPostDedupText(row: TourPostRow, baseUrl: string): string {
-  const { body, link } = tourPostBlocks(row, baseUrl);
+  const { body, link } = tourPostBlocks(row, baseUrl, true);
   return channelPost([body, link]).slice(0, CAPTION_LIMIT);
 }
 

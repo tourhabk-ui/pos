@@ -19,6 +19,7 @@ import { NOTIFY_URL_PROPERTY, NOTIFY_TOOL_PHRASE } from '@/lib/mcp/request-notif
 import { IDEMPOTENCY_MIN_CHARS, IDEMPOTENCY_MAX_CHARS } from '@/lib/mcp/idempotency';
 import { WRITE_OUTPUT_SCHEMA, WRITE_NO_TOUR_OUTPUT_SCHEMA } from '@/lib/mcp/test-run';
 import { GUARDIAN_OUTPUT_SCHEMA } from '@/lib/mcp/place-status-schema';
+import { TOOL_APP_URIS } from '@/lib/mcp/apps/tours-app';
 import { TOURS_OUTPUT_SCHEMA } from '@/lib/mcp/tours-structured';
 import { compactOutputSchema } from '@/lib/mcp/compact-output-schema';
 
@@ -743,6 +744,8 @@ export interface PublicMcpTool {
   /** Схема результата (ревизия 2025-06-18) — у инструментов, отдающих structuredContent. */
   outputSchema?: unknown;
   annotations?: McpToolAnnotations;
+  /** MCP Apps (#5018): карточка ответа — `_meta.ui.resourceUri` на ресурс `ui://`. */
+  _meta?: { ui: { resourceUri: string } };
 }
 
 function withAnnotations(tool: { name: string; description: string; inputSchema: unknown; outputSchema?: unknown }): PublicMcpTool {
@@ -806,7 +809,43 @@ function withCompactOutput(tool: PublicMcpTool): PublicMcpTool {
   return tool.outputSchema === undefined ? tool : { ...tool, outputSchema: compactOutputSchema(tool.outputSchema) };
 }
 
-export const PUBLIC_MCP_TOOLS: PublicMcpTool[] = SOURCE_TOOLS.map(withAnnotations).map(withCompactOutput);
+/** Инструмент с карточкой MCP Apps объявляет её ресурс; остальные — как были. */
+function withAppMeta(tool: PublicMcpTool): PublicMcpTool {
+  const uri = TOOL_APP_URIS[tool.name];
+  return uri ? { ...tool, _meta: { ui: { resourceUri: uri } } } : tool;
+}
+
+const ISO_DATE = '^\\d{4}-\\d{2}-\\d{2}$';
+const UP_TO_30 = '^([1-9]|[12]\\d|30)$';
+/**
+ * Форма аргумента в tools/list (#5112) — только у полей, где сервер другую и не
+ * принимает. Числа у нас строкой, поэтому границы — образцом, а не `maximum`.
+ * Дни и даты планера сюда не входят: «2 недели» и «в июле» он понимает сам.
+ */
+const ARG_PATTERNS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  get_tours: { page: '^[1-9]\\d?$' },
+  get_weather: { days: '^[1-7]$' },
+  get_events: { date_from: ISO_DATE, date_to: ISO_DATE },
+  search_car_rental: { date_from: ISO_DATE, date_to: ISO_DATE },
+  get_tour_availability: { date_from: ISO_DATE, days: '^([1-9]|[12]\\d|3[01])$', people: UP_TO_30 },
+  compare_tours: { people: UP_TO_30 },
+  change_request: { date: ISO_DATE },
+  create_trip_request: {
+    participants: UP_TO_30, tour_date: ISO_DATE, check_in: ISO_DATE, check_out: ISO_DATE,
+    transfer_date: ISO_DATE, transfer_date_to: ISO_DATE, car_date_from: ISO_DATE, car_date_to: ISO_DATE,
+  },
+};
+
+/** Список полей закрыт: лишнее сервер не отбрасывает молча, а отвечает отказом (lib/mcp/strict-args). */
+function withClosedInput(tool: PublicMcpTool): PublicMcpTool {
+  const schema = tool.inputSchema as JsonSchemaLike;
+  const patterns = ARG_PATTERNS[tool.name] ?? {};
+  const properties = Object.fromEntries(Object.entries(schema.properties ?? {})
+    .map(([name, prop]) => [name, patterns[name] ? { ...prop, pattern: patterns[name] } : prop]));
+  return { ...tool, inputSchema: { ...schema, properties, additionalProperties: false } };
+}
+
+export const PUBLIC_MCP_TOOLS: PublicMcpTool[] = SOURCE_TOOLS.map(withAnnotations).map(withClosedInput).map(withCompactOutput).map(withAppMeta);
 
 /**
  * Русское описание каждого публичного инструмента — для страницы /mcp, которую
@@ -829,12 +868,21 @@ export const PUBLIC_MCP_TOOL_NAMES = new Set(PUBLIC_MCP_TOOLS.map((t) => t.name)
  * Снимаются, когда за 30 дней таких вызовов ноль, и не раньше чем через 60 дней
  * после выката.
  */
-export const HIDDEN_REQUEST_TOOL_NAMES: ReadonlySet<string> = new Set([
+const HIDDEN_REQUEST_TOOLS: readonly SourceTool[] = [
   CREATE_LEAD_TOOL, BOOKING_REQUEST_TOOL, STAY_REQUEST_TOOL, REQUEST_CHARTER_TOOL, CAR_RENTAL_REQUEST_TOOL,
-].map((t) => t.name));
+];
+export const HIDDEN_REQUEST_TOOL_NAMES: ReadonlySet<string> = new Set(HIDDEN_REQUEST_TOOLS.map((t) => t.name));
 
 /** Всё, что сервер исполнит: список и скрытые имена заявок. */
 export const CALLABLE_MCP_TOOL_NAMES: ReadonlySet<string> = new Set([...PUBLIC_MCP_TOOL_NAMES, ...HIDDEN_REQUEST_TOOL_NAMES]);
+
+/** Поля каждого исполняемого инструмента, как они объявлены агенту. */
+export const CALLABLE_TOOL_INPUTS: ReadonlyMap<string, { fields: readonly string[]; required: readonly string[] }> = new Map(
+  [...PUBLIC_MCP_TOOLS, ...HIDDEN_REQUEST_TOOLS].map((t) => {
+    const schema = t.inputSchema as JsonSchemaLike & { required?: readonly string[] };
+    return [t.name, { fields: Object.keys(schema.properties ?? {}), required: schema.required ?? [] }];
+  }),
+);
 
 /**
  * Human-work write tools (see below). Kept explicit, not derived from

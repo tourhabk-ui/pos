@@ -55,6 +55,8 @@ const LABEL: Record<string, string> = {
   'invalid_args:string': 'аргументы пришли строкой, а не объектом',
   'invalid_args:array': 'аргументы пришли массивом, а не объектом',
   'invalid_args:other': 'аргументы пришли числом или логическим значением',
+  // Поле, которого у инструмента нет (lib/mcp/strict-args).
+  'invalid_args:unknown_field': 'в вызове есть поля, которых у инструмента нет',
   trip_incomplete: 'поездка не собрана: не названа ни одна часть или её дата',
   key_not_found: 'ключ заявки не найден',
   status_only_key: 'ключ только для чтения статуса',

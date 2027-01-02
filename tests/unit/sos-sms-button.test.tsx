@@ -17,7 +17,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import React from 'react';
 import { render, screen, cleanup } from '@testing-library/react';
-import { SOS_SMS_LABEL, SOS_SMS_STEP, sosSmsBody, sosSmsHint, sosSmsHref } from '@/lib/safety/sos-sms';
+import { SOS_SMS_LABEL, SOS_SMS_STEP, fixTimeWords, mapSosSmsHref, sosSmsBody, sosSmsHint, sosSmsHref } from '@/lib/safety/sos-sms';
 
 describe('текст SMS на 112', () => {
   it('с координатами — координаты в тексте', () => {
@@ -41,6 +41,33 @@ describe('текст SMS на 112', () => {
 
   it('шаг «Что делать» называет кнопку её подписью', () => {
     expect(SOS_SMS_STEP).toContain(`«${SOS_SMS_LABEL}»`);
+  });
+});
+
+describe('SMS с офлайн-карты: когда определено место', () => {
+  const at = Date.UTC(2027, 0, 1, 19, 32);
+  const body = (o: { at?: number | null; current?: boolean }) => decodeURIComponent(
+    mapSosSmsHref({ lat: 53.0309, lng: 158.66, at, current: true, ...o }).slice('sms:112?body='.length),
+  );
+
+  it('время — по Камчатке, с переходом через полночь', () => {
+    expect(fixTimeWords(at)).toBe('02.01, 07:32 по Камчатке');
+    expect(fixTimeWords(Date.UTC(2026, 11, 31, 12, 5))).toBe('01.01, 00:05 по Камчатке');
+  });
+
+  it('адресат 112, координаты и время в тексте', () => {
+    expect(mapSosSmsHref({ lat: 53.0309, lng: 158.66, at, current: true })).toMatch(/^sms:112\?body=/);
+    expect(body({})).toBe('SOS! Помогите. Мои координаты: 53.03090, 158.66000 на 02.01, 07:32 по Камчатке — vedarai.ru');
+  });
+
+  it('GPS пропал — сказано, и сообщение остаётся в двух частях SMS', () => {
+    const text = body({ current: false });
+    expect(text).toContain('53.03090, 158.66000 на 02.01, 07:32 по Камчатке, сейчас GPS нет');
+    expect(text.length).toBeLessThanOrEqual(134);
+  });
+
+  it('время неизвестно — координаты всё равно уходят', () => {
+    expect(body({ at: null })).toContain('Мои координаты: 53.03090, 158.66000 — vedarai.ru');
   });
 });
 

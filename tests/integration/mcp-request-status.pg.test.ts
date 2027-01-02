@@ -699,6 +699,16 @@ withPg('get_request_status на настоящем PostgreSQL', () => {
     const issued = await issueRequestKeyRecord({ leadId: l }, 'create_lead');
     const sub = await subscribeNotify(issued!, `https://${host}/in`);
     expect(sub.ok).toBe(true);
+
+    // Предел подписок на приёмник, не принявший ни одного уведомления (#5113).
+    const { NOTIFY_UNPROVEN_HOST_MAX } = await import('@/lib/mcp/request-notify');
+    const late = 'unproven.agent-example.ru';
+    for (let i = 0; i < NOTIFY_UNPROVEN_HOST_MAX; i++) await mk(late);
+    const over = async () => subscribeNotify((await issueRequestKeyRecord({ leadId: l }, 'create_lead'))!, `https://${late}/in`);
+    expect(await over()).toEqual({ ok: false, reason: 'unproven_host' });
+    await pool.query(`UPDATE agent_request_notify SET delivered_count = 1 WHERE id = (SELECT id FROM agent_request_notify WHERE url_host = $1 LIMIT 1)`, [late]);
+    expect((await over()).ok).toBe(true);
+    await pool.query('DELETE FROM agent_request_notify WHERE url_host = $1', [late]);
   });
 
   // Аудит планировщика 07.11, M5 и M6 — на настоящей таблице (миграция 1395):

@@ -1,7 +1,7 @@
 'use client';
 
 /**
- * «Даты» рядом с поиском каталога (01.01.2027): день приезда и день отъезда.
+ * «Даты» рядом с поиском каталога (01.01.2027) и в избранном: день приезда и день отъезда.
  * Отбор — lib/tours/trip-window; здесь только ввод. Туры меняются по кнопке, а
  * не на каждую дату: иначе список прыгает, пока человек выбирает вторую.
  */
@@ -10,7 +10,14 @@ import { CalendarDays } from 'lucide-react';
 import { kamchatkaDate, shiftDate } from '@/lib/analytics/kamchatka-day';
 import { TRIP_MAX_DAYS, tripWindow, type TripWindow } from '@/lib/tours/trip-window';
 
-export function TripDates({ trip, onChange }: { trip: TripWindow | null; onChange: (next: TripWindow | null) => void }) {
+export function TripDates({
+  trip, onChange, hint = 'Покажем туры, которые помещаются в вашу поездку.', applyLabel = 'Показать туры',
+}: {
+  trip: TripWindow | null;
+  onChange: (next: TripWindow | null) => void;
+  hint?: string;
+  applyLabel?: string;
+}) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const [from, setFrom] = useState('');
@@ -59,7 +66,7 @@ export function TripDates({ trip, onChange }: { trip: TripWindow | null; onChang
           aria-label="Даты поездки"
           className="basis-full rounded-xl border border-[var(--border)] bg-[var(--bg-card)] p-4"
         >
-          <p className="mb-3 text-sm text-[var(--text-secondary)]">Покажем туры, которые помещаются в вашу поездку.</p>
+          <p className="mb-3 text-sm text-[var(--text-secondary)]">{hint}</p>
           <div className="grid grid-cols-2 gap-3 sm:max-w-md">
             <label className="min-w-0 text-sm text-[var(--text-primary)]">
               Приезд
@@ -85,7 +92,7 @@ export function TripDates({ trip, onChange }: { trip: TripWindow | null; onChang
           </div>
           {error && <p role="alert" className="mt-2 text-sm text-[var(--danger)]">{error}</p>}
           <div className="mt-3 flex flex-wrap gap-2">
-            <button type="button" onClick={apply} className="ds-btn ds-btn-primary px-5">Показать туры</button>
+            <button type="button" onClick={apply} className="ds-btn ds-btn-primary px-5">{applyLabel}</button>
             {trip && (
               <button type="button" onClick={() => { onChange(null); setOpen(false); }} className="ds-btn ds-btn-secondary px-4">
                 Убрать даты
