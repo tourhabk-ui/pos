@@ -71,7 +71,7 @@ export const FISH_CORE: FishCore[] = [
     nameLatin: 'Oncorhynchus mykiss',
     color: '#8E44AD',
     season: 'Круглогодично (пик — май–июнь)',
-    seasonMonths: [5, 6, 7, 8],
+    seasonMonths: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
     patterns: [/микиж[аыуией]/gi],
   },
   {
@@ -106,8 +106,8 @@ export const FISH_CORE: FishCore[] = [
     name: 'Форель',
     nameLatin: 'Parasalmo mykiss · Parasalmo cf. clarkii',
     color: '#1D6FA5',
-    season: 'Май — сентябрь',
-    seasonMonths: [5, 6, 7, 8, 9],
+    season: 'Круглый год, зимой — подлёдная рыбалка',
+    seasonMonths: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
     patterns: [/форел[ьяей]/gi, /форель(?![а-яё])/gi],
   },
   {

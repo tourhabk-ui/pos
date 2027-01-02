@@ -45,6 +45,7 @@ import { cleanAIResponse } from '@/lib/kuzmich/clean-answer';
 import { linkNamedPlaces } from '@/lib/kuzmich/answer-place-links';
 import { answerTours, withTourLinks, NO_ANSWER_TOURS, type AnswerTours } from '@/lib/ai/answer-tours';
 import { checkAnswerPrices } from '@/lib/kuzmich/answer-quality';
+import { mapAnswerBody } from '@/lib/kuzmich/live-source-line';
 import { resolveCommercialTurn } from '@/lib/kuzmich/commercial-turn';
 import { finishKuzmichAnswer } from '@/lib/kuzmich/answer-guards';
 import { catalogToolRuns } from '@/lib/kuzmich/offer-claim-guard';
@@ -410,7 +411,7 @@ export async function POST(request: NextRequest) {
               sos: false,
               preloadedLive: turnFacts?.live ?? [],
             });
-            fullAnswer = loopTours ? withPlaceLinks(withTourLinks(finished.text, loopTours)) : finished.text;
+            fullAnswer = loopTours ? mapAnswerBody(finished.text, (body) => withPlaceLinks(withTourLinks(body, loopTours))) : finished.text;
             flushWords(fullAnswer);
           } else {
             // OpenRouter-стрим открываем ЛЕНИВО — только когда мозг не ответил,
@@ -462,7 +463,7 @@ export async function POST(request: NextRequest) {
                 sos: false,
                 preloadedLive: turnFacts?.live ?? [],
               });
-              fullAnswer = withPlaceLinks(withTourLinks(finished.text, tours));
+              fullAnswer = mapAnswerBody(finished.text, (body) => withPlaceLinks(withTourLinks(body, tours)));
               flushWords(fullAnswer);
             }
           }

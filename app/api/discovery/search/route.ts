@@ -2,6 +2,7 @@
  * GET /api/discovery/search - Расширенный поиск туров
  */
 
+import { withoutSearchGroupSize } from '@/lib/tours/client-tour';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { searchService } from '@/lib/services';
@@ -169,7 +170,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(
         {
           success: true,
-          data: result.tours,
+          data: result.tours.map((t) => withoutSearchGroupSize(t)),
           facets: result.facets,
           pagination: {
             page,
@@ -202,7 +203,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       {
         success: true,
-        data: result.tours,
+        data: result.tours.map((t) => withoutSearchGroupSize(t)),
         pagination: {
           page,
           limit,

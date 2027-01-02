@@ -202,7 +202,6 @@ export function finishKuzmichAnswer(raw: FinishInput): FinishedAnswer {
   // Строка источника — после проверок текста и до блока 112: блок не меняется,
   // строка модели того же вида заменяется нашей (#5032).
   const stamped = appendLiveSourceLine(flagged, usedLiveStamps({
-    question: input.question,
     answer: flagged,
     toolStamps: stampsFromRuns(input.toolRuns),
     preloaded: input.preloadedLive ?? [],

@@ -7,6 +7,7 @@
  * карточки места; здесь только их описание для outputSchema и тип записи
  * о месте тура в итоге заявки.
  */
+import { ANSWER_TEXT_PROPERTY } from '@/lib/mcp/answer-text-schema';
 import type { TourPlaceStatus } from '@/lib/safety/tour-place-status';
 import type { VerdictReasonCode, VerdictStatus } from '@/lib/routes/go-verdict';
 import { PLACE_STATUS_REASONS, type PlaceStatusReason } from '@/lib/safety/place-day-status';
@@ -145,6 +146,7 @@ const VERDICT_CODE_DESCRIPTION =
 export const GUARDIAN_OUTPUT_SCHEMA = {
   type: 'object',
   properties: {
+    text: ANSWER_TEXT_PROPERTY,
     found: { type: 'boolean', description: 'Place found in the Vedar directory. false — no status, which does not mean safe; a catalog route with that name, if any, is in routes' },
     places: {
       type: 'array',

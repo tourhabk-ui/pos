@@ -1,5 +1,6 @@
 'use client';
 
+import { hidePlanCapacity } from '@/lib/planner/hide-plan-capacity';
 import { isImeKeyEvent } from '@/lib/ui/ime';
 import { leadPhoneProblem } from '@/lib/leads/lead-phone';
 import { useModalDialog } from '@/hooks/use-modal-dialog';
@@ -25,7 +26,7 @@ import {
   CheckCircle, Download, MessageCircle, Eye,
   Share2, Copy, Compass,
   ArrowLeft, Minus, CalendarDays, Accessibility, HeartPulse,
-  BedDouble, Bus, Car, CloudSun, WifiOff,
+  BedDouble, Bus, Car, CloudSun, Sunset, WifiOff,
 } from 'lucide-react';
 import { planItemStatus, PLAN_ITEM_STATUS } from '@/lib/planner/item-status';
 import { PlanItemBadge } from '@/components/planner/PlanItemBadge';
@@ -105,6 +106,7 @@ import { planDayDate, planDayTourHref } from '@/lib/planner/day-tour-link';
 import { maxShareUrl, telegramShareUrl } from '@/lib/trips/share-links';
 import { nightLodgingIncluded } from '@/lib/planner/lodging-included';
 import { adultsFromParam, MAX_ADULTS } from '@/lib/planner/party-limits';
+import { planDayDaylight } from '@/lib/planner/day-daylight';
 import { dayCardWarning, planShapeWarnings, runLabel, safetyBlock, shortWeather, tourRuns, type TourRun } from '@/lib/planner/day-card-view';
 import { SafetyBlock } from '@/components/planner/SafetyBlock';
 import { PLANNER_NAME, PLANNING_MENU } from '@/lib/navigation/tool-names';
@@ -119,6 +121,7 @@ import { DayPlanB } from './DayPlanB';
 import type { PrintPhoto } from '@/lib/planner/print-html';
 import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadContactVerify';
 import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
+import { PhoneInput } from '@/components/shared/PhoneInput';
 
 const LeafletMap = dynamic(() => import('@/components/shared/LeafletMap'), { ssr: false });
 
@@ -480,6 +483,8 @@ interface DayCardProps {
   photo?: PrintPhoto | null;
   /** «ср, 26 ноя» — дата дня по началу поездки; дат нет — пусто. */
   dateLabel?: string;
+  /** «Светло с 9:38 до 17:17» (#5036). */
+  daylight?: string | null;
   /** Карточка места/маршрута дня (lib/planner/day-place-cards); нет — null. */
   placeCard?: DayPlaceCardData | null;
   idx: number;
@@ -541,7 +546,7 @@ function DayPriceTag({ day }: { day: DayPlan }) {
 function DayCard({
   day, idx, isEditing, transport, flightBadge, isLocked, isConfirmed, topTour, requestArrival, requestGuests,
   onToggleEdit, onTransportChange, onShowPartners, onDelete, onShowMap, onConfirm, onRef, onAskSeats,
-  editRefusal = null, onDragDone, run, photo = null, dateLabel = '', placeCard = null, extra = null, kit,
+  editRefusal = null, onDragDone, run, photo = null, dateLabel = '', daylight = null, placeCard = null, extra = null, kit,
 }: DayCardProps) {
   // Продолжение многодневного тура — в блоке его первого дня (21.11).
   const continuation = run !== undefined && run.first !== day.day;
@@ -656,6 +661,11 @@ function DayCard({
               {weatherShort && (
                 <span className="inline-flex items-center gap-1 whitespace-nowrap" data-day-weather>
                   <CloudSun className="w-3 h-3 shrink-0" aria-hidden="true" />{weatherShort}
+                </span>
+              )}
+              {daylight && (
+                <span className="inline-flex items-center gap-1 whitespace-nowrap tabular-nums" data-day-daylight>
+                  <Sunset className="w-3 h-3 shrink-0" aria-hidden="true" />{daylight}
                 </span>
               )}
               {isEditing && (editRefusal
@@ -2499,7 +2509,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
         priceLine: dayPriceLine(d),
         description: d.description ?? '',
         meta: `${zoneName(shownZone(d))}${d.type === 'activity' ? ` | ${d.detailsUnknown ? 'сложность не записана' : DIFFICULTY_LABEL[d.difficulty] ?? d.difficulty}` : ''}`,
-        warnings: d.dayWarnings ?? [],
+        warnings: (d.dayWarnings ?? []).map(hidePlanCapacity),
         weatherKit: d.weatherKit ?? null,
         place: dayCards[d.day] ? { kind: dayCards[d.day].kind, title: dayCards[d.day].title, href: dayCards[d.day].href } : null,
         // Макет 21.11: многодневный тур — одним блоком, ссылка и QR на тур.
@@ -2868,7 +2878,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
         <input type="text" value={contactName} onChange={e => setContactName(e.target.value)}
           aria-label="Ваше имя" autoComplete="name"
           placeholder="Ваше имя" className="ds-input w-full text-sm" />
-        <input type="tel" value={contactPhone} onChange={e => setContactPhone(e.target.value)}
+        <PhoneInput type="tel" value={contactPhone} onChange={e => setContactPhone(e.target.value)}
           aria-label="Телефон" autoComplete="tel"
           placeholder="+7 900 000-00-00" className="ds-input w-full text-sm" />
         <textarea value={contactComment} onChange={e => setContactComment(e.target.value)}
@@ -3683,6 +3693,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
                     photo={day.realTour ? dayPhotos[day.realTour.tourId] ?? null : null}
                     placeCard={dayCards[day.day] ?? null}
                     dateLabel={arrival ? dayDateShort(dayDateFrom(arrival, day)) : ''}
+                    daylight={planDayDaylight(day, arrival)}
                     extra={(
                       // key по дате: после обмена дней варианты прежней даты не остаются (ревью #3708).
                       <>

@@ -105,6 +105,10 @@ function notifyBrokenConfig(fatal: string[]): void {
 
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME === 'nodejs') {
+    // Публичные ответы не показывают размер группы и остаток мест из текстов операторов.
+    const { installPublicDisplayContext } = await import('@/lib/text/public-display-server');
+    installPublicDisplayContext();
+
     // Стоп публикаций в Telegram-каналы с 01.01.2027 (владелец 14.12): страховка
     // для прямых вызовов Bot API, которые не идут через общие публикаторы.
     try {
@@ -172,6 +176,15 @@ export async function register(): Promise<void> {
       .catch((err: unknown) => {
         console.error('[chat/recover] подбор не запланирован:', err instanceof Error ? err.message : String(err));
       });
+
+    // Табло рейсов — заранее, не задерживая старт (lib/flights/warm-on-start).
+    if (process.env.NODE_ENV === 'production') {
+      void import('@/lib/flights/warm-on-start')
+        .then(({ warmFlightsOnStart }) => warmFlightsOnStart())
+        .catch((err: unknown) => {
+          console.error('[flights] табло при старте не прочитано:', err instanceof Error ? err.message : String(err));
+        });
+    }
 
     if (process.env.MAX_BOT_TOKEN) {
       void import('@/lib/max/startup-subscription')

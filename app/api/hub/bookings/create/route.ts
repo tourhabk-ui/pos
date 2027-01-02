@@ -313,7 +313,14 @@ export async function POST(req: NextRequest) {
       // Повторная бронь того же аккаунта — 409: заявка уже есть, и это её
       // состояние, а не ошибка ввода.
       return NextResponse.json(
-        { created: false, error: err.message, code: err.code },
+        {
+          created: false,
+          // Отказ в браузере не называет предел группы и остаток мест.
+          error: err.message
+            .replace(/ \(максимум: \d+\)/g, '')
+            .replace(/ Доступно: \d+, запрашивается: \d+\./g, ' Выберите другую дату или укажите меньше участников.'),
+          code: err.code,
+        },
         { status: err.code === 'NOT_FOUND' ? 404 : err.code === 'DUPLICATE' ? 409 : 422 },
       );
     }

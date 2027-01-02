@@ -151,6 +151,7 @@ describe('после входа введённое на месте', () => {
     const form = (id: string) => <SeatRequestForm tour={{ id, title: 'Т' }} defaultDate="" defaultParticipants={1} onClose={() => undefined} />;
     render(form('5'));
     type('input[type="date"]', DAY);
+    type('input[type="tel"]', '+79141234567');
     fireEvent.click(q('input[type="checkbox"]'));
     fireEvent.submit(q('form'));
     await comeBack(form('6'));

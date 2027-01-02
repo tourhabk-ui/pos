@@ -15,8 +15,11 @@
  * страница — третий исход «не смог», не расхождение (§4.0).
  */
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { load } from 'js-yaml';
 import { mcpTourIds, mcpDiagnosis } from '@/lib/quality/channel-consistency';
 import { paginateTourText, TOURS_PAGE_SIZE } from '@/lib/kuzmich/tour-filter';
 
@@ -92,5 +95,69 @@ describe('скрипт сверки: неполный канал не сравн
     expect(SCRIPT).toContain("read('mcp-pages.problem')");
     expect(SCRIPT).toMatch(/не смог снять канал mcp целиком/);
     expect(SCRIPT).toMatch(/channels\.filter\(\(c\) => c\.channel !== 'mcp'\)/);
+  });
+});
+
+describe('страница не ответила — спрашивается ещё раз (#5087)', () => {
+  const JOB = (load(WF) as { jobs: { check: { 'timeout-minutes': number; steps: { name?: string; run?: string; 'timeout-minutes'?: number }[] } } }).jobs.check;
+  const COLLECT = JOB.steps.find((st) => st.name === 'Снять три канала')!;
+  const STEP = COLLECT.run!;
+
+  it('сайт еле отвечает — срок выходит у шага, а не у задания: отмена задания тревогу не поднимает', () => {
+    expect(COLLECT['timeout-minutes']).toBeLessThan(JOB['timeout-minutes'] - 2);
+  });
+
+  /** Настоящий шаг в настоящем bash; подложены только curl и sleep. `fails` — сколько раз страница 2 молчит. */
+  function collect(fails: number, how: 'silent' | 'refusal' = 'silent') {
+    const dir = mkdtempSync(join(tmpdir(), 'nightly-'));
+    try {
+      const bin = join(dir, 'bin');
+      mkdirSync(bin);
+      for (let p = 1; p <= PAGES; p++) writeFileSync(join(dir, `answer-${p}`), rpc(p));
+      writeFileSync(join(dir, 'refusal'), JSON.stringify({ jsonrpc: '2.0', id: 2, result: { isError: true, content: [{ type: 'text', text: 'Повторите позже.' }] } }));
+      writeFileSync(join(bin, 'sleep'), '#!/bin/sh\n');
+      writeFileSync(join(bin, 'curl'), `#!/usr/bin/env bash
+OUT=; PAGE=; prev=
+for a in "$@"; do
+  [ "$prev" = "-o" ] && OUT=$a
+  [ "$prev" = "-d" ] && PAGE=$(echo "$a" | jq -r .params.arguments.page)
+  prev=$a
+done
+[ -z "$PAGE" ] && { echo ok > "$OUT"; printf 200; exit 0; }
+echo "$PAGE" >> asked
+if [ "$PAGE" = 2 ] && [ "$(grep -c '^2$' asked)" -le ${fails} ]; then ${how === 'silent' ? 'printf 000; exit 28' : 'cp refusal "$OUT"; printf 200; exit 0'}; fi
+cp "answer-$PAGE" "$OUT"; printf 200
+`);
+      for (const f of ['sleep', 'curl']) chmodSync(join(bin, f), 0o755);
+      const res = spawnSync('bash', ['-e', '-c', STEP], {
+        cwd: dir, encoding: 'utf-8',
+        env: { NODE_ENV: 'test', PATH: `${bin}:${process.env.PATH}`, BASE: 'https://x.test', ALT_DOMAIN: 'https://y.test' },
+      });
+      return {
+        code: res.status,
+        tours: mcpTourIds(readFileSync(join(dir, 'mcp.json'), 'utf-8')).size,
+        problem: existsSync(join(dir, 'mcp-pages.problem')) ? readFileSync(join(dir, 'mcp-pages.problem'), 'utf-8').trim() : null,
+        asked: readFileSync(join(dir, 'asked'), 'utf-8').trim().split('\n'),
+      };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it('промолчала дважды и ответила — канал снят целиком, тревоги нет', () => {
+    const r = collect(2);
+    expect(r).toMatchObject({ code: 0, tours: TOTAL, problem: null });
+    expect(r.asked.filter((p) => p === '2')).toHaveLength(3);
+  });
+
+  it('отказ инструмента с кодом 200 — не страница: спрашиваем ещё, в каталог не клеим', () => {
+    expect(collect(1, 'refusal')).toMatchObject({ tours: TOTAL, problem: null });
+    expect(collect(99, 'refusal').problem).toBe(`страница 2 из ${PAGES} не получена (HTTP 200, отказ инструмента)`);
+  });
+
+  it('молчит все три раза — отказ назван, дальше не листаем', () => {
+    const r = collect(99);
+    expect(r.problem).toBe(`страница 2 из ${PAGES} не получена (HTTP 000)`);
+    expect(r.asked).toEqual(['1', '2', '2', '2']);
   });
 });

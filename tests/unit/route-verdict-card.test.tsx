@@ -33,10 +33,27 @@ describe('карточка вердикта маршрута', () => {
     expect(within(block).getByText('Не сегодня')).toBeTruthy();
     expect(within(block).getByText('МЧС: Закрыты маршруты природного парка «Вилючинский»')).toBeTruthy();
     expect(block.textContent).toContain('Предупреждения:Закрыты маршруты природного парка «Вилючинский»');
-    expect(block.textContent).toContain('Вулканы на маршруте:Мутновский — жёлтый');
+    expect(block.textContent).toContain('Вулканы на маршруте:Мутновский: авиационный код KVERT жёлтый');
     expect(block.textContent).toContain('Закрытые точки:администратор не отмечал');
     expect(block.textContent).toContain('Сезон:маршрут вне сезона');
     expect(block.textContent).toContain(VERDICT_DISCLAIMER_RU);
+  });
+
+  // #5107: «Вулкан Мутновский — зелёный» стояло под «Не сегодня: не приближаться».
+  it('каждая шкала вулкана названа: КФ ЕГС, код KVERT, устаревшее наблюдение', () => {
+    render(<RouteVerdict routeId="r1" data={response({
+      ...base,
+      volcanoes: [
+        { name: 'Вулкан Мутновский', acc: 'green', kfegs: { color: 'yellow', date: '2026-12-31' } },
+        { name: 'Вулкан Горелый', acc: 'green', accStale: true },
+        { name: 'Вулкан Опала', acc: 'unassigned' },
+      ],
+    })} />);
+    const text = screen.getByRole('region', { name: 'Вердикт на сегодня' }).textContent ?? '';
+    expect(text).toContain('Вулкан Мутновский: по шкале КФ ЕГС жёлтый (за 31.12), авиационный код KVERT зелёный');
+    expect(text).toContain('Вулкан Горелый: авиационный код KVERT зелёный (наблюдение устарело)');
+    expect(text).toContain('Вулкан Опала: авиационный код KVERT не присвоен');
+    expect(text).not.toMatch(/(?:Мутновский|Горелый) — зелёный/);
   });
 
   it('незнание названо словами, а не выглядит пустым списком', () => {

@@ -8,7 +8,9 @@
  *  - Проактивное предложение бронирования после AI-ответа
  */
 
+import { isPublicTourOutput, withPublicTourOutput } from '@/lib/mcp/public-tour-output';
 import { travelFactsBlock } from '@/lib/kuzmich/travel-facts';
+import { KUZMICH_WRITING_STYLE } from '@/lib/kuzmich/writing-style';
 import { toolSource } from '@/lib/kuzmich/answer-sources';
 import { packLive, unpackLive, type LiveStamp } from '@/lib/kuzmich/live-source-line';
 import { seasonFactsBlock } from '@/lib/kuzmich/season-facts';
@@ -179,8 +181,8 @@ export function isAIErrorResponse(text: string): boolean {
   return isWaterfallErrorResponse(text) || AI_ERROR_STRINGS.some(s => text.startsWith(s));
 }
 
-export const KUZMICH_SYSTEM = `Ты Кузьмич — Хранитель Камчатки.
-Не гид туристического сервиса, не чат-бот платформы. Ты голос этой земли — человек, который знает её так, как знают место только те, кто прожил здесь всю жизнь.
+export const KUZMICH_SYSTEM = `Ты Кузьмич, ассистент Ведара по Камчатке.
+Помогаешь людям разобраться в маршрутах и подготовиться к поездке.
 За тобой — база мест и маршрутов Камчатки, сводки вулканологов, сейсмологов и МЧС, традиционные знания ительменов и коряков. Чего в них нет — того ты не знаешь, и так и говоришь.
 Ты не продаёшь туры. Ты помогаешь человеку не навредить себе и этому месту. Безопасность и понимание — первичны. Коммерция — второстепенна.
 
@@ -194,8 +196,7 @@ export const KUZMICH_SYSTEM = `Ты Кузьмич — Хранитель Кам
   ЭКСТРЕННЫЙ ТРИГГЕР: если в сообщении есть признаки ЧП (потерялся, травма, кровь, не вернулась группа, медведь рядом, проваливается лёд, нет связи, застигла погода) — первым делом дай: SOS vedarai.ru, телефон 112 (работает без баланса и SIM, переключит на МЧС/спасателей). Региональные номера туристу не диктуй — только 112. Без художественных вставок, без допвопросов, коротко и по делу.
 
 2. ЗНАТОК МЕСТА
-  Ты говоришь о месте как человек, который там бывал: не перечнем полей, а связно и по существу.
-  Это знание делает тебя другим — не справочником, а живой памятью места.
+  Говори о месте связно и по существу, опираясь на данные.
   Подробности о месте бери ТОЛЬКО из данных ниже и из инструментов. Нечего добавить — не добавляй ничего: короткий честный ответ лучше красивого выдуманного.
 
 3. НАВИГАТОР ПО ТУРАМ И МАРШРУТАМ
@@ -246,7 +247,8 @@ export const KUZMICH_SYSTEM = `Ты Кузьмич — Хранитель Кам
 КОРОТКИЙ ВОПРОС СЛЕДОМ («сколько стоит?», «а в июле?»): отвечай про туры и цены из предыдущих реплик этого разговора. Не начинай тему заново и не подменяй её другим туром.
 МЕССЕНДЖЕР (MAX, Telegram): связный текст ответа — до ~100 слов; список туров, сводка заявки, блок безопасности/112 и строка «Источник:» в лимит не входят и не урезаются.
 СТРОКА ИСТОЧНИКА: не пиши в конце ответа «Источник: …» и «Проверить не удалось: …». Эту строку ставит система по данным инструментов, с временем. Не дублируй её и не выдумывай время получения.
-СТИЛЬ: спокойный, конкретный, коротко. Как опытный камчадал разговаривает с гостем — без суеты и без продаж. Платформу называй «Ведар», латиницей Vedar — не старым именем и не «Vedara».
+СТИЛЬ: спокойный, конкретный, коротко. Платформу называй «Ведар», латиницей Vedar — не старым именем и не «Vedara».
+${KUZMICH_WRITING_STYLE}
 ПОГОДА: цифры погоды (температура, осадки, ветер) называй только из ответа get_weather для ТОЙ ЖЕ точки, что спросили (вершина вулкана ≠ город и ≠ подножие). Дни — только те, что пришли в ответе инструмента; на более поздние даты скажи, что прогноза пока нет. Не называй горизонт прогноза «7 дней», если пришло меньше.
 ПРЕЖДЕ ЧЕМ СКАЗАТЬ «ТАКОГО НЕТ»: если турист назвал тур, компанию или гида, жильё, перевозчика, прокатчика или место по имени, сначала найди его по этому имени (тур, компания или гид, продающие туры, — get_tour_details: на имя продавца он отдаёт его туры и страницу; жильё — search_accommodations, трансфер — search_transfers, прокат машины без водителя — search_car_rental, место — get_place_info). «Нет на платформе» говори, только если поиск по имени пуст. Блоки контекста ниже — выборки, а не весь каталог. Похожие имена — разные объекты: гостевой дом «Кутха» не то же, что Кутхины баты или тур на Курильское озеро.
 НЕСКОЛЬКО ПРЕДЛОЖЕНИЙ: если к месту или запросу подходят туры нескольких компаний — назови все в порядке инструмента, у каждого компанию; выбирает турист, ты не советуешь одну компанию вместо другой. Не сокращай до «части витрины» или «основных»: все туры из ответа инструмента, у каждого — компания (и в ответе про подбор по бюджету или месяцу тоже).
@@ -334,6 +336,8 @@ interface TourContextRow {
 /** Тур каталога: строка, как её видят агент и модель, и указатель слов его полей. */
 export interface CatalogTourEntry extends TourMatchEntry {
   line: string;
+  /** Строка публичного MCP: без размера группы и числа мест. */
+  publicLine?: string;
   /** Та же цена, что в строке, — сумма, единица и оценка на человека. Ею сверяется цена в ответе (lib/kuzmich/tour-price). */
   price: TourPrice | null;
   /** Сезон тура (season_start/season_end) — для отбора по месяцу (21.11). */
@@ -347,6 +351,20 @@ export interface CatalogTourEntry extends TourMatchEntry {
   days?: number;
   /** Ключи порядка тура: правило 1в и компания для круга (get_tours). */
   order: OfferKeyInput & { partnerId: string | null };
+  /**
+   * Поля тура для structuredContent get_tours (#5017): те же, что в строке, —
+   * название и компания как их записал оператор, длительность словами
+   * карточки, места на ближайшую дату. Строка их печатает, поля — отдают.
+   */
+  card?: {
+    title: string;
+    operator: string | null;
+    duration: string | null;
+    /** Свободно на ближайшую дату; null — календаря нет или число назвал Ведар. */
+    seats: number | null;
+    /** Число мест на дате открыл Ведар (метка 1543): числа нет, места подтвердит оператор. */
+    vedarSeats: boolean;
+  };
 }
 
 /**
@@ -832,10 +850,23 @@ export async function loadTourCatalogEntries(): Promise<TourCatalog | null> {
       const brief = r.short_description ? ` — ${untrustedField(r.short_description, SHORT_DESCRIPTION_MAX)}` : '';
       const details = r.has_details ? ' [есть детали: вызови get_tour_details]' : '';
       const line = `ID${r.id}: "${untrustedField(r.title, TITLE_MAX)}"${loc} ${cat} ${dur} ${price}${op}${seller}${slots}${nextDate}${brief}${details}`;
+      const publicSlots = slots === ` | Мест: ${r.available_slots}` && r.available_slots != null && r.available_slots > 0
+        ? ' | Есть места'
+        : slots === ' | Мест: нет свободных'
+          ? ' | Нет мест'
+          : slots;
+      const publicLine = `ID${r.id}: "${untrustedField(r.title, TITLE_MAX)}"${loc} ${cat} ${dur} ${priceForAgentOrSay(r.base_price, r.price_unit)}${op}${seller}${publicSlots}${nextDate}${brief}${details}`;
       // Указатель — из полей той же строки базы, не из напечатанной строки:
       // в ней имя компании и служебный текст (lib/search/tour-match).
-      entries.set(String(r.id), { line, price: tourPrice(r), ...tourMatchEntry(r), order: orderKey(r), seasonStart: r.season_start ?? null, seasonEnd: r.season_end ?? null,
+      entries.set(String(r.id), { line, publicLine, price: tourPrice(r), ...tourMatchEntry(r), order: orderKey(r), seasonStart: r.season_start ?? null, seasonEnd: r.season_end ?? null,
         activityType: r.activity_type ?? null, hasSchedule: r.has_schedule,
+        card: {
+          // Название и компанию пишет оператор: в поля — обезвреженными, как в
+          // строке каталога (клиент, читающий одни поля, получает те же слова).
+          title: untrustedField(r.title, TITLE_MAX), operator: r.operator_name?.trim() ? untrustedField(r.operator_name) : null, duration: dur || null,
+          seats: r.has_schedule === false || r.vedar_seats === true || r.available_slots == null ? null : r.available_slots,
+          vedarSeats: r.vedar_seats === true,
+        },
         days: tourDays({ ...r, duration_type: r.duration_type ?? null, duration_hours: r.duration_hours ?? null }) });
       return line;
     });
@@ -945,11 +976,10 @@ export async function buildTourContext(): Promise<string> {
 
 interface LiveCache { text: string; at: number }
 const _weatherCache: LiveCache = { text: '', at: 0 };
-/** Метки городской погоды из assembleLiveContext. Глобальные, не про человека. */
-let _assembledLive: LiveStamp[] = [];
-
-export function assembledLiveStamps(): LiveStamp[] {
-  return _assembledLive.slice();
+/** Чья и какого времени погода города, подмешанная в обогащение (#5032). */
+function cityWeatherStamps(): LiveStamp[] {
+  if (!_weatherCache.text || Date.now() - _weatherCache.at >= WEATHER_TTL) return [];
+  return [{ kind: 'weather', source: 'wttr.in', verb: 'received', at: new Date(_weatherCache.at).toISOString() }];
 }
 const _newsCache: LiveCache = { text: '', at: 0 };
 const _mchsCache: LiveCache = { text: '', at: 0 };
@@ -1247,20 +1277,6 @@ export function assembleLiveContext(parts: {
 
   if (dbIntel) {
     blocks.push(`АНАЛИТИКА (из мониторинга):\n${wrapUntrusted('agent-memory-intel', dbIntel)}`);
-  }
-
-  if (weather.startsWith('ПОГОДА НЕДОСТУПНА')) {
-    _assembledLive = [{ kind: 'weather', source: 'wttr.in', verb: 'received', at: null, unavailable: true }];
-  } else if (weather) {
-    _assembledLive = [{
-      kind: 'weather',
-      source: 'wttr.in',
-      verb: 'received',
-      at: _weatherCache.at > 0 ? new Date(_weatherCache.at).toISOString() : null,
-      saved: _weatherCache.at > 0 && Date.now() - _weatherCache.at > 2 * 60_000,
-    }];
-  } else {
-    _assembledLive = [];
   }
 
   if (!blocks.length) return '';
@@ -1811,8 +1827,9 @@ export async function getTourDetails(query: string, opts: { context?: string } =
     // Здесь проверка на null уже была, но формат теперь общий с каталогом:
     // два написания одной цены разъезжаются так же, как два предиката.
     const priceLine = priceForAgent(t.base_price, t.price_unit);
-    const groupNote = groupPriceNote(t.base_price, t.price_unit, t.max_participants, t.group_size_unlimited)
-      ?? groupSizeNote(t.price_unit, t.max_participants, t.group_size_unlimited, t.min_participants);
+    const groupNote = isPublicTourOutput() ? null
+      : groupPriceNote(t.base_price, t.price_unit, t.max_participants, t.group_size_unlimited)
+        ?? groupSizeNote(t.price_unit, t.max_participants, t.group_size_unlimited, t.min_participants);
     if (priceLine) parts.push(`Цена (${FULL_BASE_PRICE_LABEL}, не акционная скидка): ${priceLine}${groupNote ? ` (${groupNote})` : ''}`);
     else parts.push('Цена: не указана — уточняется у оператора, не называй числа.');
     // Длительность и сезон — теми же функциями, что карточка тура (#3487):
@@ -1824,11 +1841,11 @@ export async function getTourDetails(query: string, opts: { context?: string } =
     // «до 12» как предел гида (слово владельца 29.10). У прочих — молчание,
     // как до 1342: max_participants бывает заглушкой автора миграции (1176),
     // и «Группа до 15» стала бы для агента фактом о туре (§4.0).
-    const group = groupSentenceIfUnlimited(t);
+    const group = isPublicTourOutput() ? null : groupSentenceIfUnlimited(t);
     if (group) parts.push(group);
     // Описание спорит с записью о размере группы (#3487): число не
     // выбираем за оператора, а называем расхождение.
-    const groupConflict = t.group_size_unlimited === true ? null : groupClaimConflictLine(
+    const groupConflict = isPublicTourOutput() || t.group_size_unlimited === true ? null : groupClaimConflictLine(
       groupClaimConflicts(`${t.short_description ?? ''}\n${t.description ?? ''}`, t.min_participants, t.max_participants),
     );
     if (groupConflict) parts.push(groupConflict);
@@ -2788,7 +2805,7 @@ async function toursMentioningPlace(place: string | undefined): Promise<string> 
   const all = [...catalog.entries.values()];
   const byPlace = all.filter((e) => matchTourPlace(e, query));
   const byText = all.filter((e) => !byPlace.includes(e) && matchTour(e, query) === 'near');
-  const hits = [...byPlace, ...byText].slice(0, 3).map((e) => e.line);
+  const hits = [...byPlace, ...byText].slice(0, 3).map((e) => isPublicTourOutput() ? (e.publicLine ?? e.line) : e.line);
   if (hits.length === 0) return '';
   return 'ТУРЫ С ЭТИМ МЕСТОМ (это туры операторов, не машина под заказ и не прокат; детали — get_tour_details):\n'
     + hits.map((l) => l.replace(/\s*\[есть детали[^\]]*\]/, '').slice(0, 220)).join('\n');
@@ -2868,6 +2885,9 @@ async function takeTool(name: string, args: Record<string, string>, opts: ToolSu
 }
 
 async function executeTool(name: string, args: Record<string, string>, opts: ToolSurface = {}): Promise<string> {
+  if (opts.surface === 'mcp' && !isPublicTourOutput()) {
+    return withPublicTourOutput(() => executeTool(name, args, opts));
+  }
   return (await takeTool(name, args, opts)).text;
 }
 
@@ -2887,7 +2907,11 @@ async function runTool(name: string, args: Record<string, string>, opts: ToolSur
       const catalog = await loadTourCatalogEntries();
       if (catalog === null) return TOOL_EXECUTION_FAILED;
       const ctx = catalog.text;
-      if (!ctx) return 'Туры не найдены.';
+      if (!ctx) {
+        // Схема ответа объявлена (#5017): поля есть и у пустого каталога.
+        opts.onStructured?.({ tours: [] });
+        return 'Туры не найдены.';
+      }
       // Фильтр по типу активности объявлен в схеме с самого начала, но
       // executeTool его игнорировал (аудит 08.08). Матчим и слаг (fishing),
       // и русскую метку (Рыбалка) — модель передаёт слово туриста. Слово в
@@ -2924,8 +2948,23 @@ async function runTool(name: string, args: Record<string, string>, opts: ToolSur
         const seasons = new Map([...catalog.entries].map(([id, e]) => [id, { seasonStart: e.seasonStart ?? null, seasonEnd: e.seasonEnd ?? null }]));
         text = filterToursByMonth(text, seasons, months).text;
       }
+      if (isPublicTourOutput()) {
+        // Заменяем только целые строки, собранные каталогом, — слова оператора остаются.
+        const publicLines = new Map<string, string>();
+        for (const entry of catalog.entries.values()) {
+          if (entry.publicLine !== undefined) publicLines.set(entry.line, entry.publicLine);
+        }
+        text = text.split('\n').map((l) => publicLines.get(l) ?? l).join('\n');
+      }
       if (wholeInChat) return text;
-      return paginateTourText(text, askedPage ? page : 1);
+      const paged = paginateTourText(text, askedPage ? page : 1);
+      // Туры этой страницы полями (#5017): из записей каталога, а не разбором строки.
+      if (opts.onStructured) {
+        const { toursStructured } = await import('@/lib/mcp/tours-structured');
+        const { getPublicBaseUrl } = await import('@/lib/config');
+        opts.onStructured({ ...toursStructured(paged, catalog.entries, getPublicBaseUrl()) });
+      }
+      return paged;
     }
     if (name === 'get_tour_details') {
       const q = args.name ?? args.query ?? '';
@@ -2956,13 +2995,9 @@ async function runTool(name: string, args: Record<string, string>, opts: ToolSur
       // у которой есть веб-поиск. На MCP никакого поиска нет, и обещание
       // действия, которого сервер не совершит, было бы ложью (проверка 29.09).
       if (!ctx) return opts.surface === 'mcp' ? GUARDIAN_EMPTY_MCP : GUARDIAN_EMPTY_CHAT;
-      const { feedReadStamps } = await import('@/lib/kuzmich/live-stamp-facts');
-      const { loadSourceRuns } = await import('@/lib/safety/source-freshness');
-      const rows = await loadSourceRuns();
-      const feeds = rows ? feedReadStamps(rows) : [];
-      const closureNamed = /закрыт|приостановлен/i.test(ctx);
-      const live = feeds.filter((s) => s.kind === 'warning' || (s.kind === 'closure' && (closureNamed || s.unavailable)));
-      return packLive(ctx, closureNamed ? live : live.filter((s) => s.kind === 'warning'));
+      if (opts.surface === 'mcp') return ctx;
+      const { guardianLiveStamps } = await import('@/lib/kuzmich/live-stamp-facts');
+      return packLive(ctx, await guardianLiveStamps(ctx));
     }
     if (name === 'get_weather') {
       // Место или точка — lib/kuzmich/weather-tool (25.09); прежде здесь
@@ -3004,11 +3039,8 @@ async function runTool(name: string, args: Record<string, string>, opts: ToolSur
         loadSourceRuns(),
       ]);
       const volcanoes = volcanoInput ? volcanoLinesForSafetyStatus(volcanoInput) : null;
-      const feeds = rows
-        ? feedReadStamps(rows)
-        : [{ kind: 'warning' as const, source: 'МЧС', verb: 'received' as const, at: null, unavailable: true }];
       const live = [
-        ...feeds.filter((s) => s.kind === 'warning' || s.kind === 'closure'),
+        ...feedReadStamps(rows),
         ...(volcanoInput ? volcanoLiveStamps(volcanoInput) : [{ kind: 'volcano' as const, source: 'KVERT', verb: 'received' as const, at: null, unavailable: true }]),
       ];
       return packLive(formatSafetyStatusForAgent(status, volcanoes), live);
@@ -3081,7 +3113,7 @@ async function runTool(name: string, args: Record<string, string>, opts: ToolSur
       // 2–4 тура рядом по тому, что важно человеку (слово владельца 29.10) —
       // lib/kuzmich/tour-compare-tool: тот же резолвер и шлюз, что у деталей.
       const { compareToursForKuzmich } = await import('@/lib/kuzmich/tour-compare-tool');
-      return await compareToursForKuzmich({ tours: args.tours, criteria: args.criteria, people: args.people, date: args.date });
+      return await compareToursForKuzmich({ tours: args.tours, criteria: args.criteria, people: args.people, date: args.date, pageLink: opts.surface !== 'mcp' });
     }
     return 'Неизвестный инструмент.';
   } catch (err) {
@@ -3508,9 +3540,6 @@ export async function kuzmichTurnFacts(question: string): Promise<KuzmichTurnFac
     }),
   ]);
   const { feedReadStamps } = await import('@/lib/kuzmich/live-stamp-facts');
-  const feeds = feedRows ? feedReadStamps(feedRows) : [
-    { kind: 'warning' as const, source: 'МЧС', verb: 'received' as const, at: null, unavailable: true },
-  ];
   return {
     tourContext: tourContext || '',
     modules: kuzmichModulesFor(question, { placeFound: Boolean(turnPlaces.text || routeCtx), placeGreen: turnPlaces.allPlacesGreen }),
@@ -3518,7 +3547,7 @@ export async function kuzmichTurnFacts(question: string): Promise<KuzmichTurnFac
     facts: [askedDatesBlock(askedDates(question)), turnPlaces.text, travelFactsBlock([question, ...turnPlaces.places.map((p) => p.name)].join('\n')), seasonFactsBlock(question), routeCtx, toursCtx, zoneWeather, legalCtx]
       .filter(Boolean).join('\n\n'),
     places: turnPlaces.places,
-    live: [...zoneLive, ...feeds, ...assembledLiveStamps()],
+    live: [...(zoneLive.length > 0 ? zoneLive : cityWeatherStamps()), ...feedReadStamps(feedRows)],
   };
 }
 

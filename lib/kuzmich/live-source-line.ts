@@ -35,8 +35,12 @@ export interface LiveStamp {
 export const LIVE_SOURCE_HEAD = 'Источник:';
 export const CHECK_FAILED_HEAD = 'Проверить не удалось:';
 
-/** Хвост сырого вывода инструмента: метки до обрезки журнала, модели не показываются. */
-const LIVE_TRAILER = '\n\uE001vedar-live:';
+/**
+ * Хвост сырого вывода инструмента: метки до обрезки журнала, модели не
+ * показываются. Ключ у каждого процесса свой: в выводе стоят и чужие слова
+ * (описания туров, посты), и написанный ими хвост меткой не станет.
+ */
+const LIVE_TRAILER = `\n\uE001vedar-live:${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}:`;
 
 export function packLive(text: string, live: readonly LiveStamp[]): string {
   if (live.length === 0) return text;
@@ -68,16 +72,16 @@ const VERB_RU: Record<TimeVerb, string> = {
   checked: 'проверено',
 };
 
-const KIND_WORDS: Record<LiveKind, RegExp> = {
-  weather: /погод|прогноз|температур|ветер|осадк|дожд|снег|шторм|weather/i,
-  volcano: /вулкан|kvert|пепел|извержен/i,
-  warning: /мчс|предупрежден|росгидромет|штормов|лавин|цунами|обстановк/i,
-  closure: /закрыт|закрыти|приостановлен\p{L}*\s+посещен|маршрут\p{L}*\s+закрыт/iu,
-  flight: /рейс|табло|вылет|прил[её]т|аэропорт|задержк|елизово/i,
-  tour_seats: /свободн\p{L}*\s+мест|наличи\p{L}*\s+мест|мест[ао]?\s+(?:есть|нет)|когда\s+(?:едет|выезд)|дат[аы]\s+(?:тура|выезд)/iu,
+/**
+ * Заранее загруженное попадает в строку, только если ответ им пользуется:
+ * назвал цифры погоды, предупреждение или закрытие троп. Слово в вопросе
+ * («какой снег в марте?») источником ответ не делает.
+ */
+const PRELOAD_USED: Partial<Record<LiveKind, RegExp>> = {
+  weather: /\d\s*(?:°|градус|м\/с|км\/ч)/iu,
+  warning: /предупрежден\p{L}*|лавинн\p{L}*\s+опасн|штормов\p{L}*\s+ветер/iu,
+  closure: /(?:маршрут|парк|троп|посещени)\p{L}*[^.\n]{0,60}(?:закрыт|приостановлен)|(?:закрыт|приостановлен)\p{L}*[^.\n]{0,60}(?:маршрут|парк|троп|посещени)/iu,
 };
-
-const GREETING = /^(?:привет|здравствуй(?:те)?|добрый\s+(?:день|вечер|утро)|хай|hello|hi|hey)(?:[!.,\s]|$)/i;
 
 function part(parts: Intl.DateTimeFormatPart[], type: Intl.DateTimeFormatPartTypes): string {
   return parts.find((p) => p.type === type)?.value ?? '';
@@ -115,33 +119,39 @@ export function formatStampClause(stamp: LiveStamp, now: Date = new Date()): str
   return bits.join(', ');
 }
 
-function dedupeClauses(clauses: readonly string[]): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const c of clauses) {
-    if (seen.has(c)) continue;
-    seen.add(c);
-    out.push(c);
+/**
+ * Один источник — одна клауза. Инструмент звали дважды — стоит более раннее
+ * время: свежее, чем есть, данные не выглядят. Время неизвестно — так и есть.
+ */
+function oncePerSource(stamps: readonly LiveStamp[]): LiveStamp[] {
+  const bySource = new Map<string, LiveStamp>();
+  for (const s of stamps) {
+    const kept = bySource.get(s.source);
+    if (!kept || (kept.at !== null && (s.at === null || Date.parse(s.at) < Date.parse(kept.at)))) bySource.set(s.source, s);
   }
-  return out;
+  return [...bySource.values()];
 }
+
+const KAMCHATKA_TAIL = ' по Камчатке';
 
 /**
  * Строка под ответом. Пусто — живых данных не было.
  * Недоступные источники в «Источник» не входят: о них отдельная фраза.
+ * «По Камчатке» стоит один раз, у последнего времени.
  */
 export function formatLiveSourceLine(stamps: readonly LiveStamp[], now: Date = new Date()): string {
-  const available = dedupeClauses(
-    stamps.map((s) => formatStampClause(s, now)).filter((c): c is string => c !== null),
-  );
-  const failed = dedupeClauses(stamps.filter((s) => s.unavailable).map((s) => s.source));
+  const clauses = oncePerSource(stamps.filter((s) => !s.unavailable)).map((s) => formatStampClause(s, now) ?? '');
+  const lastTimed = clauses.reduce((at, c, i) => (c.includes(KAMCHATKA_TAIL) ? i : at), -1);
+  const available = clauses.map((c, i) => (i === lastTimed ? c : c.replace(KAMCHATKA_TAIL, '')));
+  const failed = oncePerSource(stamps.filter((s) => s.unavailable)).map((s) => s.source);
   const parts: string[] = [];
   if (available.length > 0) parts.push(`${LIVE_SOURCE_HEAD} ${available.join('; ')}`);
   if (failed.length > 0) parts.push(`${CHECK_FAILED_HEAD} ${failed.join('; ')}.`);
   return parts.join('\n');
 }
 
-const FOOTER_RE = /^(?:Источник:|Проверить не удалось:)/;
+/** Наш хвост узнаётся по времени или его отсутствию: «Источник: сайт заповедника» — слова ответа, их не трогаем. */
+const FOOTER_RE = /^(?:Источник:.*(?:получено|проверено|опубликовано|время данных неизвестно|данные сохранённые)|Проверить не удалось:)/;
 
 /** Хвост с нашей строкой — отдельно от текста ответа. Модельная копия того же хвоста снимается. */
 export function splitLiveFooter(text: string): { body: string; footer: string | null } {
@@ -158,46 +168,37 @@ export function splitLiveFooter(text: string): { body: string; footer: string | 
 export function appendLiveSourceLine(text: string, stamps: readonly LiveStamp[], now: Date = new Date()): string {
   const line = formatLiveSourceLine(stamps, now);
   const split = splitLiveFooter(text);
-  // Чужой хвост «Источник:» снимаем всегда: его пишет только этот модуль.
-  // Без меток и без такого хвоста текст не трогаем.
+  // Такой хвост пишет только этот модуль: выдуманный моделью снимаем и без меток.
   const body = split.footer ? split.body : text;
-  if (!line) return body;
-  return body ? `${body}\n\n${line}` : line;
+  return line && body.trim() ? `${body}\n\n${line}` : body;
 }
 
-export function isBareGreeting(question: string): boolean {
-  const q = question.trim();
-  if (q.length > 48) return false;
-  if (!GREETING.test(q)) return false;
-  return !Object.values(KIND_WORDS).some((re) => re.test(q));
-}
-
-/** Заранее загруженный источник показан, только если вопрос или ответ про него. */
-export function preloadUsed(stamp: LiveStamp, question: string, answer: string): boolean {
-  return KIND_WORDS[stamp.kind].test(`${question}\n${answer}`);
+/** Метки инструментов этого хода. */
+export function stampsFromRuns(runs: readonly { live?: readonly LiveStamp[] | null }[] | null): LiveStamp[] {
+  return (runs ?? []).flatMap((r) => r.live ?? []);
 }
 
 /**
- * Метки, которые турист должен увидеть.
- * Инструмент этого хода — использован. Заранее загруженное — только если
- * вопрос или ответ про этот род данных. Приветствие и ответ не по теме — без строки.
+ * Метки, которые турист должен увидеть: инструменты этого хода и то из
+ * заранее загруженного, чем ответ пользуется, — если о том же не спрашивал
+ * инструмент. Отказ не по теме — без строки.
  */
-export function stampsFromRuns(runs: readonly { live?: readonly LiveStamp[] | null }[] | null): LiveStamp[] {
-  if (!runs) return [];
-  return runs.flatMap((r) => r.live ?? []);
-}
-
 export function usedLiveStamps(opts: {
-  question: string;
   answer: string;
   toolStamps: readonly LiveStamp[];
   preloaded?: readonly LiveStamp[];
   nonTravel?: boolean;
 }): LiveStamp[] {
   if (opts.nonTravel) return [];
-  if (isBareGreeting(opts.question) && opts.toolStamps.length === 0) return [];
-  const pre = (opts.preloaded ?? []).filter((s) => preloadUsed(s, opts.question, opts.answer));
+  const asked = new Set(opts.toolStamps.map((s) => s.kind));
+  const pre = (opts.preloaded ?? []).filter((s) => !asked.has(s.kind) && (PRELOAD_USED[s.kind]?.test(opts.answer) ?? false));
   return [...opts.toolStamps, ...pre];
+}
+
+/** Ссылки на туры и места ставятся в ответ, но не в строку источника: «табло Елизово» — не ссылка на Елизово. */
+export function mapAnswerBody(text: string, change: (body: string) => string): string {
+  const { body, footer } = splitLiveFooter(text);
+  return footer ? `${change(body)}\n\n${footer}` : change(text);
 }
 
 /** Строка не входит в лимит слов мессенджера: это подпись, не связный текст. */

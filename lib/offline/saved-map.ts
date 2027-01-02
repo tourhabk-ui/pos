@@ -59,6 +59,31 @@ export interface SavedMapRecord {
    * тогда судит проба Cache Storage.
    */
   failedFiles: number;
+  /**
+   * Карту сохранил сам Ведар по согласию человека (#5022, lib/offline/auto-maps).
+   * Поля нет — человек нажал кнопку, и такую карту никто, кроме него, не стирает.
+   */
+  auto?: AutoMapMark;
+}
+
+export interface AutoMapMark {
+  title: string | null;
+  /** Когда маршрут открывали последний раз: вытесняется самый давний. */
+  seenAt: number;
+  /** Все файлы карты с весом, байты: по ним считается предел и стирание. */
+  files: Array<[url: string, bytes: number | null]>;
+}
+
+function parseAutoMark(v: unknown): AutoMapMark | undefined {
+  if (typeof v !== 'object' || v === null) return undefined;
+  const m = v as Record<string, unknown>;
+  if (typeof m.seenAt !== 'number' || !Array.isArray(m.files)) return undefined;
+  return {
+    title: typeof m.title === 'string' ? m.title : null,
+    seenAt: m.seenAt,
+    files: m.files.filter((f): f is [string, number | null] => Array.isArray(f) && typeof f[0] === 'string')
+      .map(([u, b]) => [u, typeof b === 'number' ? b : null]),
+  };
 }
 
 /**
@@ -71,8 +96,10 @@ export interface SavedMapRecord {
  */
 export const SAVED_PROBE_SIZE = 24;
 
+export const SAVED_MAP_PREFIX = 'trail_map_saved_';
+
 export function savedMapKey(routeId: string): string {
-  return `trail_map_saved_${routeId}`;
+  return `${SAVED_MAP_PREFIX}${routeId}`;
 }
 
 export function parseSavedMap(raw: string | null): SavedMapRecord | null {
@@ -80,7 +107,9 @@ export function parseSavedMap(raw: string | null): SavedMapRecord | null {
   try {
     const d = JSON.parse(raw) as Record<string, unknown>;
     if (typeof d?.at !== 'number' || typeof d?.tiles !== 'number') return null;
+    const auto = parseAutoMark(d.auto);
     return {
+      ...(auto ? { auto } : {}),
       at: d.at,
       tiles: d.tiles,
       mb: typeof d.mb === 'number' ? d.mb : 0,

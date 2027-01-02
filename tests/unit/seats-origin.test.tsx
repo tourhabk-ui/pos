@@ -9,7 +9,7 @@
  * tests/integration/tour-dates-open.pg.test.ts (сцена «миграция 1543»).
  */
 import React from 'react';
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, cleanup, fireEvent, act, screen } from '@testing-library/react';
 
 vi.mock('next/navigation', () => ({
@@ -34,8 +34,10 @@ vi.mock('@/lib/tours/tour-slots', () => ({
 import TourDetailClient from '@/app/catalog/tours/[id]/_TourDetailClient';
 import { loadCompactDates } from '@/lib/tours/compact-dates-load';
 import { VEDAR_SEATS_DATE_TEXT, vedarSeatsFor } from '@/lib/tours/seats-origin';
+import { VEDAR_DATE_CAPTION } from '@/lib/booking/request-form-v3';
 
-afterEach(() => { cleanup(); window.history.replaceState(null, '', '/'); });
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-05T00:00:00Z')); });
+afterEach(() => { cleanup(); vi.useRealTimers(); window.history.replaceState(null, '', '/'); });
 
 const NOW = Date.parse('2026-12-05T00:00:00Z');
 const SOME = 'Часть дат этого тура открыл Ведар, а не оператор: число мест на них оператор не подтверждал. '
@@ -131,51 +133,43 @@ const TOUR = {
 };
 const props = { tour: TOUR, reviews: [], newsChannel: { href: 'https://t.me/x', label: 'Telegram' } as never };
 
-describe('страница тура: блок дат и форма говорят слова сервера', () => {
-  it('тур с помеченными датами: оба экземпляра блока называют их; выбранная помеченная дата — слова в блоке и в форме; непомеченная — нет', async () => {
+describe('страница тура: форма v3 говорит слова сервера', () => {
+  it('помеченная дата: слова у выбранной даты в форме, без числа мест; непомеченная — нет', async () => {
     slots.rows = [row('2026-12-06', true), row('2026-12-07', false)];
     const compact = await loadCompactDates(62, NOW);
     const { container } = render(<TourDetailClient {...props} compactDates={compact} />);
-    const tourNotes = [...container.querySelectorAll('[data-vedar-seats]')].map((n) => n.textContent);
-    expect(tourNotes).toEqual([compact.vedar!.tourNote, compact.vedar!.tourNote]);
-    expect(container.querySelector('[data-vedar-seats-date]')).toBeNull();
+    // Внешних блоков дат больше нет: выбор внутри единственной формы.
+    expect(container.querySelectorAll('[data-vedar-seats]')).toHaveLength(0);
 
     await act(async () => { fireEvent.click(container.querySelector('#dates a[data-date="2026-12-06"]')!); });
     const booking = container.querySelector('#booking')!;
-    expect(booking.querySelector('[data-vedar-seats-date]')?.textContent).toBe(VEDAR_SEATS_DATE_TEXT);
-    expect(container.querySelector('#dates [data-vedar-seats-date]')?.textContent).toBe(VEDAR_SEATS_DATE_TEXT);
-
-    // Мультивыбор (25.12): пока помеченная 2026-12-06 в списке вместе с 2026-12-07, слова остаются;
-    // снимаем помеченную дату повторным кликом — остаётся только непомеченная, слов нет.
-    await act(async () => { fireEvent.click(container.querySelector('#dates a[data-date="2026-12-07"]')!); });
-    expect(container.querySelector('#dates [data-vedar-seats-date]')?.textContent).toBe(VEDAR_SEATS_DATE_TEXT);
-    await act(async () => { fireEvent.click(container.querySelector('#dates a[data-date="2026-12-06"]')!); });
-    expect(container.querySelector('[data-vedar-seats-date]')).toBeNull();
-    // Число мест на странице не появляется: 12 мест помеченной даты нигде не названо.
+    expect(booking.textContent).toContain(VEDAR_DATE_CAPTION);
     expect(container.textContent).not.toMatch(/12 мест|мест: 12|свободно 12/);
+
+    await act(async () => { fireEvent.click(container.querySelector('#dates a[data-date="2026-12-07"]')!); });
+    expect(container.textContent).not.toContain(VEDAR_DATE_CAPTION);
   });
 
-  it('помеченная дата дальше дат-кнопок, введённая вручную: слова в форме и у выбранной даты', async () => {
+  it('помеченная дата дальше дат-кнопок, введённая вручную: слова в форме', async () => {
     const days = ['2026-12-06', '2026-12-07', '2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-12'];
     slots.rows = days.map((d) => row(d, d === '2026-12-12'));
     const compact = await loadCompactDates(62, NOW);
     const { container } = render(<TourDetailClient {...props} compactDates={compact} />);
     expect(container.querySelector('#dates a[data-date="2026-12-12"]')).toBeNull();
-    await act(async () => { fireEvent.click(screen.getAllByText('Ввести дату вручную')[0]); });
-    const input = container.querySelector('#booking input[type="date"]') as HTMLInputElement;
-    await act(async () => { fireEvent.change(input, { target: { value: '2026-12-12' } }); });
-    expect(container.querySelector('#booking [data-vedar-seats-date]')?.textContent).toBe(VEDAR_SEATS_DATE_TEXT);
-    expect(container.querySelector('#dates [data-vedar-seats-date]')?.textContent).toBe(VEDAR_SEATS_DATE_TEXT);
-    await act(async () => { fireEvent.change(input, { target: { value: '2026-12-11' } }); });
-    expect(container.querySelector('[data-vedar-seats-date]')).toBeNull();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Все даты' })); });
+    const input = container.querySelector('#booking-date-manual') as HTMLInputElement;
+    await act(async () => { fireEvent.change(input, { target: { value: '12.12.2026' } }); });
+    expect(container.querySelector('#booking')!.textContent).toContain(VEDAR_DATE_CAPTION);
+    expect(container.textContent).not.toMatch(/12 мест|мест: 12|свободно 12/);
+    await act(async () => { fireEvent.change(input, { target: { value: '11.12.2026' } }); });
+    expect(container.textContent).not.toContain(VEDAR_DATE_CAPTION);
   });
 
-  it('тур без помеченных дат: слов о Ведаре нет ни в блоке, ни в форме', async () => {
+  it('тур без помеченных дат: слов о Ведаре нет в форме', async () => {
     slots.rows = [row('2026-12-06', false), row('2026-12-07', false)];
     const compact = await loadCompactDates(62, NOW);
     const { container } = render(<TourDetailClient {...props} compactDates={compact} />);
     await act(async () => { fireEvent.click(container.querySelector('#dates a[data-date="2026-12-06"]')!); });
-    expect(container.querySelector('[data-vedar-seats], [data-vedar-seats-date]')).toBeNull();
     expect(container.textContent).not.toContain('открыл Ведар');
   });
 });

@@ -136,7 +136,7 @@ describe('1. серверный HTML по ссылке агента — без J
     expect(booking!.getAttribute('data-tour-slug')).toBe('agent-test-tur');
     expect(booking!.textContent).toContain('Заявка — не бронь');
     // Каждое поле, которое заполняет агент, подписано label[for].
-    for (const id of ['booking-participants', 'booking-name', 'booking-phone', 'booking-email']) {
+    for (const id of ['booking-participants', 'booking-name', 'booking-phone']) {
       expect(doc.querySelector(`label[for="${id}"]`), id).not.toBeNull();
       expect(doc.getElementById(id), id).not.toBeNull();
     }
@@ -145,8 +145,8 @@ describe('1. серверный HTML по ссылке агента — без J
     expect(booking!.textContent).toContain(`Выбрана дата: ${dateCardLabel(DATE)}`);
     expect(booking!.querySelector('[data-booking-date]')!.getAttribute('data-booking-date')).toBe(DATE);
     expect(booking!.querySelector('time')!.getAttribute('datetime')).toBe(DATE);
-    const people = doc.getElementById('booking-participants') as HTMLSelectElement;
-    expect(people.querySelector('option[selected]')?.getAttribute('value')).toBe('3');
+    const people = doc.getElementById('booking-participants');
+    expect(people?.textContent).toMatch(/(?:^|\D)3(?:\D|$)/);
     expect(doc.body.innerHTML).not.toMatch(/captcha|recaptcha|hcaptcha|turnstile/i);
   });
 
@@ -196,16 +196,16 @@ async function fillAndSend(): Promise<void> {
   render(<TourDetailClient tour={TOUR as never} reviews={[]} prefill={{ date: DATE, guests: 2 }} />);
   fireEvent.change(screen.getByLabelText('Имя *'), { target: { value: 'Иван Проверка' } });
   fireEvent.change(screen.getByLabelText('Телефон *'), { target: { value: '+7 900 123 45 67' } });
-  fireEvent.change(screen.getByLabelText(/Email/), { target: { value: 'ivan@example.com' } });
   fireEvent.click(screen.getByRole('checkbox', { name: /обработку персональных данных/i }));
-  fireEvent.click(screen.getByRole('button', { name: /Оставить заявку/ }));
+  fireEvent.submit(document.querySelector('#booking form')!);
 }
 
 describe('2–3. отправка формы доходит до настоящего роута, исход честный', () => {
   it('заявка создана: роут ответил created: true, форма ведёт на страницу заявки', async () => {
     reserveMock.mockResolvedValue({ bookingId: 501, accessToken: 'tok-1', totalPrice: 22000, tourTitle: TOUR.title, operatorId: 'p-1' });
     await fillAndSend();
-    await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/booking-success/501?t=tok-1'));
+    expect(await screen.findByText('Заявка отправлена')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Открыть страницу заявки' })).toHaveAttribute('href', '/booking-success/501?t=tok-1');
     expect(createCalls[0]).toMatchObject({ tour_id: 62, booking_date: DATE, participants_count: 2, pd_consent: true });
     expect(reserveMock.mock.calls[0]![0]).toMatchObject({ tourId: 62, date: DATE, participants: 2 });
   });
@@ -214,8 +214,11 @@ describe('2–3. отправка формы доходит до настоящ�
     reserveMock.mockRejectedValue(new ReserveError('NO_SLOTS', 'На эту дату свободно только 1 место.'));
     await fillAndSend();
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('Заявка не создана: На эту дату свободно только 1 место.');
+    // Число мест в браузер не отдаём: ответ про отсутствие мест без цифры.
+    expect(alert).toHaveTextContent('Заявку пока не отправили');
+    expect(alert.textContent).not.toMatch(/1 место|мест: 1|свободно 1/);
     expect(pushMock).not.toHaveBeenCalled();
+    expect(screen.queryByText('Заявка отправлена')).toBeNull();
   });
 
   it('агент без браузера, без токена формы: брони нет, человеку — ссылка на подтверждение', async () => {

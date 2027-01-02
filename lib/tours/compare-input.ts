@@ -26,7 +26,8 @@
 
 /** Сколько туров сравнивается за раз. */
 export const COMPARE_MIN_TOURS = 2;
-export const COMPARE_MAX_TOURS = 4;
+// До трёх туров рядом (Эскиз, 01.01.2027): на телефоне два столбца и край третьего.
+export const COMPARE_MAX_TOURS = 3;
 
 /** Номер тура в записи человека или агента: «61», «ID61», «ID 61», «tour:61», «#61», «№61». */
 const TOUR_ID_RE = /^(?:#|№\s*|id\s*|tour:\s*)?(\d+)$/i;
@@ -66,16 +67,16 @@ export function splitTourList(raw: string): string[] {
  */
 export function tourCountRefusal(raw: string): string | null {
   const n = splitTourList(raw).length;
-  if (n > COMPARE_MAX_TOURS) return 'сравниваю не больше 4 туров за раз — выбери с человеком четыре';
+  if (n > COMPARE_MAX_TOURS) return 'сравниваю не больше 3 туров за раз — выбери с человеком три';
   if (n >= COMPARE_MIN_TOURS) return null;
   const how = 'номера через запятую («61, 70») или названия через «;»';
-  if (n === 0) return `туры не названы — для сравнения нужно 2–4: ${how}`;
+  if (n === 0) return `туры не названы — для сравнения нужно 2–3: ${how}`;
   const text = raw.trim();
   if (text.includes(',') && !NAME_SEP.test(text)) {
     const shown = text.length > 120 ? `${text.slice(0, 120)}…` : text;
     return `по запятой список названий не делю (в названиях туров бывают запятые): «${shown}» прочитано как одно название — ${how}`;
   }
-  return `назван один тур — для сравнения нужно 2–4: ${how}`;
+  return `назван один тур — для сравнения нужно 2–3: ${how}`;
 }
 
 export type Criterion =

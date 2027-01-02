@@ -119,7 +119,7 @@ describe('тур — по своей единице цены', () => {
   it('за группу — на каждую группу по вместимости тура', () => {
     const e = estimateGroup([day(1, 'activity', { realPrice: 30000, realTour: tour('t', 'per_tour', 4) })], profile({ adults: 6 }));
     const [l] = tourLines(e);
-    expect(plain(l!.basis)).toBe('30 000 ₽ за группу × 2 (до 4 чел. в группе)');
+    expect(plain(l!.basis)).toBe('30 000 ₽ за группу × 2');
     expect(l!.total).toEqual([60000, 60000]);
   });
 

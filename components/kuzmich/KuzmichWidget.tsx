@@ -536,7 +536,7 @@ export default function KuzmichWidget() {
                   {msg.role === 'assistant' && (
                     <AnswerSources compact sources={msg.sources} line={msg.content ? splitLiveFooter(msg.content).footer : null} />
                   )}
-                  {msg.role === 'assistant' && msg.content && <SpeakButton text={msg.content} />}
+                  {msg.role === 'assistant' && msg.content && <SpeakButton text={splitLiveFooter(msg.content).body} />}
                   {/* Форма бронирования */}
                   {msg.bookingForm && !msg.bookingConfirmed && (
                     <BookingWidget

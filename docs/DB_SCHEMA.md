@@ -1,6 +1,6 @@
 # Схема базы данных Ведара
 
-> Снято 2027-01-01 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1661_page_views_offline_sos.sql`.
+> Снято 2027-01-02 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1671_page_views_return_marks.sql`.
 > Файл порождён `scripts/gen-db-schema.ts` (`npm run db:schema-doc`); править руками бессмысленно — следующий прогон перепишет.
 > Что здесь НЕ учтено: дрейф прода после baseline, не отражённый миграциями. Судья дрейфа — `GET /api/cron/schema-drift` на проде (`lib/db/schema-drift.ts`). Значений данных в файле нет — только имена и типы.
 
@@ -8,7 +8,7 @@
 |---|---:|
 | Таблиц | 367 |
 | Представлений (VIEW) | 13 |
-| Колонок | 4675 |
+| Колонок | 4677 |
 | Внешних ключей | 421 |
 | Таблиц без единого FK в обе стороны | 107 |
 
@@ -1114,7 +1114,7 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `id uuid!=` `lead_id uuid!` `operator_id uuid` `primary_tour_id text` `alt_tour_ids text[]=` `headline varchar!` `summary text!` `highlights jsonb=` `price_from integer` `price_to integer` `duration_days smallint` `ai_model varchar` `generation_ms integer` `pdf_url text` `status varchar=` `sent_at timestamp` `accepted_at timestamp` `expires_at timestamp=` `created_at timestamp=` `updated_at timestamp=` `bull_signals jsonb=` `bear_risks jsonb=` `conversion_prob smallint` `recommended_action varchar=` `call_strategy text` `verdict_urgency varchar=`
 
-**leads** · 38 кол. · PK id · operator_id → partners.id, proposal_id → lead_proposals.id · на неё ссылаются: agent_request_keys, answer_notices, carrier_review_invites, carrier_reviews, lead_activity_log, lead_followups, lead_proposals, operator_bookings, other_offer_asks, rental_car_busy, request_chat_waits, request_messages · индексов 10 · триггеры: trg_leads_clear_lost_reason, trg_leads_updated_at
+**leads** · 38 кол. · PK id · operator_id → partners.id, proposal_id → lead_proposals.id · на неё ссылаются: agent_request_keys, answer_notices, carrier_review_invites, carrier_reviews, lead_activity_log, lead_followups, lead_proposals, operator_bookings, other_offer_asks, rental_car_busy, request_chat_waits, request_messages · индексов 11 · триггеры: trg_leads_clear_lost_reason, trg_leads_updated_at
 
 `id uuid!=` `name varchar!` `phone varchar!` `comment text` `route_id uuid` `route_title varchar` `source_url varchar` `status varchar!=` `created_at timestamptz!=` `updated_at timestamptz!=` `source_data jsonb` `notes text` `ai_score smallint` `ai_summary text` `ai_intent jsonb=` `matched_tour_ids text[]=` `operator_id uuid` `processed_at timestamp` `email varchar` `telegram_chat_id varchar` `group_size smallint=` `budget_rub integer` `desired_dates text` `proposal_id uuid` `source_channel varchar` `pd_consent_at timestamptz` `pd_consent_ip varchar` `pd_consent_source varchar` `pd_consent_version varchar` `is_self boolean!=` `guest_max_chat_id bigint` `guest_chat_bound_at timestamptz` `lost_reason text` `contact_verify_required boolean!=` `contact_verified_at timestamptz` `contact_verified_via text` `contact_verify_token_hash text` `contact_verify_expires_at timestamptz`
 
@@ -1468,9 +1468,9 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `id uuid!=` `user_id uuid!` `type varchar!` `title varchar!` `message text!` `data jsonb=` `is_read boolean=` `is_archived boolean=` `priority varchar=` `action_url text` `created_at timestamptz=` `read_at timestamptz` `expires_at timestamptz` `updated_at timestamptz=`
 
-**page_views** · 21 кол. · PK id · индексов 7
+**page_views** · 23 кол. · PK id · индексов 7
 
-`id bigint!=` `path varchar!` `referrer varchar` `created_at timestamptz=` `visitor_hash text` `session_id text` `from_path text` `dwell_ms integer` `is_bot boolean!=` `is_not_found boolean!=` `is_self boolean!=` `device text` `client_beacon boolean!=` `ua_family text` `ip_hash text` `anomaly_bot boolean!=` `utm_source text` `utm_medium text` `utm_campaign text` `target_step text` `via_offline_sos boolean!=`
+`id bigint!=` `path varchar!` `referrer varchar` `created_at timestamptz=` `visitor_hash text` `session_id text` `from_path text` `dwell_ms integer` `is_bot boolean!=` `is_not_found boolean!=` `is_self boolean!=` `device text` `client_beacon boolean!=` `ua_family text` `ip_hash text` `anomaly_bot boolean!=` `utm_source text` `utm_medium text` `utm_campaign text` `target_step text` `via_offline_sos boolean!=` `return_bucket varchar` `cohort_week varchar`
 
 **platform_settings** · 3 кол. · PK key · индексов 1
 

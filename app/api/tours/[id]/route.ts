@@ -5,7 +5,7 @@ import { publicRating } from '@/lib/reviews/public-rating';
 import { isUuid } from '@/lib/text/slugify';
 import { BEAR_FALLBACK } from '@/lib/media/wildlife-photos';
 import { tourPhotoCaptions } from '@/lib/tours/photo-credits';
-import { cardDuration, groupSizeOf } from '@/lib/tours/card-facts';
+import { cardDuration } from '@/lib/tours/card-facts';
 import { priceWithUnitWords } from '@/lib/tours/price-label';
 import { calendarRangeOf, tourSeasonWords } from '@/lib/tours/season-words';
 import { cancellationOperatorWords } from '@/lib/tours/cancellation-words';
@@ -163,12 +163,6 @@ export async function GET(
       requirements:     parseJsonField(row.requirements),
       included:         parseJsonField(row.included) as string[],
       notIncluded:      parseJsonField(row.notIncluded || row.not_included) as string[],
-      // Колонки `max_group_size` у operator_tours нет — есть max_participants.
-      // До #3487 здесь читалось чужое имя с умолчанием 20/1: тур «до 8» API
-      // отдавал как «до 20». Не записано — null.
-      maxGroupSize:     groupSizeOf(row.max_participants),
-      minGroupSize:     groupSizeOf(row.min_participants),
-      groupSizeUnlimited: row.group_size_unlimited === true,
       // Оценки нет — null. `row.rating || 0` превращал «никто не оценивал» в
       // «нуль звёзд» (§4.0); каноническое чтение карточки держит
       // `rating: string | null` (lib/tours/tour-detail-query.ts). Правило одно

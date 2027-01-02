@@ -1,5 +1,6 @@
 'use client';
 
+import { hidePlanCapacity } from '@/lib/planner/hide-plan-capacity';
 import Link from 'next/link';
 import { leadPhoneProblem } from '@/lib/leads/lead-phone';
 import { useEffect, useState } from 'react';
@@ -21,6 +22,7 @@ import { ruCalendarDate } from '@/lib/trips/trip-dates';
 import { plannerRebuildHref } from '@/lib/trips/rebuild-link';
 import { LeadContactVerify, parseLeadVerify } from '@/components/leads/LeadContactVerify';
 import type { LeadVerifyLinks } from '@/lib/leads/contact-verify';
+import { PhoneInput } from '@/components/shared/PhoneInput';
 import {
   ArrowLeft, Calendar, MapPin, Loader, AlertTriangle,
   Footprints, Truck, Anchor, Plane, ChevronDown, ChevronUp,
@@ -439,7 +441,7 @@ export function TripDetailClient({ tripId }: { tripId: string }) {
                         {d.dayWarnings.map((w, i) => (
                           <li key={i} className="flex items-start gap-1.5 text-[11px] text-[var(--warning)]">
                             <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" aria-hidden />
-                            <span>{w}</span>
+                            <span>{hidePlanCapacity(w)}</span>
                           </li>
                         ))}
                       </ul>
@@ -473,7 +475,7 @@ export function TripDetailClient({ tripId }: { tripId: string }) {
             <p className="text-sm font-bold uppercase tracking-widest text-[var(--text-muted)]">Контакты</p>
             <input type="text" value={name} onChange={e => setName(e.target.value)}
               placeholder="Ваше имя" className="ds-input w-full" />
-            <input type="tel" value={phone} onChange={e => setPhone(e.target.value)}
+            <PhoneInput type="tel" aria-label="Телефон" value={phone} onChange={e => setPhone(e.target.value)}
               placeholder="+7 900 000-00-00" className="ds-input w-full" />
             {formError && (
               <div className="flex items-center gap-2 p-2 bg-[var(--danger)]/10 rounded">

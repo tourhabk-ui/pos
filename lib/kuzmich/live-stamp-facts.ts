@@ -5,40 +5,22 @@
  * так и записано, а не подменено «сейчас».
  */
 import type { LiveStamp } from '@/lib/kuzmich/live-source-line';
-import { KVERT_POLL_STALE_MS, type VolcanoInput } from '@/lib/kuzmich/volcano-tool';
+import { logSwallowedFailure } from '@/lib/observability/swallowed';
+import { KVERT_POLL_STALE_MS, loadVolcanoInput, type VolcanoInput } from '@/lib/kuzmich/volcano-tool';
 import type { PkcBoard } from '@/lib/flights/pkc-board';
 import { isBoardStale } from '@/lib/flights/pkc-board';
 import type { SourceRunRow } from '@/lib/safety/source-freshness';
-import { WARNING_SOURCE_FRESH_MS } from '@/lib/safety/source-freshness';
+import { WARNING_SOURCE_FRESH_MS, loadSourceRuns } from '@/lib/safety/source-freshness';
 
 const READ_OK = new Set(['ok', 'empty']);
 
-/** Свежий приём — не кэш. Старше этого прогноз из памяти подписывается «данные сохранённые». */
-export const WEATHER_FRESH_MS = 2 * 60_000;
-
-export function weatherStamp(opts: {
-  source: string;
-  at: string | null;
-  now?: number;
-  failed?: boolean;
-  saved?: boolean;
-  stale?: boolean;
-}): LiveStamp {
-  const now = opts.now ?? Date.now();
-  if (opts.failed) {
-    return { kind: 'weather', source: opts.source, verb: 'received', at: null, unavailable: true };
-  }
-  const atMs = opts.at ? Date.parse(opts.at) : NaN;
-  const age = Number.isFinite(atMs) ? now - atMs : null;
-  const saved = opts.saved === true || (age !== null && age > WEATHER_FRESH_MS);
-  return {
-    kind: 'weather',
-    source: opts.source,
-    verb: 'received',
-    at: opts.at,
-    saved,
-    stale: opts.stale === true,
-  };
+/**
+ * «Данные сохранённые» — только когда источник не ответил и отдан прошлый
+ * ответ. Обычная память прогноза на три часа названа временем получения.
+ */
+export function weatherStamp(opts: { source: string; at: string | null; failed?: boolean; saved?: boolean }): LiveStamp {
+  if (opts.failed) return { kind: 'weather', source: opts.source, verb: 'received', at: null, unavailable: true };
+  return { kind: 'weather', source: opts.source, verb: 'received', at: opts.at, ...(opts.saved ? { saved: true } : {}) };
 }
 
 /** Время опроса KVERT. Нет строк и нет момента — время неизвестно, не «сейчас». */
@@ -84,9 +66,10 @@ const FEED_AUTHOR: ReadonlyArray<{ name: string; keys: readonly string[]; kind: 
  * Время чтения ленты и настоящий автор. Не прочитана — источник недоступен,
  * в строку «Источник» не входит.
  */
-export function feedReadStamps(rows: readonly SourceRunRow[], now: number = Date.now()): LiveStamp[] {
+/** null — журнал опроса не прочитан: о каждой ленте «проверить не удалось». */
+export function feedReadStamps(rows: readonly SourceRunRow[] | null, now: number = Date.now()): LiveStamp[] {
   return FEED_AUTHOR.map((src) => {
-    const times = rows
+    const times = (rows ?? [])
       .filter((r) => src.keys.includes(r.source_key) && READ_OK.has(r.last_status ?? '') && r.last_run_at !== null)
       .map((r) => new Date(r.last_run_at as string | Date).getTime())
       .filter((t) => Number.isFinite(t));
@@ -104,9 +87,19 @@ export function feedReadStamps(rows: readonly SourceRunRow[], now: number = Date
   });
 }
 
-/** Публикация сводки, когда чтения ленты нет, а дата выпуска есть. */
-export function publishedStamp(kind: LiveStamp['kind'], source: string, at: string | null): LiveStamp {
-  return { kind, source, verb: 'published', at, unavailable: false };
+/** Ответ стража: ленты предупреждений — всегда, закрытия и вулканы — если он о них говорит. */
+export async function guardianLiveStamps(text: string): Promise<LiveStamp[]> {
+  const closure = /закрыт|приостановлен/i.test(text);
+  const [rows, volcanoes] = await Promise.all([
+    loadSourceRuns(),
+    /KVERT/.test(text)
+      ? loadVolcanoInput().catch((err: unknown) => { logSwallowedFailure('kuzmich', 'время опроса KVERT', err); return null; })
+      : undefined,
+  ]);
+  return [
+    ...feedReadStamps(rows).filter((s) => s.kind === 'warning' || closure),
+    ...(volcanoes === undefined ? [] : volcanoLiveStamps(volcanoes ?? { kvert: null, kfegsDate: null, kfegs: null, vona: null })),
+  ];
 }
 
 const TOUR_UNCHECKED = /проверить не смог|не проверены|Ошибка при выполнении запроса/i;

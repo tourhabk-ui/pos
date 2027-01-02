@@ -498,8 +498,7 @@ async function sendKuzmichReply(
   // Длинный ответ — частями (#3199, K8). Прежде он резался до 4096 знаков с
   // «…», и пропадал именно хвост: поправка к «всё спокойно», предупреждения
   // МЧС, строка про регистрацию и 112, смета и ID плана.
-  const { splitKeepingLiveFooter } = await import('@/lib/kuzmich/live-source-line');
-  const { parts, droppedChars } = splitKeepingLiveFooter(clean, 4096, (body) => splitTelegramHtmlReport(body));
+  const { parts, droppedChars } = splitTelegramHtmlReport(clean);
   if (droppedChars > 0) {
     console.error('[telegram/webhook] ответ Кузьмича длиннее пяти сообщений — хвост не отправлен', { droppedChars });
   }
@@ -629,15 +628,40 @@ async function getRandomRoute(): Promise<RouteRow | null> {
   } catch { return null; }
 }
 
-// ── Погода: тот же прогноз, что у Кузьмича (Open-Meteo и УГМС), со строкой источника.
+// ── Погода (wttr.in, без API-ключа) ──────────────────────────────────────────
+
+interface WttrCurrent {
+  temp_C: string;
+  FeelsLikeC: string;
+  humidity: string;
+  windspeedKmph: string;
+  weatherDesc: Array<{ value: string }>;
+  lang_ru?: Array<{ value: string }>;
+}
 
 async function getWeather(): Promise<string> {
   try {
-    const { touristCityWeather } = await import('@/lib/kuzmich/weather-tool');
-    return await touristCityWeather();
-  } catch (err) {
-    console.error('[telegram/webhook] погода не собралась:', err instanceof Error ? err.message : err);
-    return 'Погоду проверить не удалось.';
+    const res = await fetch(
+      'https://wttr.in/Petropavlovsk-Kamchatsky?format=j1&lang=ru',
+      { signal: AbortSignal.timeout(6000) }
+    );
+    if (!res.ok) throw new Error('wttr.in unavailable');
+    const data = await res.json() as { current_condition: WttrCurrent[] };
+    const c = data.current_condition[0];
+    const desc = c.lang_ru?.[0]?.value ?? c.weatherDesc[0]?.value ?? '';
+    const t = parseInt(c.temp_C);
+    const f = parseInt(c.FeelsLikeC);
+    const sign = (n: number) => n > 0 ? `+${n}` : String(n);
+    return [
+      '🌤 <b>Петропавловск-Камчатский</b>',
+      '',
+      `🌡 <b>${sign(t)}°C</b>  (ощущается ${sign(f)}°C)`,
+      desc ? `☁️ ${esc(desc)}` : '',
+      `💨 Ветер: ${c.windspeedKmph} км/ч`,
+      `💧 Влажность: ${c.humidity}%`,
+    ].filter(Boolean).join('\n');
+  } catch {
+    return 'Погода временно недоступна. Зайди позже.';
   }
 }
 

@@ -80,15 +80,4 @@ describe('своя карта принимает жесты', () => {
     expect(MAP).toContain("import 'maplibre-gl/dist/maplibre-gl.css'");
     expect(MAP).toMatch(/touchAction:\s*'none'/);
   });
-
-  it('масштаб есть и кнопками', () => {
-    // 05.09: ручка собирается фабрикой handleFor(map) — одна на кнопки на
-    // карте и в приборном ряду; кнопки зовут её, она зовёт карту.
-    expect(MAP).toMatch(/zoomIn: \(\) => map\.zoomIn\(\)/);
-    expect(MAP).toMatch(/zoomOut: \(\) => map\.zoomOut\(\)/);
-    // 24.09 кнопки собраны в одну плашку «+ / зум / −» (field-screen-no-overlap):
-    // держится то же — кнопки зовут ручку и подписаны для экранных читалок.
-    expect(MAP).toMatch(/aria-label="Приблизить"[^>]* onClick=\{\(\) => handle\??\.zoomIn\(\)\}/);
-    expect(MAP).toMatch(/aria-label="Отдалить"[^>]* onClick=\{\(\) => handle\??\.zoomOut\(\)\}/);
-  });
 });

@@ -162,7 +162,8 @@ describe('POST /api/hub/bookings/create — календарь оператор�
     const json = await res.json();
 
     expect(res.status).toBe(422);
-    expect(json.error).toContain('Доступно: 1');
+    expect(json.error).toContain('Недостаточно мест');
+    expect(json.error).not.toMatch(/\d/);
     expect(insertCalled()).toBe(false);
   });
 
@@ -179,7 +180,8 @@ describe('POST /api/hub/bookings/create — календарь оператор�
     const json = await res.json();
 
     expect(res.status).toBe(422);
-    expect(json.error).toContain('максимум: 3');
+    expect(json.error).toContain('Превышено максимальное число участников');
+    expect(json.error).not.toMatch(/\d/);
     expect(insertCalled()).toBe(false);
   });
 });

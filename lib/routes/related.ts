@@ -24,7 +24,7 @@
  *
  * Сторож: tests/unit/related-routes.test.tsx.
  */
-import { unstable_cache } from 'next/cache';
+import { unstable_cache } from '@/lib/cache/display-cache';
 import { CatalogQuerySchema, queryCatalog, type CatalogItem } from '@/lib/routes/catalog-query';
 
 /** Сколько соседей показывает карточка. */

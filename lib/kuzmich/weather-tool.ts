@@ -243,12 +243,12 @@ export async function officialWarningLines(lat: number, lng?: number): Promise<s
   }
 }
 
-function ugmsStamp(read: UgmsRead, now: number): LiveStamp | null {
-  if (read.kind === 'failed') return weatherStamp({ source: 'Камчатский УГМС', at: null, failed: true, now });
+function ugmsStamp(read: UgmsRead): LiveStamp | null {
+  if (read.kind === 'failed') return weatherStamp({ source: 'Камчатский УГМС', at: null, failed: true });
   const times = read.items.map((i) => i.fetchedAt).filter((t): t is string => !!t).map((t) => Date.parse(t)).filter(Number.isFinite);
   if (read.items.length === 0) return null;
   const at = times.length > 0 ? new Date(Math.max(...times)).toISOString() : null;
-  return weatherStamp({ source: 'Камчатский УГМС', at, now });
+  return weatherStamp({ source: 'Камчатский УГМС', at });
 }
 
 export interface WeatherOutcome {
@@ -291,7 +291,7 @@ export async function weatherOutcome(
       console.error('[weather-tool] прогноз не получен:', point.name, why);
       return {
         text: `ПОГОДА НЕДОСТУПНА для «${point.name}»: прогноз не пришёл (${why}). Не называй погоду по памяти — скажи, что проверить не смог.`,
-        live: [weatherStamp({ source: 'Open-Meteo', at: null, failed: true, now })],
+        live: [weatherStamp({ source: 'Open-Meteo', at: null, failed: true })],
       };
     }
     const head = `Прогноз Open-Meteo для «${point.name}» (${point.lat.toFixed(2)}, ${point.lng.toFixed(2)})`
@@ -311,20 +311,17 @@ export async function weatherOutcome(
       weatherStamp({
         source: 'Open-Meteo',
         at: forecast.staleSince ?? forecast.fetchedAt ?? null,
-        now,
         saved: Boolean(forecast.staleSince),
-        stale: Boolean(forecast.staleSince),
       }),
     ];
-    const ugmsLive = ugmsRead ? ugmsStamp(ugmsRead, now) : null;
+    const ugmsLive = ugmsRead ? ugmsStamp(ugmsRead) : null;
     if (ugmsLive) live.push(ugmsLive);
     const warningFailed = warnings.some((l) => l.startsWith('Предупреждения Росгидромета проверить не смог'));
     const warningShown = warnings.some((l) => l.startsWith('ДЕЙСТВУЮЩИЕ ПРЕДУПРЕЖДЕНИЯ'));
     if (warningFailed) {
       live.push({ kind: 'warning', source: 'Росгидромет', verb: 'received', at: null, unavailable: true });
     } else if (warningShown) {
-      const rows = await loadSourceRuns();
-      const hydro = rows ? feedReadStamps(rows, now).find((s) => s.source === 'Росгидромет') : null;
+      const hydro = feedReadStamps(await loadSourceRuns(), now).find((s) => s.source === 'Росгидромет');
       if (hydro && !hydro.unavailable) live.push({ ...hydro, kind: 'warning' });
       else live.push({ kind: 'warning', source: 'Росгидромет', verb: 'received', at: null });
     }
@@ -337,29 +334,11 @@ export async function weatherOutcome(
     logSwallowedFailure('kuzmich', 'прогноз погоды по месту', err);
     return {
       text: 'ПОГОДА НЕДОСТУПНА: свериться с прогнозом не удалось — не называй погоду по памяти.',
-      live: [weatherStamp({ source: 'Open-Meteo', at: null, failed: true, now })],
+      live: [weatherStamp({ source: 'Open-Meteo', at: null, failed: true })],
     };
   }
 }
 
 export async function weatherForKuzmich(args: { place?: string; lat?: string; lng?: string; days?: string }): Promise<string> {
   return (await weatherOutcome(args)).text;
-}
-
-/**
- * Погода Петропавловска для команды и кнопки Telegram. Тот же прогноз, что у
- * инструмента, без инструкции модели. Строка источника — в конце.
- */
-export async function touristCityWeather(): Promise<string> {
-  const { appendLiveSourceLine } = await import('@/lib/kuzmich/live-source-line');
-  const outcome = await weatherOutcome({});
-  const failed = outcome.live.length > 0 && outcome.live.every((s) => s.unavailable);
-  if (failed || outcome.text.startsWith('ПОГОДА НЕДОСТУПНА')) {
-    return 'Погоду проверить не удалось.';
-  }
-  const body = outcome.text
-    .split('\n')
-    .filter((l) => !l.startsWith('Погоду для '))
-    .join('\n');
-  return appendLiveSourceLine(body, outcome.live);
 }

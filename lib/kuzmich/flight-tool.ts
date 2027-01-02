@@ -11,7 +11,7 @@ import {
   heldWords, PKC_BOARD_URL, PKC_INFO_PHONE,
   type BoardFlight, type BoardRead, type PkcBoard,
 } from '@/lib/flights/pkc-board';
-import { loadAirportMetar, metarLines, type MetarRead } from '@/lib/flights/metar';
+import { airportMetarInTime, metarLines, type MetarRead } from '@/lib/flights/metar';
 import type { SourceNote } from '@/lib/mcp/source-note';
 
 /** Кириллица, похожая на латиницу видом: «РТК-107» набрано вместо «PTK-107». */
@@ -164,17 +164,6 @@ export function flightBoardText(board: PkcBoard, args: { flight?: string; scope?
   return [head, ...lines, ...failures, 'Причину задержки табло не называет.', ...weather].join('\n');
 }
 
-/** Погода — приложение к табло: её медленный источник ответ о рейсах не держит. */
-const METAR_PATIENCE_MS = 2_500;
-
-async function metarInTime(): Promise<MetarRead> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<MetarRead>((resolve) => {
-    timer = setTimeout(() => resolve({ kind: 'failed', reason: 'сервис сводок отвечает медленно' }), METAR_PATIENCE_MS);
-  });
-  return Promise.race([loadAirportMetar(), late]).finally(() => clearTimeout(timer));
-}
-
 /** Что сказать журналу об источнике: не прочитано хоть одно направление, прошлый снимок или ничего. */
 export function boardSourceNote(board: PkcBoard): SourceNote | null {
   if (board.departures.kind === 'failed' || board.arrivals.kind === 'failed') return 'airport_unread';
@@ -185,7 +174,7 @@ export async function flightBoardOutcome(
   args: { flight?: string; scope?: string },
   opts: { onSourceNote?: (code: SourceNote) => void; now?: Date } = {},
 ): Promise<{ text: string; live: import('@/lib/kuzmich/live-source-line').LiveStamp[] }> {
-  const [board, metar] = await Promise.all([loadPkcBoard(), metarInTime()]);
+  const [board, metar] = await Promise.all([loadPkcBoard(), airportMetarInTime()]);
   const note = boardSourceNote(board);
   if (note) opts.onSourceNote?.(note);
   const { flightLiveStamps } = await import('@/lib/kuzmich/live-stamp-facts');

@@ -167,12 +167,14 @@ export async function GET(request: NextRequest) {
       priceUnit:      r.price_unit,
       durationHours:  r.duration_hours !== null ? Number(r.duration_hours) : null,
       durationType:   r.duration_type,
-      maxParticipants: r.max_participants,
-      minParticipants: r.min_participants,
-      groupSizeUnlimited: r.group_size_unlimited === true,
-      availableSlots:  r.vedar_seats === true ? null : r.available_slots,
-      bookedSlots:     r.vedar_seats === true ? null : r.booked_slots,
-      freeSlots:       r.vedar_seats === true ? null : r.free_slots,
+      // Размер группы и числа мест остаются на сервере. Даты, открытые
+      // Ведаром, по-прежнему без утверждения о наличии мест от оператора.
+      availabilityLevel: r.vedar_seats === true || r.free_slots == null || r.available_slots == null
+        ? null
+        : Number(r.free_slots) <= 0 ? 'none'
+        : Number(r.free_slots) / Number(r.available_slots) <= 0.25 ? 'low'
+        : Number(r.free_slots) / Number(r.available_slots) <= 0.6 ? 'available'
+        : 'many',
       vedarSeats:      vedarSeatsWords(r.vedar_seats),
       bookingVedarSeats: formSeatsOf(r),
       weatherStatus:   r.weather_status,

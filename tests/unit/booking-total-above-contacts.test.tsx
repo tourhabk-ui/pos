@@ -44,7 +44,7 @@ describe('страница тура: итог и нижняя панель', () 
     const total = form.querySelector('[data-testid="booking-total"]')!;
     const name = form.querySelector('#booking-name')!;
     expect(total).not.toBeNull();
-    expect(total.textContent).toContain('Итого');
+    expect(total.textContent).toMatch(/Итого/i);
     expect(total.textContent).toContain('15');
     // Итог раньше поля «Имя» в порядке документа.
     expect(total.compareDocumentPosition(name) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

@@ -37,7 +37,7 @@ describe('/fish/forel: усиление под топ-3 (19.12.2026)', () => {
 
     expect(html).toContain('data-fact-chips');
     expect(html).toContain('Микижа (радужная форель)');
-    expect(html).toContain('Сезон: май — сентябрь');
+    expect(html).toContain('Сезон: круглый год');
     expect(html).toContain('Красная книга: есть запреты');
     expect(html).toContain('fish-fact-chip-warn');
 
@@ -101,12 +101,12 @@ describe('/fish/forel: усиление под топ-3 (19.12.2026)', () => {
       const { el } = await at(day);
       const cal = el.querySelector('[data-season-calendar]')!;
       expect(cal.querySelector('[data-calendar-tours-note]')?.textContent).toBe(
-        'Этот календарь показывает основной сезон ловли форели по открытой воде. Зимние туры подлёдной рыбалки проходят в другие сроки, установленные оператором: с 15 ноября по 18 апреля.',
+        'Жилую микижу ловят круглый год, в том числе зимой со льда. Зимние туры подлёдной рыбалки проходят в сроки, установленные оператором: с 15 ноября по 18 апреля.',
       );
       const link = cal.querySelector('[data-calendar-tours-link]')!;
       expect(link.textContent).toBe('Рыболовные туры «Камчатской рыбалки»');
       expect(link.getAttribute('href')).toBe('#tury');
-      // Календарь остаётся календарём открытой воды: туры его не меняют.
+      // Календарь показывает круглогодичный сезон: туры его не меняют.
       expect(cal.querySelectorAll('.fish-cal-cell-active')).toHaveLength(FISH_BY_ID.forel.seasonMonths.length);
     }
   });
@@ -117,7 +117,7 @@ describe('/fish/forel: усиление под топ-3 (19.12.2026)', () => {
     expect(html.indexOf('data-species-rules')).toBeLessThan(html.indexOf('data-topic-tours'));
   });
 
-  it('FAQ в нативных <details> после туров + FAQPage JSON-LD + dateModified 2026-12-19', async () => {
+  it('FAQ в нативных <details> после туров + FAQPage JSON-LD + dateModified 2027-01-01', async () => {
     const html = await renderFish('forel');
     expect(html).toContain('data-species-faq');
     expect(html).toContain('<details class="fish-faq-item">');
@@ -125,7 +125,7 @@ describe('/fish/forel: усиление под топ-3 (19.12.2026)', () => {
     expect(html.indexOf('data-species-faq')).toBeLessThan(html.indexOf('Другие виды'));
 
     expect(html).toContain('"@type":"FAQPage"');
-    expect(html).toContain('"dateModified":"2026-12-19"');
+    expect(html).toContain('"dateModified":"2027-01-01"');
   });
 
   it('входящие SSR-ссылки на /fish/forel с kundzha, golets, kharius и /rybalka-na-kamchatke-tury', async () => {
@@ -145,7 +145,7 @@ describe('/fish/forel: усиление под топ-3 (19.12.2026)', () => {
         { id: 1, slug: null, title: 'Зимняя рыбалка на корюшку', base_price: 10000, duration_hours: 8, operator_name: 'Оп', operator_slug: null, operator_public: false },
         { id: 2, slug: null, title: 'Летняя рыбалка', base_price: 20000, duration_hours: 12, operator_name: 'Оп', operator_slug: null, operator_public: false },
       ],
-      FISH_BY_ID.forel.seasonMonths,
+      FISH_BY_ID.kizuch.seasonMonths,
       3,
     );
     expect(res.map((t) => t.id)).toEqual([2]);

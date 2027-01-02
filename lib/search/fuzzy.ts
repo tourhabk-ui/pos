@@ -12,6 +12,7 @@
  *
  * Слово уходит параметром $n; SQL — только из литералов.
  */
+import { sopkaTerms } from './query-words';
 
 /** Порог word_similarity: 0,6 — пропущенная или лишняя буква в слове из 6–9; при 0,5 «горелый» находил «Гора …». */
 export const FUZZY_MIN = 0.6;
@@ -38,4 +39,23 @@ export function normSql(expr: string): string {
 export function fuzzyMatchSql(expr: string, normParam: string): string {
   const n = normSql(expr);
   return `(strpos(${n}, ${normParam}) > 0 OR (char_length(${normParam}) >= 4 AND word_similarity(${normParam}, ${n}) >= ${FUZZY_MIN}))`;
+}
+
+/** В названии стоит слово «вулкан»: им отвечает «сопка» при имени (`sopkaTerms`). */
+export function namedVolcanoSql(expr: string): string {
+  return `strpos(${normSql(expr)}, 'вулкан') > 0`;
+}
+
+/**
+ * Каждое слово запроса есть в названии. `firstParam` — номер параметра первого
+ * слова (normRu, подряд). `volcanoSql` — чем ещё запись доказывает, что она
+ * вулкан, когда в названии этого слова нет («Козельский»).
+ */
+export function everyWordSql(expr: string, terms: readonly string[], firstParam: number, volcanoSql?: string): string {
+  const sopka = sopkaTerms(terms);
+  return terms.map((_, i) => {
+    const own = fuzzyMatchSql(expr, `$${firstParam + i}`);
+    if (!sopka[i]) return own;
+    return `(${[own, namedVolcanoSql(expr), ...(volcanoSql ? [volcanoSql] : [])].join(' OR ')})`;
+  }).join(' AND ');
 }

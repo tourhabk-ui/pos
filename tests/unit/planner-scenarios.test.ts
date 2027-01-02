@@ -145,7 +145,7 @@ describe('E3: минимум группы (волна 3.3)', () => {
     TOURS['avachinsky:volcano'] = [{ tourId: 't-min', title: 'Вулкан с набором', durationHours: 10, zone: 'avachinsky', activityType: 'volcano', minParticipants: 4 }];
     const solo = await recommendTrip({ ...profile(4, ['volcano']), adults: 1 });
     const day = solo.days.find((d) => d.realTour?.tourId === 't-min');
-    expect(day?.dayWarnings[0]).toBe('Нужен набор группы от 4 чел.: вас 1. Выезд подтверждает оператор.');
+    expect(day?.dayWarnings[0]).toBe('Нужен набор группы: участников у вас 1, и этого может не хватить для выезда. Выезд подтверждает оператор.');
 
     const four = await recommendTrip({ ...profile(4, ['volcano']), adults: 4 });
     const day4 = four.days.find((d) => d.realTour?.tourId === 't-min');

@@ -72,7 +72,8 @@ describe('postKuzmichTour: фото обязательны', () => {
 describe('postToAllChannels: альбом настоящих фото — первый приоритет', () => {
   it('photoUrls идёт через tgPostMediaGroup', () => {
     const start = TG.indexOf('async function postToAllChannels');
-    const body = TG.slice(start, start + 2500);
+    const end = TG.indexOf('\n}\n', start);
+    const body = TG.slice(start, end);
     expect(body).toMatch(/photoUrls && photoUrls\.length > 0/);
     expect(body).toMatch(/tgPostMediaGroup\(mainChannelId, photoUrls, tgText[,)]/);
   });

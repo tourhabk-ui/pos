@@ -33,6 +33,8 @@
  * ноль. Выключатель — `VEDAR_PULSE_GITHUB=off`: ни одного запроса.
  */
 import { githubFetch } from '@/lib/agents/evo/github-fetch';
+import { pulseGitHubFailure, pulseLimitBlocked, clearPulseGitHubLimit, pulseRateRetryAt } from '@/lib/agents/pulse/pulse-github-limit';
+import { providerCreditsMarked, sharePulseGitHubRead, clearSharedPulseGitHubReads } from '@/lib/agents/pulse/pulse-loop-reason';
 import type { PulseValue } from '@/lib/agents/pulse/pulse';
 import { HAND_RUNS_EMPTY_CODE, type Counted, type GateRead } from '@/lib/agents/pulse/pulse-loop';
 
@@ -79,6 +81,8 @@ export interface PulseGitHubRead {
 type Fetched = { body: unknown } | { code: string };
 
 async function getJson(path: string): Promise<Fetched> {
+  const blocked = pulseLimitBlocked(API + path);
+  if (blocked) return { code: blocked };
   let res: Response;
   try {
     res = await githubFetch(`${API}${path}`, {
@@ -89,9 +93,11 @@ async function getJson(path: string): Promise<Fetched> {
     const name = err instanceof Error ? err.name : '';
     return { code: name === 'TimeoutError' || name === 'AbortError' ? 'github_timeout' : 'github_network' };
   }
-  if (!res.ok) return { code: `github_http_${res.status}` };
+  if (!res.ok) return { code: await pulseGitHubFailure(API + path, res) };
   try {
-    return { body: await res.json() };
+    const body: unknown = await res.json();
+    sharePulseGitHubRead(path, body);
+    return { body };
   } catch {
     return { code: 'github_bad_json' };
   }
@@ -244,9 +250,10 @@ async function fetchIssuePages(): Promise<Fetched> {
 export function handStepRan(body: unknown): boolean {
   const jobs = list(record(body).jobs).map(record);
   if (jobs.length === 0) fail('github_bad_json');
-  return jobs
-    .flatMap((j) => (Array.isArray(j.steps) ? j.steps.map(record) : []))
-    .some((s) => s.name === HAND_STEP && s.conclusion === 'success');
+  const steps = jobs.flatMap((j) => (Array.isArray(j.steps) ? j.steps.map(record) : []));
+  // Пропуск из-за нехватки кредитов завершается зелёным, но успехом агента не считается.
+  if (providerCreditsMarked(steps as Array<{ name: string; conclusion: string | null }>)) return false;
+  return steps.some((s) => s.name === HAND_STEP && s.conclusion === 'success');
 }
 
 /**
@@ -345,11 +352,13 @@ export async function fetchPulseGitHub(nowMs: number): Promise<PulseGitHubRead> 
   return { hands, owner_github, loop };
 }
 
-let cache: { at: number; value: PulseGitHubRead } | null = null;
+let cache: { at: number; value: PulseGitHubRead; retryAt?: number | null } | null = null;
 let inflight: Promise<PulseGitHubRead> | null = null;
 
 /** Сброс кэша — только для тестов. */
 export function resetPulseGitHubCache(): void {
+  clearSharedPulseGitHubReads();
+  clearPulseGitHubLimit();
   cache = null;
   inflight = null;
 }
@@ -359,11 +368,14 @@ export function resetPulseGitHubCache(): void {
  * сбрасывает: лимит GitHub без токена общий с эволюцией.
  */
 export async function readPulseGitHub(nowMs: number = Date.now()): Promise<PulseGitHubRead> {
-  if (cache && nowMs - cache.at >= 0 && nowMs - cache.at < PULSE_GITHUB_CACHE_MS) return cache.value;
+  const retryDue = cache?.retryAt != null && Date.now() >= cache.retryAt;
+  if (!retryDue && cache && nowMs - cache.at >= 0 && nowMs - cache.at < PULSE_GITHUB_CACHE_MS) return cache.value;
   if (!inflight) {
     inflight = fetchPulseGitHub(nowMs)
       .then((value) => {
-        cache = { at: nowMs, value };
+        const limited = [value.hands, value.owner_github, ...Object.values(value.loop)]
+          .some((o) => 'code' in o && (o.code === 'github_http_403' || o.code === 'github_http_429'));
+        cache = { at: nowMs, value, retryAt: pulseRateRetryAt(limited) };
         return value;
       })
       .finally(() => { inflight = null; });

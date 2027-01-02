@@ -16,6 +16,7 @@ import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
 import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
 import { TOUR_SELECTION_FORM_TOOL, toolParam } from '@/lib/webmcp/form-attrs';
 import { useWebMcpFormSync } from '@/hooks/use-webmcp-form-sync';
+import { PhoneInput } from '@/components/shared/PhoneInput';
 
 const RESUME_STORAGE_KEY = 'vedar-request-resume';
 
@@ -238,12 +239,9 @@ export default function RequestClient() {
                 </div>
                 <div>
                   <label htmlFor="request-phone" className={lbl}>Телефон</label>
-                  <div className="relative">
-                    <Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]" aria-hidden />
-                    <input id="request-phone" name="phone" {...toolParam('Телефон для ответа, например +7 900 000 00 00')} type="tel" value={phone} onChange={e => setPhone(e.target.value)}
+                    <PhoneInput id="request-phone" icon={<Phone className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]" aria-hidden />} name="phone" {...toolParam('Телефон для ответа, например +7 900 000 00 00')} type="tel" value={phone} onChange={e => setPhone(e.target.value)}
                       placeholder="+7 900 000 00 00" required autoComplete="tel"
                       className={inp + ' pl-10'} />
-                  </div>
                 </div>
                 <div>
                   <label htmlFor="request-comment" className={lbl}>

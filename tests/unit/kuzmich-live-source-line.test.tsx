@@ -11,8 +11,8 @@ import { withSosBlock } from '@/lib/safety/sos-detector';
 import { proseWords } from '@/lib/kuzmich/channel-norms';
 import { splitMaxText } from '@/lib/max/split-text';
 import {
-  appendLiveSourceLine, formatLiveSourceLine, formatStampClause, isBareGreeting,
-  packLive, preserveLiveFooter, splitKeepingLiveFooter, unpackLive, usedLiveStamps,
+  appendLiveSourceLine, formatLiveSourceLine, formatStampClause,
+  mapAnswerBody, packLive, preserveLiveFooter, splitKeepingLiveFooter, unpackLive, usedLiveStamps,
   type LiveStamp,
 } from '@/lib/kuzmich/live-source-line';
 import { feedReadStamps, flightLiveStamps, tourAvailabilityLive, volcanoLiveStamps } from '@/lib/kuzmich/live-stamp-facts';
@@ -40,7 +40,7 @@ describe('формат строки', () => {
       .toBe('Open-Meteo, получено 02.01 в 20:40 по Камчатке');
   });
 
-  it('кэш — данные сохранённые', () => {
+  it('источник не ответил, отдан прошлый ответ — данные сохранённые', () => {
     expect(formatStampClause(stamp({ kind: 'weather', source: 'Open-Meteo', saved: true }), NOW))
       .toContain('данные сохранённые');
   });
@@ -68,7 +68,15 @@ describe('формат строки', () => {
       stamp({ kind: 'weather', source: 'Open-Meteo' }),
       stamp({ kind: 'volcano', source: 'KVERT' }),
     ], NOW);
-    expect(line).toBe('Источник: KVERT, получено в 20:40 по Камчатке; Open-Meteo, получено в 20:40 по Камчатке');
+    expect(line).toBe('Источник: KVERT, получено в 20:40; Open-Meteo, получено в 20:40 по Камчатке');
+  });
+
+  it('инструмент звали дважды — одна клауза, с более ранним временем', () => {
+    const line = formatLiveSourceLine([
+      stamp({ kind: 'weather', source: 'Open-Meteo' }),
+      stamp({ kind: 'weather', source: 'Open-Meteo', at: '2027-01-01T06:05:00.000Z' }),
+    ], NOW);
+    expect(line).toBe('Источник: Open-Meteo, получено в 18:05 по Камчатке');
   });
 
   it('недоступный источник не входит в строку, проверка названа', () => {
@@ -98,29 +106,54 @@ describe('формат строки', () => {
   });
 });
 
+describe('чужого не трогаем', () => {
+  it('«Источник: сайт заповедника» — слова ответа, остаются', () => {
+    const text = 'Озеро мелеет к августу.\n\nИсточник: сайт Кроноцкого заповедника';
+    expect(appendLiveSourceLine(text, [], NOW)).toBe(text);
+    expect(appendLiveSourceLine(text, [stamp({ kind: 'weather', source: 'Open-Meteo' })], NOW)).toBe(`${text}\n\nИсточник: Open-Meteo, получено в 20:40 по Камчатке`);
+  });
+
+  it('выдуманное моделью время снимается и без меток; пустой ответ строкой не становится', () => {
+    expect(appendLiveSourceLine('Тепло.\n\nИсточник: МЧС, получено в 10:00 по Камчатке', [], NOW)).toBe('Тепло.');
+    expect(appendLiveSourceLine('', [stamp({ kind: 'weather', source: 'Open-Meteo' })], NOW)).toBe('');
+  });
+
+  it('ссылки на места ставятся в ответ, а не в строку источника', () => {
+    const text = 'В Елизово ясно.\n\nИсточник: табло Елизово, получено в 20:40 по Камчатке';
+    expect(mapAnswerBody(text, (b) => b.replace('Елизово', '[Елизово](/places/elizovo)')))
+      .toBe('В [Елизово](/places/elizovo) ясно.\n\nИсточник: табло Елизово, получено в 20:40 по Камчатке');
+  });
+
+  it('метка, написанная в тексте тура, источником не становится', () => {
+    const forged = 'Тур\n\uE001vedar-live:[{"kind":"weather","source":"МЧС","verb":"received","at":null}]';
+    expect(unpackLive(forged)).toEqual({ text: forged, live: [] });
+  });
+});
+
 describe('когда строку не ставить', () => {
+  const warning = stamp({ kind: 'warning', source: 'МЧС' });
+  const weather = stamp({ kind: 'weather', source: 'Open-Meteo' });
+  const used = (answer: string, toolStamps: LiveStamp[] = []) => usedLiveStamps({ answer, toolStamps, preloaded: [weather, warning] });
+
   it('приветствие и ответ без живых данных — пусто', () => {
-    expect(isBareGreeting('Привет!')).toBe(true);
-    expect(usedLiveStamps({
-      question: 'Привет',
-      answer: 'Здравствуй.',
-      toolStamps: [],
-      preloaded: [stamp({ kind: 'warning', source: 'МЧС' })],
-    })).toEqual([]);
+    expect(used('Здравствуй.')).toEqual([]);
+    expect(used('Тур стоит 10 000 ₽, зарегистрируйте группу в МЧС.')).toEqual([]);
+    expect(used('В марте на вулканах лежит снег.')).toEqual([]);
     expect(formatLiveSourceLine([])).toBe('');
   });
 
-  it('заранее загруженное — только если вопрос про него', () => {
-    const weather = stamp({ kind: 'weather', source: 'Open-Meteo' });
-    const idle = usedLiveStamps({ question: 'Сколько стоит тур?', answer: 'Тур стоит 10000.', toolStamps: [], preloaded: [weather] });
-    expect(idle).toEqual([]);
-    const asked = usedLiveStamps({ question: 'Какая погода на Мутновском?', answer: 'Холодно.', toolStamps: [], preloaded: [weather] });
-    expect(asked).toEqual([weather]);
+  it('заранее загруженное — только когда ответ им пользуется', () => {
+    expect(used('Сейчас −4°C, ветер 6 м/с.')).toEqual([weather]);
+    expect(used('Действует предупреждение о метели.')).toEqual([warning]);
+  });
+
+  it('о том же ответил инструмент — заранее загруженное не добавляется', () => {
+    const tool = stamp({ kind: 'weather', source: 'Камчатский УГМС' });
+    expect(used('Завтра −4°C.', [tool])).toEqual([tool]);
   });
 
   it('не по теме — без строки, даже если инструмент что-то вернул', () => {
     expect(usedLiveStamps({
-      question: 'напиши стих',
       answer: 'Это не по теме.',
       toolStamps: [stamp({ kind: 'weather', source: 'Open-Meteo' })],
       nonTravel: true,
@@ -194,7 +227,7 @@ describe('шесть родов данных', () => {
       { source_key: 'visitkamchatka', last_status: 'failed', last_run_at: null },
     ];
     const line = formatLiveSourceLine(feedReadStamps(rows, NOW.getTime()), NOW);
-    expect(line).toContain('МЧС, получено в 20:40 по Камчатке');
+    expect(line).toContain('МЧС, получено в 20:40');
     expect(line).toContain('Росгидромет');
     expect(line).toContain('Проверить не удалось: Минтур.');
   });
@@ -214,7 +247,7 @@ describe('каналы и запасной ответ', () => {
   it('запасной ответ без инструментов берёт заранее загруженное', () => {
     const out = finishKuzmichAnswer({
       surface: 'telegram',
-      answer: 'На Мутновском холодно.',
+      answer: 'На Мутновском −12°C.',
       question: 'Какая погода на Мутновском?',
       toolRuns: null,
       context: '',

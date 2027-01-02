@@ -12,6 +12,7 @@ import { publicAccommodationSql } from '@/lib/stay/moderation';
 import { getPublicBaseUrl } from '@/lib/config';
 import { recordAgentStaySearch } from '@/lib/stay/demand-record';
 import { containsPattern, foldYo, yoFoldedSql } from '@/lib/db/like';
+import { touristTaxNoteLine } from '@/lib/stay/tourist-tax';
 
 export interface AccommodationSearchArgs {
   zone?: string;
@@ -129,7 +130,7 @@ export async function searchAccommodationsForKuzmich(args: AccommodationSearchAr
       : `На витрине жилья пока нет ни одного предложения — дело не в условиях (${asked}). Это факт витрины, не сбой. ${base}/accommodations.`;
   }
 
-  return rows.map(a => {
+  const list = rows.map(a => {
     // Объект с бронью на своём сайте (миграция 1109): цены и наличие там —
     // так и говорим, а не «цена по запросу», которая звала бы писать нам.
     // Верхняя цена — когда объект назвал две (10.10, «Кутха»: 24 000 на 8 мест,
@@ -154,6 +155,12 @@ export async function searchAccommodationsForKuzmich(args: AccommodationSearchAr
     const about = a.short_description?.trim() ? ` ${a.short_description.trim()}.` : '';
     return `${a.name}${a.type ? ` [${a.type}]` : ''} — ${price}${where ? `. ${where}` : ''}.${about} ${base}/accommodations/${a.id}.${book}`;
   }).join('\n\n');
+  // Туристический налог (02.01.2027): турист и агент спрашивают «сколько
+  // стоит жильё» и «есть ли налог»; входит ли он в цену выше — знает объект,
+  // мы этого не утверждаем. Ставка известна только по
+  // Петропавловску-Камчатскому (решение № 156-нд); остальные поселения —
+  // без чисел, у места размещения (lib/stay/tourist-tax).
+  return `${list}\n\n${touristTaxNoteLine()}`;
 }
 
 export interface StayFactRow {

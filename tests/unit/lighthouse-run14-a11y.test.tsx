@@ -119,6 +119,17 @@ describe('/map: плашка обстановки читается над све
     expect(glassContrast('fx-glass-dense')).toBeGreaterThanOrEqual(4.5);
   });
 
+  it('предупреждение и «сохранено» читаются на плотном стекле в обеих темах (01.01.2027)', () => {
+    const at = CSS.indexOf('.fx-glass-dense {');
+    const body = CSS.slice(at, CSS.indexOf('}', at));
+    const bg = over(rgba('fx-glass-dense', 'background'), [255, 255, 255]);
+    for (const name of ['--warning', '--success']) {
+      const hex = body.match(new RegExp(`${name}:\\s*#([0-9A-Fa-f]{6})`))?.[1];
+      expect(hex, name).toBeTruthy();
+      expect(contrast([0, 2, 4].map((i) => parseInt(hex!.slice(i, i + 2), 16)), bg), name).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it('плашка рисуется на плотном стекле', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
       success: true, data: { level: 'calm', unavailable: false, alerts: [] },

@@ -4,7 +4,7 @@
  * поездку» и разбор дат из адреса. Чистые функции: их зовут и сервер, и экран.
  *
  * Тур подходит, если весь, с первого дня до последнего, идёт внутри поездки:
- *   - `date` — ближайший выезд из календаря со свободными местами;
+ *   - `date` — ближайший после дня приезда выезд из календаря со свободными местами;
  *   - null   — выезд в эти дни возможен, но дату подтверждает оператор: тур «в
  *     любой день сезона», тур без календаря с сезоном или без записанного сезона.
  * Тур с календарём без свободной даты в эти дни не подходит: «даты по запросу»
@@ -20,7 +20,7 @@
  */
 import { DAY_MS, isRealDate, shiftDate } from '@/lib/analytics/kamchatka-day';
 import { tourDays } from '@/lib/tours/catalog-availability';
-import { isoDay, requestWindow, type WindowInput } from '@/lib/tours/request-window';
+import { dateInWindow, isoDay, requestWindow, type WindowInput } from '@/lib/tours/request-window';
 
 export interface TripWindow { from: string; to: string }
 
@@ -83,14 +83,20 @@ export function tourForTrip(t: TripTour, trip: TripWindow, firstDay: string): { 
     for (let i = 0; i < days; i++) if (closed.has(shiftDate(start, i))) return false;
     return true;
   };
+  const w = requestWindow(t, firstDay);
   // Ведёт календарь (или не знаем, ведёт ли) — выезд только по нему. Строки тура
   // «в любой день сезона» календарём не считаются: они закрывают день или
   // ограничивают места, а дату подтверждает оператор (ревью #5027).
   if (t.keeps_schedule !== false) {
-    const date = t.free.find((d) => d >= from && d <= last && open(d));
+    const fits = t.free.filter((d) => d >= from && d <= last && open(d));
+    // В день приезда человек ещё в самолёте: выезд с утра предлагаем на него,
+    // только когда другого в эти дни нет.
+    // Форма заявки подставляет из ссылки только дату в сезоне: такие — вперёд.
+    const inForm = fits.filter((d) => dateInWindow(w, d));
+    const pool = inForm.length > 0 ? inForm : fits;
+    const date = pool.find((d) => d > trip.from) ?? pool[0];
     return date ? { date } : null;
   }
-  const w = requestWindow(t, firstDay);
   for (let start = from; start <= last; start = shiftDate(start, 1)) {
     if (!open(start) || t.full.includes(start)) continue;
     // День, который оператор открыл сам, сильнее сезона (lib/tours/request-window).

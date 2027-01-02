@@ -2,7 +2,8 @@
  * GET /api/admin/history-attestations — свидетельства о местах из старых
  * источников для проверки человеком (миграция 1611, #4778).
  *
- * По умолчанию — ждущие проверки (`pending`); `?status=all` — все. Каждая
+ * По умолчанию — ждущие проверки (`pending`); `?status=all` — все. Отдаёт
+ * первые 25 мест целиком, со всеми их выписками. Каждая
  * запись приходит со строкой для человека (из исходной записи источника, не
  * вторым текстом) и с причиной, по которой её нельзя одобрить, если она есть.
  * Решение — POST /api/admin/history-attestations/review.
@@ -17,7 +18,7 @@ import { historySource } from '@/lib/history/sources';
 
 export const dynamic = 'force-dynamic';
 
-const LIMIT = 500;
+const PLACES_PER_PAGE = 25;
 
 interface Row {
   id: string; place_id: string; place_name: string | null; source_key: string; locator: string;
@@ -32,17 +33,34 @@ export async function GET(request: NextRequest) {
   if (auth instanceof NextResponse) return auth;
   const all = request.nextUrl.searchParams.get('status') === 'all';
   try {
+    // Страница — по местам, а не по строкам: место приходит целиком, сколько бы
+    // у него ни было выписок, и не режется на границе страницы (Bugbot к #4785).
     const rows = await query<Row>(
-      `SELECT a.id::text, a.place_id, p.name AS place_name, a.source_key, a.locator, a.source_version,
+      `WITH shown AS (
+         SELECT a.place_id, MIN(p.name) AS place_name, BOOL_AND(a.source_key = 'gvp-votw') AS gvp_only
+           FROM place_history_attestations a
+           LEFT JOIN places p ON p.id::text = a.place_id
+          WHERE ($1::boolean OR a.status = 'pending')
+          GROUP BY a.place_id
+          ORDER BY BOOL_AND(a.source_key = 'gvp-votw'), MIN(p.name) NULLS LAST, a.place_id
+          LIMIT 25
+       )
+       SELECT a.id::text, a.place_id, shown.place_name, a.source_key, a.locator, a.source_version,
               a.scan_url, a.original_text, a.translated_text, a.model, a.data, a.observed_year,
               a.published_year, a.name_in_source, a.old_names, a.match_signals, a.status, a.reject_reason, a.reviewed_at
          FROM place_history_attestations a
-         LEFT JOIN places p ON p.id::text = a.place_id
+         JOIN shown ON shown.place_id = a.place_id
         WHERE ($1::boolean OR a.status = 'pending')
         -- Отрывки книг — первыми: их единицы, а извержений сотни, и за пределом
-        -- списка отрывок ждал бы, пока не решат все извержения (#4781).
-        ORDER BY (a.source_key = 'gvp-votw'), p.name NULLS LAST, a.place_id, a.observed_year NULLS FIRST, a.id
-        LIMIT 500`,
+        -- страницы отрывок ждал бы, пока не решат все извержения (#4781).
+        ORDER BY shown.gvp_only, shown.place_name NULLS LAST, a.place_id,
+                 (a.source_key = 'gvp-votw'), a.observed_year NULLS FIRST, a.id`,
+      [all],
+    );
+    const places = await query<{ n: number }>(
+      `SELECT COUNT(DISTINCT place_id)::int AS n
+         FROM place_history_attestations
+        WHERE ($1::boolean OR status = 'pending')`,
       [all],
     );
     const counts = await query<{ status: string; n: number }>(
@@ -76,7 +94,13 @@ export async function GET(request: NextRequest) {
     }));
     return NextResponse.json({
       success: true,
-      data: { items, counts: counts.rows, truncated: rows.rows.length >= LIMIT },
+      data: {
+        items,
+        counts: counts.rows,
+        placesShown: new Set(items.map((i) => i.placeId)).size,
+        placesTotal: places.rows[0]?.n ?? 0,
+        truncated: (places.rows[0]?.n ?? 0) > PLACES_PER_PAGE,
+      },
     });
   } catch (error) {
     console.error('[admin/history-attestations] список не прочитан', safeMsg(error));

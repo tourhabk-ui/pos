@@ -370,4 +370,11 @@ export const LANDING_CROSS_LINKS_EXTRA: Readonly<Record<string, ReadonlyArray<{ 
   '/places/avachinskij-pereval': [
     { href: '/voshozhdenie-na-avachinskij-vulkan', label: 'Восхождение на Авачинский вулкан: маршрут 15 км туда и обратно, цены 2027 и разрешения' },
   ],
+  // SEO-GEO №78: карточки горячих источников ведут на статью о горячих источниках.
+  '/places/malkinskie-goryachie-istochniki': [
+    { href: '/articles/goryachie-istochniki', label: 'Горячие источники Камчатки: где и как добраться' },
+  ],
+  '/places/zelenovskie-ozerki': [
+    { href: '/articles/goryachie-istochniki', label: 'Горячие источники Камчатки: где и как добраться' },
+  ],
 };

@@ -15,6 +15,8 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { searchSql, searchParams } from '@/lib/mcp/connector-tools';
 import { placesSearchQuery, routesSearchQuery, parksSearchQuery } from '@/lib/search/geo-query';
+import { everyWordSql, normRu } from '@/lib/search/fuzzy';
+import { searchTerms } from '@/lib/search/query-words';
 import { exactNameKey, placeNameOrAliasSearchSql, placeRankOrderSql } from '@/lib/places/name-match';
 import { createTestDatabase } from '../helpers/pg-schema';
 
@@ -219,6 +221,35 @@ withPg('поиск в шапке сайта по словам (lib/search/geo-qu
     const built = placesSearchQuery('Псевдонимная сопка', 10);
     const titles = (await pool.query<{ title: string }>(built.sql, built.params)).rows.map((r) => r.title);
     expect(titles[0]).toBe(ALIASED);
+  });
+
+  it('имя важнее рода, а «сопка» при имени — и вулкан: «зюзинская сопка» находит вулкан раньше чужих сопок', async () => {
+    await pool.query(
+      `INSERT INTO places (id, name, lat, lng, location_type, is_visible) VALUES
+         ('probe-z-volcano', 'Вулкан Зюзинский Большой', 53.3, 158.8, 'volcano', TRUE),
+         ('probe-z-bay', 'Зюзинская бухта', 53.3, 158.8, 'bay', TRUE),
+         ('probe-z-hill', 'Сопка Ы', 53.3, 158.8, 'mountain', TRUE)
+       ON CONFLICT (id) DO NOTHING`,
+    );
+    await pool.query(
+      `INSERT INTO kamchatka_routes (id, category, title, is_visible) VALUES
+         (gen_random_uuid(), 'trekking', 'Восхождение на Зюзинский вулкан', TRUE),
+         (gen_random_uuid(), 'trekking', 'Сопка Ы', TRUE)`,
+    );
+    const titles = async (b: { sql: string; params: Array<string | number> }) =>
+      (await pool.query<{ title: string }>(b.sql, b.params)).rows.map((r) => r.title);
+    expect((await titles(placesSearchQuery('зюзинская сопка', 5))).slice(0, 2)).toEqual(['Вулкан Зюзинский Большой', 'Зюзинская бухта']);
+    expect((await titles(routesSearchQuery('зюзинская сопка', 5)))[0]).toBe('Восхождение на Зюзинский вулкан');
+    // Одна «сопка» остаётся сопкой: вулканы по ней не приходят.
+    expect(await titles(placesSearchQuery('сопка', 500))).not.toContain('Вулкан Зюзинский Большой');
+  });
+
+  it('списки и туры (everyWordSql): «сопка» при имени отвечает вулкану, чужое имя — нет', async () => {
+    const terms = searchTerms('козельская сопка');
+    const sql = `SELECT t.name FROM (VALUES ('Козельский', 'volcano'), ('Подножье Козельского вулкана', NULL), ('Козельская бухта', 'bay'), ('Вулкан Опала', 'volcano')) AS t(name, kind)
+                  WHERE ${everyWordSql('t.name', terms, 1, "t.kind = 'volcano'")}`;
+    const { rows } = await pool.query<{ name: string }>(sql, terms.map(normRu));
+    expect(rows.map((r) => r.name).sort()).toEqual(['Козельский', 'Подножье Козельского вулкана']);
   });
 
   it('«%» ищется буквой, а не маской «всё подряд»', async () => {

@@ -72,7 +72,7 @@ export interface PackDownloadResult {
 export async function downloadPackFiles(
   files: readonly PackFile[],
   onProgress: (p: PackDownloadProgress) => void,
-  deps: { fetchFn?: typeof fetch; cachesApi?: CacheStorage } = {},
+  deps: { fetchFn?: typeof fetch; cachesApi?: CacheStorage; signal?: AbortSignal } = {},
 ): Promise<PackDownloadResult> {
   const fetchFn = deps.fetchFn ?? fetch;
   const cachesApi = deps.cachesApi ?? (typeof caches !== 'undefined' ? caches : undefined);
@@ -85,9 +85,13 @@ export async function downloadPackFiles(
   let bytes = 0;
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
+    if (deps.signal?.aborted) {
+      failed.push({ url: f.url, kind: f.kind, why: 'закачка остановлена' });
+      continue;
+    }
     onProgress({ done: i, total: files.length, bytesDone: bytes, current: f.kind });
     try {
-      const res = await fetchFn(f.url, { cache: 'no-store' });
+      const res = await fetchFn(f.url, { cache: 'no-store', ...(deps.signal ? { signal: deps.signal } : {}) });
       // Только целый файл: частичный ответ (206) Cache Storage не примет, а
       // ответ без тела отдал бы карте пустоту под видом пакета.
       if (res.status !== 200) {

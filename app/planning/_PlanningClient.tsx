@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, type ReactNode, type PointerEvent as ReactPointerEvent, type TouchEvent as ReactTouchEvent } from 'react';
 import dynamic from 'next/dynamic';
+import { PlanningNextStep, planningChecklistElementId } from './PlanningNextStep';
 import Link from 'next/link';
 import { funnelBeacon } from '@/lib/funnel/beacon';
 import Logo from '@/components/shared/Logo';
@@ -16,6 +17,7 @@ import { FieldActionBar, type FieldAction } from '@/components/field/FieldAction
 import { useTrackRecorder } from '@/hooks/useTrackRecorder';
 import { ObservationSheet, useTrailObservationQueue } from '@/components/field/ObservationSheet';
 import { useOfflineRegion } from '@/lib/offline/useOfflineRegion';
+import { REGIONS } from '@/lib/geo/regions';
 import { MarkerType, type MapMarker, type MapMarkerGeometry } from '@/components/shared/leaflet-types';
 import { isScatteredCollection } from '@/lib/routes/geometry-compact';
 import { approachPlan, notOnRoute, ON_ROUTE_ENTRY_KM } from '@/lib/on-route/approach';
@@ -42,8 +44,9 @@ import {
 import { addCrumb, parseCrumbs, serializeCrumbs, crumbsKey, isLegacyCrumbsKey, type Crumb } from '@/lib/offline/breadcrumbs';
 import { connectorLine, CONNECTOR_TITLES, TRAIL_TITLE, trackLine, calculatedLine } from '@/lib/map/line-standard';
 import { builtRegionPacks, chooseFieldBaseMap, fieldMapStartCenter } from '@/lib/map/field-base-map';
-import type { PackFile } from '@/lib/offline/pack-files';
-import { planRouteMap, saveRouteMap } from '@/lib/offline/route-map-save';
+import { SAVED_MAP_EVENT, takeAutoMapNote } from '@/lib/offline/auto-maps';
+import { packSample } from '@/lib/offline/pack-ownership';
+import { planRouteMap, saveRouteMap, type RouteMapPlan } from '@/lib/offline/route-map-save';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { coverageNotice, parsePackManifest } from '@/lib/map/pack-manifest';
 import { VedarZoomButtons, VEDAR_ATTRIBUTION, type VedarMapHandle, type VedarMapLine, type VedarMapPoint } from '@/components/shared/VedarMap';
@@ -59,7 +62,7 @@ import {
   type SavedMapRecord,
 } from '@/lib/offline/saved-map';
 import {
-  probeCoverage, coverageLabel, coverageIsShort, evenSample, type CoverageReport,
+  probeCoverage, coverageLabel, coverageIsShort, type CoverageReport,
 } from '@/lib/offline/coverage';
 import { MCHS_ONLINE_FORM_URL } from '@/lib/safety/mchs-registration';
 import { alertSeverityWord } from '@/lib/safety/severity-words';
@@ -98,6 +101,7 @@ import { lineCanCallBack, signalGap } from '@/lib/on-route/off-route-signal';
 import { fieldWaypointsFromRoute, trackFromRoute } from '@/lib/on-route/field-waypoints';
 import { photoSrc } from '@/lib/images/variant';
 import { RecoveryCard } from '@/components/field/RecoveryCard';
+import { ProtectedAreaHere } from '@/components/field/ProtectedAreaHere';
 import { recoveryState } from '@/lib/on-route/recovery';
 import { EmergencyAction } from '@/components/shared/EmergencyAction';
 import { FieldCompass } from '@/components/field/FieldCompass';
@@ -106,11 +110,12 @@ import { alertGuidance, NO_GUIDANCE_TEXT } from '@/lib/safety/alert-guidance';
 import { FieldStatusStrip } from '@/components/field/FieldStatusStrip';
 import { plural } from '@/lib/home/data-freshness';
 import { FieldDistance } from '@/components/field/FieldDistance';
+import { fieldDaylight } from '@/lib/weather/daylight';
 import { PlacesLayerButton } from '@/components/field/PlacesLayerButton';
 import { LEAFLET_ATTRIBUTION } from '@/components/shared/leaflet-types';
 import { MapErrorBoundary } from '@/components/map/MapErrorBoundary';
 import type { LeafletZoomHandle } from '@/components/shared/LeafletMap';
-import { mapDiagnosticWords } from '@/lib/map/offline-map-words';
+import { mapDiagnosticWords, TILES_MISSING_RU } from '@/lib/map/offline-map-words';
 import { MapStatusNote } from '@/components/map/MapStatusNote';
 import { sheetSwipeDecision, SHEET_SWIPE_MIN_PX } from '@/lib/field/sheet-swipe';
 import { bearingDeg } from '@/lib/on-route/bearing';
@@ -954,14 +959,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
   /** Массовая закачка карты отключена (M0, владелец 28.08) — причина словами. */
   const [saveMapError, setSaveMapError] = useState<string | null>(null);
   /** План скачивания: сколько это будет весить, пока не скачано. */
-  const [mapPlan, setMapPlan] = useState<{
-    tiles: number; mb: number; zooms: number[]; dropped: number[];
-    coverage: 'corridor' | 'bbox' | 'packs'; bufferKm: number | null; urls: string[];
-    /** Файлы своих пакетов (24.09) — то, что кнопка кладёт в телефон. */
-    files: PackFile[];
-    /** Сколько файлов сервер не назвал по весу: МБ на кнопке — нижняя граница. */
-    unknownSize: number;
-  } | null>(null);
+  const [mapPlan, setMapPlan] = useState<RouteMapPlan | null>(null);
   /**
    * Почему плана НЕТ — третье состояние (§4.0).
    *
@@ -1142,7 +1140,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
       tiles: mapPlan ? {
         total: mapPlan.tiles, failed: failedTiles, droppedZooms: mapPlan.dropped,
         coverage: mapPlan.coverage, bufferKm: mapPlan.bufferKm, mb: mapPlan.mb,
-        sampleUrls: evenSample(mapPlan.urls, SAVED_PROBE_SIZE),
+        sampleUrls: packSample(mapPlan.urls, SAVED_PROBE_SIZE),
       } : null,
       safety,
       storage: { persistent: persisted },
@@ -1247,6 +1245,23 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     void assemblePack(routeId, res.failed.length, res.persisted);
   }, [mapPlan, assemblePack]);
 
+  // Карта маршрута легла сама (#5022) или её стёрли — строка «Карта не сохранена» не должна врать.
+  useEffect(() => {
+    const reread = (e: Event) => {
+      const routeId = (e as CustomEvent<string>).detail;
+      if (crumbsRouteRef.current !== routeId) return;
+      const note = takeAutoMapNote(routeId);
+      if (note) setSaveMapError(note);
+      try {
+        const rec = parseSavedMap(localStorage.getItem(savedMapKey(routeId)));
+        setSavedMap(rec);
+        if (!note && rec?.failedFiles === 0) setSaveMapError(null); // карта легла — прежняя причина неверна
+      } catch (err) { logSwallowedFailure('trail', 'read saved map', err); }
+    };
+    window.addEventListener(SAVED_MAP_EVENT, reread);
+    return () => window.removeEventListener(SAVED_MAP_EVENT, reread);
+  }, []);
+
   // Shared route loader. Точки маршрута нужны в поле без связи, поэтому:
   // сперва поднимаем из localStorage-кэша (офлайн-стойко), затем обновляем из
   // API если есть сеть и перекладываем в кэш на будущее.
@@ -1297,6 +1312,10 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
     // без связи экран говорил «Карта не сохранена — офлайн не откроется» при
     // всех файлах на месте (замер 24.12, «Скалы Три Брата»).
     try { setSavedMap(parseSavedMap(localStorage.getItem(savedMapKey(routeId)))); } catch (err) { logSwallowedFailure('trail', 'read saved map', err); }
+
+    // Пришли с карточки по «Начать навигацию», а карта сама не легла — причина здесь (#5022).
+    const autoNote = takeAutoMapNote(routeId);
+    if (autoNote) setSaveMapError(autoNote);
 
     // 2. Обновляем из сети (если есть) и кэшируем
     setIsLoadingRoute(true);
@@ -2210,6 +2229,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
    * работал — регресса от неподключённой пробы быть не может по построению.
    */
   const [noWebgl, setNoWebgl] = useState(false);
+  /** Запасная подложка не пришла: плашку на самой карте закрывает лист приборов. */
+  const [tilesMissing, setTilesMissing] = useState(false);
   const fieldBaseMap = useMemo(() => {
     /**
      * Откуда берётся точка для выбора пакета — по убыванию правоты:
@@ -2828,6 +2849,12 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
    * здесь честнее: рядом стоит строка, объясняющая, почему цифры нет.
    */
   const etaShown = offRoute === null && eta.hours !== null ? `~${formatEta(eta.hours)}` : null;
+
+  // Светлое время по месту человека (#5036), без сети. «Не успеете» — только
+  // пешком и только рядом с показанной оценкой: сравнивать больше нечего.
+  const daylight = coords
+    ? fieldDaylight(nowTick, coords.lat, coords.lng, etaShown !== null && travelMode === 'foot' ? eta.hours : null)
+    : null;
 
   /** Подпись главной цифры: «до точки» верна только для того, кто на маршруте. */
   const distCaption = offRoute !== null
@@ -4542,6 +4569,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
             // не вписывается числом: она зависит от шрифта и отступов, и
             // застывшая копия разошлась бы с ней при первой же правке.
             topInset={topInset}
+            onTilesMissing={setTilesMissing}
           />
         )}
         </MapErrorBoundary>
@@ -4553,14 +4581,15 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
       <div className={`relative z-10 flex flex-col ${showMap ? 'hidden' : ''}`}>
       {/* Единый слот статуса под шапкой (редизайн 29.08, Шаг 2) — приборная
           строка и строка состояния сидят в одной стеклянной плашке
-          (.fx-glass, контекстный слой §2 CLAUDE.md), а не двумя разными
-          цветными полосами на всю ширину. Это НЕ RecoveryCard: та карточка —
+          (контекстный слой §2 CLAUDE.md), а не двумя разными цветными полосами
+          на всю ширину. Стекло плотное (01.01.2027): на тонком над светлой
+          картой «GPS не получен» был 1,5:1, белый текст — 3,3:1. Это НЕ RecoveryCard: та карточка —
           предупреждение/действие, ей по контракту положена непрозрачность
           («критичные приборы и действия... offline/предупреждения...
           всегда непрозрачные») и своё место НИЖЕ компаса и дистанции
           (recovery.ts, правило 3) — не трогаем её позицию и фон. */}
       {(hasRoute || coords !== null || (status && status.tone !== 'warn')) && (
-        <div className="fx-glass mx-3 mt-3 rounded-2xl overflow-hidden">
+        <div className="fx-glass-dense mx-3 mt-3 rounded-2xl overflow-hidden">
           {(hasRoute || coords !== null) && (
             <FieldStatusStrip
               // Коротко: полная фраза о потере сигнала — строкой ниже, в
@@ -4689,7 +4718,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         // Построен путь к другой точке — запрет маршрута к ней не относится.
         const today = !sheetOpen && !calculatedPreview && todayNeedsWords(activeToday) ? activeToday : undefined;
         // Сход виден и при развёрнутом листе: его карточка там ниже приборов.
-        if (!unsaved && !mapGap && !warn && !today && departedM === null) return null;
+        const noTiles = fieldBaseMap.kind === 'leaflet' && tilesMissing;
+        if (!unsaved && !mapGap && !warn && !today && departedM === null && !noTiles) return null;
         const downloading = tileDl !== null && tileDl.total > 0;
         return (
           // Стекло (решение владельца 26.09: «сделай всё-таки стекло
@@ -4705,6 +4735,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
               <OffRouteStrip offM={departedM} onShow={showReturn} onMute={() => setMutedRecovery('off_track')} />
             )}
             {today && <RouteTodayStrip today={today} onOpen={() => setSheetOpen(true)} />}
+            {noTiles && <p role="status">{TILES_MISSING_RU}.</p>}
             {unsaved && (
               <div className={`flex items-center gap-2 ${mapPlan ? 'min-h-[44px]' : 'min-h-[24px]'}`}>
                 <Download className="w-4 h-4 shrink-0" />
@@ -5085,6 +5116,11 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                     {offRouteShort ?? offRouteNote}
                   </p>
                 )}
+                {!calculatedPreview && distLabel !== null && daylight?.late && (
+                  <p className="text-xs leading-tight tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                    {daylight.text}. {daylight.late}
+                  </p>
+                )}
               </div>
               {/* Квадратной кнопки «развернуть» здесь больше нет (макет
                   24.09): у листа уже есть ручка, и две кнопки одного
@@ -5268,6 +5304,11 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                 {distLabel !== null && etaShown !== null && etaNote && (
                   <p className="text-[11px] mt-1.5" style={{ color: 'var(--text-muted)' }}>{etaNote}</p>
                 )}
+                {daylight && (
+                  <p className="text-xs mt-1.5 tabular-nums" style={{ color: 'var(--text-secondary)' }} data-field-daylight>
+                    {daylight.text}{daylight.late ? `. ${daylight.late}` : ''}
+                  </p>
+                )}
 
                 {/* Режим движения: пеший ETA на 30-километровом плече-переезде
                     абсурден, поэтому спрашиваем прямо, а не угадываем. */}
@@ -5346,6 +5387,9 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
         {hasRoute && !calculatedPreview && track && track.length >= 2 && (
           <OffRouteSignalRow gap={signalGap(lineFidelity, navVerdict, approach?.dataConflict === true)} signal={offRouteSignal} />
         )}
+
+        {/* Вошёл в заповедник или парк (#5038). Потерянный сигнал места не называет. */}
+        <ProtectedAreaHere at={coords && fix.state !== 'dead' ? { lat: coords.lat, lng: coords.lng, accuracyM: fix.accuracyM ?? null } : null} />
 
         {/* Прогресс по маршруту — постоянный второй слой под главной задачей
             (макет FCN): компас отвечает «куда сейчас», этот блок — «сколько
@@ -6048,15 +6092,23 @@ function PlanningTab({ onStartTrail, intro }: { onStartTrail?: (routeId: string)
   const [savedRouteCoverage, setSavedRouteCoverage] = useState<CoverageReport | null>(null);
 
   useEffect(() => {
-    const routeId = localStorage.getItem('active_trail_route_id');
-    setHasActiveRoute(!!routeId);
-    if (!routeId) { setSavedRouteMap(null); setSavedRouteCoverage(null); return; }
-    try {
-      const rec = parseSavedMap(localStorage.getItem(savedMapKey(routeId)));
-      setSavedRouteMap(rec);
-      setSavedRouteCoverage(null);
-      if (rec) void probeCoverage(rec.sampleUrls).then(setSavedRouteCoverage);
-    } catch { setSavedRouteMap(null); setSavedRouteCoverage(null); }
+    let seq = 0;
+    const read = () => {
+      const mine = ++seq;
+      const routeId = localStorage.getItem('active_trail_route_id');
+      setHasActiveRoute(!!routeId);
+      if (!routeId) { setSavedRouteMap(null); setSavedRouteCoverage(null); return; }
+      try {
+        const rec = parseSavedMap(localStorage.getItem(savedMapKey(routeId)));
+        setSavedRouteMap(rec);
+        setSavedRouteCoverage(null);
+        if (rec) void probeCoverage(rec.sampleUrls).then((c) => { if (mine === seq) setSavedRouteCoverage(c); });
+      } catch { setSavedRouteMap(null); setSavedRouteCoverage(null); }
+    };
+    read();
+    // Карта может лечь сама, пока чек-лист открыт (#5022).
+    window.addEventListener(SAVED_MAP_EVENT, read);
+    return () => { seq = -1; window.removeEventListener(SAVED_MAP_EVENT, read); };
   }, []);
 
   // Override 'done' for auto-computed items
@@ -6065,7 +6117,7 @@ function PlanningTab({ onStartTrail, intro }: { onStartTrail?: (routeId: string)
       // Вес — из настоящей записи о скачанном регионе. В подписи стояло
       // «450 МБ» константой: число, которое никто не мерил, на чек-листе
       // готовности к выходу.
-      const mb = regionMeta ? Math.max(1, Math.round(regionMeta.sizeBytes / 1024 / 1024)) : null;
+      const mb = regionMeta ? Math.round(regionMeta.sizeBytes / 1e6) : null;
       return {
         ...item,
         done: mapsStatus === 'cached',
@@ -6205,16 +6257,7 @@ function PlanningTab({ onStartTrail, intro }: { onStartTrail?: (routeId: string)
       if (mapsStatus === 'idle' || mapsStatus === 'error' || mapsStatus === 'partial') downloadMaps();
       return;
     }
-    // mchs opens a form URL
-    if (id === 'mchs') {
-      window.open(MCHS_ONLINE_FORM_URL, '_blank', 'noopener,noreferrer');
-      return;
-    }
-    // emergency scrolls to the section
-    if (id === 'emergency') {
-      emergencyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return;
-    }
+    // mchs and emergency: explicit manual toggle; separate controls lead to the form and emergency block.
     // gear opens the checklist modal
     if (id === 'gear') {
       setShowGearModal(true);
@@ -6369,6 +6412,7 @@ function PlanningTab({ onStartTrail, intro }: { onStartTrail?: (routeId: string)
             </p>
           </div>
         </div>
+        <PlanningNextStep items={effectiveChecklist} />
         {/* Полный план подготовки — вход в маршрутный экран семи доменов
             (FCN этап 4). Этот чек-лист остаётся быстрой механикой (карты,
             МЧС), доменная модель живёт в одном месте — lib/preparation. */}
@@ -6383,7 +6427,7 @@ function PlanningTab({ onStartTrail, intro }: { onStartTrail?: (routeId: string)
                 border: '1px solid color-mix(in srgb, var(--success) 22%, transparent)',
                 color: 'var(--success)',
               }}>
-              План подготовки к походу: 7 доменов
+              План подготовки к походу: 7 разделов
               <ChevronRight className="w-4 h-4 shrink-0" />
             </Link>
           ) : null;
@@ -6393,41 +6437,85 @@ function PlanningTab({ onStartTrail, intro }: { onStartTrail?: (routeId: string)
             const isExternal = item.id === 'mchs' || item.id === 'emergency';
             const isDownloading = item.id === 'maps' && (mapsStatus === 'fetching-routes' || mapsStatus === 'caching-tiles');
             const showDownloadIcon = item.id === 'maps' && !item.done && mapsStatus !== 'caching-tiles' && mapsStatus !== 'fetching-routes';
+            const mark = (
+              <>
+                <div className={item.done
+                  ? 'w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors bg-[var(--success)]'
+                  : 'w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors border-2 border-[var(--border)]'}>
+                  {item.done && <Check className="w-3 h-3 text-white" strokeWidth={3} />}
+                </div>
+                <span className={item.done ? 'flex-1 text-sm line-through text-[var(--text-muted)]' : 'flex-1 text-sm text-[var(--text-primary)]'}>
+                  {item.label}
+                </span>
+              </>
+            );
             return (
               <div key={item.id}>
-                <button
-                  onClick={() => toggleItem(item.id)}
-                  className="w-full flex items-center gap-3 px-3 py-3 rounded-xl transition-colors hover:bg-[var(--bg-hover)] text-left min-h-[44px]"
-                >
-                  <div className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 transition-colors ${
-                    item.done
-                      ? 'bg-[var(--success)]'
-                      : 'border-2 border-[var(--border)]'
-                  }`}>
-                    {item.done && <Check className="w-3 h-3 text-white" strokeWidth={3} />}
+                {isExternal ? (
+                  <div className="w-full flex items-center rounded-xl transition-colors hover:bg-[var(--bg-hover)]">
+                    <button
+                      type="button"
+                      id={planningChecklistElementId(item.id)}
+                      role="checkbox"
+                      aria-checked={item.done}
+                      onClick={() => toggleItem(item.id)}
+                      className="flex-1 min-w-0 flex items-center gap-3 pl-3 py-3 rounded-xl text-left min-h-[44px]"
+                    >
+                      {mark}
+                    </button>
+                    {item.id === 'mchs' ? (
+                      <a
+                        href={MCHS_ONLINE_FORM_URL}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label="Открыть форму регистрации МЧС (в новой вкладке)"
+                        title="Открыть форму регистрации МЧС"
+                        className="shrink-0 w-11 self-stretch min-h-[44px] flex items-center justify-end pr-3 rounded-xl"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 text-[var(--ocean)] shrink-0" aria-hidden="true" />
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => emergencyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                        aria-label="Перейти к блоку «Экстренная связь»"
+                        title="Перейти к блоку «Экстренная связь»"
+                        className="shrink-0 w-11 self-stretch min-h-[44px] flex items-center justify-end pr-3 rounded-xl"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5 text-[var(--ocean)] shrink-0" aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
-                  <span className={`flex-1 text-sm ${item.done ? 'line-through text-[var(--text-muted)]' : 'text-[var(--text-primary)]'}`}>
-                    {item.label}
-                  </span>
-                  {isExternal && !item.done && (
-                    <ExternalLink className="w-3.5 h-3.5 text-[var(--ocean)] shrink-0" />
-                  )}
-                  {showDownloadIcon && (
-                    <Download className="w-3.5 h-3.5 text-[var(--ocean)] shrink-0" />
-                  )}
-                  {isDownloading && (
-                    <span className="text-[10px] text-[var(--accent)] font-medium shrink-0">{mapsProgress.percent}%</span>
-                  )}
-                </button>
+                ) : (
+                  <button
+                    id={planningChecklistElementId(item.id)}
+                    onClick={() => toggleItem(item.id)}
+                    className="w-full flex items-center gap-3 px-3 py-3 rounded-xl transition-colors hover:bg-[var(--bg-hover)] text-left min-h-[44px]"
+                  >
+                    {mark}
+                    {showDownloadIcon && (
+                      <Download className="w-3.5 h-3.5 text-[var(--ocean)] shrink-0" />
+                    )}
+                    {isDownloading && (
+                      <span className="text-[10px] text-[var(--accent)] font-medium shrink-0">{mapsProgress.percent}%</span>
+                    )}
+                  </button>
+                )}
                 {isDownloading && (
                   <div className="px-4 pb-2">
                     <div className="w-full h-1 rounded-full overflow-hidden" style={{ background: 'var(--border)' }}>
                       <div className="h-1 rounded-full transition-all" style={{ background: 'var(--accent)', width: `${mapsProgress.percent}%` }} />
                     </div>
                     <p className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                      {mapsStatus === 'fetching-routes' ? 'Подготовка…' : `Скачивание ${mapsProgress.done} / ${mapsProgress.total}`}
+                      {mapsStatus === 'fetching-routes' ? 'Подготовка…' : `Скачивание ${mapsProgress.done} / ${mapsProgress.total} ${mapsProgress.unit}`}
                     </p>
                   </div>
+                )}
+                {item.id === 'maps' && mapsStatus === 'idle' && (
+                  <p className="px-4 pb-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    {REGIONS['avacha-group'].name}, ~{REGIONS['avacha-group'].mapMb} МБ. Другие районы — в{' '}
+                    <Link href="/offline/manage" className="underline" style={{ color: 'var(--ocean)' }}>«Офлайн-картах»</Link>
+                  </p>
                 )}
                 {item.id === 'maps' && mapsStatus === 'error' && mapsError && (
                   <p className="px-4 pb-2 text-[10px]" style={{ color: 'var(--danger)' }}>
