@@ -387,6 +387,25 @@ withPg('заметки Кузьмича — только с источником
     expect((await resolvePlaceCoords('Пробный Мёртвый Бор'))?.name).toBe('Пробный Мертвый Бор');
     expect((await resolvePlaceCoords('Пробная Озерная Падь'))?.name).toBe('Пробная Озёрная Падь');
 
+    // Порядок слов и разговорное имя — как в справке о месте: живой случай 02.01,
+    // «Авачинский вулкан» погоды не получал, каталог зовёт его «Вулкан Авачинский».
+    expect((await resolvePlaceCoords('бор пробный мёртвый'))?.name).toBe('Пробный Мертвый Бор');
+    expect((await resolvePlaceCoords('Пробный Теплый Ключ'))?.name).toBe('Пробный Кордон Дальний');
+    // Одного общего слова мало: погода чужого места хуже отказа.
+    expect(await resolvePlaceCoords('Пробный Мёртвый Овраг')).toBeNull();
+    // Знаки шаблона — не «любое место» (находка ревью #5168).
+    for (const junk of ['%', '__', '% %']) expect(await resolvePlaceCoords(junk)).toBeNull();
+    // Точное имя важнее вулкана с этим именем внутри; без точного имени первым идёт вулкан.
+    await pool.query(
+      `INSERT INTO places (id, name, lat, lng, location_type, is_visible) VALUES
+         ('wx-lake', 'Озеро Пробновское', 51.45, 157.10, 'lake', TRUE),
+         ('wx-volcano', 'Кальдера Озеро Пробновское', 51.50, 157.00, 'volcano', TRUE),
+         ('wx-hidden', 'Скрытая Пробная Гряда', 51.60, 157.20, 'mountain', FALSE)`,
+    );
+    expect((await resolvePlaceCoords('озеро  Пробновское'))?.name).toBe('Озеро Пробновское');
+    expect((await resolvePlaceCoords('Пробновское'))?.name).toBe('Кальдера Озеро Пробновское');
+    expect(await resolvePlaceCoords('Гряда Скрытая Пробная')).toBeNull();
+
     // Высота горы — из профиля места: по ней считается погода у вершины (#5114).
     const peak = (await pool.query<{ ark_id: string }>(
       `INSERT INTO places (id, name, lat, lng, location_type, is_visible, ark_id)
