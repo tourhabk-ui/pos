@@ -39,7 +39,20 @@ function walk(...steps: Array<[string, number, number | null]>) {
       points.push(p);
     }
   });
-  return wayOut({ points, lengthM });
+  return wayOut({ points, lengthM }, points[0].t);
+}
+
+/** Десять минут езды 30 км/ч с точкой каждые пять секунд, потом 1 км пешком до 12:00. */
+function driveThenHike() {
+  const leg = (i: number, n: number, km: [number, number], t: [string, string]): TrackPoint => ({
+    lat: LAT + (km[0] + ((km[1] - km[0]) * i) / n) / 111.19, lng: LNG, altitude: 100, accuracy: 10,
+    t: at(t[0]) + ((at(t[1]) - at(t[0])) * i) / n,
+  });
+  const points = [
+    ...Array.from({ length: 121 }, (_, i) => leg(i, 120, [0, 5], ['09:00', '09:10'])),
+    ...Array.from({ length: 50 }, (_, i) => leg(i + 1, 50, [5, 6], ['09:10', '12:00'])),
+  ];
+  return wayOut({ points, lengthM: 6000 }, points[0].t);
 }
 
 describe('повернуть до …', () => {
@@ -63,6 +76,15 @@ describe('повернуть до …', () => {
     expect(down.text).toContain('в гору');
   });
 
+  it('прибор поймал место не сразу — время до первой точки тоже считается дорогой', () => {
+    const steps: TrackPoint[] = [0, 1, 2, 3, 4, 5].map((i) => ({
+      lat: LAT + i / 111.19, lng: LNG, altitude: 200 + i, accuracy: 10, t: at('09:40') + i * 1_200_000,
+    }));
+    const from = (startedAt: number) => /до (\d+:\d\d)/.exec(turnBack(wayOut({ points: steps, lengthM: 5000 }, startedAt), at('11:20'))!.text)![1];
+    expect(from(at('09:40'))).toBe('12:55');
+    expect(from(at('09:00'))).toBe('12:35');
+  });
+
   it('время прошло — сказано, когда человек будет у начала и где в этот момент закат', () => {
     const day = walk(['09:00', 0, 200], ['13:00', 8, 900]);
     expect(turnBack(day, at('13:00'))).toEqual({ past: true, text: 'Если повернуть сейчас, к началу дойдёте к 17:00, закат в 17:19' });
@@ -82,7 +104,8 @@ describe('не знаем — строки нет', () => {
     ['часть пути ехали, прибор молчал', wayOut({ lengthM: 9000, points: [
       ...[0, 1, 2].map((i) => ({ lat: LAT, lng: LNG + i / 1e4, altitude: 100, t: at('09:00') + i * 60_000, accuracy: 10 })),
       ...[0, 1, 2].map((i) => ({ lat: LAT + 0.08, lng: LNG + i / 1e4, altitude: 100, t: at('09:20') + i * 2_400_000, accuracy: 10 })),
-    ] }), '11:00'],
+    ] }, at('09:00')), '11:00'],
+    ['сперва ехали с частыми точками, потом шли: средняя — пешая', driveThenHike(), '12:00'],
     ['едут: путь быстрее пешего', walk(['09:00', 0, 200], ['11:00', 40, 300]), '11:00'],
     ['солнце село', walk(['09:00', 0, 200], ['13:00', 8, 900]), '17:30'],
   ])('%s', (_name, way, now) => {

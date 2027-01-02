@@ -5054,6 +5054,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                 с главной «Сообщить о наблюдении с экрана маршрута» приводила
                 на пустой экран выбора маршрута вместо формы (владелец 27.08:
                 «стала открывать маршрут вместо своей формы»). */}
+            {/* Трек пишут и без цели: время разворота нужно и тогда. */}
+            <TurnBackLine way={walkedWay} now={nowTick} />
             <div className="w-full pt-2 border-t border-[var(--border)]">
               <p className="text-xs text-[var(--text-muted)] mb-2 pt-3">Цель не нужна, чтобы сообщить о находке:</p>
               <FieldActionBar actions={fieldActions} error={fieldBarError ?? saveMapError} />

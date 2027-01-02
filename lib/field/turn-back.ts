@@ -24,14 +24,16 @@ export interface WayOut {
   lengthM: number;
   /** На сколько метров начало выше; null — высота не записана. */
   startAboveM: number | null;
-  /** Был участок быстрее пешего, которого прибор не видел: ехали. */
+  /** Часть пути ехали: обратно пешком столько же не выйдет. */
   rode: boolean;
 }
 
 /** Быстрее пешком не ходят — значит, часть записи ехали. */
 const FOOT_MAX_KMH = 6;
-/** Перерыв записи длиннее этого судится на «ехали»; короче — дрожь приёмника. */
-const LEG_MIN_M = 1000;
+/** На отрезке короче скорость не судим: дрожь приёмника. */
+const RIDE_MIN_M = 1000;
+/** За это время пешком километра по прямой не пройти (те же 6 км/ч). */
+const RIDE_WINDOW_MS = (RIDE_MIN_M / 1000 / FOOT_MAX_KMH) * 3_600_000;
 /** Меньше — человек ещё у начала, и считать обратный путь не по чему. */
 const MIN_ELAPSED_MIN = 20;
 const MIN_FAR_M = 500;
@@ -48,23 +50,30 @@ function altitudeOf(points: readonly TrackPoint[]): number | null {
   return a.length < 3 ? null : a[Math.floor(a.length / 2)];
 }
 
-/** Что запись знает о пути от начала; меньше двух точек — ничего. */
-export function wayOut({ points, lengthM }: Pick<RecorderState, 'points' | 'lengthM'>): WayOut | null {
+/**
+ * Что запись знает о пути от начала; меньше двух точек — ничего. `startedAt` —
+ * когда нажали «Записать»: первая годная точка бывает позже, и время до неё
+ * человек тоже шёл.
+ */
+export function wayOut({ points, lengthM }: Pick<RecorderState, 'points' | 'lengthM'>, startedAt: number): WayOut | null {
   if (points.length < 2) return null;
   const start = points[0];
   const last = points[points.length - 1];
   let farM = 0;
   let rode = false;
+  let w = 0;
   for (let i = 1; i < points.length; i++) {
     const p = points[i];
     farM = Math.max(farM, metersBetween(start.lat, start.lng, p.lat, p.lng));
-    const leg = metersBetween(points[i - 1].lat, points[i - 1].lng, p.lat, p.lng);
-    if (leg >= LEG_MIN_M && kmh(leg, p.t - points[i - 1].t) > FOOT_MAX_KMH) rode = true;
+    // Частые точки судит окно времени, перерыв записи длиннее окна — сам отрезок.
+    while (w < i - 1 && p.t - points[w].t > RIDE_WINDOW_MS) w++;
+    const gone = metersBetween(points[w].lat, points[w].lng, p.lat, p.lng);
+    if (gone >= RIDE_MIN_M && kmh(gone, p.t - points[w].t) > FOOT_MAX_KMH) rode = true;
   }
   const from = altitudeOf(points.slice(0, 5));
   const to = altitudeOf(points.slice(-5));
   return {
-    startT: start.t,
+    startT: Math.min(startedAt, start.t),
     here: { lat: last.lat, lng: last.lng },
     farM,
     hereM: metersBetween(start.lat, start.lng, last.lat, last.lng),

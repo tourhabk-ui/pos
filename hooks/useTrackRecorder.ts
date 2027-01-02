@@ -209,7 +209,7 @@ export function useTrackRecorder(): TrackRecorderApi {
         stateRef.current = r.state;
         setSummary(summarize(r.state));
         if (r.accepted) {
-          setWay(wayOut(r.state));
+          setWay(wayOut(r.state, startedRef.current));
           lastAcceptRef.current = lastFixRef.current;
           lastDropRef.current = null;
         } else {
@@ -230,7 +230,7 @@ export function useTrackRecorder(): TrackRecorderApi {
       },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 30_000 },
     );
-    setWay(wayOut(stateRef.current));
+    setWay(wayOut(stateRef.current, startedRef.current));
     setContinued(continuing);
     setRecording(true);
     return true;
