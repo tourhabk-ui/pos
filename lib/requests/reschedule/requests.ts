@@ -72,10 +72,10 @@ export async function loadRequest(partnerIds: readonly string[], id: string): Pr
 }
 
 export const PENDING_REQUESTS_SQL = `${REQUEST_COLUMNS_SQL}
-   WHERE q.partner_id = ANY($1::uuid[]) AND q.status = 'pending' AND q.from_date >= $2::date
+   WHERE q.partner_id = ANY($1::uuid[]) AND q.status = 'pending' AND GREATEST(q.from_date, q.to_date) >= $2::date
    ORDER BY q.created_at DESC LIMIT 50`;
 
-/** Заявки «перенос», ждущие партнёра, — для мини-приложения. */
+/** Заявки «перенос», ждущие партнёра, — для мини-приложения. Исходный день прошёл, а выбранный впереди — ещё ждёт. */
 export async function loadPendingRequests(partnerIds: readonly string[], now: Date = new Date()): Promise<RescheduleRequest[]> {
   const { rows } = await db.query<Row>(PENDING_REQUESTS_SQL, [[...partnerIds], kamchatkaDate(now)]);
   return rows.map(toRequest);

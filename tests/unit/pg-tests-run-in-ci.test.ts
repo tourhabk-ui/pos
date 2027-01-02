@@ -847,7 +847,7 @@ describe('pg-тесты доходят до CI', () => {
     // предложения до новой даты. Одна рассылка на два нажатия разом, одна
     // заявка на два ответа, захват недоставленного и замена предложения —
     // замки и уникальные индексы, мок ответил бы на любую форму. Своя база
-    // `departure_reschedule_test`, двадцать одна сцена; размен честен.
+    // `departure_reschedule_test`, двадцать три сцены; размен честен.
     const SEQUENTIAL_BUDGET = 94;
     const count = readdirSync(INTEGRATION).filter((f) => f.endsWith('.pg.test.ts')).length;
     expect(

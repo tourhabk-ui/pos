@@ -418,7 +418,7 @@ const DELIVERED_SQL = `
          delivered_at = CASE WHEN $2::boolean THEN NOW() END,
          last_error = $3::text,
          claimed_until = CASE WHEN $2::boolean THEN NULL ELSE NOW() + INTERVAL '10 minutes' END
-   WHERE id = $1::uuid AND ($2::boolean OR delivery <> 'sent')`;
+   WHERE id = $1::uuid AND ($2::boolean OR delivery NOT IN ('sent', 'no_channel'))`;
 
 /** Итог рассылки: «отправлено», только когда дошло до каждого. */
 export const OFFER_STATUS_SQL = `

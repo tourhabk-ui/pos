@@ -278,6 +278,21 @@ withPg('перенос выезда: от предложения до новой
     expect([has('702'), has('703'), has('701')]).toEqual([true, false, false]);
   });
 
+  it('исходный день прошёл, а выбранный впереди — заявка ещё ждёт партнёра и на сайте, и в /m', async () => {
+    await lead();
+    await sendDraft();
+    await press(buttonOf('702', new RegExp(`^${await words(day(5))}`)), 702);
+    const { INBOX_SQL } = await import('@/lib/crm/inbox-sql');
+    const { loadPendingRequests } = await import('@/lib/requests/reschedule/requests');
+    const waits = async (from: number, to: number) => {
+      const { id } = await one<{ id: string }>('UPDATE departure_reschedule_requests SET from_date = $2::date, to_date = $3::date WHERE tour_id = $1 RETURNING id::text', [tour, day(from), day(to)]);
+      const site = (await pool.query(INBOX_SQL.reschedule_request, [partner, new Date(Date.now() + 86_400_000)])).rows;
+      return [site.some((r) => r.item_id === id && r.waiting === true), (await loadPendingRequests([partner])).some((r) => r.id === id)];
+    };
+    expect(await waits(-1, 3)).toEqual([true, true]);
+    expect(await waits(-3, -1)).toEqual([false, false]);
+  });
+
   it('партнёру об одном ответе — одно сообщение, даже если крон идёт разом с нажатием', async () => {
     await lead();
     await sendDraft();
@@ -527,6 +542,19 @@ withPg('перенос выезда: от предложения до новой
       if (both.outcome !== 'ok') throw new Error(both.outcome);
       expect(both.requests.filter((r) => !r.own)).toHaveLength(10);
       expect(both.requests.some((r) => r.own && r.name === NAME)).toBe(true);
+    });
+
+    it('аккаунт стёрт, пока сообщение уходило: отказ не возвращает строку в рассылку', async () => {
+      await booking('confirmed', 701);
+      refuse = new Set(['701']);
+      const offer = await sendDraft();
+      await pool.query('UPDATE departure_reschedule_recipients SET claimed_until = NULL WHERE offer_id = $1', [offer.id]);
+      const o = await offers();
+      await o.deliverOffers({ offerId: offer.id }, { send: async () => {
+        await pool.query(`UPDATE departure_reschedule_recipients SET chat_id = NULL, channel = NULL, delivery = 'no_channel' WHERE offer_id = $1`, [offer.id]);
+        return { ok: false, code: 'api_error' };
+      } });
+      expect((await one<{ d: string }>('SELECT delivery AS d FROM departure_reschedule_recipients WHERE offer_id = $1', [offer.id])).d).toBe('no_channel');
     });
 
     it('удаление аккаунта стирает чат получателя, ответ партнёру остаётся', async () => {
