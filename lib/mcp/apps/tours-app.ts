@@ -51,6 +51,14 @@ export const SEATS_NOTE_WORDS: Readonly<Record<SeatsNote, string>> = {
   unknown: 'Места не записаны',
 };
 
+/**
+ * Слова о ближайшей дате. Дату, которую открыл Ведар (seats_note
+ * vedar_opened), оператор не подтверждал — «со свободными местами» про неё
+ * было бы неправдой (ревью Bugbot после #5115).
+ */
+export const DATE_FREE_WORDS = 'Ближайшая дата со свободными местами';
+export const DATE_VEDAR_WORDS = 'Ближайшая дата, которую открыл Ведар';
+
 /** Что карточка пишет, когда туров на странице нет. */
 export const TOURS_APP_EMPTY = 'На этой странице туров нет. Подробности — в ответе выше.';
 /** Подпись порядка — та же суть, что у сайта: место в списке не продаётся. */
@@ -95,6 +103,8 @@ function script(base: string): string {
     unitMissing: PRICE_UNIT_NOT_RECORDED,
     priceAbsent: PRICE_AT_OPERATOR.charAt(0).toUpperCase() + PRICE_AT_OPERATOR.slice(1),
     seats: SEATS_NOTE_WORDS,
+    dateFree: DATE_FREE_WORDS,
+    dateVedar: DATE_VEDAR_WORDS,
     empty: TOURS_APP_EMPTY,
     order: TOURS_APP_ORDER_NOTE,
     protocol: MCP_APPS_PROTOCOL,
@@ -135,7 +145,7 @@ function render(sc){
     if(t.duration)r.appendChild(document.createTextNode(' \\u00b7 '+t.duration));
     c.appendChild(r);
     var d=day(t.nearest_free_date);
-    if(d)c.appendChild(el('p','row','Ближайшая дата со свободными местами \\u2014 '+d));
+    if(d)c.appendChild(el('p','row',(t.seats_note==='vedar_opened'?C.dateVedar:C.dateFree)+' \\u2014 '+d));
     else if(t.any_day_open===true)c.appendChild(el('p','row','Оператор принимает заявки на любой день сезона'));
     c.appendChild(el('p','note',seatsWords(t)));
     if(own(t.url)){var a=el('a','open','Открыть на Ведаре');a.href=t.url;a.target='_blank';a.rel='noopener';a.addEventListener('click',function(ev){ev.preventDefault();open(t.url);});c.appendChild(a);}

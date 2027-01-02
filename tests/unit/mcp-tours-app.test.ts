@@ -14,10 +14,10 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
-import { PUBLIC_MCP_TOOLS } from '@/lib/mcp/public-tools';
+import { PUBLIC_MCP_TOOLS, appMetaFor } from '@/lib/mcp/public-tools';
 import { handleSkillMethod } from '@/lib/mcp/skills/registry';
 import {
-  MCP_APP_MIME, TOURS_APP_URI, TOOL_APP_URIS, TOURS_APP_TOKENS, SEATS_NOTE_WORDS, toursAppHtml,
+  MCP_APP_MIME, TOURS_APP_URI, TOOL_APP_URIS, TOURS_APP_TOKENS, SEATS_NOTE_WORDS, toursAppHtml, DATE_FREE_WORDS, DATE_VEDAR_WORDS,
 } from '@/lib/mcp/apps/tours-app';
 import { priceWithUnitWords } from '@/lib/tours/price-label';
 import type { StructuredTour } from '@/lib/mcp/tours-structured';
@@ -29,6 +29,13 @@ describe('объявление и ресурс', () => {
     const tours = PUBLIC_MCP_TOOLS.find((t) => t.name === 'get_tours');
     expect(tours?._meta).toEqual({ ui: { resourceUri: TOURS_APP_URI } });
     for (const t of PUBLIC_MCP_TOOLS) if (!TOOL_APP_URIS[t.name]) expect(t._meta, t.name).toBeUndefined();
+  });
+
+  it('с выключенными ресурсами карточка не объявляется: адрес, который не читается, не обещаем', () => {
+    expect(appMetaFor('get_tours', true)).toEqual({ ui: { resourceUri: TOURS_APP_URI } });
+    expect(appMetaFor('get_tours', false)).toBeNull();
+    expect(handleSkillMethod('resources/read', { uri: TOURS_APP_URI }, false)).toBeNull();
+    expect(appMetaFor('get_weather', true)).toBeNull();
   });
 
   it('каждая объявленная карточка читается resources/read с MIME MCP Apps', () => {
@@ -117,6 +124,10 @@ describe('карточка в чате', () => {
     expect(cards[0]!.textContent).toContain(priceWithUnitWords(15000, 'per_person')!);
     expect(cards[1]!.textContent).toContain(priceWithUnitWords(48000, 'per_tour')!);
     expect(cards[0]!.textContent).toContain(SEATS_NOTE_WORDS.vedar_opened);
+    // Дату открыл Ведар — не «со свободными местами»: оператор места не подтверждал.
+    expect(cards[0]!.textContent).toContain(DATE_VEDAR_WORDS);
+    expect(cards[0]!.textContent).not.toContain(DATE_FREE_WORDS);
+    expect(cards[1]!.textContent).toContain(DATE_FREE_WORDS);
     expect(cards[1]!.textContent).toContain(SEATS_NOTE_WORDS.calendar);
     // Даже если в поля когда-нибудь снова попадёт число мест или группы,
     // карточка его не рисует: наличие — только словами.
