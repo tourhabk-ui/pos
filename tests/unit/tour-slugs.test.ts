@@ -64,7 +64,8 @@ describe('страницы карточки', () => {
     it(`${f}: адрес, 308 с числа, canonical на адрес`, () => {
       const src = read(f);
       expect(src).toMatch(/loadTourCard\(id\)/);
-      expect(src).toMatch(/if \(loaded\.byId && tour\.slug\) permanentRedirect\(tourPath\(tour\)\)/);
+      // Куда ведёт 308 и что дата не теряется — вызовом страницы: tour-id-redirect-date.test.ts.
+      expect(src).toMatch(/if \(loaded\.byId && tour\.slug\) permanentRedirect\(/);
       expect(src).not.toMatch(/parseInt\(id\)/);
       expect(src).not.toMatch(/\/catalog\/tours\/\$\{tour\.id\}/);
       expect((src.match(/\$\{SITE\}\$\{tourPath\(tour\)\}/g) ?? []).length).toBeGreaterThanOrEqual(3);

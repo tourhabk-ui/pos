@@ -7,7 +7,8 @@ import { MaxPromoCard } from '@/components/shared/MaxPromoCard';
 import { pageContainer } from '@/lib/layout/page-width';
 import { loadWeatherPage } from '@/lib/weather/weather-page';
 import { DEFAULT_WEATHER_SLUG } from '@/lib/weather/places';
-import { defaultOgImages } from '@/lib/seo/og-image';
+import { JsonLd } from '@/components/seo/JsonLd';
+import { topicOgImages, topicPageJsonLd } from '@/lib/seo/og-image';
 
 /**
  * Погода на Камчатке — страница края (решение владельца 08.10). Данные и
@@ -26,13 +27,19 @@ export const metadata: Metadata = {
     'Прогноз на 7 дней: Петропавловск, Авачинский, Мутновский, Налычево, Эссо, Ключи. По дням и частям дня — осадки, ветер, предупреждения Росгидромета.',
   alternates: { canonical: 'https://vedarai.ru/weather' },
   openGraph: {
-    images: defaultOgImages(),
+    images: topicOgImages('weather'),
     title: 'Погода на Камчатке — прогноз на 7 дней',
     description: 'Прогноз по местам маршрутов: осадки по частям дня, ветер, предупреждения Росгидромета.',
     url: 'https://vedarai.ru/weather',
     siteName: 'Ведар',
     locale: 'ru_RU',
     type: 'website',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Погода на Камчатке — прогноз на 7 дней',
+    description: 'Прогноз по местам маршрутов: осадки по частям дня, ветер, предупреждения Росгидромета.',
+    images: topicOgImages('weather').map((i) => i.url),
   },
 };
 
@@ -41,6 +48,10 @@ export default async function WeatherPage() {
   if (!data) notFound();
   return (
     <>
+      <JsonLd data={topicPageJsonLd('weather', {
+        url: 'https://vedarai.ru/weather',
+        name: 'Погода на Камчатке — 7 дней по местам маршрутов',
+      })} />
       <Header compact />
       <main className="ds-page pt-20 pb-24 max-md:pt-[calc(env(safe-area-inset-top,0px)+50px)]">
         <WeatherView data={data} />

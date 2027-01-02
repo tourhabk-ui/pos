@@ -19,6 +19,8 @@
  *   3. Пересчёт дал «Идти» — блока нет. Иначе блок показывает настоящую
  *      причину: закрытую точку, закрытие парком, запрет МЧС, код KVERT,
  *      опасную погоду, межсезонье.
+ *   4. Экстренное предупреждение МЧС для района маршрута — одна строка рядом
+ *      с вердиктом (`routeEmergencyLine`, слово владельца 02.01.2027).
  *
  * Сторож: tests/unit/route-detail-v2.test.tsx.
  */
@@ -78,6 +80,25 @@ export function routeCardVerdict(data: CardVerdictInput | null | undefined): Car
   if (shown.volcanoes === null) unknown.push('вулканы на маршруте');
   if (s.closures === null) unknown.push('закрытые точки');
   return { verdict: { ...v, unknown, label: VERDICT_LABELS[v.status] }, signals: shown };
+}
+
+export interface RouteEmergencyLineData { text: string; /** Сколько экстренных ещё, кроме названного. */ more: number }
+
+/**
+ * Строка об экстренном предупреждении МЧС или null. Сборщик отдаёт только
+ * предупреждения, дошедшие до маршрута, и по порядку: тяжёлое раньше, суша
+ * раньше моря — называется первое. То, что уже стоит причиной вердикта на этой
+ * же карточке, второй раз не повторяется.
+ */
+export function routeEmergencyLine(
+  data: CardVerdictInput | null | undefined, card: CardVerdictInput | null,
+): RouteEmergencyLineData | null {
+  const reason = card?.verdict.reason ?? '';
+  const list = (data?.signals.alerts ?? [])
+    .filter((a) => a.emergency && !reason.includes(a.title) && !reason.includes(a.emergency));
+  const first = list[0]?.emergency?.trim();
+  if (!first) return null;
+  return { text: `МЧС: ${first.charAt(0).toLowerCase()}${first.slice(1)}`, more: list.length - 1 };
 }
 
 /**

@@ -39,10 +39,12 @@ INSERT INTO mcp_clients (caller_hash, day, client_name)
     FROM (VALUES ('a1', 'trip-planner'), ('a2', 'claude-ai'), ('smoke', 'vedar-deploy-smoke')) AS c(h, n),
          generate_series(0, 12) d;
 INSERT INTO mcp_tool_calls (tool, ok, caller_hash, created_at, error_code, arg_key, arg_value, is_self) VALUES
+  -- Одни сутки — часами вчерашнего дня, а не отступом от NOW(): с 00:00 до 02:00
+  -- UTC «день и два часа назад» — уже другие сутки, и набор краснел (02.01).
   -- «дайвинг»: a1 трижды за одни сутки и ещё раз на другие, a2 один раз (ё/е и регистр) — 3 спрашивающих, 5 вызовов
-  ('get_tours', TRUE, 'a1', NOW() - interval '1 day',        'nothing_found', 'activity_type', 'дайвинг', FALSE),
-  ('get_tours', TRUE, 'a1', NOW() - interval '1 day 1 hour', 'nothing_found', 'activity_type', 'дайвинг', FALSE),
-  ('get_tours', TRUE, 'a1', NOW() - interval '1 day 2 hours','nothing_found', 'activity_type', 'Дайвинг', FALSE),
+  ('get_tours', TRUE, 'a1', CURRENT_DATE - interval '12 hours', 'nothing_found', 'activity_type', 'дайвинг', FALSE),
+  ('get_tours', TRUE, 'a1', CURRENT_DATE - interval '13 hours', 'nothing_found', 'activity_type', 'дайвинг', FALSE),
+  ('get_tours', TRUE, 'a1', CURRENT_DATE - interval '14 hours', 'nothing_found', 'activity_type', 'Дайвинг', FALSE),
   ('get_tours', TRUE, 'a1', NOW() - interval '3 days',       'nothing_found', 'activity_type', 'дайвинг', FALSE),
   ('get_tours', TRUE, 'a2', NOW() - interval '2 days',       'nothing_found', 'activity_type', 'ДАЙВИНГ ', FALSE),
   -- место без ответа: один спрашивающий
@@ -58,9 +60,10 @@ INSERT INTO mcp_tool_calls (tool, ok, caller_hash, created_at, error_code, arg_k
 
 withPg('«спрашивали — не нашли» на настоящем PostgreSQL', () => {
   let pool: Pool;
+  let dbUrl = '';
 
   beforeAll(async () => {
-    const dbUrl = await createTestDatabase(PG_URL, TEST_DB);
+    dbUrl = await createTestDatabase(PG_URL, TEST_DB);
     pool = new Pool({ connectionString: dbUrl, max: 2 });
     await pool.query(SEED);
     holder.pool = pool;
@@ -73,12 +76,39 @@ withPg('«спрашивали — не нашли» на настоящем Pos
     await bootstrap.end();
   });
 
-  it('спрашивающие по суткам, свои и пробы мимо, одинаковые запросы склеены', async () => {
+  const check = async () => {
     const s = await queryAskedNotFound(7);
     expect(s.total).toBe(2);
     expect(s.items).toEqual([
       { value: expect.stringMatching(/^дайвинг$/i), action: 'tour_kind', askers: 3, calls: 5 },
       { value: 'Озеро Дальнее', action: 'place', askers: 1, calls: 1 },
     ]);
+  };
+
+  it('спрашивающие по суткам, свои и пробы мимо, одинаковые запросы склеены', check);
+
+  // Часы базы не переведёшь, поэтому сдвигается пояс соединения: сейчас в нём
+  // ровно названное время, и граница суток там же, где у базы в этот час UTC.
+  it.each(['00:30', '01:59', '12:00', '23:30'])('в %s счёт тот же (#5135)', async (at) => {
+    const [h, m] = at.split(':').map(Number);
+    const now = new Date();
+    let shift = h * 60 + m - (now.getUTCHours() * 60 + now.getUTCMinutes());
+    if (shift < -720) shift += 1440;
+    if (shift > 720) shift -= 1440;
+    const abs = Math.abs(shift);
+    // В записи POSIX знак обратный: «-03:00» — это восточнее Гринвича.
+    const zone = `<T>${shift >= 0 ? '-' : '+'}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
+    const local = new Pool({ connectionString: dbUrl, max: 2, options: `-c TimeZone=${zone}` });
+    try {
+      const clock = (await local.query<{ t: string }>(`SELECT to_char(NOW(), 'HH24:MI') AS t`)).rows[0].t;
+      expect(Math.abs(Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3)) - (h * 60 + m))).toBeLessThanOrEqual(1);
+      await local.query('TRUNCATE mcp_tool_calls, mcp_clients');
+      await local.query(SEED);
+      holder.pool = local;
+      await check();
+    } finally {
+      holder.pool = pool;
+      await local.end();
+    }
   });
 });

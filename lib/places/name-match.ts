@@ -17,7 +17,7 @@
  * какие строки вообще попадают в кандидаты из SQL.
  */
 
-import { foldYo, yoFoldedSql } from '@/lib/db/like';
+import { containsPattern, foldYo, yoFoldedSql } from '@/lib/db/like';
 
 /** Короче — «на», «у», предлоги — не различают ничего. */
 const MIN_WORD_LEN = 3;
@@ -66,7 +66,7 @@ export function nameMatchesWords(candidate: string, words: string[]): boolean {
  * Готовое условие + параметры для запроса «имя ИЛИ псевдоним» места по
  * запросу пользователя. При отсутствии значимых слов — честный откат на
  * буквальную подстроку целиком, а не пустое условие (которое совпало бы
- * ce всем).
+ * со всем). Знаки шаблона экранируются: «%» — не «любое место».
  */
 export function placeNameSearchSql(
   column: string,
@@ -75,7 +75,7 @@ export function placeNameSearchSql(
 ): { clause: string; params: string[] } {
   const words = significantWords(rawQuery);
   if (words.length === 0) {
-    return { clause: `${yoFoldedSql(column)} ILIKE $${paramOffset}`, params: [`%${foldYo(rawQuery)}%`] };
+    return { clause: `${yoFoldedSql(column)} ILIKE $${paramOffset}`, params: [containsPattern(foldYo(rawQuery))] };
   }
   return nameContainsAllWordsSql(column, words, paramOffset);
 }

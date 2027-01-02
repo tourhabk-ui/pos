@@ -25,13 +25,23 @@ export { MarkerType } from '@/components/shared/leaflet-types';
 export type { MapMarkerGeometry, MapMarker } from '@/components/shared/leaflet-types';
 import { LEAFLET_ATTRIBUTION, type MapMarker, type MapMarkerGeometry } from '@/components/shared/leaflet-types';
 import { placeMarkerSvg } from '@/lib/map/place-marker-icons';
+import { savedMarkHtml } from '@/lib/map/saved-place-mark';
 // Цвета пинов — общая таблица (22.10): из неё же берёт цвет легенда
 // планировщика, и легенда показывает ровно тот цвет, каким нарисован пин.
 import { resolveMarkerColor } from '@/lib/map/marker-colors';
 import { handMark, onHandGesture, placesOnScreen, type MapAreaSource } from '@/lib/map/places-in-view';
+import { actOnCluster } from '@/lib/map/cluster-sheet';
 import { labelPinHtml, labelPinBox } from '@/lib/map/label-pin';
 import { fitDecision, fitPaddingTop, cornerRefitTop } from '@/lib/map/fit-when-sized';
 import { geolocationWatch } from '@/lib/geo/current-position';
+
+/** Группа маркеров запасной карты: то, что нужно, чтобы решить список или зум. */
+interface ClusterLayer {
+  getChildCount: () => number;
+  getBounds: () => Parameters<LMap['getBoundsZoom']>[0];
+  getAllChildMarkers: () => object[];
+  zoomToBounds: () => void;
+}
 
 interface LeafletMapProps {
   markers?: MapMarker[];
@@ -156,6 +166,11 @@ interface LeafletMapProps {
    * По умолчанию — прежний вид кластеров и прежний порог.
    */
   clusterVariant?: 'default' | 'ocean';
+  /**
+   * Нажатие на группу мест (#5065): номера маркеров группы, если их немного
+   * или дальше приближать некуда. Нет колбэка — библиотека приближает сама.
+   */
+  onClusterPlaces?: (ids: string[]) => void;
   /** Подсветить маркер места (наведение на карточку списка, десктоп). */
   highlightMarkerId?: string | null;
   /** Курсор вошёл на маркер (id) или ушёл с него (null). */
@@ -181,6 +196,10 @@ export interface LeafletZoomHandle extends MapAreaSource {
   zoomOut(): void;
   getZoom(): number;
   onZoom(cb: (zoom: number) => void): () => void;
+  /** Центр, если карта уже поднялась. До этого — NaN: видимую область выдумывать нельзя. */
+  getCenter(): { lat: number; lng: number };
+  /** Конец сдвига или зума, в том числе программного. */
+  onMove(cb: (center: { lat: number; lng: number }) => void): () => void;
   /** Показать точку, не дальше `minZoom`. Карта ещё не готова — покажет, как поднимется. */
   centerOn(lat: number, lng: number, minZoom: number): void;
 }
@@ -278,6 +297,7 @@ export default function LeafletMap({
   onZoomHandle,
   builtInZoom = false,
   clusterVariant = 'default',
+  onClusterPlaces,
   highlightMarkerId = null,
   onMarkerHover,
   baseLayer,
@@ -300,6 +320,10 @@ export default function LeafletMap({
   const overlaysDrawnRef = useRef<Array<{ remove: () => void }>>([]);
   const clusterVariantRef = useRef(clusterVariant);
   clusterVariantRef.current = clusterVariant;
+  const onClusterPlacesRef = useRef(onClusterPlaces);
+  onClusterPlacesRef.current = onClusterPlaces;
+  /** Номер места на маркере кластера: библиотека его не хранит. */
+  const markerIdRef = useRef(new WeakMap<object, string>());
   const onMarkerHoverRef = useRef(onMarkerHover);
   onMarkerHoverRef.current = onMarkerHover;
   const markerByIdRef = useRef(new Map<string, { getElement: () => HTMLElement | undefined }>());
@@ -310,6 +334,7 @@ export default function LeafletMap({
   // Подписчики зума живут дольше любого инстанса карты: ремонт пересоздаёт
   // L.map, и подписка на старый инстанс умерла бы вместе с ним.
   const zoomListenersRef = useRef(new Set<(zoom: number) => void>());
+  const moveListenersRef = useRef(new Set<(center: { lat: number; lng: number }) => void>());
   const zoomPropRef = useRef(zoom);
   zoomPropRef.current = zoom;
   const onZoomHandleRef = useRef(onZoomHandle);
@@ -328,6 +353,14 @@ export default function LeafletMap({
       onZoom: (cb) => {
         zoomListenersRef.current.add(cb);
         return () => { zoomListenersRef.current.delete(cb); };
+      },
+      getCenter: () => {
+        const c = mapRef.current?.getCenter();
+        return c ? { lat: c.lat, lng: c.lng } : { lat: Number.NaN, lng: Number.NaN };
+      },
+      onMove: (cb) => {
+        moveListenersRef.current.add(cb);
+        return () => { moveListenersRef.current.delete(cb); };
       },
       onHandMove: (cb) => {
         handMoveListenersRef.current.add(cb);
@@ -670,6 +703,9 @@ export default function LeafletMap({
       map.on('dragstart', hand.mark);
       map.on('movestart', hand.started);
       map.on('moveend', () => {
+        const c = map.getCenter();
+        const center = { lat: c.lat, lng: c.lng };
+        moveListenersRef.current.forEach(cb => cb(center));
         if (!hand.ended()) return;
         handMoveListenersRef.current.forEach(cb => cb());
       });
@@ -771,15 +807,18 @@ export default function LeafletMap({
       // Группа кластеров. Класс уже проверен на импорте; здесь ловим
       // отказ конструктора и не делаем из него «маркеров нет».
       let clusterGroup: LLayer | null = null;
+      // Список группы просит страница: зум и «паук» тогда делаем сами, иначе
+      // библиотека приблизит раньше, чем мы решим открыть шторку.
+      const listClusters = onClusterPlacesRef.current != null;
       try {
         clusterGroup = new MarkerClusterGroup({
           chunkedLoading: true,
           chunkInterval: 200,
           chunkDelay: 50,
           maxClusterRadius: 60,
-          spiderfyOnMaxZoom: true,
+          spiderfyOnMaxZoom: !listClusters,
           showCoverageOnHover: false,
-          zoomToBoundsOnClick: true,
+          zoomToBoundsOnClick: !listClusters,
           disableClusteringAtZoom: clusterVariantRef.current === 'ocean' ? 8 : 11,
           iconCreateFunction: (cluster: InstanceType<typeof L.MarkerCluster>) => {
             const count = cluster.getChildCount();
@@ -847,6 +886,39 @@ export default function LeafletMap({
       if (clusterGroup) {
         map.addLayer(clusterGroup);
         clusterRef.current = clusterGroup;
+        if (listClusters) {
+          const group = clusterGroup as LLayer & {
+            on: (event: string, fn: (e: { layer?: ClusterLayer }) => void) => void;
+          };
+          group.on('clusterclick', (e) => {
+            const layer = e.layer;
+            const live = mapRef.current;
+            if (!layer || !live || typeof layer.getChildCount !== 'function') {
+              console.error('[LeafletMap] нажатие на группу без слоя кластера');
+              return;
+            }
+            const expansion = live.getBoundsZoom(layer.getBounds());
+            void actOnCluster(
+              {
+                count: layer.getChildCount(),
+                expansionZoom: Number.isFinite(expansion) ? expansion : null,
+                currentZoom: live.getZoom(),
+                maxZoom: live.getMaxZoom(),
+              },
+              {
+                leaves: async () => layer.getAllChildMarkers().map((marker: object) => ({
+                  properties: { id: markerIdRef.current.get(marker) ?? null },
+                })),
+                zoom: () => layer.zoomToBounds(),
+                open: (ids) => {
+                  const open = onClusterPlacesRef.current;
+                  if (open) open(ids);
+                  else layer.zoomToBounds();
+                },
+              },
+            );
+          });
+        }
       }
       LRef.current = L;
 
@@ -1233,6 +1305,20 @@ export default function LeafletMap({
       // Пины с подписью — поверх точек; выделенный (день, который правят) —
       // поверх остальных пинов с подписью. Leaflet ставит z-index = y + сдвиг:
       // при равном сдвиге решала бы лишь высота на экране и порядок в DOM.
+      if (marker.saved) {
+        drawn.push(L.marker(marker.coords, {
+          icon: L.divIcon({
+            html: savedMarkHtml(),
+            className: 'kh-saved-mark',
+            iconSize: [14, 14],
+            iconAnchor: [-2, 24],
+          }),
+          interactive: false,
+          keyboard: false,
+          zIndexOffset: 400,
+        }).addTo(map));
+      }
+
       const m = L.marker(
         marker.coords,
         labelled
@@ -1248,6 +1334,7 @@ export default function LeafletMap({
 
       // Через ref: обработчик мог смениться без перерисовки маркеров.
       m.on('click', () => onMarkerClickRef.current?.(markerId));
+      markerIdRef.current.set(m, markerId);
       markerByIdRef.current.set(markerId, m as unknown as { getElement: () => HTMLElement | undefined });
       m.on('mouseover', () => onMarkerHoverRef.current?.(markerId));
       m.on('mouseout', () => onMarkerHoverRef.current?.(null));

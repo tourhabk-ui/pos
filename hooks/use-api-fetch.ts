@@ -41,6 +41,9 @@ export function useApiFetch<TRaw = unknown, T = TRaw>(
   const [loading, setLoading] = useState(!options?.skip);
   const [error, setError] = useState('');
   const mountedRef = useRef(true);
+  // Запросов может быть два разом (первый и refetch): пишет только последний,
+  // иначе поздний ответ первого вернул бы прежний список.
+  const lastRef = useRef(0);
 
   // Держим transform и errorMessage в ref'ах: вызывающие часто передают
   // ИНЛАЙН-функцию/объект (напр. `(d) => d ?? []`), у которых новая
@@ -54,6 +57,8 @@ export function useApiFetch<TRaw = unknown, T = TRaw>(
   errorMessageRef.current = options?.errorMessage;
 
   const doFetch = useCallback(async () => {
+    const mine = ++lastRef.current;
+    const stale = () => !mountedRef.current || mine !== lastRef.current;
     setLoading(true);
     setError('');
     try {
@@ -62,15 +67,15 @@ export function useApiFetch<TRaw = unknown, T = TRaw>(
       if (!json.success) {
         throw new Error(json.error || 'Ошибка загрузки');
       }
-      if (!mountedRef.current) return;
+      if (stale()) return;
       const raw = json.data as TRaw;
       const fn = transformRef.current;
       setData(fn ? fn(raw) : (raw as unknown as T));
     } catch {
-      if (!mountedRef.current) return;
+      if (stale()) return;
       setError(errorMessageRef.current ?? 'Не удалось загрузить данные');
     } finally {
-      if (mountedRef.current) setLoading(false);
+      if (!stale()) setLoading(false);
     }
   }, [url]);
 

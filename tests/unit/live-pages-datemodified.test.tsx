@@ -232,7 +232,7 @@ describe('исходники: время запроса в разметку не
 
   it('/safety: статья осталась с датой текста, узел снимка — вне <main>, обёрнут в Suspense без fallback', () => {
     const page = src('app/safety/page.tsx');
-    expect(page).toMatch(/safetyArticleJsonLd\(SITE\)/);
+    expect(page).toMatch(/safetyArticleJsonLd\(SITE, topicOgImage\('safety'\)\.url\)/);
     const at = page.indexOf('<SafetySnapshotJsonLd');
     expect(at).toBeGreaterThan(0);
     expect(at).toBeLessThan(page.indexOf('<main'));
