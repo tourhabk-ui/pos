@@ -1984,12 +1984,17 @@ const TITLE_LEAD_IN_RE = new RegExp(
  * слово остаётся на месте.
  */
 export function tidyAlertTitle(title: string): string {
-  const trimmed = title.replace(/[\s,;]+$/u, '');
-  const lead = TITLE_LEAD_IN_RE.exec(trimmed);
-  if (!lead) return trimmed;
-  const rest = trimmed.slice(lead[0].length);
-  if (rest.length < 10) return trimmed;
-  return rest.charAt(0).toLocaleUpperCase('ru-RU') + rest.slice(1);
+  let out = title.replace(/[\s,;]+$/u, '');
+  // До неподвижной точки (ревью Bugbot 02.01): «Кроме того, также …» несёт два
+  // вводных слова. Заголовок чистят и приём, и запись, и чистка ленты; сняв по
+  // одному слову за вызов, они дали бы одной строке разные заголовки.
+  for (;;) {
+    const lead = TITLE_LEAD_IN_RE.exec(out);
+    if (!lead) return out;
+    const rest = out.slice(lead[0].length);
+    if (rest.length < 10) return out;
+    out = rest.charAt(0).toLocaleUpperCase('ru-RU') + rest.slice(1);
+  }
 }
 
 /**
