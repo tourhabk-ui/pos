@@ -11,6 +11,7 @@ import { tripLabel, tripParam, type TripWindow } from '@/lib/tours/trip-window';
 
 const WHERE: Record<string, string> = { max: 'в MAX', telegram: 'в Telegram', email: 'на почту' };
 const FAILED = 'Не удалось сохранить. Попробуйте ещё раз.';
+const SIGNED_OUT = 'Вход устарел, просьба не изменилась. Войдите снова и повторите.';
 
 interface Reply { success?: boolean; error?: string; data?: { channel?: string } }
 
@@ -40,6 +41,7 @@ export function DepartureNotice({ tourId, trip, noDeparture, waiting, onChange }
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ itemId: tourId, trip: next && tripParam(next) }),
       });
+      if (res.status === 401) { setError(SIGNED_OUT); return; }
       const json = (await res.json()) as Reply;
       if (!res.ok || !json.success) { setError(json.error ?? FAILED); return; }
       setWhere(WHERE[json.data?.channel ?? ''] ?? '');

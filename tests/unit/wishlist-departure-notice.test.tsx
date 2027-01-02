@@ -232,6 +232,15 @@ describe('кнопка', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('некуда');
     expect(onChange).not.toHaveBeenCalled();
   });
+  it('вход устарел — сказано войти снова, английский ответ Edge человеку не показан', async () => {
+    answer(401, { error: 'Unauthorized' });
+    const onChange = show();
+    fireEvent.click(screen.getByRole('button'));
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('Войдите снова');
+    expect(alert.textContent).not.toContain('Unauthorized');
+    expect(onChange).not.toHaveBeenCalled();
+  });
   it('просьба видна без выбранных дней и отменяется', async () => {
     answer(200, { success: true, data: {} });
     const onChange = show({ trip: null, noDeparture: false, waiting: trip });

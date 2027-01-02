@@ -70,6 +70,7 @@ const KNOWN_PERSONAL_CALLS = new Set([
   'GET /api/tourist/wishlist',      // избранное
   'POST /api/tourist/wishlist',
   'DELETE /api/tourist/wishlist',
+  'PATCH /api/tourist/wishlist',    // «Сообщить, если появится выезд»: кнопка у туров из кабинета, 401 — словами (#5034)
   // 'POST /api/push/subscribe' и 'DELETE …' выбыли 02.09 (#1485): подписка
   // анонимна по замыслу и теперь открыта в реестре. Запись «привязана к
   // аккаунту» была неправдой — хендлер аккаунта не требовал с 02.08, а Edge
