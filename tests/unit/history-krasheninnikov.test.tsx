@@ -108,7 +108,7 @@ describe('книгу одобряют по одному отрывку', () => {
     expect(book!.textContent).toContain('одобряют по одному');
     expect(book!.textContent).toContain('часть первая, глава 2');
     expect(book!.textContent).toContain('«Колкокро»');
-    expect(eruptions!.textContent).toContain('Одобрить все, что можно (1)');
+    expect(eruptions!.textContent).toContain('Одобрить все ждущие (1)');
     vi.unstubAllGlobals();
   });
 });

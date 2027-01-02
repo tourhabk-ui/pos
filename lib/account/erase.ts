@@ -1245,7 +1245,7 @@ export async function eraseUser(
     ['chat_cabinet_waits', `DELETE FROM chat_cabinet_waits w
       USING (${HIS_MESSENGER_IDS}) his
       WHERE w.channel = 'max' AND w.chat_id = ANY(his.mx)`],
-    // Предложения перенести выезд (миграция 1670, lib/requests/reschedule): строка
+    // Предложения перенести выезд (миграция 1672, lib/requests/reschedule): строка
     // получателя ссылается на заявку, а не на него, но несёт id его диалога.
     // Сам ответ — дата и номер заявки — остаётся партнёру без адреса. `u…` —
     // его id в MAX без открытого диалога. ДО шагов tg_conversations и users.

@@ -275,7 +275,7 @@ export const INBOX_SQL: Readonly<Record<InboxKind, string>> = {
      WHERE a.partner_id = $1 AND r.is_visible IS NOT FALSE
        AND ((r.owner_reply IS NULL AND r.created_at >= $3) OR r.created_at >= $2)`,
 
-  // Ответ туриста на предложение перенести выезд (1670). Ждёт, пока исходный
+  // Ответ туриста на предложение перенести выезд (1672). Ждёт, пока исходный
   // выезд не прошёл; «заменено новым предложением» — тоже ответ партнёра.
   reschedule_request: `
     SELECT q.id::text AS item_id, q.created_at,

@@ -33,7 +33,6 @@ const KNOWN_ADHOC: Record<string, string> = {
   'app/api/cron/stay-demand-census/route.ts': 'спрос на жильё: просмотры списка и карточек',
   'lib/agents/evo/growth-agent.ts': 'агент роста: недельный объём просмотров',
   'lib/analytics/funnel-window.ts': 'воронка по дням (funnelByDay): окна суток массивом, CTE признака — отдельной правкой',
-  'lib/analytics/visit-sources.ts': 'источники визитов — переводится в #4948',
   // Строки 181 и 186 — таблица client_errors, а не page_views: там свой is_bot.
   'lib/agents/pulse/pulse.ts': 'ошибки браузера людей (client_errors), не просмотры',
 };

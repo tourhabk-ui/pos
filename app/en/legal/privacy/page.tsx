@@ -48,7 +48,7 @@ export default function PrivacyPageEn() {
             <Link href="/legal/privacy" hrefLang="ru" lang="ru" className="text-[var(--ocean)] hover:underline">vedarai.ru/legal/privacy</Link>.
             Company details are given as registered, in Russian.
           </p>
-          <p className="text-sm text-[var(--text-muted)]">Version of 7 December 2026. Effective upon publication.</p>
+          <p className="text-sm text-[var(--text-muted)]">Version of 1 January 2027. Effective upon publication.</p>
 
           <section>
             <h2 className={h2}>1. General provisions</h2>
@@ -188,6 +188,15 @@ export default function PrivacyPageEn() {
               identifiers, the text of the request to the programming interface, the email address
               and the INN. Logs of the Platform’s own operation that contain no user data (runs of
               service programs, synchronisations) are not covered by this period.
+            </p>
+            <p className="text-sm">
+              To understand whether people come back to the Platform, the browser keeps two dates on your
+              device: the day of the first visit and the day of the previous one. They contain no
+              identifier. What goes to the server is not the dates but a mark on the first page view of a
+              visit: whether you are here for the first time or again, roughly how many days later (the
+              same day, within a week, within a month, later), and the week of the first visit. Two visits
+              cannot be linked to one person by these marks. The dates are deleted together with the
+              site data in the browser settings.
             </p>
           </section>
 
