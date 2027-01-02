@@ -84,12 +84,12 @@ export async function POST(request: NextRequest) {
       if (ids.length === 0) throw new Refused([{ id: placeId ?? '—', reason: 'у места нет выписок, ждущих проверки' }]);
       const found = new Map(res.rows.map((r) => [r.id, r]));
       const problems: Array<{ id: string; reason: string }> = [];
-      const batch = action === 'approve' ? batchBlocker(res.rows) : null;
+      const batch = action === 'approve' ? batchBlocker(res.rows, { wholePlace: Boolean(placeId) }) : null;
       for (const id of ids.map(String)) {
         const row = found.get(id);
         if (!row) { problems.push({ id, reason: 'выписки нет' }); continue; }
         if (action === 'approve') {
-          const blocker = approvalBlocker(row) ?? (batch && batchBlocker([row, row]) ? batch : null);
+          const blocker = approvalBlocker(row) ?? (batch && batchBlocker([row], { wholePlace: true }) ? batch : null);
           if (blocker) problems.push({ id, reason: blocker });
         } else if (row.status !== 'pending') {
           problems.push({ id, reason: 'выписка уже рассмотрена' });

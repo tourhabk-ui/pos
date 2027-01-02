@@ -32,18 +32,26 @@ export async function GET(request: NextRequest) {
   const auth = await requireAdmin(request);
   if (auth instanceof NextResponse) return auth;
   const all = request.nextUrl.searchParams.get('status') === 'all';
+  // Страницы мест: без сдвига «все» стояли бы на первых 25 местах навсегда
+  // (Bugbot к #4791). Номер страницы — с нуля; мусор в параметре — первая страница.
+  const rawPage = Number(request.nextUrl.searchParams.get('page') ?? '0');
+  const page = Number.isInteger(rawPage) && rawPage >= 0 && rawPage <= 10_000 ? rawPage : 0;
   try {
     // Страница — по местам, а не по строкам: место приходит целиком, сколько бы
     // у него ни было выписок, и не режется на границе страницы (Bugbot к #4785).
     const rows = await query<Row>(
       `WITH shown AS (
-         SELECT a.place_id, MIN(p.name) AS place_name, BOOL_AND(a.source_key = 'gvp-votw') AS gvp_only
+         SELECT a.place_id, MIN(p.name) AS place_name, BOOL_AND(a.source_key = 'gvp-votw') AS gvp_only,
+                BOOL_OR(a.status = 'pending') AS has_pending
            FROM place_history_attestations a
            LEFT JOIN places p ON p.id::text = a.place_id
           WHERE ($1::boolean OR a.status = 'pending')
           GROUP BY a.place_id
-          ORDER BY BOOL_AND(a.source_key = 'gvp-votw'), MIN(p.name) NULLS LAST, a.place_id
-          LIMIT 25
+          -- Места, где есть что решать, — раньше рассмотренных: иначе в режиме
+          -- «все» разобранные места заслоняли бы ждущие.
+          ORDER BY BOOL_OR(a.status = 'pending') DESC, BOOL_AND(a.source_key = 'gvp-votw'),
+                   MIN(p.name) NULLS LAST, a.place_id
+          LIMIT 25 OFFSET $2::int
        )
        SELECT a.id::text, a.place_id, shown.place_name, a.source_key, a.locator, a.source_version,
               a.scan_url, a.original_text, a.translated_text, a.model, a.data, a.observed_year,
@@ -53,9 +61,9 @@ export async function GET(request: NextRequest) {
         WHERE ($1::boolean OR a.status = 'pending')
         -- Отрывки книг — первыми: их единицы, а извержений сотни, и за пределом
         -- страницы отрывок ждал бы, пока не решат все извержения (#4781).
-        ORDER BY shown.gvp_only, shown.place_name NULLS LAST, a.place_id,
+        ORDER BY shown.has_pending DESC, shown.gvp_only, shown.place_name NULLS LAST, a.place_id,
                  (a.source_key = 'gvp-votw'), a.observed_year NULLS FIRST, a.id`,
-      [all],
+      [all, page * PLACES_PER_PAGE],
     );
     const places = await query<{ n: number }>(
       `SELECT COUNT(DISTINCT place_id)::int AS n
@@ -99,7 +107,9 @@ export async function GET(request: NextRequest) {
         counts: counts.rows,
         placesShown: new Set(items.map((i) => i.placeId)).size,
         placesTotal: places.rows[0]?.n ?? 0,
-        truncated: (places.rows[0]?.n ?? 0) > PLACES_PER_PAGE,
+        page,
+        pageSize: PLACES_PER_PAGE,
+        truncated: (places.rows[0]?.n ?? 0) > (page + 1) * PLACES_PER_PAGE,
       },
     });
   } catch (error) {

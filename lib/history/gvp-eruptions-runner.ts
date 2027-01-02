@@ -18,13 +18,17 @@
  * уходит: нерассмотренная выписка получает «отклонено» с причиной словами и
  * без проверяющего (Bugbot к #4785). Вернёт ГВП запись — выписка снова «ждёт
  * проверки». Рассмотренную человеком выписку это не трогает, она попадает в
- * список расхождений.
+ * список расхождений. Снятие идёт только по полному ответу
+ * (`gvpWithdrawalBlocker`): неполный ответ снятие пропускает и называет причину
+ * в `withdrawSkipped`.
  */
 import { pool } from '@/lib/db-pool';
 import { GVP_CONFIRMED_PAIRS } from '@/lib/geo/gvp-confirmed-pairs';
 import {
   buildGvpAttestations,
   buildGvpEruptionsUrl,
+  GVP_KNOWN_ACTIVITY,
+  gvpWithdrawalBlocker,
   parseGvpEruptions,
   type GvpAttestationRow,
 } from '@/lib/history/gvp-eruptions';
@@ -54,6 +58,12 @@ export interface GvpEruptionsRun {
   changedAfterReview: Array<{ placeId: string; locator: string; status: string; gone?: true }>;
   /** Нерассмотренные выписки, чьего извержения в ответе ГВП больше нет: сняты из очереди. */
   withdrawn: number;
+  /**
+   * Почему по этому ответу нельзя снимать: ответ неполон или пропало слишком
+   * много сразу. Заполняется и тогда, когда снимать было нечего
+   * (`wouldWithdraw: 0`). null — ответ полон, снято всё, чего в нём нет.
+   */
+  withdrawSkipped: { reason: string; wouldWithdraw: number } | null;
 }
 
 export class GvpEmptyAnswer extends Error {}
@@ -136,6 +146,23 @@ export async function runGvpEruptions(opts: { dryRun: boolean }): Promise<GvpEru
     }
   }
 
+  // Снимать по отсутствию можно только по полному ответу (Bugbot к #4791).
+  // Предел считается только по выпискам мест из пар: выписки мест, ушедших из
+  // реестра пар, снять нельзя, и поднимать предел им незачем (Bugbot к #5147).
+  const pendingBefore = existing.rows
+    .filter((r) => pairPlaces.has(r.place_id) && !r.reviewed && r.status !== 'rejected').length;
+  // Полнота судится всегда, даже когда снимать нечего: иначе неполный ответ,
+  // в котором случайно нашлось всё старое, выглядел бы полным (Bugbot к #5147).
+  const withdrawReason = gvpWithdrawalBlocker({
+    features: parsed.features,
+    unparsed: parsed.unparsed,
+    declared: parsed.declared,
+    unknownActivity: parsed.eruptions.filter((e) => !GVP_KNOWN_ACTIVITY.has(e.Activity_Type ?? '')).length,
+    gone: gone.length,
+    pendingBefore,
+  });
+  const withdraw = withdrawReason == null ? gone : [];
+
   if (!opts.dryRun) {
     for (let i = 0; i < toWrite.length; i += CHUNK) {
       const part = toWrite.slice(i, i + CHUNK);
@@ -176,7 +203,7 @@ export async function runGvpEruptions(opts: { dryRun: boolean }): Promise<GvpEru
         ],
       );
     }
-    if (gone.length > 0) {
+    if (withdraw.length > 0) {
       await pool.query(
         `UPDATE place_history_attestations a
             SET status = 'rejected',
@@ -187,8 +214,8 @@ export async function runGvpEruptions(opts: { dryRun: boolean }): Promise<GvpEru
             AND a.place_id = g.place_id AND a.locator = g.locator
             AND a.reviewed_at IS NULL`,
         [
-          gone.map((g) => g.place_id),
-          gone.map((g) => g.locator),
+          withdraw.map((g) => g.place_id),
+          withdraw.map((g) => g.locator),
           `В ответе ГВП от ${today()} этого подтверждённого извержения нет: запись убрана или стала неподтверждённой. Снято автоматом, без проверяющего.`,
         ],
       );
@@ -209,7 +236,8 @@ export async function runGvpEruptions(opts: { dryRun: boolean }): Promise<GvpEru
     updatedPending,
     unchanged,
     changedAfterReview,
-    withdrawn: gone.length,
+    withdrawn: withdraw.length,
+    withdrawSkipped: withdrawReason == null ? null : { reason: withdrawReason, wouldWithdraw: gone.length },
   };
 }
 
