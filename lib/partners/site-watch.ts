@@ -132,9 +132,39 @@ function bannerLineNumbers(lines: string[]): Set<number> {
 }
 
 /**
+ * Годы в строке копирайта (#5130, слово владельца 02.01): в подвале «Края
+ * Вулканов» «© 2012-2026» сменилось на «© 2012-2027», и отчёт назвал
+ * изменением 11 страниц, где о турах не изменилось ничего. Из сравнения
+ * выбрасываются только годы рядом со знаком копирайта (©, (c), Copyright):
+ * сразу после знака, после названия компании («© Край Вулканов, 2027») или
+ * перед знаком («2012–2027 ©»). Сама строка остаётся: если вёрстка склеила
+ * подвал с ценой, смена цены видна по-прежнему.
+ *
+ * Название между знаком и годом — не длиннее 80 знаков и без цифр, год не
+ * часть даты («12.07.2027», «2027-07-12»): цена или
+ * дата выезда в той же строке годом копирайта не станут. Повторы ограничены
+ * числом, без вложенных `*`: строка — чужой ввод.
+ */
+const COPYRIGHT_MARK = /©|\([cс]\)|copyright/i;
+const COPYRIGHT_YEAR = String.raw`(?<![\d./])(?:19|20)\d\d(?!\d|[./]\d|-\d\d(?!\d))`;
+const COPYRIGHT_YEARS = String.raw`${COPYRIGHT_YEAR}(?:\s{0,3}[-–—]\s{0,3}${COPYRIGHT_YEAR})?(?:\s{0,3}гг?\.?)?`;
+const YEARS_AFTER_MARK = new RegExp(String.raw`(©|\([cс]\)|copyright)((?:\s{0,3}(?:©|\([cс]\)))?[^\d\n]{0,80}?)${COPYRIGHT_YEARS}`, 'gi');
+const YEARS_BEFORE_MARK = new RegExp(String.raw`${COPYRIGHT_YEARS}\s{0,3}(?=©|\([cс]\))`, 'gi');
+
+export function withoutCopyrightYears(line: string): string {
+  if (!COPYRIGHT_MARK.test(line)) return line;
+  return line
+    .replace(YEARS_AFTER_MARK, (_m, mark: string, between: string) => `${mark}${between}`.trimEnd())
+    .replace(YEARS_BEFORE_MARK, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+/**
  * Текст для сравнения: без строк-капч (снимок до 23.10 мог быть записан с
- * ними), счётчиков мест и строк баннера cookie; `banner` — баннер есть в
- * одном из двух сравниваемых текстов, и кнопки согласия тоже не судятся.
+ * ними), счётчиков мест и строк баннера cookie, с копирайтом без годов;
+ * `banner` — баннер есть в одном из двух сравниваемых текстов, и кнопки
+ * согласия тоже не судятся.
  */
 function comparable(text: string, banner = false, datesOnTourPages = false): string {
   const lines = text.split('\n');
@@ -142,7 +172,7 @@ function comparable(text: string, banner = false, datesOnTourPages = false): str
   return lines.filter((l, i) =>
     !isVolatileLine(l) && !SEAT_COUNTER_LINE.test(l) && !inBanner.has(i) && !(banner && CONSENT_BUTTON.test(l))
     && !(datesOnTourPages && isCalendarLine(l)),
-  ).join('\n');
+  ).map(withoutCopyrightYears).join('\n');
 }
 
 /**
