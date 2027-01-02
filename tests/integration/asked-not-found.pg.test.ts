@@ -39,10 +39,12 @@ INSERT INTO mcp_clients (caller_hash, day, client_name)
     FROM (VALUES ('a1', 'trip-planner'), ('a2', 'claude-ai'), ('smoke', 'vedar-deploy-smoke')) AS c(h, n),
          generate_series(0, 12) d;
 INSERT INTO mcp_tool_calls (tool, ok, caller_hash, created_at, error_code, arg_key, arg_value, is_self) VALUES
+  -- Одни сутки — часами вчерашнего дня, а не отступом от NOW(): с 00:00 до 02:00
+  -- UTC «день и два часа назад» — уже другие сутки, и набор краснел (02.01).
   -- «дайвинг»: a1 трижды за одни сутки и ещё раз на другие, a2 один раз (ё/е и регистр) — 3 спрашивающих, 5 вызовов
-  ('get_tours', TRUE, 'a1', NOW() - interval '1 day',        'nothing_found', 'activity_type', 'дайвинг', FALSE),
-  ('get_tours', TRUE, 'a1', NOW() - interval '1 day 1 hour', 'nothing_found', 'activity_type', 'дайвинг', FALSE),
-  ('get_tours', TRUE, 'a1', NOW() - interval '1 day 2 hours','nothing_found', 'activity_type', 'Дайвинг', FALSE),
+  ('get_tours', TRUE, 'a1', CURRENT_DATE - interval '12 hours', 'nothing_found', 'activity_type', 'дайвинг', FALSE),
+  ('get_tours', TRUE, 'a1', CURRENT_DATE - interval '13 hours', 'nothing_found', 'activity_type', 'дайвинг', FALSE),
+  ('get_tours', TRUE, 'a1', CURRENT_DATE - interval '14 hours', 'nothing_found', 'activity_type', 'Дайвинг', FALSE),
   ('get_tours', TRUE, 'a1', NOW() - interval '3 days',       'nothing_found', 'activity_type', 'дайвинг', FALSE),
   ('get_tours', TRUE, 'a2', NOW() - interval '2 days',       'nothing_found', 'activity_type', 'ДАЙВИНГ ', FALSE),
   -- место без ответа: один спрашивающий
