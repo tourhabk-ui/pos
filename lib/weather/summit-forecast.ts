@@ -22,8 +22,6 @@ import { kamchatkaDate, ruShort } from '@/lib/analytics/kamchatka-day';
 
 /** Ниже этой высоты вершина живёт той же погодой, что подножие: второго запроса нет. */
 export const SUMMIT_MIN_M = 1000;
-/** Прогноз точки уже дан почти для этой высоты — второй сказал бы то же. */
-export const SUMMIT_SAME_M = 150;
 const MOUNTAIN_TYPES: ReadonlySet<string> = new Set(['volcano', 'mountain']);
 
 /** Часы, когда на горе люди: ночной порыв планы дня не меняет. */
@@ -53,15 +51,15 @@ const cache = new Map<string, { result: SummitForecast; until: number }>();
 
 /**
  * Высота вершины, для которой нужен отдельный прогноз; null — не нужен:
- * место не гора, высота не записана или прогноз точки уже почти на ней.
+ * место не гора, гора низкая или высота не записана.
+ *
+ * Точка уже у вершины — запрос всё равно нужен: порывы, туман и высоту нуля
+ * градусов общий прогноз не называет. До 02.01 он здесь пропускался, и без них
+ * оставались как раз Авачинский и Мутновский.
  */
-export function summitHeight(
-  place: { altitudeM?: number | null; locationType?: string | null },
-  pointElevationM: number | null | undefined,
-): number | null {
+export function summitHeight(place: { altitudeM?: number | null; locationType?: string | null }): number | null {
   const h = place.altitudeM ?? null;
   if (h === null || h < SUMMIT_MIN_M || !MOUNTAIN_TYPES.has(place.locationType ?? '')) return null;
-  if (pointElevationM != null && Math.abs(h - pointElevationM) < SUMMIT_SAME_M) return null;
   return h;
 }
 
