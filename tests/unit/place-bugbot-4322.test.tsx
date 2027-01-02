@@ -333,7 +333,7 @@ describe('Bugbot Low: мелкие правки', () => {
     const src = read1('components/places/PlaceActionsRow.tsx');
     expect(src).not.toMatch(/wishlistLabel/);
     expect(src).toMatch(/aria-label=\{bookmarkLabel\}/);
-    expect(src).toMatch(/bookmarkLabel = fav\.localOnly \? bookmarkText \+/);
+    expect(src).toMatch(/bookmarkLabel = fav\.localHint \? `\$\{bookmarkText\}\./);
   });
 
   it('main#place-content не уезжает под фиксированную шапку: scroll-mt', async () => {

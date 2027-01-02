@@ -105,7 +105,7 @@ describe('список по видимой части карты', () => {
     click(s, 'Вулканы · 2');
     expect(title(s)).toBe('Вулканы · в выбранной части карты · 1 место');
     fireEvent.change(s.getByRole('searchbox'), { target: { value: 'авачинский' } });
-    expect(s.getAllByRole('button', { name: /Авачинский/ })).toHaveLength(1);
+    expect(s.getAllByRole('button', { name: (n) => /Авачинский/.test(n) && !n.startsWith('Хочу сюда') })).toHaveLength(1);
     fireEvent.change(s.getByRole('searchbox'), { target: { value: '' } });
     click(s, 'Часть карты');
     expect(title(s)).toBe('Вулканы · 2 места');

@@ -5,6 +5,7 @@
  * безопасности; на карте слоя толчков не было вовсе.
  */
 import { describe, it, expect } from 'vitest';
+import { filterFromAddress, mapAddressFromSearch } from '@/lib/map/map-address';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { mergeSameQuakes, SAME_QUAKE_KM, SAME_QUAKE_SECONDS, type MapQuake } from '@/lib/services/safety/seismic-feed';
@@ -91,7 +92,8 @@ describe('карта: слой и страница', () => {
 
   it('первый экран — места, не толчки', () => {
     // /map v2 PR 2: старт со «Все» (рендером — tests/unit/map-v2-pr2.test.tsx).
-    expect(PAGE).toMatch(/useState<string>\('all'\)/);
+    // Фильтр читается из адреса; пустой адрес — «Все», и толчки в него не входят.
+    expect(filterFromAddress(mapAddressFromSearch(''))).toBe('all');
     expect(PAGE).not.toMatch(/useState<string>\([^)]*QUAKES_FILTER\)/);
   });
 

@@ -16,6 +16,7 @@ vi.mock('@/lib/funnel/beacon', () => ({ funnelBeacon: beacon }));
 vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn() } }));
 vi.mock('@/lib/wishlist/client', () => ({
   setWishlisted: async () => wish.answer, isLocallyWishlisted: () => false, flushPendingWishlist: async () => ({ left: 0 }),
+  localWishlistIds: () => [], pendingReason: () => null, waitingReason: () => null, WISHLIST_CHANGED: 'vedar-wishlist-changed',
 }));
 vi.mock('next/image', () => ({ default: (p: { alt: string }) => <span role="img" aria-label={p.alt} /> }));
 vi.mock('next/navigation', () => ({

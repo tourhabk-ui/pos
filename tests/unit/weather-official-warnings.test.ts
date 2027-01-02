@@ -25,7 +25,7 @@ vi.mock('@/lib/planner/intelligence', () => ({
 }));
 
 const { pool } = await import('@/lib/db-pool');
-const { officialWarningLines, alertZonesForPoint, weatherForKuzmich } = await import('@/lib/kuzmich/weather-tool');
+const { officialWarningLines, alertZonesForPoint, weatherOutcome } = await import('@/lib/kuzmich/weather-tool');
 const { KURIL_NORTH_NOTE } = await import('@/lib/safety/kuril-north');
 const q = pool.query as unknown as ReturnType<typeof vi.fn>;
 
@@ -70,9 +70,9 @@ describe('три исхода', () => {
 });
 
 describe('ответ о погоде их несёт', () => {
-  it('weatherForKuzmich добавляет строки предупреждений к прогнозу', async () => {
+  it('weatherOutcome добавляет строки предупреждений к прогнозу', async () => {
     q.mockResolvedValueOnce({ rows: [{ title: 'Росгидромет: ветер — оранжевый уровень (юг края)', description: 'Ветер 25 м/с.' }] });
-    const text = await weatherForKuzmich({ lat: '53.02', lng: '158.65' });
+    const text = (await weatherOutcome({ lat: '53.02', lng: '158.65' })).text;
     expect(text).toMatch(/^Прогноз Open-Meteo для «точка 53\.02, 158\.65»/);
     expect(text).toContain('16.10: +1…+6°C');
     expect(text).toContain('- Росгидромет: ветер — оранжевый уровень (юг края). Ветер 25 м/с.');
@@ -90,7 +90,7 @@ describe('Северные Курилы — Сахалинская област�
   });
 
   it('ответ о погоде по координатам Северо-Курильска несёт ту же записку', async () => {
-    const text = await weatherForKuzmich({ lat: '50.68', lng: '156.12' });
+    const text = (await weatherOutcome({ lat: '50.68', lng: '156.12' })).text;
     expect(text).toContain(KURIL_NORTH_NOTE);
     expect(text).not.toMatch(/ДЕЙСТВУЮЩИЕ ПРЕДУПРЕЖДЕНИЯ РОСГИДРОМЕТА/);
     expect(q).not.toHaveBeenCalled();

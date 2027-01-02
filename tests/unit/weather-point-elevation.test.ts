@@ -27,7 +27,7 @@ vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn() } }));
 
 const { pool } = await import('@/lib/db-pool');
 const { fetchForecastDays } = await import('@/lib/planner/intelligence');
-const { isCityQuery, elevationNote, resolvePlaceCoords, weatherForKuzmich, DEFAULT_WEATHER_PLACE } =
+const { isCityQuery, elevationNote, resolvePlaceCoords, weatherOutcome, DEFAULT_WEATHER_PLACE } =
   await import('@/lib/kuzmich/weather-tool');
 
 const q = pool.query as unknown as ReturnType<typeof vi.fn>;
@@ -118,7 +118,7 @@ describe('высота точки прогноза', () => {
 
   it('высота доходит до ответа инструмента', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(okBody(2741), { status: 200 })));
-    const out = await weatherForKuzmich({ lat: '53.30', lng: '158.85', days: '1' });
+    const out = (await weatherOutcome({ lat: '53.30', lng: '158.85', days: '1' })).text;
     expect(out.split('\n')[0]).toContain('высота точки ~2740 м — прогноз для этой высоты');
   });
 });
@@ -160,12 +160,12 @@ describe('отказ источника после удачи', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-10-07T00:00:00Z'));
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response(okBody(100), { status: 200 })));
-    await weatherForKuzmich({ lat: '52.13', lng: '158.13', days: '1' });
+    void (await weatherOutcome({ lat: '52.13', lng: '158.13', days: '1' })).text;
 
     vi.setSystemTime(new Date('2026-10-07T05:00:00Z'));
     vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(new Response('rate', { status: 429 })));
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    const out = await weatherForKuzmich({ lat: '52.13', lng: '158.13', days: '1' });
+    const out = (await weatherOutcome({ lat: '52.13', lng: '158.13', days: '1' })).text;
     expect(out).toMatch(/источник сейчас не отвечает — это последний полученный прогноз, от 7 октября/);
   });
 });
@@ -180,7 +180,7 @@ describe('склейка одновременных запросов', () => {
     const all = Promise.all([
       fetchForecastDays(52.21, 158.21, 3),
       fetchForecastDays(52.21, 158.21, 3),
-      weatherForKuzmich({ lat: '52.21', lng: '158.21', days: '3' }),
+      weatherOutcome({ lat: '52.21', lng: '158.21', days: '3' }).then((o) => o.text),
     ]);
     await new Promise((r) => setTimeout(r, 0));
     release();

@@ -1344,8 +1344,10 @@ function recentlyStalled(pathname) {
 
 function navigateWithTimeout(event, shouldCache, afterCache) {
   const { request } = event;
-  const { pathname } = new URL(request.url);
+  const { pathname, search } = new URL(request.url);
   const isDocument = request.mode === 'navigate' || request.destination === 'document';
+  // Каждый сдвиг карты — новый адрес: отдельная копия на каждый забила бы память.
+  const keep = shouldCache && !(pathname === '/map' && search);
   return new Promise((resolve) => {
     let settled = false;
     const done = (value) => { if (!settled) { settled = true; resolve(value); } };
@@ -1355,7 +1357,7 @@ function navigateWithTimeout(event, shouldCache, afterCache) {
       done(cached);
     };
     const fromNetwork = (response) => {
-      if (shouldCache) cacheIfOk(request, response, afterCache);
+      if (keep) cacheIfOk(request, response, afterCache);
       done(response);
     };
 
@@ -1807,13 +1809,16 @@ function notLoadedDocument() {
  */
 const SOS_FALLBACK = { '/sos': '/emergency' };
 
+const ADDRESS_READ_BY_PAGE = ['/catalog', '/share', '/map'];
+
 function cachedCopy(request) {
   const { pathname, search } = new URL(request.url);
   // Каталог с фильтром в адресе (28.12): фильтр читает и считает сам телефон,
   // поэтому копия голого /catalog покажет ровно то, что просили. Так же
-  // /share: присланный текст читает из адреса сам телефон.
+  // /share: присланный текст читает из адреса сам телефон. И /map (02.01.2027):
+  // карта держит в адресе запрос, фильтр и место на карте (#5064).
   const plain = withoutAdTags(request.url);
-  const alt = SOS_FALLBACK[pathname] || (search && (pathname === '/catalog' || pathname === '/share') ? pathname : undefined)
+  const alt = SOS_FALLBACK[pathname] || (search && ADDRESS_READ_BY_PAGE.includes(pathname) ? pathname : undefined)
     // Пришли из поиска с меткой в адресе: страница та же, копия лежит без метки.
     || (plain !== request.url ? plain : undefined);
   return caches.match(request).then((hit) => {

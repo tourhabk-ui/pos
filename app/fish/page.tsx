@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import FishIndexAbout, { FishIndexFirstSection, FishIndexIntro, FishIndexSources, FishKingSalmonNote } from '@/components/fish/FishIndexAbout';
 import { FishToday } from '@/components/fish/FishToday';
+import { FishSpeciesNav } from '@/components/fish/FishSpeciesNav';
 import { FishFactChips } from '@/components/fish/FishFactChips';
 import { FishFormats } from '@/components/fish/FishFormats';
 import { FishChips } from '@/components/fish/FishChips';
@@ -14,7 +15,7 @@ import Link from 'next/link';
 import { Header } from '@/components/layout/Header';
 import { MaxPromoCard } from '@/components/shared/MaxPromoCard';
 import { FISH_SPECIES } from '@/lib/fish-species';
-import { defaultOgImages } from '@/lib/seo/og-image';
+import { topicOgImage, topicOgImages } from '@/lib/seo/og-image';
 import { FishingToursBlock } from '@/components/fish/FishingToursBlock';
 import { getFishingTours } from '@/lib/fish/fishing-tours';
 import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
@@ -44,7 +45,7 @@ export async function generateMetadata(): Promise<Metadata> {
     ],
     alternates: { canonical: 'https://vedarai.ru/fish' },
     openGraph: {
-      images: defaultOgImages(),
+      images: topicOgImages('fish'),
       title: FISH_PAGE_TITLE,
       description,
       url: 'https://vedarai.ru/fish',
@@ -56,6 +57,7 @@ export async function generateMetadata(): Promise<Metadata> {
       card: 'summary_large_image',
       title: FISH_PAGE_TITLE,
       description,
+      images: topicOgImages('fish').map((i) => i.url),
     },
   };
 }
@@ -71,7 +73,7 @@ export default async function FishIndexPage() {
   return (
     <>
       <Header />
-      <JsonLd data={fishArticleJsonLd(SITE, today)} />
+      <JsonLd data={fishArticleJsonLd(SITE, today, topicOgImage('fish').url)} />
       {/* Список видов (Сыщик 21.11, §4.2): короткие имена, как на карточках. */}
       <JsonLd data={{
         '@context': 'https://schema.org',
@@ -97,6 +99,7 @@ export default async function FishIndexPage() {
         <FishIndexIntro reviewedDate={today} />
 
         <FishToday />
+        <FishSpeciesNav />
         <FishFactChips tours={tours} />
         <FishFormats />
         <FishMonths />

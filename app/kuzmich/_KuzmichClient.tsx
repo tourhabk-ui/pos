@@ -34,6 +34,7 @@ import { TURN_STOPPED_TEXT, isAbortError } from '@/lib/kuzmich/turn-control';
 import { StopTurnButton, RetryTurnButton, TurnSteps } from '@/components/kuzmich/TurnControls';
 import { readChatAnswer } from '@/lib/kuzmich/turn-steps';
 import AnswerSources from '@/components/kuzmich/AnswerSources';
+import { splitLiveFooter } from '@/lib/kuzmich/live-source-line';
 import type { AnswerSource } from '@/lib/kuzmich/answer-sources';
 import { OfflineError, browserOffline, isOfflineFailure, offlineKuzmichReply } from '@/lib/kuzmich/offline-answer';
 import { askedOfflineCaption, waitingReply, waitingStrip, type AskedOffline } from '@/lib/kuzmich/offline-queue';
@@ -770,19 +771,21 @@ export default function KuzmichClient() {
 
                   {/* Текст */}
                   {msg.content && (
-                    <div className={`px-3.5 sm:px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap rounded-xl ${
+                    <div className={`px-3.5 sm:px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap break-words rounded-xl max-w-full ${
                       msg.role === 'user'
                         ? 'bg-[var(--accent)] text-white rounded-br-sm self-end'
                         : 'bg-[var(--bg-hover)] text-[var(--text-primary)] rounded-bl-sm'
                     }`}>
-                      {/* Ссылки — только в ответе Кузьмича (владелец 03.10). */}
-                      {msg.role === 'assistant' ? <ChatText text={msg.content} /> : msg.content}
+                      {/* Ссылки — только в ответе Кузьмича (владелец 03.10). Строка источника — в блоке под ответом. */}
+                      {msg.role === 'assistant' ? <ChatText text={splitLiveFooter(msg.content).body} /> : msg.content}
                     </div>
                   )}
                   {msg.role === 'user' && msg.askedOffline && (
                     <p className="self-end text-xs text-[var(--text-muted)]">{askedOfflineCaption(msg.askedOffline)}</p>
                   )}
-                  {msg.role === 'assistant' && <AnswerSources sources={msg.sources} />}
+                  {msg.role === 'assistant' && (
+                    <AnswerSources sources={msg.sources} line={msg.content ? splitLiveFooter(msg.content).footer : null} />
+                  )}
                   {msg.role === 'assistant' && msg.content && <SpeakButton text={msg.content} />}
 
                   {/* Карточки туров */}

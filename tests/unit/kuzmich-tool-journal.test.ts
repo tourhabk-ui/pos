@@ -23,7 +23,7 @@ vi.mock('@/lib/db-pool', () => ({ pool: { query: (...a: unknown[]) => query(...a
 vi.mock('@/lib/ai/rag-context', () => ({ buildRAGContext: vi.fn().mockResolvedValue('') }));
 vi.mock('@/lib/kuzmich/safety-review-log', () => ({ recordSafetyReview: vi.fn() }));
 
-import { aiChatAgentLoop, journalToolOutput } from '@/lib/kuzmich/core';
+import { aiChatAgentLoop, executeKuzmichTool, journalToolOutput } from '@/lib/kuzmich/core';
 import { guardSafetyClaims } from '@/lib/kuzmich/safety-claim-guard';
 import { dropUnsourcedPrices } from '@/lib/kuzmich/answer-quality';
 import type { ToolRun } from '@/lib/agents/eval/grounding';
@@ -143,5 +143,27 @@ describe('источник под ответом в журнале хода (#34
     expect(guardian?.producedData).toBe(true);
     expect(guardian?.source?.title).toMatch(/^Обстановка и безопасность места/);
     expect(guardian?.source?.href).toBe(`/places/${avacha.id}`);
+  });
+});
+
+describe('источник и время ответа — рядом с выводом, а не в нём (#5032)', () => {
+  it('страж приносит время лент предупреждений; модель служебного хвоста не видит', async () => {
+    const at = '2027-01-01T08:40:00.000Z';
+    query.mockImplementation((sql: string) => {
+      if (sql.includes('FROM safety_source_health')) return Promise.resolve({ rows: [{ source_key: 'mchs_rss', last_status: 'ok', last_run_at: at }] });
+      if (sql.includes('FROM places')) return Promise.resolve({ rows: [avacha] });
+      return Promise.resolve({ rows: [] });
+    });
+    const runs = await journalOfOneTurn();
+    const guardian = runs.find((r) => r.name === 'get_guardian_context');
+    expect(guardian?.live).toContainEqual(expect.objectContaining({ source: 'МЧС', verb: 'received', at }));
+    expect(guardian?.live).toContainEqual(expect.objectContaining({ source: 'Росгидромет', unavailable: true }));
+    expect(guardian!.output).not.toContain('vedar-live');
+    expect(JSON.stringify(waterfall.mock.calls)).not.toContain('vedar-live');
+  });
+
+  it('ИИ-агенту по MCP служебный хвост не уходит', async () => {
+    expect(await executeKuzmichTool('get_guardian_context', { place: 'Авачинский вулкан' }, { surface: 'mcp' })).not.toContain('vedar-live');
+    expect(await executeKuzmichTool('get_volcano_status', {}, { surface: 'mcp' })).not.toContain('vedar-live');
   });
 });
