@@ -31,7 +31,7 @@ export const SEAT_OPEN_SQL = `(s.status = 'expired' OR (s.status = 'pending' AND
  * Живые источники. `$1` — карточки партнёра (uuid[]), `$2` — даты (text[]),
  * `$3` — тур или NULL.
  */
-const SOURCES_SQL = `
+export const SOURCES_SQL = `
     SELECT 'booking'::text AS kind, b.id::text AS id, b.operator_tour_id AS tour_id, b.booking_date AS d,
            b.tourist_name::text AS name, (b.booking_status IN ('confirmed', 'pending_payment')) AS confirmed,
            b.lead_id, NULL::uuid AS seat_id, b.user_id, b.metadata, b.created_at::timestamptz AS created_at

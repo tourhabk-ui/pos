@@ -19,6 +19,11 @@ const { seen, query, partnerOrigins } = vi.hoisted(() => ({
   partnerOrigins: [] as Array<string | undefined>,
 }));
 
+/** Закрыл ли дату сам партнёр (#5013): по умолчанию — нет. */
+const partnerClosed = vi.hoisted(() => ({ hit: false as boolean | null }));
+vi.mock('@/lib/tours/closed-days', async (original) => ({
+  ...(await original<typeof import('@/lib/tours/closed-days')>()), hitsPartnerClosure: async () => partnerClosed.hit,
+}));
 vi.mock('@/lib/leads/create', () => ({
   createLead: async () => { seen.push(currentLeadEntry()); return 'lead-1'; },
   createLeadDetailed: async () => { seen.push(currentLeadEntry()); return { id: 'lead-1', created: true }; },

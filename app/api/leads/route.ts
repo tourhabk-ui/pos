@@ -1,3 +1,4 @@
+import { TourDateClosedError } from '@/lib/tours/closed-days';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { oneLine } from '@/lib/security/one-line';
@@ -232,22 +233,31 @@ export async function POST(req: NextRequest) {
 
   // Единый путь: скоринг → INSERT → уведомление админу
   const isSelf = isSelfVisit(req.headers.get('cookie'));
-  const created = await createLeadDetailed({
-    name, phone, comment, route_id, route_title, source_url,
-    pd_consent: buildConsentRecord(true, getTrustedClientIp(req.headers), widgetSlug ? 'widget' : 'web-form', pd_consent_purpose ?? 'operator'),
-    source_data: mcpHandoffId ? { ...(leadSourceData ?? {}), mcp_handoff_id: mcpHandoffId } : leadSourceData,
-    operator_id: operatorId,
-    // Свой заход (cookie владельца) — лид с пометкой, вне счёта спроса (1145).
-    is_self: isSelf,
-    // Суточный хэш визита в шаге воронки «заявка записана» (#4237), как у брони тура.
-    visitor: visitorFromHeaders(req.headers, getTrustedClientIp(req.headers)),
-    // Вошёл через MAX/Telegram — контакт подтверждён мессенджером при записи;
-    // гость и вход по почте — подтверждение кодом в боте, до него заявка только
-    // у администратора (1551).
-    contact_verify: session.messenger ?? 'required',
-    // Контакт не подтверждён — повтором чужой заявки не считается: телефон не секрет.
-    distinct: !session.messenger,
-  });
+  let created: Awaited<ReturnType<typeof createLeadDetailed>>;
+  try {
+    created = await createLeadDetailed({
+      name, phone, comment, route_id, route_title, source_url,
+      pd_consent: buildConsentRecord(true, getTrustedClientIp(req.headers), widgetSlug ? 'widget' : 'web-form', pd_consent_purpose ?? 'operator'),
+      source_data: mcpHandoffId ? { ...(leadSourceData ?? {}), mcp_handoff_id: mcpHandoffId } : leadSourceData,
+      operator_id: operatorId,
+      // Свой заход (cookie владельца) — лид с пометкой, вне счёта спроса (1145).
+      is_self: isSelf,
+      // Суточный хэш визита в шаге воронки «заявка записана» (#4237), как у брони тура.
+      visitor: visitorFromHeaders(req.headers, getTrustedClientIp(req.headers)),
+      // Вошёл через MAX/Telegram — контакт подтверждён мессенджером при записи;
+      // гость и вход по почте — подтверждение кодом в боте, до него заявка только
+      // у администратора (1551).
+      contact_verify: session.messenger ?? 'required',
+      // Контакт не подтверждён — повтором чужой заявки не считается: телефон не секрет.
+      distinct: !session.messenger,
+    });
+  } catch (err) {
+    // Дату тура закрыл партнёр (триггер 1678): заявки нет, причину туристу не называем.
+    if (err instanceof TourDateClosedError) {
+      return NextResponse.json({ success: false, error: 'Эта дата недоступна. Выберите другую дату.' }, { status: 422 });
+    }
+    throw err;
+  }
 
   if (!created) {
     return NextResponse.json({ success: false, error: 'Ошибка сервера. Попробуйте позже.' }, { status: 500 });

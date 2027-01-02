@@ -32,6 +32,7 @@ import { createPlannerCache, fetchAvailabilityForTour } from '@/lib/planner/data
 import { tourRequestPrefix } from '@/lib/requests/tour-date-question';
 import { isRealDate, kamchatkaToday } from '@/lib/seat-requests/core';
 import { tourKeepsSchedule } from '@/lib/seat-requests/service';
+import { hitsPartnerClosure, TourDateClosedError } from '@/lib/tours/closed-days';
 import { isClosedByPlatform } from '@/lib/tours/date-closure';
 import { tourOpenByLinkSql } from '@/lib/tours/public-visibility';
 import { dateInWindow, outOfSeasonText, requestWindow, type WindowInput } from '@/lib/tours/request-window';
@@ -125,6 +126,11 @@ async function dateNotes(tour: TourRow, date: string, participants: number, toda
   const tourId = Number(tour.id);
   const park = await checkBookingPark(tour.id, date, today);
   if (park.closed) return refuse({ state: 'route_closed', why: park.closed });
+  // Раньше мест и расписания: тур без календаря и группа больше мест иначе
+  // прошли бы заявкой на день, который партнёр закрыл (#5013).
+  const closed = await hitsPartnerClosure(tour.id, date);
+  if (closed === null) return refuse({ state: 'unknown' });
+  if (closed) return refuse({ state: 'no_seats', remaining: 0 });
 
   let slot: Awaited<ReturnType<typeof fetchAvailabilityForTour>>[number] | undefined;
   try {
@@ -215,26 +221,32 @@ export async function sendTourRequest(input: TourRequestInput): Promise<TourRequ
       return sent(prior.id, false);
     }
   }
-  const saved = await createLeadDetailed({
-    name: input.name,
-    phone: input.phone,
-    comment,
-    route_title: tour.title,
-    operator_id: tour.operator_id ?? undefined,
-    source_url: input.sourceUrl,
-    source_data: {
-      source: 'tour_page', form: 'tour-request',
-      ...(input.formKey ? { form_key: input.formKey, form_fp: input.formFp ?? null } : {}),
-      tour_id: tour.id, participants: input.participants,
-      ...(input.date === null ? {} : { date: input.date }),
-      ...(dated?.source ?? {}),
-    },
-    pd_consent: input.consent,
-    is_self: input.isSelf === true,
-    visitor: input.visitor ?? null,
-    contact_verify: input.verifiedVia ?? 'required',
-    distinct: !input.verifiedVia,
-  });
+  let saved: Awaited<ReturnType<typeof createLeadDetailed>>;
+  try {
+    saved = await createLeadDetailed({
+      name: input.name,
+      phone: input.phone,
+      comment,
+      route_title: tour.title,
+      operator_id: tour.operator_id ?? undefined,
+      source_url: input.sourceUrl,
+      source_data: {
+        source: 'tour_page', form: 'tour-request',
+        ...(input.formKey ? { form_key: input.formKey, form_fp: input.formFp ?? null } : {}),
+        tour_id: tour.id, participants: input.participants,
+        ...(input.date === null ? {} : { date: input.date }),
+        ...(dated?.source ?? {}),
+      },
+      pd_consent: input.consent,
+      is_self: input.isSelf === true,
+      visitor: input.visitor ?? null,
+      contact_verify: input.verifiedVia ?? 'required',
+      distinct: !input.verifiedVia,
+    });
+  } catch (err) {
+    if (err instanceof TourDateClosedError) return { state: 'no_seats', remaining: 0 };
+    throw err;
+  }
   if (saved) return sent(saved.id, saved.created);
   if (input.formKey) {
     const again = await findLeadByFormKey(input.formKey);

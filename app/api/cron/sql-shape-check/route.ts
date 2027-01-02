@@ -205,6 +205,30 @@ export const SHAPES: ShapeEntry[] = [
       SELECT 1 FROM operator_applications WHERE partner_id = $1::uuid AND status = 'pending'
     )`,
   },
+  {
+    name: 'календарь занятости: закрытие дат тура',
+    source: 'lib/tours/closures/service.ts',
+    sql: `
+  WITH want AS (
+    SELECT t.id AS tour_id, d.d AS date FROM unnest($2::bigint[]) AS t(id) CROSS JOIN unnest($3::text[]::date[]) AS d(d)
+  ), vedar AS (
+    SELECT ta.operator_tour_id AS tour_id, ta.date FROM tour_availability ta JOIN want w ON w.tour_id = ta.operator_tour_id AND w.date = ta.date
+     WHERE ta.deleted_at IS NULL AND ta.is_cancelled IS TRUE AND ta.closed_by = 'platform'
+  ), written AS (
+    INSERT INTO tour_availability AS ta (operator_tour_id, date, available_slots, is_cancelled, cancellation_reason)
+    SELECT w.tour_id, w.date, 0, TRUE, $4::text FROM want w
+    ON CONFLICT (operator_tour_id, date) DO UPDATE
+       SET is_cancelled = TRUE, cancellation_reason = EXCLUDED.cancellation_reason, deleted_at = NULL, updated_at = NOW(),
+           -- Снятая строка возвращается закрытой без прежних мест: открытие потом их не воскресит.
+           available_slots = CASE WHEN ta.deleted_at IS NULL THEN ta.available_slots ELSE COALESCE(ta.booked_slots, 0) END
+     WHERE ta.deleted_at IS NOT NULL OR ta.is_cancelled IS NOT TRUE
+    RETURNING ta.operator_tour_id AS tour_id, ta.date
+  )
+  INSERT INTO tour_closure_days (closure_id, tour_id, date, wrote)
+  SELECT $1::uuid, w.tour_id, w.date, EXISTS (SELECT 1 FROM written x WHERE x.tour_id = w.tour_id AND x.date = w.date)
+    FROM want w
+   WHERE NOT EXISTS (SELECT 1 FROM vedar v WHERE v.tour_id = w.tour_id AND v.date = w.date)`,
+  },
 ];
 
 export interface ShapeResult {

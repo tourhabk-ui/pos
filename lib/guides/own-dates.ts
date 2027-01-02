@@ -6,12 +6,10 @@
  * дальше горизонта не открываются, вне сезона тура — тоже, закрытая дата
  * открывается снова. Цену на дату гид не ставит: цена тура одна, из карточки.
  *
- * Закрыть дату — общее `closeTourDates` (lib/tours/availability-close), то
- * же, что у календаря оператора: брони на эту дату это не отменяет.
+ * Закрывает даты календарь занятости (lib/tours/closures, #5013): он
+ * показывает заявки на эти дни и хранит, что закрыл.
  */
 import { openTourDates, type CompanyDoor, type OpenDatesResult } from '@/lib/tours/availability-open';
-import { closeTourDates, type CloseDatesResult } from '@/lib/tours/availability-close';
-import { pool } from '@/lib/db-pool';
 
 export async function openGuideTourDates(input: {
   /** `partners.id` карточки гида — владелец тура. */
@@ -38,18 +36,4 @@ export async function openGuideTourDates(input: {
     today: input.today,
     enforceSeason: true,
   });
-}
-
-/** Причина закрытия, которую видит календарь: кто закрыл. */
-export const GUIDE_CLOSE_REASON = 'Закрыто гидом';
-/** То же — когда дату закрыл оператор из чата («Календарь», 02.11). */
-export const OPERATOR_CLOSE_REASON = 'Закрыто оператором';
-
-export async function closeGuideTourDates(input: {
-  partnerId: string;
-  tourId: string;
-  dates: string[];
-  reason?: string;
-}): Promise<CloseDatesResult> {
-  return closeTourDates(pool, { operatorId: input.partnerId, tourId: input.tourId, dates: input.dates, reason: input.reason ?? GUIDE_CLOSE_REASON });
 }

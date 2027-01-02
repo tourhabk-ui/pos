@@ -29,7 +29,7 @@ const OWN_RULE: Record<string, string> = {
   me: 'отвечает «кто я» и меняет только свою cookie по подписи мессенджера; тело берёт лишь как JSON (bodyAllowed)',
 };
 
-const posts = readdirSync(DIR).filter((d) => {
+const posts = (readdirSync(DIR, { recursive: true }) as string[]).filter((d) => {
   const f = join(DIR, d, 'route.ts');
   return existsSync(f) && /export (async )?function POST|export const POST/.test(readFileSync(f, 'utf8'));
 }).sort();
@@ -38,7 +38,9 @@ const cookie = `${MINIAPP_SESSION_COOKIE}=${issueMiniappSession({ platform: 'max
 /** Тело, которое каждая дверь считает настоящим действием. */
 const BODY: Record<string, unknown> = {
   voucher: { ref: '101', action: 'send_to_chat' },
-  partner: { role: 'guide', action: 'toggle_day', date: '2099-07-05' },
+  partner: { role: 'stay', action: 'toggle_day', date: '2099-07-05', resource: '33333333-3333-4333-8333-333333333333' },
+  'partner/calendar': { role: 'operator', action: 'reopen', id: '33333333-3333-4333-8333-333333333333' },
+  'partner/reschedule': { action: 'cancel', offer: '33333333-3333-4333-8333-333333333333' },
 };
 const HOST = { host: 'vedarai.ru' };
 const FOREIGN: Record<string, Record<string, string>> = {

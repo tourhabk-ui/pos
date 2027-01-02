@@ -19,7 +19,6 @@ import { MINIAPP_USER_SQL } from '@/lib/miniapp/my-trip';
 import type { MiniappPlatform } from '@/lib/miniapp/init-data';
 import { kamchatkaDate, isRealDate } from '@/lib/analytics/kamchatka-day';
 import { loadPartnerDepartures, type Db } from '@/lib/requests/reschedule/sources';
-import { closeTourDates } from '@/lib/tours/availability-close';
 import { setObjectBusy } from '@/lib/stay/busy-flow';
 import { setOperatorMark, loadCalendarCars } from '@/lib/rental/car-calendar-store';
 import { holdsRoomSql } from '@/lib/stay/availability';
@@ -277,7 +276,7 @@ async function tourDays(q: Query, tourIds: string[], from: string, to: string): 
   return days;
 }
 
-async function guideAssignments(q: Query, guideIds: string[], from: string, to: string): Promise<Set<string>> {
+export async function guideAssignments(q: Query, guideIds: string[], from: string, to: string): Promise<Set<string>> {
   const out = new Set<string>();
   if (guideIds.length === 0) return out;
   const { rows } = await q<{ d: string }>(
@@ -513,9 +512,9 @@ export async function readPartnerView(
 // ─── Запись ────────────────────────────────────────────────────────────────
 
 export type WriteInput =
-  | { role: 'guide' | 'operator'; action: 'toggle_day'; date: string; resource?: string | null }
-  /** P1c, блок 4: «Нет мест → закрыть эту дату» — только закрыть, никогда не открыть (повтор безопасен). */
-  | { role: 'guide' | 'operator' | 'stay'; action: 'close_date'; date: string; resource: string }
+  /** P1c, блок 4: «Нет мест → закрыть эту дату» — только закрыть, никогда не открыть (повтор безопасен).
+   * Даты туров здесь не закрываются: их закрывает календарь занятости, показав заявки (#5013, lib/miniapp/closures). */
+  | { role: 'stay'; action: 'close_date'; date: string; resource: string }
   | { role: 'stay'; action: 'toggle_day'; date: string; resource: string }
   | { role: 'carrier'; action: 'toggle_rental'; date: string; resource: string }
   | { role: 'carrier'; action: 'toggle_vehicle'; resource: string };
@@ -529,19 +528,9 @@ export function parseWrite(body: unknown): WriteInput | null {
   const b = body as Record<string, unknown>;
   if (!isPartnerRole(b.role)) return null;
   const resource = typeof b.resource === 'string' ? b.resource : null;
-  if (b.action === 'close_date' && (b.role === 'guide' || b.role === 'operator' || b.role === 'stay')) {
-    if (!isDay(b.date) || !resource) return null;
-    if (b.role === 'stay' ? !UUID_RE.test(resource) : !/^\d{1,18}$/.test(resource)) return null;
-    return { role: b.role, action: 'close_date', date: b.date, resource };
-  }
-  if (b.action === 'toggle_day' && (b.role === 'guide' || b.role === 'operator' || b.role === 'stay')) {
-    if (!isDay(b.date)) return null;
-    if (b.role === 'stay') {
-      if (!resource || !UUID_RE.test(resource)) return null;
-      return { role: 'stay', action: 'toggle_day', date: b.date, resource };
-    }
-    if (resource !== null && !/^\d{1,18}$/.test(resource)) return null;
-    return { role: b.role, action: 'toggle_day', date: b.date, resource };
+  if (b.role === 'stay' && (b.action === 'close_date' || b.action === 'toggle_day')) {
+    if (!isDay(b.date) || !resource || !UUID_RE.test(resource)) return null;
+    return { role: 'stay', action: b.action, date: b.date, resource };
   }
   if (b.role === 'carrier' && b.action === 'toggle_rental') {
     if (!isDay(b.date) || !resource || !UUID_RE.test(resource)) return null;
@@ -552,67 +541,6 @@ export function parseWrite(body: unknown): WriteInput | null {
     return { role: 'carrier', action: 'toggle_vehicle', resource };
   }
   return null;
-}
-
-async function toggleTourDay(q: Query, tours: Array<TourRow & { owner: string }>, date: string, reason: string): Promise<WriteOutcome> {
-  if (tours.length === 0) return { outcome: 'not_partner' };
-  const ids = tours.map((t) => t.id);
-  const { rows } = await q<{ tour: string; closed: boolean; platform: boolean }>(
-    'SELECT ta.operator_tour_id::text AS tour, (ta.is_cancelled IS TRUE) AS closed,' +
-    "       (ta.is_cancelled IS TRUE AND ta.closed_by = 'platform') AS platform" +
-    '  FROM tour_availability ta WHERE ta.operator_tour_id = ANY($1::bigint[]) AND ta.date = $2::date AND ta.deleted_at IS NULL',
-    [ids, date],
-  );
-  const closedTours = new Set(rows.filter((r) => r.closed).map((r) => r.tour));
-  const allClosed = ids.every((id) => closedTours.has(id));
-  if (!allClosed) {
-    // Дату, закрытую Ведаром, не трогаем: повторное закрытие стёрло бы closed_by,
-    // и следующий тап открыл бы её (Bugbot, PR #4458).
-    const platform = new Set(rows.filter((r) => r.platform).map((r) => r.tour));
-    for (const t of tours) {
-      if (platform.has(t.id)) continue;
-      const r = await closeTourDates({ query: <T,>(sql: string, p?: unknown[]) => q<T>(sql, p) } as never, {
-        operatorId: t.owner, tourId: t.id, dates: [date], reason,
-      });
-      if (!r.ok) return { outcome: r.reason === 'tour_not_found' ? 'not_partner' : 'failed' };
-    }
-    return { outcome: 'saved', state: 'closed' };
-  }
-  // Дни, закрытые Ведаром, остаются закрытыми; свои закрытия владелец снимает (Bugbot, PR #4458).
-  const platform = new Set(rows.filter((r) => r.platform).map((r) => r.tour));
-  const reopen = ids.filter((id) => !platform.has(id));
-  if (reopen.length === 0) return { outcome: 'locked' };
-  await reopenTourDay(q, reopen, date);
-  return { outcome: 'saved', state: platform.size > 0 ? 'closed' : 'open' };
-}
-
-/**
- * Открыть снова закрытый день у туров владельца. Как DELETE
- * /api/operator/calendar/block: дата с местами открывается, пустая от
- * блокировки удаляется.
- */
-export async function reopenTourDay(q: Query, reopen: string[], date: string): Promise<void> {
-  await q(
-    'UPDATE tour_availability SET is_cancelled = false, cancellation_reason = NULL, company_opened_via = \'miniapp\', updated_at = NOW()' +
-    ' WHERE operator_tour_id = ANY($1::bigint[]) AND date = $2::date AND available_slots > 0 AND deleted_at IS NULL',
-    [reopen, date],
-  );
-  await q(
-    'DELETE FROM tour_availability WHERE operator_tour_id = ANY($1::bigint[]) AND date = $2::date' +
-    ' AND available_slots = 0 AND COALESCE(is_cancelled, FALSE)',
-    [reopen, date],
-  );
-}
-
-async function toursWithOwner(q: Query, cardIds: string[], only: string | null): Promise<Array<TourRow & { owner: string }>> {
-  if (cardIds.length === 0) return [];
-  const { rows } = await q<TourRow & { owner: string }>(
-    'SELECT t.id::text AS id, t.title, t.operator_id::text AS owner FROM operator_tours t' +
-    ' WHERE t.operator_id = ANY($1::uuid[]) AND t.deleted_at IS NULL' +
-    ' AND ($2::bigint IS NULL OR t.id = $2::bigint) ORDER BY t.id',
-    [cardIds, only],
-  );
-  return rows;
 }
 
 export async function writePartner(
@@ -637,49 +565,22 @@ export async function writePartner(
     const ids = cards.map((c) => c.id);
 
     if (input.action === 'close_date') {
-      if (input.role === 'stay') {
-        const own = await q<{ partner_id: string }>(
-          'SELECT a.partner_id::text AS partner_id FROM accommodations a WHERE a.id = $1::uuid AND a.partner_id = ANY($2::uuid[])',
-          [input.resource, ids],
-        );
-        const partnerId = own.rows[0]?.partner_id;
-        if (!partnerId) return { outcome: 'not_partner' };
-        const booked = await count(q,
-          'SELECT COUNT(*)::int AS n FROM accommodation_bookings b' +
-          " WHERE b.accommodation_id = $1::uuid AND " + holdsRoomSql('b') +
-          ' AND b.check_in_date <= $2::date AND b.check_out_date > $2::date',
-          [input.resource, input.date]);
-        if (booked > 0) return { outcome: 'locked' };
-        const r = await setObjectBusy({ partnerId, accommodationId: input.resource, from: input.date, to: input.date, action: 'block', via: 'max' });
-        if (r.outcome === 'not_yours') return { outcome: 'not_partner' };
-        if (r.outcome === 'db_error') return { outcome: 'failed' };
-        return { outcome: 'saved', state: 'busy' };
-      }
-      // Тур должен принадлежать карточке этого человека — чужой тур не закрывается (IDOR).
-      const tours = await toursWithOwner(q, ids, input.resource);
-      const t = tours.find((x) => x.id === input.resource);
-      if (!t) return { outcome: 'not_partner' };
-      // Дату, закрытую Ведаром, не переписываем: правка стёрла бы closed_by,
-      // и следующий тап по календарю открыл бы её (Bugbot, #4458 и #4460).
-      const pl = await q<{ platform: boolean }>(
-        "SELECT (ta.is_cancelled IS TRUE AND ta.closed_by = 'platform') AS platform" +
-        ' FROM tour_availability ta WHERE ta.operator_tour_id = $1::bigint AND ta.date = $2::date AND ta.deleted_at IS NULL',
-        [t.id, input.date],
+      const own = await q<{ partner_id: string }>(
+        'SELECT a.partner_id::text AS partner_id FROM accommodations a WHERE a.id = $1::uuid AND a.partner_id = ANY($2::uuid[])',
+        [input.resource, ids],
       );
-      if (pl.rows.some((x) => x.platform === true)) return { outcome: 'saved', state: 'closed' };
-      const r = await closeTourDates({ query: <T,>(sql: string, p?: unknown[]) => q<T>(sql, p) } as never, {
-        operatorId: t.owner, tourId: t.id, dates: [input.date], reason: 'Нет мест',
-      });
-      if (!r.ok) return { outcome: r.reason === 'tour_not_found' ? 'not_partner' : 'failed' };
-      return { outcome: 'saved', state: 'closed' };
-    }
-
-    if (input.role === 'guide' || input.role === 'operator') {
-      // Гид: 1 тап закрывает день сразу по всем своим турам. Оператор: по выбранному туру или по всем.
-      const only = input.role === 'operator' ? input.resource ?? null : null;
-      const tours = await toursWithOwner(q, ids, only);
-      if (only && tours.length === 0) return { outcome: 'not_partner' };
-      return await toggleTourDay(q, tours, input.date, input.role === 'guide' ? 'Закрыто гидом' : 'Заблокировано оператором');
+      const partnerId = own.rows[0]?.partner_id;
+      if (!partnerId) return { outcome: 'not_partner' };
+      const booked = await count(q,
+        'SELECT COUNT(*)::int AS n FROM accommodation_bookings b' +
+        " WHERE b.accommodation_id = $1::uuid AND " + holdsRoomSql('b') +
+        ' AND b.check_in_date <= $2::date AND b.check_out_date > $2::date',
+        [input.resource, input.date]);
+      if (booked > 0) return { outcome: 'locked' };
+      const r = await setObjectBusy({ partnerId, accommodationId: input.resource, from: input.date, to: input.date, action: 'block', via: 'max' });
+      if (r.outcome === 'not_yours') return { outcome: 'not_partner' };
+      if (r.outcome === 'db_error') return { outcome: 'failed' };
+      return { outcome: 'saved', state: 'busy' };
     }
 
     if (input.role === 'stay') {

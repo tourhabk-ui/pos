@@ -23,6 +23,11 @@ const { createLeadMock, query, seatRequestMock, sendPdAlertMock, partnerNotifyMo
   avail: { remaining: 10, keepsSchedule: true, nearest: null as null | Array<{ date: string; remaining: number; priceOverride: null; vedarSeats?: boolean }> },
 }));
 
+/** Закрыл ли дату сам партнёр (#5013): по умолчанию — нет. */
+const partnerClosed = vi.hoisted(() => ({ hit: false as boolean | null }));
+vi.mock('@/lib/tours/closed-days', async (original) => ({
+  ...(await original<typeof import('@/lib/tours/closed-days')>()), hitsPartnerClosure: async () => partnerClosed.hit,
+}));
 vi.mock('@/lib/leads/create', () => ({
   createLead: (p: Record<string, unknown>) => createLeadMock(p),
   createLeadDetailed: async (p: Record<string, unknown>) => { const id = await createLeadMock(p); return id ? { id, created: true } : null; },
@@ -182,6 +187,18 @@ describe('дата, которую закрыл Ведар, — заявка о�
     expect(createLeadMock).not.toHaveBeenCalled();
     expect(r.content[0]!.text).toMatch(/нет свободных мест — заявка не создана/);
     expect(r.content[0]!.text).not.toMatch(/закрыл Ведар/);
+  });
+
+  it('дату закрыл сам партнёр (#5013) — заявки нет и у тура без календаря; причина не названа; не прочиталось — тоже отказ', async () => {
+    partnerClosed.hit = true;
+    const r = await call(BASE);
+    expect(createLeadMock).not.toHaveBeenCalled();
+    expect(r.content[0]!.text).toMatch(/дата недоступна/);
+    expect(r.content[0]!.text).not.toMatch(/закрыл Ведар|Не работаю|Погода|Нет мест/);
+    partnerClosed.hit = null;
+    expect((await call(BASE)).content[0]!.text).toMatch(/Не удалось проверить дату/);
+    expect(createLeadMock).not.toHaveBeenCalled();
+    partnerClosed.hit = false;
   });
 
   it('кто закрыл, не прочиталось — «закрыл Ведар» не утверждается: прежний отказ, заявки нет', async () => {

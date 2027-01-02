@@ -24,6 +24,11 @@ const { createLeadMock, query, seatRequestMock, sendPdAlertMock, partnerNotifyMo
   avail: { remaining: 10, keepsSchedule: true },
 }));
 
+/** Закрыл ли дату сам партнёр (#5013): по умолчанию — нет. */
+const partnerClosed = vi.hoisted(() => ({ hit: false as boolean | null }));
+vi.mock('@/lib/tours/closed-days', async (original) => ({
+  ...(await original<typeof import('@/lib/tours/closed-days')>()), hitsPartnerClosure: async () => partnerClosed.hit,
+}));
 vi.mock('@/lib/leads/create', () => ({
   createLead: (p: Record<string, unknown>) => createLeadMock(p),
   createLeadDetailed: async (p: Record<string, unknown>) => { const id = await createLeadMock(p); return id ? { id, created: true } : null; },

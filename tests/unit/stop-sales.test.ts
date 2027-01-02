@@ -17,6 +17,8 @@ const base = { partnerId: OP, userId: null, via: 'telegram' as const, dialog: tr
 
 function db(days: Array<{ d: string; taken: number }>, updated: string[] = []) {
   h.query.mockImplementation(async (sql: string) => {
+    if (/SELECT x\.d::text/.test(sql)) return { rows: updated.map((d) => ({ d })) };
+    if (/WITH d AS[\s\S]*opened AS/.test(sql)) return { rows: [{ n: updated.length }] };
     if (/UPDATE tour_availability/.test(sql)) return { rows: updated.map((d) => ({ d })) };
     if (/FROM operator_tours t\s+WHERE t.id/.test(sql)) return { rows: [{ id: '77', title: 'Бухта' }] };
     if (/CROSS JOIN LATERAL/.test(sql)) return { rows: days };
@@ -43,7 +45,7 @@ describe('стоп-продажи', () => {
     db([{ d: '2026-11-03', taken: 0 }, { d: '2026-11-04', taken: 2 }]);
     const r = (await stopSalesPress({ ...base, payload: 'ss:a:77:7' }))!;
     expect(r.text).toMatch(/Закроются 1 дат: 03\.11/);
-    expect(r.text).toMatch(/с бронями остаются открытыми: 04\.11/);
+    expect(r.text).toMatch(/с бронями и заявками остаются открытыми: 04\.11/);
     expect(r.rows[0]![0]!.payload).toBe('ss:y:77:7.sig');
     expect(sqls().some((s) => /UPDATE|INSERT/.test(s))).toBe(false);
   });
@@ -78,8 +80,8 @@ describe('стоп-продажи', () => {
     expect(ask.text).toMatch(/откроются 2 дат/);
     const r = (await stopSalesPress({ ...base, payload: 'ss:v:77' }))!;
     expect(r.text).toMatch(/снята: снова открыто 2 дат/);
-    const upd = h.query.mock.calls.find((c) => /UPDATE tour_availability/.test(String(c[0])))!;
-    expect(upd[0]).toMatch(/cancellation_reason = \$3/);
+    const upd = h.query.mock.calls.find((c) => /opened AS/.test(String(c[0])))!;
+    expect(upd[1]).toEqual([['77', '77'], ['2026-11-03', '2026-11-05'], STOP_REASON, 'chat']);
     expect(sqls().some((s) => /INSERT INTO tour_stop_sales[\s\S]*'open'/.test(s))).toBe(true);
   });
 });

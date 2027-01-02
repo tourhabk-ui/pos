@@ -120,6 +120,11 @@ export const DRAFT_SQL = `
 
 /** Причина, когда предупреждения Ведара на эти дни нет: сказать о предупреждении было бы неправдой. */
 export const REASON_WITHOUT_WARNING = 'погодные условия, по решению организатора';
+/** Партнёр закрыл день не из-за погоды (#5013): погоду туристу не называем, его собственную причину — тоже. */
+export const REASON_CLOSED = 'в этот день выезд не проводится, по решению организатора';
+const CLOSED_NOT_WEATHER_SQL = `
+  SELECT bool_and(c.reason <> 'weather') AS other FROM tour_closure_days cd JOIN tour_closures c ON c.id = cd.closure_id
+   WHERE cd.tour_id = $1::bigint AND cd.date = $2::date AND cd.released_at IS NULL AND c.status = 'applied'`;
 
 export type StartOutcome =
   | { outcome: 'ok'; offer: Offer; check: DepartureCheck }
@@ -139,7 +144,8 @@ export async function startOffer(
   if (sources.length === 0) return { outcome: 'no_sources' };
   const days = tourDurationDays(tourDurationOf(tour));
   const check = (await checkTourDepartures(input.tourId, [input.date], days, { now: () => now.getTime() })).get(input.date)!;
-  const reason = input.reason?.trim() || (check.warnings[0] ? warningReason(check.warnings[0]) : REASON_WITHOUT_WARNING);
+  const { rows: [held] } = await db.query<{ other: boolean | null }>(CLOSED_NOT_WEATHER_SQL, [input.tourId, input.date]);
+  const reason = input.reason?.trim() || (held?.other ? REASON_CLOSED : check.warnings[0] ? warningReason(check.warnings[0]) : REASON_WITHOUT_WARNING);
   const { rows: [r] } = await db.query<{ id: string }>(DRAFT_SQL, [
     tour.partner_id, input.tourId, input.date, only?.kind ?? null, only?.id ?? null, reason, JSON.stringify(check), actor.via, actor.userId,
   ]);

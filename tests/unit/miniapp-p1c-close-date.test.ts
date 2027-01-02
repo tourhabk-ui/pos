@@ -1,22 +1,19 @@
 /**
  * P1c, блок 4: «Нет мест → закрыть эту дату» в кабинетах ролей /m.
- * close_date только закрывает (повтор не открывает), чужой ресурс — not_partner,
+ * close_date — только жильё и только закрывает, чужой ресурс — not_partner,
  * день жилья с бронью не трогается; список ждущих заявок без ПД и без числа людей.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
 
 vi.mock('@/lib/stay/busy-flow', () => ({ setObjectBusy: vi.fn(async () => ({ outcome: 'saved', name: 'Дом' })) }));
 vi.mock('@/lib/rental/car-calendar-store', () => ({
   setOperatorMark: vi.fn(async () => 'saved'),
   loadCalendarCars: vi.fn(async () => ({ outcome: 'ok', cars: [] })),
 }));
-vi.mock('@/lib/tours/availability-close', () => ({ closeTourDates: vi.fn(async () => ({ ok: true, closed: 1 })) }));
 
 import { parseWrite, readPartnerView, writePartner } from '@/lib/miniapp/partner';
 import { issueMiniappSession, MINIAPP_SESSION_COOKIE } from '@/lib/miniapp/session';
 import { setObjectBusy } from '@/lib/stay/busy-flow';
-import { closeTourDates } from '@/lib/tours/availability-close';
 
 const SECRET = 'x'.repeat(48);
 const env = { ...process.env, JWT_SECRET: SECRET } as NodeJS.ProcessEnv;
@@ -43,13 +40,13 @@ function fakeQuery(handler: (sql: string, params: unknown[]) => unknown[]) {
 beforeEach(() => { vi.clearAllMocks(); });
 
 describe('P1c блок 4: разбор close_date', () => {
-  it('принимает тур числом и объект UUID, отбрасывает мусор и чужие роли', () => {
-    expect(parseWrite({ role: 'operator', action: 'close_date', date: '2027-07-05', resource: '42' })).toEqual({ role: 'operator', action: 'close_date', date: '2027-07-05', resource: '42' });
-    expect(parseWrite({ role: 'guide', action: 'close_date', date: '2027-07-05', resource: '42' })).toMatchObject({ role: 'guide' });
+  it('принимает объект жилья UUID; дату тура, мусор и чужие роли отбрасывает', () => {
+    // Дату тура закрывает календарь занятости: сначала показ заявок (#5013).
+    expect(parseWrite({ role: 'operator', action: 'close_date', date: '2027-07-05', resource: '42' })).toBeNull();
+    expect(parseWrite({ role: 'guide', action: 'close_date', date: '2027-07-05', resource: '42' })).toBeNull();
     expect(parseWrite({ role: 'stay', action: 'close_date', date: '2027-07-05', resource: ACC })).toMatchObject({ role: 'stay' });
-    expect(parseWrite({ role: 'operator', action: 'close_date', date: '2027-07-05' })).toBeNull();
-    expect(parseWrite({ role: 'operator', action: 'close_date', date: '2027-02-30', resource: '42' })).toBeNull();
-    expect(parseWrite({ role: 'operator', action: 'close_date', date: '2027-07-05', resource: "1;DROP" })).toBeNull();
+    expect(parseWrite({ role: 'stay', action: 'close_date', date: '2027-07-05' })).toBeNull();
+    expect(parseWrite({ role: 'stay', action: 'close_date', date: '2027-02-30', resource: ACC })).toBeNull();
     expect(parseWrite({ role: 'stay', action: 'close_date', date: '2027-07-05', resource: '42' })).toBeNull();
     expect(parseWrite({ role: 'carrier', action: 'close_date', date: '2027-07-05', resource: ACC })).toBeNull();
   });
@@ -60,36 +57,14 @@ describe('P1c блок 4: закрытие даты', () => {
 
   it('без сессии — guest, ничего не пишется', async () => {
     const { q } = fakeQuery(() => []);
-    const r = await writePartner(new Headers(), { role: 'operator', action: 'close_date', date: '2027-07-05', resource: '42' }, { query: q, now: NOW, env });
+    const r = await writePartner(new Headers(), { role: 'stay', action: 'close_date', date: '2027-07-05', resource: ACC }, { query: q, now: NOW, env });
     expect(r.outcome).toBe('guest');
-    expect(closeTourDates).not.toHaveBeenCalled();
-  });
-
-  it('свой тур — дата закрывается через closeTourDates, повтор тоже только закрывает', async () => {
-    const { q } = fakeQuery((sql) => {
-      const c = cards('operator', OP)(sql);
-      if (c.length) return c;
-      if (sql.includes('FROM operator_tours t')) return [{ id: '42', title: 'Тур', owner: OP }];
-      return [];
-    });
-    for (let i = 0; i < 2; i++) {
-      const r = await writePartner(cookie(), { role: 'operator', action: 'close_date', date: '2027-07-05', resource: '42' }, { query: q, now: NOW, env });
-      expect(r).toEqual({ outcome: 'saved', state: 'closed' });
-    }
-    expect(closeTourDates).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(closeTourDates).mock.calls[0]![1]).toMatchObject({ operatorId: OP, tourId: '42', dates: ['2027-07-05'] });
-  });
-
-  it('IDOR: чужой тур — not_partner, closeTourDates не зовётся', async () => {
-    const { q } = fakeQuery((sql) => cards('operator', OP)(sql));
-    const r = await writePartner(cookie(), { role: 'operator', action: 'close_date', date: '2027-07-05', resource: '99' }, { query: q, now: NOW, env });
-    expect(r.outcome).toBe('not_partner');
-    expect(closeTourDates).not.toHaveBeenCalled();
+    expect(setObjectBusy).not.toHaveBeenCalled();
   });
 
   it('прошедшая дата — past', async () => {
     const { q } = fakeQuery(() => []);
-    const r = await writePartner(cookie(), { role: 'operator', action: 'close_date', date: '2026-12-01', resource: '42' }, { query: q, now: NOW, env });
+    const r = await writePartner(cookie(), { role: 'stay', action: 'close_date', date: '2026-12-01', resource: ACC }, { query: q, now: NOW, env });
     expect(r.outcome).toBe('past');
   });
 
@@ -130,14 +105,5 @@ describe('P1c блок 4: ждущие заявки на экране роли',
       { id: 's:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', resource: '42', title: 'Тур', date: '2027-07-05', closed: false },
     ]);
     expect(JSON.stringify(v)).not.toMatch(/participants|phone|tourist_name|guests/);
-  });
-
-  it('экран: «Нет мест» предлагает «Закрыть эту дату в календаре» у гида, оператора и жилья', () => {
-    const src = readFileSync('components/miniapp/app/partner-roles.tsx', 'utf-8');
-    expect(src).toContain('data-no-seats');
-    expect(src).toContain('Закрыть эту дату в календаре');
-    expect(src).toContain("action: 'close_date'");
-    expect((src.match(/<WaitingRequests /g) ?? []).length).toBe(3);
-    expect(src).not.toMatch(/catch\s*\{\s*\}/);
   });
 });

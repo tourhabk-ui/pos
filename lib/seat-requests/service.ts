@@ -57,7 +57,7 @@ import {
 import { notifyTeam } from '@/lib/operators/team-notify';
 import { recordJournalEventQuietly, type ActorKind, type EventKind } from '@/lib/crm/events';
 import { tourDurationDays } from '@/lib/bookings/duration';
-import { loadClosedDays, tripEnd, tripHitsClosed } from '@/lib/tours/closed-days';
+import { isPartnerClosedError, loadClosedDays, tripEnd, tripHitsClosed } from '@/lib/tours/closed-days';
 
 const SEAT_STATUS_WORD: Record<SeatRequestStatus, string> = {
   pending: 'ждёт ответа', confirmed: 'места есть', declined: 'мест нет',
@@ -358,6 +358,8 @@ export async function createSeatRequest(input: CreateSeatRequestInput): Promise<
   } catch (err) {
     // Гонка двух одинаковых запросов: проверку выше прошли оба, вставку — один.
     if ((err as { code?: string }).code === '23505') return { ok: false, reason: 'duplicate' };
+    // Дату закрыли между проверкой выше и вставкой (триггер 1678).
+    if (isPartnerClosedError(err)) return { ok: false, reason: 'day_closed' };
     logFail('запрос не записан', err);
     return { ok: false, reason: 'check_failed' };
   }

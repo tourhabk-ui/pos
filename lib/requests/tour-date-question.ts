@@ -23,6 +23,7 @@
 import { pool } from '@/lib/db-pool';
 import { isRealDate, kamchatkaToday } from '@/lib/seat-requests/core';
 import { tourOpenByLinkSql } from '@/lib/tours/public-visibility';
+import { TourDateClosedError } from '@/lib/tours/closed-days';
 import { isClosedByPlatform } from '@/lib/tours/date-closure';
 import { PLATFORM_CLOSED_LEAD_NOTE } from '@/lib/mcp/booking-closed-date';
 import { LEAD_VERIFY_NOT_ISSUED } from '@/lib/leads/contact-verify';
@@ -124,7 +125,7 @@ export async function askOperatorAboutDate(input: DateQuestionInput, deps: DateQ
   if (existing) {
     return { state: 'sent', leadId: existing, created: false, tourTitle: tour.title, operatorId: tour.operator_id, operatorName: tour.operator_name };
   }
-  const saved = await (deps.createLead ?? createLeadDetailed)({
+  const save = (): ReturnType<typeof createLeadDetailed> => (deps.createLead ?? createLeadDetailed)({
     name: input.name,
     phone: input.phone,
     comment: dateQuestionComment({
@@ -146,6 +147,14 @@ export async function askOperatorAboutDate(input: DateQuestionInput, deps: DateQ
     contact_verify: input.verifiedVia ?? 'required',
     distinct: !input.verifiedVia,
   });
+  let saved: Awaited<ReturnType<typeof save>>;
+  try {
+    saved = await save();
+  } catch (err) {
+    // Поездка задевает и день, который закрыл сам оператор: спрашивать о нём нечего.
+    if (err instanceof TourDateClosedError) return { state: 'not_platform_closed' };
+    throw err;
+  }
   if (!saved) return { state: 'failed' };
   return {
     state: 'sent', leadId: saved.id, created: saved.created,

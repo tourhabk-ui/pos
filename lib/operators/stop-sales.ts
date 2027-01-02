@@ -4,8 +4,10 @@
  * предпросмотр «закроются N дат, даты с бронями остаются» → «Да». Снятие —
  * «Снять стоп» → «Да»: открываются только даты, закрытые стоп-продажей.
  *
- * Закрываются только открытые даты без записанных мест: бронь стоп-продажа
- * не трогает и дату с бронью не закрывает. Сайт и Кузьмич закрытую дату не
+ * Закрываются только открытые даты без записанных мест и без действующих
+ * заявок: бронь и заявку стоп-продажа не трогает и такую дату не закрывает —
+ * её закрывает календарь занятости, показав заявки (#5013). Дату, которую
+ * держит календарь занятости, снятие стопа не открывает. Сайт и Кузьмич закрытую дату не
  * предлагают (is_cancelled в tour_availability). Каждое закрытие и снятие —
  * строка журнала tour_stop_sales (кто, когда, какие даты).
  *
@@ -20,6 +22,8 @@ import { occupiedOnDaySql } from '@/lib/bookings/occupancy';
 import { kamchatkaDate, shiftDate } from '@/lib/analytics/kamchatka-day';
 import { forgetLiveSeats } from '@/lib/operators/live-seats';
 import { escapeLine } from '@/lib/text/escape-html';
+import { loadAffected, loadClosureTours, openUncovered } from '@/lib/tours/closures/service';
+import type { Db } from '@/lib/requests/reschedule/sources';
 
 export const STOP_REASON = 'Стоп-продажа оператора';
 export const STOP_PERIODS = [7, 14, 30] as const;
@@ -87,9 +91,9 @@ async function ownTour(partnerId: string, tourId: string): Promise<OwnTour | nul
   return rows[0] ?? null;
 }
 
-/** Открытые даты тура в периоде: свободные (закроются) и с записанными местами (останутся). */
-async function openDays(tourId: string, from: string, to: string): Promise<{ free: string[]; booked: string[] }> {
-  const { rows } = await pool.query<{ d: string; taken: number | string }>(
+/** Открытые даты тура в периоде: свободные (закроются) и с записанными местами или заявками (останутся). */
+async function openDays(partnerId: string, tourId: string, from: string, to: string, exec: Db = pool as unknown as Db): Promise<{ free: string[]; booked: string[] }> {
+  const { rows } = await exec.query<{ d: string; taken: number | string }>(
     `SELECT ta.date::text AS d, GREATEST(COALESCE(ta.booked_slots, 0), occ.taken)::int AS taken
        FROM tour_availability ta
        CROSS JOIN LATERAL (
@@ -103,7 +107,12 @@ async function openDays(tourId: string, from: string, to: string): Promise<{ fre
   );
   const free: string[] = [];
   const booked: string[] = [];
-  for (const r of rows) (Number(r.taken) > 0 ? booked : free).push(r.d.slice(0, 10));
+  const dates = rows.map((r) => r.d.slice(0, 10));
+  const asked = new Set<string>();
+  for (const a of await loadAffected(exec, await loadClosureTours([partnerId], [tourId], from, exec), dates)) {
+    for (let d = a.date; d <= a.endDate; d = shiftDate(d, 1)) asked.add(d);
+  }
+  for (const r of rows) (Number(r.taken) > 0 || asked.has(r.d.slice(0, 10)) ? booked : free).push(r.d.slice(0, 10));
   return { free, booked };
 }
 
@@ -176,10 +185,10 @@ export async function stopSalesPress(opts: {
 
     if (p.step === 'ask_close' || p.step === 'close') {
       const to = shiftDate(today, p.days - 1);
-      const { free, booked } = await openDays(tour.id, today, to);
-      const kept = booked.length > 0 ? ` Даты с бронями остаются открытыми: ${listDates(booked)}.` : '';
+      const { free, booked } = await openDays(opts.partnerId, tour.id, today, to);
+      const kept = booked.length > 0 ? ` Даты с бронями и заявками остаются открытыми: ${listDates(booked)}.` : '';
       if (free.length === 0) {
-        return { text: `«${title}», ${fmt(today)}–${fmt(to)}: открытых дат без броней нет — закрывать нечего.${kept}`, rows: [[back]] };
+        return { text: `«${title}», ${fmt(today)}–${fmt(to)}: открытых дат без броней и заявок нет — закрывать нечего.${kept}`, rows: [[back]] };
       }
       if (p.step === 'ask_close') {
         return {
@@ -188,20 +197,23 @@ export async function stopSalesPress(opts: {
         };
       }
       const closed = await transaction(async (c) => {
+        // Замок тура: заявка, которая пишется сейчас, дождётся закрытия или попадёт в список.
+        await c.query('SELECT id FROM operator_tours WHERE id = $1::bigint FOR UPDATE', [tour.id]);
+        const now = await openDays(opts.partnerId, tour.id, today, to, c as unknown as Db);
         const r = await c.query<{ d: string }>(
           `UPDATE tour_availability ta SET is_cancelled = TRUE, cancellation_reason = $3, updated_at = now()
              FROM operator_tours t
             WHERE t.id = ta.operator_tour_id AND t.id = $1::bigint AND t.operator_id = $4::uuid
               AND ta.date = ANY($2::date[]) AND ta.deleted_at IS NULL AND NOT COALESCE(ta.is_cancelled, FALSE)
             RETURNING ta.date::text AS d`,
-          [tour.id, free, STOP_REASON, opts.partnerId],
+          [tour.id, now.free, STOP_REASON, opts.partnerId],
         );
         const dates = r.rows.map((x) => x.d.slice(0, 10)).sort();
         if (dates.length > 0) {
           await c.query(
             `INSERT INTO tour_stop_sales (operator_id, tour_id, action, date_from, date_to, dates, kept_booked, created_by, via)
              VALUES ($1::uuid, $2::bigint, 'close', $3::date, $4::date, $5::date[], $6::date[], $7::uuid, $8)`,
-            [opts.partnerId, tour.id, today, to, dates, booked, opts.userId, opts.via],
+            [opts.partnerId, tour.id, today, to, dates, now.booked, opts.userId, opts.via],
           );
         }
         return dates;
@@ -224,14 +236,13 @@ export async function stopSalesPress(opts: {
       };
     }
     const opened = await transaction(async (c) => {
+      await c.query('SELECT id FROM operator_tours WHERE id = $1::bigint AND operator_id = $2::uuid FOR UPDATE', [tour.id, opts.partnerId]);
+      await openUncovered(c as unknown as Db, stopped.map((date) => ({ tour_id: tour.id, date })), STOP_REASON, opts.via);
       const r = await c.query<{ d: string }>(
-        `UPDATE tour_availability ta SET is_cancelled = FALSE, cancellation_reason = NULL, company_opened_via = 'chat', updated_at = now()
-           FROM operator_tours t
-          WHERE t.id = ta.operator_tour_id AND t.id = $1::bigint AND t.operator_id = $4::uuid
-            AND ta.date >= $2::date AND ta.deleted_at IS NULL
-            AND COALESCE(ta.is_cancelled, FALSE) AND ta.cancellation_reason = $3
-          RETURNING ta.date::text AS d`,
-        [tour.id, today, STOP_REASON, opts.partnerId],
+        `SELECT x.d::text AS d FROM unnest($2::date[]) AS x(d)
+          WHERE NOT EXISTS (SELECT 1 FROM tour_availability ta WHERE ta.operator_tour_id = $1::bigint AND ta.date = x.d
+                              AND ta.deleted_at IS NULL AND ta.is_cancelled IS TRUE)`,
+        [tour.id, stopped],
       );
       const dates = r.rows.map((x) => x.d.slice(0, 10)).sort();
       if (dates.length > 0) {
@@ -244,8 +255,8 @@ export async function stopSalesPress(opts: {
       return dates;
     });
     forgetLiveSeats(tour.id);
-    if (opened.length === 0) return { text: `«${title}»: стоп уже снят. Ничего не менял.`, rows: [[back]] };
-    return { text: `Стоп-продажа «${title}» снята: снова открыто ${opened.length} дат (${listDates(opened)}).`, rows: [[back]] };
+    if (opened.length === 0) return { text: `«${title}»: эти даты держит календарь занятости, открывать нечего.`, rows: [[back]] };
+    return { text: `Стоп-продажа «${title}» снята: снова открыто ${opened.length} дат (${listDates(opened)}).${opened.length < stopped.length ? ` ${listDates(stopped.filter((d) => !opened.includes(d)))} остаются закрытыми: их держит календарь занятости.` : ''}`, rows: [[back]] };
   } catch (err) {
     console.error('[stop-sales] отказ базы, SQLSTATE', sqlstate(err));
     return { text: 'База не ответила. Даты не менял.', rows: [[back]] };

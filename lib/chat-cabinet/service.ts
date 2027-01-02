@@ -66,6 +66,8 @@ import {
 import { loadTodayTrips } from '@/lib/requests/reschedule/today';
 import { looksLikeDates } from '@/lib/requests/reschedule/rules';
 import { requestScreen, rescheduleDatesText, reschedulePress, type RescheduleCtx } from '@/lib/chat-cabinet/reschedule-flow';
+import { busyCommandText, closureDatesText, closurePress, closeTourDay, type ClosureCtx } from '@/lib/chat-cabinet/closure-flow';
+import { isBusyCommand } from '@/lib/tours/closures/rules';
 import { MCHS_CHAT_TEXT, MCHS_WINDOW_DAYS } from '@/lib/safety/mchs-chat';
 import { loadMchsDepartures, loadMchsGroup } from '@/lib/chat-cabinet/mchs-store';
 import { mchsGroupScreen, mchsLetterAskScreen, mchsLetterResultScreen, mchsListScreen } from '@/lib/chat-cabinet/mchs-screens';
@@ -344,6 +346,10 @@ async function clientView(c: Ctx, channel: CabinetChannel, contactId: string, no
 const rescheduleCtx = (c: Ctx, channel: CabinetChannel, chatId: number, nowMs: number): RescheduleCtx => ({
   partnerId: c.ctx.partnerId, userId: c.ctx.userId, owner: c.partner.seat === 'owner', channel, chatId, nowMs,
 });
+
+/** Календарь занятости (#5013) — у тех, кто продаёт туры; у остальных ролей null. */
+const closureCtx = (c: Ctx, channel: CabinetChannel, chatId: number, nowMs: number): ClosureCtx | null =>
+  (c.partner.role === 'operator' || c.partner.role === 'guide' ? { ...rescheduleCtx(c, channel, chatId, nowMs), role: c.partner.role } : null);
 
 async function itemView(c: Ctx, channel: CabinetChannel, press: Extract<CabinetPress, { kind: 'item' }>, chatId: number, nowMs: number): Promise<CabinetScreen> {
   if (press.item === 'reschedule_request') {
@@ -795,7 +801,7 @@ export async function dropCabinetSearch(chatId: number): Promise<void> {
  * ожидание уже исполнено.
  */
 export const SEARCH_WAIT_SQL = `
-  SELECT w.id::text AS id, w.partner_id::text AS partner_id, w.purpose, w.offer_id::text AS offer_id,
+  SELECT w.id::text AS id, w.partner_id::text AS partner_id, w.purpose, w.offer_id::text AS offer_id, w.closure_id::text AS closure_id,
          (EXISTS (SELECT 1 FROM partner_chat_actions a
                    WHERE a.channel = 'max' AND a.chat_id = w.chat_id AND a.created_at > w.created_at)
           OR EXISTS (SELECT 1 FROM request_chat_waits r
@@ -825,7 +831,15 @@ export async function captureCabinetSearch(input: {
 }): Promise<CabinetScreen | null> {
   const text = input.text.trim();
   if (!text || text.startsWith('/') || roleMenuAsk(text) !== null) return null;
-  interface Wait { id: string; partner_id: string; newer: boolean; purpose?: string; offer_id?: string | null }
+  const nowMs = input.nowMs ?? Date.now();
+  // «Занят 9 января» — команда календаря: открывает черновик закрытия и сама ничего не закрывает.
+  if (isBusyCommand(text) && !detectEmergency(text).detected && !isWatchTrigger(text)) {
+    const own = withPartner(input.partner, input.seat ?? 'owner');
+    const cl = own.ok ? closureCtx(own, 'max', input.chatId, nowMs) : null;
+    const busy = cl?.owner ? await busyCommandText(cl, text) : null;
+    if (busy) return busy;
+  }
+  interface Wait { id: string; partner_id: string; newer: boolean; purpose?: string; offer_id?: string | null; closure_id?: string | null }
   let wait: Wait | undefined;
   try {
     ({ rows: [wait] } = await pool.query<Wait>(
@@ -844,9 +858,12 @@ export async function captureCabinetSearch(input: {
   // Чужое ожидание, беда, контроль выхода — сообщение идёт своим путём.
   // Ожидание дат переноса — не поиск: вопрос помощнику без дат идёт своим путём.
   const offerId = wait.purpose === 'reschedule_dates' ? wait.offer_id ?? null : null;
+  const closureId = wait.purpose === 'closure_dates' ? wait.closure_id ?? null : null;
+  const closure = g.ok && closureId ? closureCtx(g, 'max', input.chatId, nowMs) : null;
   const passOn = !g.ok || wait.partner_id !== input.partner.partnerId
     || detectEmergency(text).detected || isWatchTrigger(text)
-    || (offerId !== null && (wait.newer || (!looksLikeDates(text) && !CANCEL_WORDS.test(normWords(text)))));
+    || (closureId !== null && closure === null)
+    || ((offerId !== null || closureId !== null) && (wait.newer || (!(looksLikeDates(text) || (closureId !== null && isBusyCommand(`занят ${text}`))) && !CANCEL_WORDS.test(normWords(text)))));
   const cancel = !passOn && !wait.newer && CANCEL_WORDS.test(normWords(text));
   if (passOn || wait.newer || cancel) {
     try {
@@ -858,7 +875,8 @@ export async function captureCabinetSearch(input: {
       logFail('снятие ожидания поиска', err);
     }
     if (passOn || !g.ok) return null;
-    if (cancel && offerId) return reschedulePress({ kind: 'reschedule_cancel', offerId }, rescheduleCtx(g, 'max', input.chatId, input.nowMs ?? Date.now()));
+    if (cancel && offerId) return reschedulePress({ kind: 'reschedule_cancel', offerId }, rescheduleCtx(g, 'max', input.chatId, nowMs));
+    if (cancel && closureId && closure) return closurePress({ kind: 'closure_cancel', id: closureId }, closure);
     if (cancel) return clientsView(g, 'max', 0, 'Поиск отменён.');
     // Позже нажата кнопка брони или заявки, её ожидание уже исполнено. Это
     // сообщение могло быть запросом поиска (подсказка поиска стоит выше), и
@@ -878,7 +896,8 @@ export async function captureCabinetSearch(input: {
     logFail('ожидание поиска', err);
     return failedScreen(CABINET_TEXT.dbFailed);
   }
-  if (offerId) return rescheduleDatesText(rescheduleCtx(g, 'max', input.chatId, input.nowMs ?? Date.now()), offerId, text);
+  if (offerId) return rescheduleDatesText(rescheduleCtx(g, 'max', input.chatId, nowMs), offerId, text);
+  if (closureId && closure) return closureDatesText(closure, closureId, text);
   const query = text.slice(0, SEARCH_QUERY_MAX);
   let out: CabinetScreen;
   try {
@@ -888,7 +907,7 @@ export async function captureCabinetSearch(input: {
     logFail('поиск клиента', err);
     out = failedScreen(CABINET_TEXT.dbFailed);
   }
-  await count(g, 'max', 'search_query', out, input.nowMs ?? Date.now());
+  await count(g, 'max', 'search_query', out, nowMs);
   return out;
 }
 
@@ -977,6 +996,19 @@ export async function handleCabinetPress(input: {
     case 'reschedule_start': case 'reschedule_who': case 'reschedule_toggle': case 'reschedule_dates': case 'reschedule_review':
     case 'reschedule_cancel': case 'reschedule_send': case 'reschedule_answers': case 'reschedule_confirm': case 'reschedule_other':
       out = await reschedulePress(press, rescheduleCtx(g, ch, input.chatId, nowMs)); break;
+    case 'closure_new': case 'closure_list': case 'closure_all': case 'closure_tours': case 'closure_tour': case 'closure_mode': case 'closure_days':
+    case 'closure_day': case 'closure_weekday': case 'closure_until': case 'closure_reason': case 'closure_requests': case 'closure_keep':
+    case 'closure_move': case 'closure_cancel': case 'closure_reopen': {
+      const cl = closureCtx(g, ch, input.chatId, nowMs);
+      out = cl ? await closurePress(press, cl) : noticeScreen(CABINET_TEXT.unknownButton);
+      break;
+    }
+    // «Закрыть 09.01» в датах тура — тем же путём: причина, заявки на дату, закрытие (#5013).
+    case 'date_close': {
+      const cl = closureCtx(g, ch, input.chatId, nowMs);
+      out = cl ? await closeTourDay(cl, press.tourId, press.date) : noticeScreen(CABINET_TEXT.unknownButton);
+      break;
+    }
     case 'busy': out = await busyView(g, nowMs); break;
     case 'busy_release':
     case 'busy_block': out = await busyRelease(g, press, ch, nowMs); break;
@@ -988,7 +1020,6 @@ export async function handleCabinetPress(input: {
     case 'tour':
     case 'tour_dates':
     case 'date_open':
-    case 'date_close':
     case 'schedule_kind':
     case 'tour_hint':
     case 'edit_save':

@@ -59,6 +59,10 @@
  *   cb:mc:<тур>:<ггггммдд> — выезд: данные одним текстом для формы МЧС (состав — только MAX)
  *   cb:mc:q:<тур>:<ггггммдд> — «Отправить письмом»: вопрос, куда уйдёт письмо (lib/safety/mchs-letter)
  *   cb:mc:s:<тур>:<ггггммдд> — «Да, отправить»: письмо с данными выезда на тестовый ящик Ведара
+
+ *   cb:cl:n / cb:cl:c — «Закрыть даты» и список закрытых дат (#5013, lib/chat-cabinet/closure-flow)
+ *   cb:cl:<a|s|t|m|g|d|w|e|l|x>:<закрытие>[:…] — туры, режим, дни, заявки, отмена: выбор, ничего не закрывает
+ *   cb:cl:<r|k|v|o>:<закрытие>[:…] — причина, «Закрыть…», «Открыть снова»: запись, подписаны
  *
  * Кнопки экрана кабинета правят то сообщение, под которым стоят (кабинет
  * листается); `cb:n:` — нет (`cabinetPressEdits`).
@@ -74,6 +78,7 @@
 
 import { periodCode, periodFromCode, type ReportPeriod } from '@/lib/crm/report-period';
 import type { InboxKind } from '@/lib/crm/inbox-kinds';
+import type { ClosureMode, ClosureReason } from '@/lib/tours/closures/rules';
 import { signPayload } from '@/lib/chat-cabinet/signed-payload';
 
 export const CABINET_PREFIX = 'cb:';
@@ -140,7 +145,9 @@ export type CabinetPress =
   | { kind: 'calendar' }
   | { kind: 'tour'; tourId: string }
   | { kind: 'tour_dates'; tourId: string; page: number }
-  | { kind: 'date_open' | 'date_close'; tourId: string; date: string }
+  | { kind: 'date_open'; tourId: string; date: string }
+  /** Открывает черновик закрытия (#5013), сама дату не закрывает. */
+  | { kind: 'date_close'; tourId: string; date: string }
   /** «Как вы выезжаете» (#3476 шаг 4): в любой день сезона или только в свои даты. */
   | { kind: 'schedule_kind'; tourId: string; scheduleKind: 'any_day' | 'departures' }
   | { kind: 'tour_hint'; tourId: string }
@@ -173,7 +180,17 @@ export type CabinetPress =
   | { kind: 'reschedule_toggle'; offerId: string; date: string }
   | { kind: 'reschedule_dates' | 'reschedule_review' | 'reschedule_cancel' | 'reschedule_send' | 'reschedule_answers'; offerId: string }
   | { kind: 'reschedule_confirm'; requestId: string; despite: boolean }
-  | { kind: 'reschedule_other'; requestId: string };
+  | { kind: 'reschedule_other'; requestId: string }
+  /** Календарь занятости (#5013): выбор туров и дней, причина, заявки на даты, «Открыть снова». */
+  | { kind: 'closure_new' }
+  | { kind: 'closure_list' }
+  | { kind: 'closure_all' | 'closure_keep' | 'closure_move' | 'closure_cancel' | 'closure_reopen'; id: string }
+  | { kind: 'closure_tours' | 'closure_days' | 'closure_requests'; id: string; page: number }
+  | { kind: 'closure_tour'; id: string; tourId: string }
+  | { kind: 'closure_mode'; id: string; mode: ClosureMode }
+  | { kind: 'closure_day' | 'closure_until'; id: string; date: string }
+  | { kind: 'closure_weekday'; id: string; weekday: number }
+  | { kind: 'closure_reason'; id: string; reason: ClosureReason };
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 /** Номер предмета «Входящих»: bigint брони строкой или uuid заявки. */
@@ -190,6 +207,12 @@ export const SCHEDULE_MAX_PAGE = 4;
 const REVIEW_ACTION: Readonly<Record<string, 'review' | 'review_reply' | 'review_delete'>> = {
   v: 'review', r: 'review_reply', d: 'review_delete',
 };
+
+const CLOSURE_PLAIN = { a: 'closure_all', k: 'closure_keep', v: 'closure_move', x: 'closure_cancel', o: 'closure_reopen' } as const;
+const CLOSURE_PAGED = { s: 'closure_tours', g: 'closure_days', l: 'closure_requests' } as const;
+const CLOSURE_MODE: Readonly<Record<string, ClosureMode>> = { d: 'day', p: 'period', w: 'weekly' };
+const CLOSURE_REASON: Readonly<Record<string, ClosureReason>> = { s: 'no_seats', w: 'not_working', p: 'weather' };
+const codeOf = (map: Readonly<Record<string, string>>, v: string): string => Object.keys(map).find((k) => map[k] === v)!;
 
 /** 'YYYYMMDD' → 'YYYY-MM-DD'; null — такого дня нет (31 февраля). */
 function ymdOf(d: string): string | null {
@@ -306,6 +329,17 @@ const FORMS: ReadonlyArray<[RegExp, (m: RegExpExecArray) => CabinetPress | null]
   [new RegExp(`^cb:mv:([dvxgw]):(${UUID})$`), (m) => ({ kind: RESCHEDULE_OFFER[m[1]!]!, offerId: m[2]! })],
   [new RegExp(`^cb:mv:([cf]):(${UUID})$`), (m) => ({ kind: 'reschedule_confirm', requestId: m[2]!, despite: m[1] === 'f' })],
   [new RegExp(`^cb:mv:o:(${UUID})$`), (m) => ({ kind: 'reschedule_other', requestId: m[1]! })],
+  [/^cb:cl:([nc])$/, (m) => ({ kind: m[1] === 'n' ? 'closure_new' : 'closure_list' })],
+  [new RegExp(`^cb:cl:([akvxo]):(${UUID})$`), (m) => ({ kind: CLOSURE_PLAIN[m[1] as keyof typeof CLOSURE_PLAIN], id: m[2]! })],
+  [new RegExp(`^cb:cl:([sgl]):(${UUID}):(${PAGE})$`), (m) => ({ kind: CLOSURE_PAGED[m[1] as keyof typeof CLOSURE_PAGED], id: m[2]!, page: Number(m[3]) })],
+  [new RegExp(`^cb:cl:t:(${UUID}):(${TOUR})$`), (m) => ({ kind: 'closure_tour', id: m[1]!, tourId: m[2]! })],
+  [new RegExp(`^cb:cl:m:(${UUID}):([dpw])$`), (m) => ({ kind: 'closure_mode', id: m[1]!, mode: CLOSURE_MODE[m[2]!]! })],
+  [new RegExp(`^cb:cl:w:(${UUID}):([1-7])$`), (m) => ({ kind: 'closure_weekday', id: m[1]!, weekday: Number(m[2]) })],
+  [new RegExp(`^cb:cl:r:(${UUID}):([swp])$`), (m) => ({ kind: 'closure_reason', id: m[1]!, reason: CLOSURE_REASON[m[2]!]! })],
+  [new RegExp(`^cb:cl:([de]):(${UUID}):(\\d{6})$`), (m) => {
+    const date = ymdOf(`20${m[3]!}`);
+    return date ? { kind: m[1] === 'd' ? 'closure_day' : 'closure_until', id: m[2]!, date } : null;
+  }],
 ];
 
 export function isCabinetPayload(payload: string): boolean {
@@ -423,6 +457,22 @@ export const cabinetPayload = {
   rescheduleSend: (offerId: string): string => signPayload(`cb:mv:g:${offerId}`),
   rescheduleConfirm: (requestId: string, despiteWarning = false): string => signPayload(`cb:mv:${despiteWarning ? 'f' : 'c'}:${requestId}`),
   rescheduleOther: (requestId: string): string => `cb:mv:o:${requestId}`,
+  closureNew: (): string => 'cb:cl:n',
+  closureList: (): string => 'cb:cl:c',
+  closureAll: (id: string): string => `cb:cl:a:${id}`,
+  closureTours: (id: string, page = 0): string => `cb:cl:s:${id}:${page}`,
+  closureTour: (id: string, tourId: string): string => `cb:cl:t:${id}:${tourId}`,
+  closureMode: (id: string, mode: ClosureMode): string => `cb:cl:m:${id}:${codeOf(CLOSURE_MODE, mode)}`,
+  closureDays: (id: string, page: number): string => `cb:cl:g:${id}:${page}`,
+  closureDay: (id: string, date: string): string => `cb:cl:d:${id}:${date.slice(2).replace(/-/g, '')}`,
+  closureUntil: (id: string, date: string): string => `cb:cl:e:${id}:${date.slice(2).replace(/-/g, '')}`,
+  closureWeekday: (id: string, weekday: number): string => `cb:cl:w:${id}:${weekday}`,
+  closureRequests: (id: string, page: number): string => `cb:cl:l:${id}:${page}`,
+  closureCancel: (id: string): string => `cb:cl:x:${id}`,
+  closureReason: (id: string, reason: ClosureReason): string => signPayload(`cb:cl:r:${id}:${codeOf(CLOSURE_REASON, reason)}`),
+  closureKeep: (id: string): string => signPayload(`cb:cl:k:${id}`),
+  closureMove: (id: string): string => signPayload(`cb:cl:v:${id}`),
+  closureReopen: (id: string): string => signPayload(`cb:cl:o:${id}`),
 } as const;
 
 /** Самый длинный payload кабинета — в лимите callback_data Telegram (64 байта). */
