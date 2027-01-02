@@ -59,8 +59,9 @@ export interface GvpEruptionsRun {
   /** Нерассмотренные выписки, чьего извержения в ответе ГВП больше нет: сняты из очереди. */
   withdrawn: number;
   /**
-   * Почему снятие не делалось: ответ неполон или пропало слишком много сразу.
-   * null — ответ полон, снято всё, чего в нём нет.
+   * Почему по этому ответу нельзя снимать: ответ неполон или пропало слишком
+   * много сразу. Заполняется и тогда, когда снимать было нечего
+   * (`wouldWithdraw: 0`). null — ответ полон, снято всё, чего в нём нет.
    */
   withdrawSkipped: { reason: string; wouldWithdraw: number } | null;
 }
@@ -146,8 +147,13 @@ export async function runGvpEruptions(opts: { dryRun: boolean }): Promise<GvpEru
   }
 
   // Снимать по отсутствию можно только по полному ответу (Bugbot к #4791).
-  const pendingBefore = existing.rows.filter((r) => !r.reviewed && r.status !== 'rejected').length;
-  const withdrawReason = gone.length === 0 ? null : gvpWithdrawalBlocker({
+  // Предел считается только по выпискам мест из пар: выписки мест, ушедших из
+  // реестра пар, снять нельзя, и поднимать предел им незачем (Bugbot к #5147).
+  const pendingBefore = existing.rows
+    .filter((r) => pairPlaces.has(r.place_id) && !r.reviewed && r.status !== 'rejected').length;
+  // Полнота судится всегда, даже когда снимать нечего: иначе неполный ответ,
+  // в котором случайно нашлось всё старое, выглядел бы полным (Bugbot к #5147).
+  const withdrawReason = gvpWithdrawalBlocker({
     features: parsed.features,
     unparsed: parsed.unparsed,
     declared: parsed.declared,

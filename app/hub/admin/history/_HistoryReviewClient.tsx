@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Protected } from '@/components/auth/Protected';
 import { Check, History, Loader2, X } from 'lucide-react';
 
@@ -28,6 +28,9 @@ const SIGNAL_LABEL: Record<string, string> = {
  * при двух признаках совпадения разного рода; кнопка у остальных выключена,
  * и причина написана рядом.
  */
+/** Столько мест отдаёт одна страница списка (`PLACES_PER_PAGE` маршрута). */
+const PLACES_PER_PAGE = 25;
+
 export default function HistoryReviewClient() {
   const [items, setItems] = useState<Item[]>([]);
   const [counts, setCounts] = useState<Count[]>([]);
@@ -40,8 +43,12 @@ export default function HistoryReviewClient() {
   const [problems, setProblems] = useState<Problem[]>([]);
   const [acting, setActing] = useState<string | null>(null);
   const [reasons, setReasons] = useState<Record<string, string>>({});
+  // Номер последнего запроса списка: ответ на более старый (другая страница,
+  // другой режим) на экран не кладётся (Bugbot к #5147).
+  const loadSeq = useRef(0);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     setLoading(true);
     setError('');
     try {
@@ -51,15 +58,24 @@ export default function HistoryReviewClient() {
       const json = await res.json().catch(() => null) as {
         success?: boolean; error?: string; data?: { items: Item[]; counts: Count[]; truncated: boolean; placesTotal: number };
       } | null;
+      if (seq !== loadSeq.current) return;
       if (!res.ok || !json?.success || !json.data) throw new Error(json?.error ?? `HTTP ${res.status}`);
+      // После решения места уходят из ждущих, и эта страница может опустеть,
+      // хотя на прежних ещё есть работа. Тогда — на последнюю непустую страницу,
+      // а не «ждущих нет» (Bugbot к #5147).
+      const lastPage = Math.max(0, Math.ceil((Number(json.data.placesTotal) || 0) / PLACES_PER_PAGE) - 1);
+      if (json.data.items.length === 0 && page > lastPage) {
+        setPage(lastPage);
+        return;
+      }
       setItems(json.data.items);
       setCounts(json.data.counts);
       setTruncated(json.data.truncated);
       setPlacesTotal(json.data.placesTotal);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Список не загрузился');
+      if (seq === loadSeq.current) setError(e instanceof Error ? e.message : 'Список не загрузился');
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
   }, [showAll, page]);
 
@@ -125,7 +141,7 @@ export default function HistoryReviewClient() {
             ))}
           </div>
           <label className="inline-flex items-center gap-2 min-h-[44px] text-sm text-[var(--text-primary)]">
-            <input type="checkbox" checked={showAll} onChange={(e) => { setShowAll(e.target.checked); setPage(0); }} className="accent-[var(--accent)]" />
+            <input type="checkbox" checked={showAll} disabled={acting !== null} onChange={(e) => { setShowAll(e.target.checked); setPage(0); }} className="accent-[var(--accent)]" />
             Показывать и рассмотренные
           </label>
         </header>
@@ -143,13 +159,13 @@ export default function HistoryReviewClient() {
         {(truncated || page > 0) && (
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <p className="text-[var(--warning)]">
-              Места {page * 25 + 1}–{Math.min((page + 1) * 25, placesTotal)} из {placesTotal}, каждое со всеми выписками.
+              Места {Math.min(page * PLACES_PER_PAGE + 1, placesTotal)}–{Math.min((page + 1) * PLACES_PER_PAGE, placesTotal)} из {placesTotal}, каждое со всеми выписками.
               Места, где есть что решать, идут первыми.
             </p>
-            <button type="button" disabled={loading || page === 0} onClick={() => setPage((n) => Math.max(0, n - 1))} className="ds-btn ds-btn-secondary">
+            <button type="button" disabled={loading || acting !== null || page === 0} onClick={() => setPage((n) => Math.max(0, n - 1))} className="ds-btn ds-btn-secondary">
               Предыдущие места
             </button>
-            <button type="button" disabled={loading || !truncated} onClick={() => setPage((n) => n + 1)} className="ds-btn ds-btn-secondary">
+            <button type="button" disabled={loading || acting !== null || !truncated} onClick={() => setPage((n) => n + 1)} className="ds-btn ds-btn-secondary">
               Следующие места
             </button>
           </div>

@@ -547,6 +547,31 @@ describe('замечания Bugbot к #4791', () => {
     expect(json.data.truncated).toBe(false);
   });
 
+  it('предел массового снятия считается только по выпискам мест из пар (Bugbot к #5147)', async () => {
+    answer({});
+    const gonePair = Array.from({ length: 6 }, (_, i) => (
+      { place_id: KLYUCH.placeId, locator: `300260/${i + 1}`, status: 'pending', original_text: '{}', signals: '[]', reviewed: false }
+    ));
+    const offPairs = Array.from({ length: 100 }, (_, i) => (
+      { place_id: `gone-from-pairs-${i}`, locator: `1/${i}`, status: 'pending', original_text: '{}', signals: '[]', reviewed: false }
+    ));
+    poolQuery.mockResolvedValueOnce({ rows: [...gonePair, ...offPairs] }).mockResolvedValue({ rowCount: 1 });
+    const { POST } = await import('@/app/api/cron/history-gvp-eruptions/route');
+    const json = await (await POST(cronPost())).json() as { withdrawn: number; withdrawSkipped: { reason: string; wouldWithdraw: number } | null };
+    expect(json.withdrawn).toBe(0);
+    expect(json.withdrawSkipped).toEqual({ reason: expect.stringContaining('из 6 нерассмотренных'), wouldWithdraw: 6 });
+    expect(rejectCalls()).toHaveLength(0);
+  });
+
+  it('неполный ответ назван в отчёте, даже когда снимать нечего (Bugbot к #5147)', async () => {
+    answer({ numberMatched: 900 });
+    poolQuery.mockResolvedValueOnce({ rows: [] }).mockResolvedValue({ rowCount: 1 });
+    const { POST } = await import('@/app/api/cron/history-gvp-eruptions/route');
+    const json = await (await POST(cronPost())).json() as { withdrawn: number; withdrawSkipped: { reason: string; wouldWithdraw: number } | null };
+    expect(json.withdrawn).toBe(0);
+    expect(json.withdrawSkipped).toEqual({ reason: expect.stringMatching(/объявил 900/), wouldWithdraw: 0 });
+  });
+
   it('номер страницы не числом — первая страница, а не ошибка', async () => {
     dbQuery.mockResolvedValueOnce({ rows: [] }).mockResolvedValueOnce({ rows: [{ n: 0 }] }).mockResolvedValueOnce({ rows: [] });
     const { GET } = await import('@/app/api/admin/history-attestations/route');
