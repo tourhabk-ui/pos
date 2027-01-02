@@ -100,10 +100,9 @@ function kamchatkaLocalToIso(v: unknown): string | null {
 const _cache = new Map<ZoneKey, { data: ZoneWeather | null; at: number }>();
 const TTL_MS = 30 * 60 * 1000;
 
-/** Структурная погода зоны (30-мин кэш); null — источник недоступен */
 const _inFlight = new Map<ZoneKey, Promise<ZoneWeather | null>>();
 
-/** Погода зоны. Одновременные вопросы об одной зоне — один запрос: текст и его время берутся из одного ответа. */
+/** Структурная погода зоны (30-мин кэш); null — источник недоступен. Одновременные вопросы об одной зоне — один запрос: текст и его время берутся из одного ответа. */
 export function getZoneWeather(key: ZoneKey): Promise<ZoneWeather | null> {
   const going = _inFlight.get(key);
   if (going) return going;

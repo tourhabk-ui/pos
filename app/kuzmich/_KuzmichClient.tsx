@@ -777,9 +777,7 @@ export default function KuzmichClient() {
                         : 'bg-[var(--bg-hover)] text-[var(--text-primary)] rounded-bl-sm'
                     }`}>
                       {/* Ссылки — только в ответе Кузьмича (владелец 03.10). Строка источника — в блоке под ответом. */}
-                      {msg.role === 'assistant'
-                        ? <ChatText text={splitLiveFooter(msg.content).body} />
-                        : msg.content}
+                      {msg.role === 'assistant' ? <ChatText text={splitLiveFooter(msg.content).body} /> : msg.content}
                     </div>
                   )}
                   {msg.role === 'user' && msg.askedOffline && (
@@ -788,7 +786,7 @@ export default function KuzmichClient() {
                   {msg.role === 'assistant' && (
                     <AnswerSources sources={msg.sources} line={msg.content ? splitLiveFooter(msg.content).footer : null} />
                   )}
-                  {msg.role === 'assistant' && msg.content && <SpeakButton text={splitLiveFooter(msg.content).body} />}
+                  {msg.role === 'assistant' && msg.content && <SpeakButton text={msg.content} />}
 
                   {/* Карточки туров */}
                   {msg.tours && msg.tours.length > 0 && (

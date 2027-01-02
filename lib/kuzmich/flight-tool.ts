@@ -180,10 +180,3 @@ export async function flightBoardOutcome(
   const { flightLiveStamps } = await import('@/lib/kuzmich/live-stamp-facts');
   return { text: flightBoardText(board, args, metar), live: flightLiveStamps(board, opts.now) };
 }
-
-export async function flightBoardForKuzmich(
-  args: { flight?: string; scope?: string },
-  opts: { onSourceNote?: (code: SourceNote) => void } = {},
-): Promise<string> {
-  return (await flightBoardOutcome(args, opts)).text;
-}

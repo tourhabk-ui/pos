@@ -476,7 +476,3 @@ export async function volcanoStatusOutcome(
   const { volcanoLiveStamps } = await import('@/lib/kuzmich/live-stamp-facts');
   return { text: composeVolcanoReport(input, args.volcano, nowMs), live: volcanoLiveStamps(input, nowMs) };
 }
-
-export async function volcanoStatusForKuzmich(args: { volcano?: string }): Promise<string> {
-  return (await volcanoStatusOutcome(args)).text;
-}

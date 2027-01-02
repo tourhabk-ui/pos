@@ -338,7 +338,3 @@ export async function weatherOutcome(
     };
   }
 }
-
-export async function weatherForKuzmich(args: { place?: string; lat?: string; lng?: string; days?: string }): Promise<string> {
-  return (await weatherOutcome(args)).text;
-}
