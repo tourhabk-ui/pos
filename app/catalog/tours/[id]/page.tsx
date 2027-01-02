@@ -29,7 +29,7 @@ import { seasonDay } from '@/lib/tours/season';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { zhTourAlternatePath } from '@/lib/zh/content';
 import { loadPlaceOffersForTour } from '@/lib/places/place-tours';
-import { splitPrefillId } from '@/lib/booking/request-prefill';
+import { prefillQuery, splitPrefillId } from '@/lib/booking/request-prefill';
 import { loadActiveTourPromotions, promotionView } from '@/lib/tours/tour-promotion';
 import { newsChannelForRequest, type NewsChannelLink } from '@/lib/seo/news-channel';
 import { readGuideRegistry } from '@/lib/guides/registry-read';
@@ -142,7 +142,8 @@ export default async function CatalogTourDetailPage({ params }: Props) {
   const { tour } = loaded;
   // Пришли по числу, а у тура есть адрес — 308 на адрес: в выдаче и у
   // людей должен жить один адрес карточки (ЧПУ туров, 30.09).
-  if (loaded.byId && tour.slug) permanentRedirect(tourPath(tour));
+  // Дата и число людей из ссылки идут следом, иначе форма открылась бы пустой.
+  if (loaded.byId && tour.slug) permanentRedirect(`${tourPath(tour)}${prefillQuery(prefill)}`);
   // «К месту ещё N предложений» (слово владельца 29.10, «3 да») — по записанной
   // связи тура с местом; отказ загрузчик пишет в лог, строки тогда нет.
   // Акция оператора (слово владельца 17.11 «покажи») — пока идёт срок
