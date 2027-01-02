@@ -7,6 +7,7 @@
  * списком файлов региона в кэше.
  */
 import React from 'react';
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 
@@ -57,6 +58,19 @@ const phoneHas = (urls: string[] | Error) => vi.stubGlobal('caches', {
     keys: async () => { if (urls instanceof Error) throw urls; return urls.map((url) => ({ url })); },
   }),
 });
+/** Контраст двух токенов светлой темы по WCAG — из настоящего globals.css. */
+const lightContrast = (a: string, b: string) => {
+  const css = readFileSync('app/globals.css', 'utf-8');
+  const from = css.indexOf(':root[data-theme="light"] {');
+  const light = css.slice(from, css.indexOf('}', from));
+  const lum = (name: string) => {
+    const hex = new RegExp(`--${name}:\\s*#([0-9A-Fa-f]{6})`).exec(light)![1];
+    const [r, g, bl] = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+};
 const open = async () => {
   render(<MapPageClient mapPackBaseUrl={STORE} />);
   await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
@@ -205,6 +219,13 @@ describe('/map без связи', () => {
       await act(async () => { gps.ok({ coords: { latitude: 53.03, longitude: 158.66 } }); });
       expect(document.body.textContent).toContain('Определены 02.01, 07:32 по Камчатке');
       expect(decodeURIComponent(sms()!.getAttribute('href')!)).toContain('53.03000, 158.66000 на 02.01, 07:32 по Камчатке — ');
+
+      // Подпись читается в светлой теме: AA на обоих фонах кнопки. В тёмной — прежняя белая.
+      const cls = sms()!.className.split(/\s+/);
+      const varOf = (prefix: string) => cls.map((c) => c.startsWith(`${prefix}[var(--`) ? c.slice(prefix.length + 7, -2) : null).find(Boolean)!;
+      const ink = varOf('text-');
+      for (const bg of [varOf('bg-'), varOf('hover:bg-')]) expect(lightContrast(ink, bg), `${ink} на ${bg}`).toBeGreaterThanOrEqual(4.5);
+      expect(cls).toContain('dark:text-white');
 
       // Человек стоит на месте: координаты те же, время обновляется.
       clock.mockReturnValue(Date.UTC(2027, 0, 1, 19, 50));

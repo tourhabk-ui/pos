@@ -1388,7 +1388,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
               {userPos && (
                 <a
                   href={mapSosSmsHref({ ...userPos, at: posFixAt, current: herePos !== null })}
-                  className="w-full mt-2 flex items-center justify-center gap-2 py-3 rounded-lg bg-[var(--bg-hover)] border border-[var(--border)] text-white font-semibold text-sm hover:bg-[var(--bg-card)] transition-all"
+                  className="w-full mt-2 flex items-center justify-center gap-2 py-3 rounded-lg bg-[var(--bg-hover)] border border-[var(--border)] text-[var(--text-primary)] dark:text-white font-semibold text-sm hover:bg-[var(--bg-card)] transition-all"
                 >
                   SMS с координатами (без интернета)
                 </a>
