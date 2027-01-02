@@ -127,6 +127,18 @@ describe('запись и список', () => {
     expect(await res.json()).toEqual({ success: true, data: { publications: [], truncated: false, next_offset: null } });
   });
 
+  it('дату не прислали — берётся из адреса; у запланированного и у чужого адреса её нет (#5056)', () => {
+    const url = 'https://x.com/vedar/status/2134634923422658617';
+    const dateOf = (item: object) => {
+      const out = recordsFromAgent([{ platform: 'X', url, ...item }]);
+      return 'records' in out ? out.records[0].publishedDate : out.error;
+    };
+    expect(dateOf({})).toBe('2026-12-21');
+    expect(dateOf({ date: '2026-12-25' })).toBe('2026-12-25');
+    expect(dateOf({ status: 'planned' })).toBeNull();
+    expect(dateOf({ url: 'https://vk.com/wall-1_2' })).toBeNull();
+  });
+
   it('страница и признак обрезки: limit и offset доходят до чтения, негодные — 400 (#5056)', async () => {
     h.list.mockResolvedValue({ publications: [], truncated: true, nextOffset: 150 });
     const res = await publications.GET(req('/x?limit=50&offset=100', { secret: SECRET }));
