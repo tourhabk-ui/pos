@@ -113,4 +113,27 @@ withPg('источники и польза', () => {
       await pool.query(`DELETE FROM funnel_events WHERE visitor_hash = 'night'`);
     }
   });
+
+  it('неделя «Нужен ли Ведар» (#4949): посчитана один раз и читается обратно', async () => {
+    const n = await import('@/lib/analytics/need-weeks');
+    // «Сейчас» — понедельник после сцены; до 04.01.2027 отметок нет.
+    const scene = new Date(sceneAt - 100 * 60_000);
+    const start = n.weekStart(scene);
+    const next = new Date(new Date(`${start}T00:00:00Z`).getTime() + 7 * 86_400_000 + 3_600_000);
+    const first = await n.rollupNeedWeeks(next, pool as never);
+    expect(first).toEqual({ counted: 4, failed: 0 });
+    const weeks = await n.loadNeedWeeks(next, 8, pool as never);
+    expect(weeks).toHaveLength(4);
+    expect(weeks[0].week_start).toBe(start);
+    expect(weeks[0].people).toBe(4);
+    expect(weeks[1].people).toBe(0);
+    const marked = start >= n.MARKS_FROM_WEEK;
+    expect(weeks[0].useful).toBe(marked ? 3 : null);
+    expect(weeks[0].back_1_7).toBe(marked ? 1 : null);
+    expect(weeks[0].sources.find((s) => s.group === 'search')).toEqual({ group: 'search', visits: 2, useful: marked ? 1 : null, returned: marked ? 1 : null });
+    // Журнал почистили — записанная неделя не меняется, досчитываются только новые.
+    await pool.query('TRUNCATE page_views');
+    expect(await n.rollupNeedWeeks(next, pool as never)).toEqual({ counted: 4, failed: 0 });
+    expect((await n.loadNeedWeeks(next, 1, pool as never))[0].people).toBe(4);
+  });
 });
