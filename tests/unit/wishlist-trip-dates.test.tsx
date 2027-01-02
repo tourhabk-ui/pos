@@ -155,6 +155,22 @@ describe('даты из каталога переходят в избранно�
     await waitFor(() => expect(rememberedTrip(today)).toBeNull());
   });
 
+  it('сброс фильтров забывает даты, только если они среди этих фильтров', async () => {
+    const to = nextTo();
+    serve(SAVED, () => reply({ tours: { 3: out } }));
+    const reset = async (query: string) => {
+      window.history.replaceState(null, '', `/catalog?${query}`);
+      render(<MarketplaceClient initialTours={[]} initialTotal={0} initialKey="" summary={null} />);
+      fireEvent.click((await screen.findAllByRole('button', { name: /^Сбросить/ }))[0]);
+      cleanup();
+    };
+    rememberTrip({ from, to });
+    await reset('search=вулкан');
+    expect(rememberedTrip(today)).toEqual({ from, to });
+    await reset(`trip=${from}_${to}`);
+    expect(rememberedTrip(today)).toBeNull();
+  });
+
   it('прошедшие и испорченные даты не подставляются', () => {
     window.localStorage.setItem('vedar_trip_dates', '2026-07-10_2026-07-20');
     expect(rememberedTrip(today)).toBeNull();

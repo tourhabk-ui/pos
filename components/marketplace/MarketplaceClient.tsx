@@ -815,11 +815,12 @@ export default function MarketplaceClient({
   }, []);
 
   const resetAllFilters = useCallback(() => {
-    rememberTrip(null);
+    // Даты, которых в этих фильтрах нет, сброс не забывает: их могли выбрать в избранном.
+    if (trip) rememberTrip(null);
     setFacetState(createEmptyFacetState('recommended'));
     setSearchInput('');
     setPage(1);
-  }, []);
+  }, [trip]);
 
   const handleRemoveChip = useCallback((chip: ActiveChip) => {
     if (chip.kind === 'search') setSearchInput('');
