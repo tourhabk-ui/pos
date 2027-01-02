@@ -15,6 +15,8 @@
  *  - отправленная заявка помнится сутки, а не час ссылки: её не удаляет ни
  *    уборка при следующем черновике, ни уборка сроков хранения, и в строке
  *    при этом нет ни имени, ни телефона, ни текста черновика;
+ *  - код вулкана подняли или объявили лавины, пока черновик ждал, — заявка
+ *    уходит только после отметки человека под этим предупреждением (#5111);
  *  - заявка, вернувшаяся в ожидание из-за лимита, ждёт с прежним текстом и
  *    прежним сроком — час от первого вызова.
  *
@@ -25,7 +27,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import type { Pool } from 'pg';
 import { NextRequest } from 'next/server';
 import { createTestDatabase } from '../helpers/pg-schema';
+import { shownHashOf } from '../helpers/mcp-two-step';
 
+// Отказ одного чтения — опасности дня: остальная база отвечает как есть.
+const risk = vi.hoisted(() => ({ down: false }));
+vi.mock('@/lib/mcp/tour-risk', async (orig) => {
+  const real = await orig<typeof import('@/lib/mcp/tour-risk')>();
+  return { ...real, loadTourRisks: async (id: number, date: string) => { if (risk.down) throw new Error('down'); return real.loadTourRisks(id, date); } };
+});
 vi.mock('@/lib/notifications/telegram-channel', () => ({ notifyAdminNewLead: vi.fn(async () => undefined) }));
 vi.mock('@/lib/notifications/pd-alert', () => ({ sendPdAlert: vi.fn(async () => ({ channel: 'max', delivered: true, reason: 'подставной' })) }));
 vi.mock('@/lib/notifications/tg-send', () => ({ tgSend: vi.fn(async () => ({ ok: true })) }));
@@ -34,11 +43,13 @@ const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
 const withPg = PG_URL ? describe : describe.skip;
 
 const OPERATOR = 'b4466000-0000-4000-8000-000000000001';
+const ARKS = [1, 2, 3].map((n) => `c5111000-0000-4000-8000-00000000000${n}`);
 const KEY_A = '0b1f7f0e-6a51-4c53-9f8e-5b6d2f4a4466';
 const KEY_B = '7c2d8a1f-1111-4d2e-8a3b-9c4d5e6f4466';
 const DATE = new Date(Date.now() + 12 * 3_600_000 + 20 * 86_400_000).toISOString().slice(0, 10);
+const DATE_OUT = new Date(Date.parse(DATE) + 2 * 86_400_000).toISOString().slice(0, 10);
 
-interface Reply { text: string; isError: boolean; sc: { accepted: number; error?: { code: string; message: string }; confirmation?: { url: string; state?: string; expires_in_min: number } } }
+interface Reply { text: string; isError: boolean; sc: { accepted: number; error?: { code: string; message: string }; confirmation?: { url: string; state?: string; expires_in_min: number; draft_hash?: string } } }
 
 withPg('повтор заявки агента по ключу', () => {
   let pool: Pool;
@@ -49,6 +60,7 @@ withPg('повтор заявки агента по ключу', () => {
   let censusOf: typeof import('@/lib/legal/retention-census');
   let tour = '';
   let parkTour = '';
+  let volcanoTour = '';
   let ip = 0;
 
   const base = () => ({ tour, date: DATE, participants: 2, name: 'Анна Тестова', phone: '+7 914 555-44-66', comment: 'хотим на вулкан', consent: true });
@@ -64,14 +76,14 @@ withPg('повтор заявки агента по ключу', () => {
   }
   const tokenOf = (r: Reply) => r.sc.confirmation!.url.split('#')[1]!;
   /** Человек открыл страницу, подождал и нажал «Отправить». */
-  async function press(r: Reply) {
+  async function press(r: Reply, more: { draftHash?: string; riskAck?: string[] } = {}) {
     await pool.query(`UPDATE mcp_pending_requests SET opened_at = NOW() - INTERVAL '10 seconds' WHERE sent_at IS NULL`);
-    return sendPending(tokenOf(r), { ip: nextIp(), consentIp: '203.0.113.7', userAgent: 'Mozilla', proof: 'browser' });
+    return sendPending(tokenOf(r), { ip: nextIp(), consentIp: '203.0.113.7', userAgent: 'Mozilla', proof: 'browser', draftHash: await shownHashOf(tokenOf(r)), ...more });
   }
   /** То же нажатие с названного адреса: лимит заявок с адреса считается по нему. */
   async function pressFrom(r: Reply, ip: string) {
     await pool.query(`UPDATE mcp_pending_requests SET opened_at = NOW() - INTERVAL '10 seconds' WHERE sent_at IS NULL`);
-    return sendPending(tokenOf(r), { ip, consentIp: '203.0.113.7', userAgent: 'Mozilla', proof: 'browser' });
+    return sendPending(tokenOf(r), { ip, consentIp: '203.0.113.7', userAgent: 'Mozilla', proof: 'browser', draftHash: await shownHashOf(tokenOf(r)) });
   }
   /** Прошло время: каждая отметка строки сдвинута назад на этот срок. */
   const age = (span: string) => pool.query(
@@ -115,6 +127,15 @@ withPg('повтор заявки агента по ключу', () => {
     };
     tour = await mk('Повторный выезд 4466', 't4466-tour', null);
     parkTour = await mk('Парковый выезд 4466', 't4466-park-tour', 't4466-nal');
+    // Главное место — база под вулканом: код берётся у записанного за ней вулкана.
+    await pool.query(
+      `INSERT INTO places (id, slug, name, location_type, lat, lng, ark_id, is_visible)
+       VALUES ('t5111-base', 't5111-base', 'База у Тестовой сопки', 'viewpoint', 53.4, 158.9, $1, TRUE),
+              ('t5111-vol', 't5111-vol', 'Тестовая сопка 5111', 'volcano', 53.41, 158.91, $2, TRUE),
+              ('t5111-far', 't5111-far', 'Дальняя сопка 5111', 'volcano', 56.1, 160.6, $3, TRUE)`, ARKS);
+    await pool.query(`INSERT INTO place_volcano_links (place_id, volcano_place_id, reason) VALUES ('t5111-base', 't5111-vol', 'тест')`);
+    await pool.query(`INSERT INTO location_real_time_status (agent_route_id, active_alerts, updated_at) VALUES ($1, '{}', NOW())`, [ARKS[0]]);
+    volcanoTour = await mk('Вулканный выезд 5111', 't5111-tour', 't5111-base');
     ({ POST } = await import('@/app/api/mcp/route'));
     ({ sendPendingRequest: sendPending } = await import('@/lib/mcp/pending-confirm'));
     retention = await import('@/lib/legal/retention-purge');
@@ -127,6 +148,108 @@ withPg('повтор заявки агента по ключу', () => {
     await pool.query(`DELETE FROM external_alerts WHERE external_id = 'test/4466'`);
     await setSeats(tour, 8);
     await setSeats(parkTour, 8);
+    risk.down = false;
+    await pool.query(`DELETE FROM volcano_status WHERE place_ark_id = ANY($1::uuid[])`, [ARKS]);
+    await pool.query(`DELETE FROM external_alerts WHERE external_id = 'test/5111'`);
+    await pool.query(`UPDATE location_real_time_status SET active_alerts = '{}' WHERE agent_route_id = $1`, [ARKS[0]]);
+  });
+
+  /** KVERT поставил вулкану код: прежний заменён. */
+  const kvert = async (ark: string, code: string) => {
+    await pool.query('DELETE FROM volcano_status WHERE place_ark_id = $1', [ark]);
+    await pool.query(
+      `INSERT INTO volcano_status (place_ark_id, volcano_name, name_normalized, aviation_color_code, observed_at)
+       VALUES ($1::uuid, 'Тестовая', $1::uuid::text, $2, NOW())`, [ark, code]);
+  };
+  const volcano = () => ({ ...base(), tour: volcanoTour });
+  const waiting = async () => (await pool.query<{ waits: boolean }>('SELECT sent_at IS NULL AS waits FROM mcp_pending_requests')).rows;
+
+  describe('опасность дня между черновиком и «Отправить» (#5111)', () => {
+    it('код вулкана стал красным: заявка ждёт, а с отметкой человека уходит; сменился код — отметка нужна новая', async () => {
+      const draft = await call(volcano());
+      expect(draft.text).not.toMatch(/KVERT/);
+      await kvert(ARKS[1]!, 'orange');
+      const orange = await press(draft);
+      if (orange.kind !== 'risk') throw new Error(JSON.stringify(orange));
+      expect(orange.risks.map((x) => x.text)).toEqual([expect.stringMatching(/^Тестовая сопка 5111: оранжевый код KVERT \(наблюдение .+ по Камчатке\)\.$/)]);
+      const ack = orange.risks.map((x) => x.key);
+      await kvert(ARKS[1]!, 'red');
+      const red = await press(draft, { riskAck: ack });
+      expect(red).toMatchObject({ kind: 'risk', risks: [{ text: expect.stringContaining('красный код KVERT') }] });
+      expect([await count('leads'), (await waiting())[0]!.waits]).toEqual([0, true]);
+      expect(await press(draft, { riskAck: red.kind === 'risk' ? red.risks.map((x) => x.key) : [] })).toMatchObject({ kind: 'sent', created: true });
+      const { rows } = await pool.query<{ src: string }>('SELECT pd_consent_source AS src FROM leads');
+      expect(rows).toEqual([{ src: 'request-page' }]);
+    });
+
+    it('спокойный код и чужой вулкан заявку не держат', async () => {
+      await kvert(ARKS[1]!, 'yellow');
+      await kvert(ARKS[2]!, 'red');
+      expect(await press(await call(volcano()))).toMatchObject({ kind: 'sent', created: true });
+    });
+
+    it('черновик под красным кодом говорит о нём агенту', async () => {
+      await kvert(ARKS[1]!, 'red');
+      expect((await call(volcano())).text).toMatch(/Тестовая сопка 5111: красный код KVERT.*Скажите об этом человеку/);
+    });
+
+    it('лавины: объявление у места тура держит заявку, если действует на её дату', async () => {
+      const title = 'О лавинной опасности на территории Камчатского края (тест 5111)';
+      const announce = async (until: string) => {
+        await pool.query(`DELETE FROM external_alerts WHERE external_id = 'test/5111'`);
+        await pool.query(
+          `INSERT INTO external_alerts (alert_type, severity, title, description, affected_zones, created_at, expires_at, source_url, external_id)
+           VALUES ('avalanche', 2, $1, '', '{}', NOW() AT TIME ZONE 'UTC', $2::timestamp, 'https://example.test', 'test/5111')`, [title, until]);
+      };
+      const draft = await call(volcano());
+      await announce('2098-12-31');
+      // Сводка места объявление ещё не получила — к туру оно не относится.
+      expect(await press(draft, { draftHash: 'f'.repeat(64) })).toEqual({ kind: 'draft_changed' });
+      await pool.query('UPDATE location_real_time_status SET active_alerts = $2::text[] WHERE agent_route_id = $1', [ARKS[0], [`${title}: сход лавин возможен`]]);
+      expect(await press(draft)).toMatchObject({ kind: 'risk', risks: [{ text: `${title}.` }] });
+      // До даты тура объявление кончится — отметка не нужна.
+      const day = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+      await announce(day);
+      expect(await press(draft)).toMatchObject({ kind: 'sent', created: true });
+    });
+
+    it('опасность не прочиталась: агенту сказано, человеку — «ещё ждёт», заявки нет', async () => {
+      risk.down = true;
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const draft = await call(volcano());
+      expect(draft.text).toMatch(/прочитать не удалось — не говорите человеку, что их нет/);
+      expect(await press(draft)).toMatchObject({ kind: 'retry', text: expect.stringContaining('вулканов') });
+      spy.mockRestore();
+      risk.down = false;
+      expect([await count('leads'), (await waiting())[0]!.waits]).toEqual([0, true]);
+      expect(await press(draft)).toMatchObject({ kind: 'sent', created: true });
+    });
+
+    it('поездка целиком останавливается до первой части: подбор жилья без решения человека не уходит', async () => {
+      const draft = await call({
+        tour: volcanoTour, tour_date: DATE, participants: 2, stay_wanted: true, check_in: DATE, check_out: DATE_OUT,
+        name: 'Анна Тестова', phone: '+7 914 555-44-66', consent: true,
+      }, 'create_trip_request');
+      await kvert(ARKS[1]!, 'red');
+      const held = await press(draft);
+      expect(held.kind).toBe('risk');
+      expect(await count('leads')).toBe(0);
+      expect(await press(draft, { riskAck: held.kind === 'risk' ? held.risks.map((x) => x.key) : [] })).toMatchObject({ kind: 'sent', created: true });
+      expect(await count('leads')).toBe(2);
+    });
+
+    it('повтор агента сменил текст под открытой страницей — отправка просит прочитать заново', async () => {
+      const first = await call({ ...volcano(), idempotency_key: KEY_A });
+      const shown = await shownHashOf(tokenOf(first));
+      expect(first.sc.confirmation!.draft_hash).toBe(shown);
+      await kvert(ARKS[1]!, 'red');
+      // Тот же ключ, телефон в другом виде: в строке остаются данные первого вызова.
+      const again = await call({ ...volcano(), phone: '89145554466', idempotency_key: KEY_A });
+      expect(again.sc.confirmation!.draft_hash).toBe(await shownHashOf(tokenOf(first)));
+      expect(again.sc.confirmation!.draft_hash).not.toBe(shown);
+      expect(await press(first, { draftHash: shown, riskAck: ['kvert:Тестовая сопка 5111:red'] })).toEqual({ kind: 'draft_changed' });
+      expect([await count('leads'), (await waiting())[0]!.waits]).toEqual([0, true]);
+    });
   });
 
   afterAll(async () => {
@@ -174,7 +297,7 @@ withPg('повтор заявки агента по ключу', () => {
     await pool.query(`UPDATE mcp_pending_requests SET expires_at = NOW() + INTERVAL '150 seconds', opened_at = NOW() - INTERVAL '1 minute'`);
     for (let i = 0; i < 3; i += 1) {
       const again = await call({ ...base(), idempotency_key: KEY_A });
-      expect(again.sc.confirmation).toEqual({ url: first.sc.confirmation!.url, state: 'waiting', expires_in_min: 2 });
+      expect(again.sc.confirmation).toMatchObject({ url: first.sc.confirmation!.url, state: 'waiting', expires_in_min: 2 });
       expect(again.text).toContain('(ссылка действует 2 мин)');
       expect(again.text).toContain('срок ссылки — от первого вызова');
     }

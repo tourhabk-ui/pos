@@ -102,6 +102,9 @@ import { createSeatRequest, statusUrl, tourKeepsSchedule } from '@/lib/seat-requ
 import { requestWindow, dateInWindow, outOfSeasonText } from '@/lib/tours/request-window';
 import { checkBookingPark } from '@/lib/mcp/booking-park-note';
 import {
+  loadTourRisks, tourRiskNote, TOUR_RISK_UNREAD_NOTE, type RiskGate, type TourRisk,
+} from '@/lib/mcp/tour-risk';
+import {
   BAD_IDEMPOTENCY_KEY_TEXT, IDEMPOTENCY_ARG, IDEMPOTENCY_KEY_REUSED_TEXT, IDEMPOTENT_REPEAT_NOTE,
   idempotencyMark, idempotentSettledText, readIdempotencyKey, requestIdentity, type RequestIdentity,
 } from '@/lib/mcp/idempotency';
@@ -117,7 +120,7 @@ import { rentalPagePath, type RentalCompany, type RentalOffer } from '@/lib/rent
 import { rentalDays } from '@/lib/rental/rental-request';
 import { askHumanToSend, draftText } from '@/lib/mcp/human-confirmation';
 import { SEAT_REQUEST_DUPLICATE_TEXT } from '@/lib/agent/request-outcome';
-import { createKeyedPendingRequest, createPendingRequest, confirmPageUrl, readKeyedPending, PENDING_REQUEST_TTL_MIN, type ConsentProof, type NewPendingRequest } from '@/lib/mcp/pending-request';
+import { createKeyedPendingRequest, createPendingRequest, confirmPageUrl, draftHash, draftId, readKeyedPending, PENDING_REQUEST_TTL_MIN, type ConsentProof, type NewPendingRequest } from '@/lib/mcp/pending-request';
 import { buildRentalLead, checkRentalDates, saveRentalLeadDetailed } from '@/lib/rental/rental-request-service';
 import { matchOffers } from '@/lib/kuzmich/car-rental-search';
 import { recordSourceEventQuietly } from '@/lib/crm/events';
@@ -223,7 +226,7 @@ interface McpCallContext {
    */
   draftPurposes?: PdConsentPurpose[];
   /** Заявку отправил человек на /confirm: согласие — его, с адресом страницы. */
-  sentByHuman?: { ip: string | null; proof?: ConsentProof };
+  sentByHuman?: { ip: string | null; proof?: ConsentProof; risk?: RiskGate };
   /** Отказ пишущего инструмента «нужен другой инструмент» (#4292) — для переписи. */
   wrongToolCode?: WrongToolErrorCode;
   /** Почему заявки нет — кодом для агента (structuredContent.error, #4466). */
@@ -430,6 +433,11 @@ async function admitWrite(
   purpose: PdConsentPurpose = 'operator',
   subject: string | null = null,
 ) {
+  // Согласие даёт только человек — в чате Кузьмича или на /confirm. Вызов агента
+  // сюда не доходит (черновик и проба останавливаются раньше); дошёл — заявки
+  // под его словом нет (#5111).
+  const human = ctx.consentFrom ?? (ctx.sentByHuman ? { ip: ctx.sentByHuman.ip, source: HUMAN_CONSENT_SOURCE } : null);
+  if (!human) throw new McpUserError(NO_CONSENT_MESSAGE, 'no_consent');
   const verdict = await checkMcpWrite({
     ip: ctx.ip,
     userAgent: ctx.userAgent,
@@ -450,12 +458,7 @@ async function admitWrite(
     throw new McpUserError(verdict.message, 'write_guard');
   }
   if (ctx.writes) ctx.writes.admitted += 1;
-  const record = ctx.consentFrom
-    ? buildConsentRecord(true, ctx.consentFrom.ip, ctx.consentFrom.source, purpose)
-    : ctx.sentByHuman
-      ? buildConsentRecord(true, ctx.sentByHuman.ip, HUMAN_CONSENT_SOURCE, purpose)
-      : buildConsentRecord(true, ctx.ip, 'mcp', purpose);
-  return { consent: record, slot: verdict.attemptId };
+  return { consent: buildConsentRecord(true, human.ip, human.source, purpose), slot: verdict.attemptId };
 }
 
 /** Предмет заявки на тур: тур и дата — тот же ключ, что у повтора заявки. */
@@ -683,6 +686,30 @@ function notifyPartnerPersonallyAboutMcpLead(params: {
   });
 }
 
+/**
+ * Опасность дня у мест тура (#5111): черновику — строкой, отправке человеком —
+ * воротами. Стоит до первой записи: поездка из нескольких частей начинает с
+ * тура. У чата Кузьмича свой ответ об обстановке, здесь он не меняется.
+ */
+async function riskForRequest(ctx: McpCallContext, tourId: number, date: string): Promise<string> {
+  const gate = ctx.sentByHuman?.risk;
+  if (!ctx.draft && !gate) return '';
+  let risks: TourRisk[];
+  try {
+    risks = await loadTourRisks(tourId, date);
+  } catch (err) {
+    logSwallowedFailure('mcp', 'опасность дня у мест тура', err);
+    if (gate) throw new McpUserError('Опасность у мест тура проверить не удалось — заявка не создана.', 'risk_unread');
+    return TOUR_RISK_UNREAD_NOTE;
+  }
+  if (!gate) return tourRiskNote(risks);
+  gate.found = risks;
+  if (risks.some((r) => !gate.ack.includes(r.key))) {
+    throw new McpUserError('У мест тура действует предупреждение, которое человек ещё не отметил, — заявка не создана.', 'risk_unconfirmed');
+  }
+  return '';
+}
+
 async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx: McpCallContext): Promise<string> {
   const parsed = bookingRequestArgsSchema.safeParse(rawArgs);
   if (!parsed.success) refuseInput(bookingRequestArgsSchema, rawArgs, parsed.error.issues, ctx.argsShape);
@@ -753,7 +780,8 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
   }
   const parkNote = park.note;
 
-  const placeNote = await tourPlaceForRequest(ctx, BOOKING_REQUEST_TOOL.name, Number(tour.id));
+  const riskNote = await riskForRequest(ctx, Number(tour.id), date);
+  const placeNote = riskNote + await tourPlaceForRequest(ctx, BOOKING_REQUEST_TOOL.name, Number(tour.id));
 
   const { createPlannerCache, fetchAvailabilityForTour } = await import('@/lib/planner');
   const cache = createPlannerCache();
@@ -1751,7 +1779,7 @@ export interface PublicToolCall {
    * lib/mcp/pending-confirm): согласие пишется как его, с адресом страницы.
    * Вход заявки остаётся mcp или a2a — откуда она пришла.
    */
-  sentByHuman?: { ip: string | null; proof?: ConsentProof };
+  sentByHuman?: { ip: string | null; proof?: ConsentProof; risk?: RiskGate };
   /** Имя пришло алиасом (lib/mcp/unknown-tool): род — в журнал, сам текст — нет. */
   aliasKind?: ToolAliasKind | null;
 }
@@ -1927,6 +1955,7 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
     // агенту — ссылка; не дошёл (тура нет, мест нет) — ответ как есть.
     let confirmUrl: string | null = null;
     let linkMinutes = PENDING_REQUEST_TTL_MIN;
+    let draftMark: { draft_id: string; draft_hash: string } | null = null;
     let shown = text;
     if (asDraft && ctx.draftReached) {
       const draft: NewPendingRequest = {
@@ -1949,6 +1978,7 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
         return { kind: 'refused', text: CONFIRM_UNAVAILABLE_TEXT, code: 'confirm_unavailable' };
       }
       confirmUrl = confirmPageUrl(token);
+      draftMark = { draft_id: draftId(token), draft_hash: keyed?.draftHash ?? draftHash(token, draft) };
       if (keyed) linkMinutes = keyed.minutesLeft;
       shown = `${text}\n\n${keyed?.repeated ? `${IDEMPOTENT_REPEAT_NOTE} ` : ''}${askHumanToSend(confirmUrl, linkMinutes)}`;
     }
@@ -1984,7 +2014,7 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
           // Отказ — полем, только когда заявки нет вовсе: у поездки часть могла пройти.
           error: ctx.draftReached || (ctx.issued ?? []).length > 0 ? undefined : ctx.notCreated,
         }),
-        ...(confirmUrl ? { confirmation: { url: confirmUrl, expires_in_min: linkMinutes, ...(identity ? { state: 'waiting' } : {}) } } : {}),
+        ...(confirmUrl ? { confirmation: { url: confirmUrl, expires_in_min: linkMinutes, ...draftMark, ...(identity ? { state: 'waiting' } : {}) } } : {}),
       }
       : ctx.structured
         ?? (CONNECTOR_TOOL_NAMES.has(toolName) || toolName === REQUEST_STATUS_TOOL_NAME || toolName === CHANGE_REQUEST_TOOL_NAME

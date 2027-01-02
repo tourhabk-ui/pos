@@ -210,8 +210,8 @@ describe('согласие доезжает до лида всеми путям�
     expect(svc).toMatch(/createLeadDetailed\(\{[\s\S]*?pd_consent: i\.consent/);
   });
 
-  it('источник согласия назван «mcp», а не подставлен от формы сайта', () => {
-    expect(ROUTE).toMatch(/buildConsentRecord\(true,\s*ctx\.ip,\s*'mcp',\s*purpose\)/);
+  it('согласия со слов агента нет (#5111); получатель назван по роду заявки', () => {
+    expect(ROUTE).not.toMatch(/buildConsentRecord\([^)]*'mcp'/);
     // Заявка хозяину жилья — вариант текста «владельцу жилья», а не туроператору.
     expect(ROUTE).toMatch(/admitWrite\(ctx, STAY_REQUEST_TOOL\.name, phone, parsed\.data\.consent, 'stay'\)/);
     // Заявка на машину — «перевозчику»: телефон уходит ему (13.10).

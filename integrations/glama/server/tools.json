@@ -2108,6 +2108,12 @@
               "expires_in_min": {
                 "type": "integer"
               },
+              "draft_id": {
+                "type": "string"
+              },
+              "draft_hash": {
+                "type": "string"
+              },
               "state": {
                 "type": "string",
                 "enum": [

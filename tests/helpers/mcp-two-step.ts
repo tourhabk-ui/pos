@@ -44,7 +44,7 @@ export function memoryPendingModule(original: Record<string, unknown>) {
       if (r.sent) return { kind: 'sent' as const };
       const str = (v: unknown) => (typeof v === 'string' ? v : '');
       return {
-        kind: 'found' as const, tool: r.tool, draftText: r.draftText, name: str(r.args.name), phone: str(r.args.phone),
+        kind: 'found' as const, tool: r.tool, draftText: r.draftText, draftHash: (original.draftHash as (t: string, d: Row) => string)(token, r), name: str(r.args.name), phone: str(r.args.phone),
         comment: (original.wordsToRecipient as (a: Record<string, unknown>) => string)(r.args), consentPurposes: r.consentPurposes,
         expiresAt: new Date(Date.now() + 3600_000).toISOString(),
         parts: { tour: Boolean(r.args.tour), stay: Boolean(r.args.stay), transfer: Boolean(r.args.transfer_destination || r.args.stay_wanted), carrier: Boolean(r.args.carrier), car: Boolean(r.args.car), selection: Boolean(r.args.selection) },
@@ -73,6 +73,13 @@ export function memoryPendingModule(original: Record<string, unknown>) {
       };
     },
   };
+}
+
+/** Отпечаток, который увидит страница по этой ссылке. Отправленной заявки она не покажет — пустая строка. */
+export async function shownHashOf(token: string): Promise<string> {
+  const { readPendingRequest } = await import('@/lib/mcp/pending-request');
+  const read = await readPendingRequest(token);
+  return read.kind === 'found' ? read.draftHash : '';
 }
 
 /** Чьи тексты согласия покажет страница по этой ссылке — записанные проходом исполнителя. */

@@ -181,6 +181,8 @@ export const WRITE_OUTPUT_SCHEMA = {
       properties: {
         url: { type: 'string', description: 'Page where the person sends the request; never open it for them' },
         expires_in_min: { type: 'integer', description: 'Minutes the link stays valid' },
+        draft_id: { type: 'string', description: 'Draft number, safe to quote; opens nothing' },
+        draft_hash: { type: 'string', description: 'sha256 of the draft; Send is refused if the draft changed since the person opened it' },
         state: { type: 'string', enum: ['waiting', 'sent', 'unconfirmed'], description: 'With idempotency_key: waiting — the draft waits for the person; sent — already sent and recorded; unconfirmed — Send pressed, outcome unknown yet' },
       },
       required: ['url', 'expires_in_min'],

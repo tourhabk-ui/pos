@@ -389,8 +389,8 @@ describe('согласие человека (вторая половина ст�
     expect(consentBy(HUMAN_CONSENT_SOURCE, new Date())).toBe('human');
     expect(consentBy('seat-request', '2026-10-12T00:00:00Z')).toBe('human');
     expect(HUMAN_CONSENT_SOURCE).not.toBe(AGENT_CONSENT_SOURCE);
-    // Источник агента — ровно тот, что пишет роут MCP: разойдутся — «agent» перестанет распознаваться.
-    expect(ROUTE).toContain(`buildConsentRecord(true, ctx.ip, '${AGENT_CONSENT_SOURCE}'`);
+    // Новых согласий со слов агента роут не пишет (#5111), а прежние заявки с ними в базе лежат.
+    expect(ROUTE).not.toMatch(new RegExp(`buildConsentRecord\\([^)]*'${AGENT_CONSENT_SOURCE}'`));
   });
 
   it('в ответе инструмента поле consent берётся из колонок согласия лида и запроса мест', async () => {

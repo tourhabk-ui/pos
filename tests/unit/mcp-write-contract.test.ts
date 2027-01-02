@@ -92,7 +92,7 @@ async function call(name: string, args: Record<string, unknown>) {
     isError?: boolean; content: Array<{ text: string }>;
     structuredContent?: {
       test: boolean; accepted: number; requests: Array<{ tool: string; outcome: string; status_key: string | null; status_page: string | null; notify: unknown }>;
-      confirmation?: { url: string; expires_in_min: number };
+      confirmation?: { url: string; expires_in_min: number; draft_id: string; draft_hash: string };
     };
   };
 }
@@ -251,7 +251,7 @@ describe('вызов агента — черновик и ссылка чело�
       const text = r.content[0]!.text;
       expect(isDraft(text), text).toBe(true);
       expect(r.structuredContent).toMatchObject({ test: false, accepted: 0, requests: [] });
-      expect(r.structuredContent?.confirmation).toEqual({ url: `https://vedarai.ru/confirm#${confirmTokenOf(text)}`, expires_in_min: 60 });
+      expect(r.structuredContent?.confirmation).toEqual({ url: `https://vedarai.ru/confirm#${confirmTokenOf(text)}`, expires_in_min: 60, draft_id: expect.stringMatching(/^[0-9a-f]{12}$/), draft_hash: expect.stringMatching(/^[0-9a-f]{64}$/) });
       fitsPublishedSchema(tool, r.structuredContent);
       // Имя и телефон в черновик (он идёт в модель) не попадают.
       expect(text).not.toMatch(/Иван|Петров|9001234567/);

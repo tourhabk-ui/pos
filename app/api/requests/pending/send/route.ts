@@ -13,13 +13,16 @@
  * Отправка принимается, только если страницу открывали (`/api/requests/pending`
  * отметил `opened_at`) не меньше PENDING_MIN_OPEN_SECONDS назад: иначе 425 или
  * 409 без изменения заявки. Это замедление, а не доказательство человека.
+ * Так же — счётная задача `work` (lib/mcp/confirm-work) и отпечаток показанного
+ * черновика `draft_hash`; `risk_ack` — предупреждения, которые человек отметил (#5111).
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { requireLeadSession } from '@/lib/leads/lead-session';
 import { z } from 'zod';
 import { createRateLimiter, getTrustedClientIp, getTrustedClientIpOrNull } from '@/lib/rate-limit';
 import { fromVedarPage, consentProof } from '@/lib/mcp/pending-request';
-import { sendPendingRequest, PENDING_GONE_TEXT, PENDING_PLAN_CHANGED_TEXT, PENDING_FAILED_TEXT, PENDING_TOO_EARLY_TEXT, PENDING_NOT_OPENED_TEXT } from '@/lib/mcp/pending-confirm';
+import { confirmWorkDone } from '@/lib/mcp/confirm-work';
+import { sendPendingRequest, PENDING_GONE_TEXT, PENDING_PLAN_CHANGED_TEXT, PENDING_FAILED_TEXT, PENDING_TOO_EARLY_TEXT, PENDING_NOT_OPENED_TEXT, PENDING_DRAFT_CHANGED_TEXT, PENDING_RISK_TEXT } from '@/lib/mcp/pending-confirm';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,6 +30,11 @@ const limiter = createRateLimiter({ windowMs: 60_000, max: 10 });
 const Schema = z.object({
   token: z.string().trim().regex(/^[A-Za-z0-9_-]{32}$/),
   pd_consent: z.boolean(),
+  // Отпечаток показанного черновика и ответ на задачу страницы (#5111). Вкладка,
+  // открытая до выката, их не знает — она слышит «откройте ссылку ещё раз».
+  draft_hash: z.string().regex(/^[0-9a-f]{64}$/).optional(),
+  work: z.number().int().nonnegative().optional(),
+  risk_ack: z.array(z.string().max(300)).max(20).optional(),
 });
 
 export async function POST(req: NextRequest) {
@@ -53,7 +61,10 @@ export async function POST(req: NextRequest) {
   if (parsed.data.pd_consent !== true) {
     return NextResponse.json({ success: false, error: 'Нужно согласие на обработку и передачу персональных данных' }, { status: 400 });
   }
-  const out = await sendPendingRequest(parsed.data.token, { ip, consentIp: getTrustedClientIpOrNull(req.headers), userAgent: req.headers.get('user-agent') ?? '', proof: consentProof(req.headers) });
+  const { draft_hash: draftHash, work, risk_ack: riskAck } = parsed.data;
+  const draftChanged = () => NextResponse.json({ success: false, error: PENDING_DRAFT_CHANGED_TEXT, reason: 'draft_changed' }, { status: 409 });
+  if (draftHash === undefined || work === undefined || !(await confirmWorkDone(draftHash, work))) return draftChanged();
+  const out = await sendPendingRequest(parsed.data.token, { draftHash, riskAck, ip, consentIp: getTrustedClientIpOrNull(req.headers), userAgent: req.headers.get('user-agent') ?? '', proof: consentProof(req.headers) });
   if (out.kind === 'failed') return NextResponse.json({ success: false, error: PENDING_FAILED_TEXT }, { status: 503 });
   if (out.kind === 'gone') return NextResponse.json({ success: false, error: PENDING_GONE_TEXT }, { status: 410 });
   // Рано (PR-1 разведки PT 02.12): 425 — заявка цела, повтор через пару секунд
@@ -64,6 +75,10 @@ export async function POST(req: NextRequest) {
     return out.reason === 'too_early'
       ? NextResponse.json({ success: false, error: PENDING_TOO_EARLY_TEXT, reason: 'too_early' }, { status: 425 })
       : NextResponse.json({ success: false, error: PENDING_NOT_OPENED_TEXT, reason: 'not_opened' }, { status: 409 });
+  }
+  if (out.kind === 'draft_changed') return draftChanged();
+  if (out.kind === 'risk') {
+    return NextResponse.json({ success: false, error: PENDING_RISK_TEXT, reason: 'risk', risks: out.risks }, { status: 409 });
   }
   if (out.kind === 'plan_changed') return NextResponse.json({ success: false, error: PENDING_PLAN_CHANGED_TEXT }, { status: 409 });
   if (out.kind === 'retry') return NextResponse.json({ success: false, error: out.text }, { status: 503 });
