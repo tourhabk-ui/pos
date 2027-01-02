@@ -4,6 +4,8 @@ import MapPageClient from './_MapPageClient';
 import { MAP_PACK_BASE_URL_ENV } from '@/lib/map/pack-source';
 import { MapPlacesIndexSection } from '@/components/map/MapPlacesIndex';
 import { mapPageProps } from '@/lib/map/map-page-props';
+import { JsonLd } from '@/components/seo/JsonLd';
+import { topicOgImages, topicPageJsonLd } from '@/lib/seo/og-image';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,6 +15,21 @@ export const metadata: Metadata = {
   alternates: { canonical: '/map' },
   title: 'Карта Камчатки с достопримечательностями',
   description: 'Интерактивная карта Камчатки: вулканы, термальные источники, гейзеры, озёра и бухты. Обстановка в крае и землетрясения — на той же карте.',
+  openGraph: {
+    images: topicOgImages('map'),
+    title: 'Карта Камчатки с достопримечательностями',
+    description: 'Интерактивная карта Камчатки: вулканы, термальные источники, гейзеры, озёра и бухты. Обстановка в крае и землетрясения — на той же карте.',
+    url: 'https://vedarai.ru/map',
+    siteName: 'Ведар',
+    locale: 'ru_RU',
+    type: 'website',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Карта Камчатки с достопримечательностями',
+    description: 'Интерактивная карта Камчатки: вулканы, термальные источники, гейзеры, озёра и бухты.',
+    images: topicOgImages('map').map((i) => i.url),
+  },
 };
 
 export default async function MapPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -29,6 +46,10 @@ export default async function MapPage({ searchParams }: { searchParams: Promise<
   // разметку карты, она уходит сразу, как и раньше.
   return (
     <>
+      <JsonLd data={topicPageJsonLd('map', {
+        url: 'https://vedarai.ru/map',
+        name: 'Карта Камчатки с достопримечательностями',
+      })} />
       {/* Указатель мест — внутри контейнера карты, под закреплённой шапкой. */}
       <MapPageClient mapPackBaseUrl={mapPackBaseUrl} focus={focus} openSafety={openSafety} address={address}>
         <Suspense fallback={null}>

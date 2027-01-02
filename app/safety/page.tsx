@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { Suspense, cache } from 'react';
 import { SectionSwipeBar, SAFETY_SECTION_ITEMS } from '@/components/layout/SectionSwipeBar';
 import { JsonLd } from '@/components/seo/JsonLd';
-import { defaultOgImages } from '@/lib/seo/og-image';
+import { topicOgImage, topicOgImages } from '@/lib/seo/og-image';
 import { safetyHreflang } from '@/lib/zh/pages';
 import { getSafetyLiveData } from '@/app/_home/data';
 import { RadarSkeleton } from '@/components/safety/RadarSkeleton';
@@ -28,13 +28,19 @@ export const metadata: Metadata = {
   description: SAFETY_PAGE_DESCRIPTION,
   alternates: { canonical: `${SITE}/safety`, languages: safetyHreflang(SITE) },
   openGraph: {
-    images: defaultOgImages(),
+    images: topicOgImages('safety'),
     title: SAFETY_PAGE_TITLE,
     description: SAFETY_PAGE_DESCRIPTION,
     url: `${SITE}/safety`,
     siteName: 'Ведар',
     locale: 'ru_RU',
     type: 'article',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: SAFETY_PAGE_TITLE,
+    description: SAFETY_PAGE_DESCRIPTION,
+    images: topicOgImages('safety').map((i) => i.url),
   },
 };
 
@@ -85,7 +91,7 @@ export default function SafetyPage() {
   return (
     <>
       {/* Шапка с SOS и таб-бар — в app/safety/layout.tsx, над скелетом перехода. */}
-      <JsonLd data={safetyArticleJsonLd(SITE)} />
+      <JsonLd data={safetyArticleJsonLd(SITE, topicOgImage('safety').url)} />
       {/* Время снимка данных для поисковиков: только разметка, ничего видимого. */}
       <Suspense fallback={null}>
         <SafetySnapshotJsonLd site={SITE} load={loadSafetyLive} />

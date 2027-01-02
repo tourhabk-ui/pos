@@ -34,6 +34,7 @@ import FaqSection from '@/components/faq/FaqSection';
 import { trailLinkForPlace } from '@/lib/on-route/destination';
 import { PLACE_SAFETY_ANCHOR } from '@/components/places/place-now-line';
 import { PLACE_ABOUT_ANCHOR, PLACE_NEXT_ANCHOR, PLACE_FAQ_ANCHOR } from '@/components/places/place-section-tabs';
+import { HalaktyrDirections } from '@/components/places/HalaktyrDirections';
 import PlaceSafetyContacts, { placeContacts } from '@/components/places/PlaceSafetyContacts';
 import PlaceClosureBlock from '@/components/places/PlaceClosureBlock';
 import { ACCESS_UNREAD, accessNow } from '@/lib/safety/access-now';
@@ -740,6 +741,12 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
           {placeFirst && <AvachHowAndWhen />}
         </Block>
         </PlaceColumnItem>
+
+        {slug === 'halaktyrskij-plyazh' && (
+          <PlaceColumnItem height={340}>
+            <HalaktyrDirections />
+          </PlaceColumnItem>
+        )}
 
         {placeFirst && showTours && (
           <PlaceColumnItem height={toursHeight}>
