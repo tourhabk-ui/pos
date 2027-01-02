@@ -53,10 +53,11 @@ export function signWebhook(signingKey: string, id: string, timestampSec: number
  * Исход попытки:
  * - delivered — 2xx;
  * - gone — 410: приёмник просит больше не слать;
- * - rejected — 4xx, который повтор не исправит (всё, кроме 408, 425, 429):
+ * - rejected — 4xx, который повтор не исправит (всё, кроме 408, 425, 429), и
+ *   3xx: редиректам не следуем, и повтор вернул бы тот же редирект (#5113) —
  *   адрес не приёмник — отключаем с первого ответа, чтобы чужой адрес получал
  *   не больше одного запроса на подписку;
- * - retry — всё прочее (3xx, 408/425/429, 5xx, сеть, TLS, DNS, отказ адреса):
+ * - retry — всё прочее (408/425/429, 5xx, сеть, TLS, DNS, отказ адреса):
  *   повтор по графику. `network: true` — до HTTP-ответа не дошло.
  */
 export type SendOutcome =
@@ -80,7 +81,7 @@ const RETRY_4XX: ReadonlySet<number> = new Set(NOTIFY_RETRY_4XX);
 export function outcomeOfStatus(status: number): SendOutcome {
   if (status >= 200 && status < 300) return { kind: 'delivered', code: `http_${status}` };
   if (status === 410) return { kind: 'gone', code: 'http_410' };
-  if (status >= 300 && status < 400) return { kind: 'retry', code: `redirect_${status}`, network: false };
+  if (status >= 300 && status < 400) return { kind: 'rejected', code: `redirect_${status}` };
   if (status >= 400 && status < 500 && !RETRY_4XX.has(status)) return { kind: 'rejected', code: `http_${status}` };
   return { kind: 'retry', code: `http_${Number.isInteger(status) && status > 0 && status < 1000 ? status : 0}`, network: false };
 }
