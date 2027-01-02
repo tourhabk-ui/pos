@@ -135,27 +135,35 @@ function bannerLineNumbers(lines: string[]): Set<number> {
  * Годы в строке копирайта (#5130, слово владельца 02.01): в подвале «Края
  * Вулканов» «© 2012-2026» сменилось на «© 2012-2027», и отчёт назвал
  * изменением 11 страниц, где о турах не изменилось ничего. Из сравнения
- * выбрасываются только годы рядом со знаком копирайта (©, (c), Copyright):
- * сразу после знака, после названия компании («© Край Вулканов, 2027») или
- * перед знаком («2012–2027 ©»). Сама строка остаётся: если вёрстка склеила
- * подвал с ценой, смена цены видна по-прежнему.
+ * выбрасываются только годы, которые похожи на копирайт:
+ * - стоят вплотную к знаку (©, (c), Copyright): «© 2012-2027 Край Вулканов»;
+ * - идут после названия компании и кончают строку, можно с «все права
+ *   защищены»: «© Край Вулканов, 2012–2027 гг.»;
+ * - кончают строку перед знаком: «Край Вулканов 2012–2027 ©».
+ * Сама строка остаётся: если вёрстка склеила подвал с ценой, смена цены видна.
  *
- * Название между знаком и годом — не длиннее 80 знаков и без цифр, год не
- * часть даты («12.07.2027», «2027-07-12»): цена или
- * дата выезда в той же строке годом копирайта не станут. Повторы ограничены
- * числом, без вложенных `*`: строка — чужой ввод.
+ * Год не считается годом копирайта, если за ним рубли, он часть даты
+ * («12.07.2027», «2027-07-12») или между знаком и ним есть точка, двоеточие,
+ * тире, рубль или цифры: «© Край Вулканов. Трансфер: 1900 ₽» и «© Край
+ * Вулканов. Сезон 2027» судятся как раньше (ревью безопасности #5173). Цена
+ * ошибки — названия с точками в отчёте как изменение: это безопасная сторона.
+ * Повторы ограничены числом, без вложенных `*`: строка — чужой ввод.
  */
 const COPYRIGHT_MARK = /©|\([cс]\)|copyright/i;
+const MARK = String.raw`(?:©|\([cс]\)|copyright)`;
 const COPYRIGHT_YEAR = String.raw`(?<![\d./])(?:19|20)\d\d(?!\d|[./]\d|-\d\d(?!\d))`;
-const COPYRIGHT_YEARS = String.raw`${COPYRIGHT_YEAR}(?:\s{0,3}[-–—]\s{0,3}${COPYRIGHT_YEAR})?(?:\s{0,3}гг?\.?)?`;
-const YEARS_AFTER_MARK = new RegExp(String.raw`(©|\([cс]\)|copyright)((?:\s{0,3}(?:©|\([cс]\)))?[^\d\n]{0,80}?)${COPYRIGHT_YEARS}`, 'gi');
-const YEARS_BEFORE_MARK = new RegExp(String.raw`${COPYRIGHT_YEARS}\s{0,3}(?=©|\([cс]\))`, 'gi');
+const COPYRIGHT_YEARS = String.raw`${COPYRIGHT_YEAR}(?:\s{0,3}[-–—]\s{0,3}${COPYRIGHT_YEAR})?(?:\s{0,3}гг?\.?)?(?!\s{0,3}(?:₽|руб|р\.))`;
+const LINE_END = String.raw`(?=[\s.,]{0,3}(?:(?:все\s+права\s+защищены|all\s+rights\s+reserved)[.!]?)?\s{0,3}$)`;
+const YEARS_NEXT_TO_MARK = new RegExp(String.raw`(${MARK}(?:\s{0,3}${MARK})?)\s{0,3}${COPYRIGHT_YEARS}`, 'gi');
+const YEARS_AFTER_NAME = new RegExp(String.raw`(${MARK}[^\d\n.:—–₽]{1,80}?)\s{0,3}${COPYRIGHT_YEARS}${LINE_END}`, 'gi');
+const YEARS_BEFORE_MARK = new RegExp(String.raw`^([^\d\n:—₽]{0,80}?)${COPYRIGHT_YEARS}\s{0,3}(?=${MARK}\s{0,3}$)`, 'i');
 
 export function withoutCopyrightYears(line: string): string {
   if (!COPYRIGHT_MARK.test(line)) return line;
   return line
-    .replace(YEARS_AFTER_MARK, (_m, mark: string, between: string) => `${mark}${between}`.trimEnd())
-    .replace(YEARS_BEFORE_MARK, '')
+    .replace(YEARS_NEXT_TO_MARK, (_m, mark: string) => mark)
+    .replace(YEARS_AFTER_NAME, (_m, head: string) => head.trimEnd())
+    .replace(YEARS_BEFORE_MARK, (_m, head: string) => head)
     .replace(/\s{2,}/g, ' ')
     .trim();
 }
