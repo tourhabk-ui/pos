@@ -3,6 +3,7 @@ import { NextRequest } from 'next/server';
 import { AccommodationsClient, type AccommodationsInitial } from '../_AccommodationsClient';
 import { Header } from '@/components/layout/Header';
 import { LandingCrossLink } from '@/components/landings/LandingCrossLink';
+import { TouristTaxNote } from '@/components/stay/TouristTaxNote';
 import { defaultOgImages } from '@/lib/seo/og-image';
 import { GET as getAccommodations } from '@/app/api/accommodations/route';
 import { ACCOMMODATIONS_FIRST_PAGE_QUERY } from '@/lib/stay/catalog-first-page';
@@ -61,6 +62,7 @@ export default async function AccommodationsPage() {
       <Header />
       <main className="flex-1 pt-[56px]">
         <AccommodationsClient initial={initial} />
+        <TouristTaxNote />
         <LandingCrossLink path="/accommodations" />
       </main>
     </div>

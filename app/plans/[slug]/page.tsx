@@ -17,7 +17,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import { notFound } from 'next/navigation';
-import { unstable_cache } from 'next/cache';
+import { unstable_cache } from '@/lib/cache/display-cache';
 import { Header } from '@/components/layout/Header';
 import { JsonLd } from '@/components/seo/JsonLd';
 import { recommendTrip, type DayPlan } from '@/lib/planner';

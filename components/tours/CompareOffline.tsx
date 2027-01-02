@@ -93,7 +93,7 @@ export function CompareOffline() {
               <li key={c.id}>«{c.title}» — открывался {view.opened[c.id]}</li>
             ))}
           </ul>
-          <CompareTable data={view.data} />
+          <CompareTable data={view.data} offline />
           <p className="mt-3 text-xs text-[var(--text-secondary)]">
             Ближайшие даты без сети не обновляются, поэтому эта строка скрыта. Свежие данные подтянутся, когда появится связь.
           </p>

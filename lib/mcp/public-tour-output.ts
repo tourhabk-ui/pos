@@ -1,9 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { currentDisplayContext, withPublicDisplay } from '@/lib/text/public-display-context';
 
 /**
  * Публичные ответы MCP и A2A (#3487): как сайт и открытый API, они не называют
- * размер группы и число мест. Меняются только данные, которые собирает код;
- * собственные тексты операторов остаются как записаны.
+ * размер группы и число мест. При показе скрывается и то, что записано в текстах
+ * операторов; сохранённые в базе тексты не меняются.
  */
 // Один контекст на процесс: динамический импорт может загрузить вторую копию модуля.
 const key = Symbol.for('vedar.mcp.public-tour-output');
@@ -11,7 +12,7 @@ const globalStore = globalThis as typeof globalThis & { [key]?: AsyncLocalStorag
 const store = globalStore[key] ??= new AsyncLocalStorage<boolean>();
 
 export function withPublicTourOutput<T>(fn: () => T): T {
-  return store.run(true, fn);
+  return store.run(true, () => currentDisplayContext() ? fn() : withPublicDisplay(true, 'mcp', fn));
 }
 
 export function isPublicTourOutput(): boolean {

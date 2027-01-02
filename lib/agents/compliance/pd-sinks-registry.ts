@@ -176,7 +176,12 @@ export const DEVICE_STORAGE: readonly DeviceStorageEntry[] = [
   { file: 'components/map/MapSafetyStrip.tsx', personal: 'none', holds: 'кэш тревог на карте (полоса безопасности /map v2, те же ключи, что у MapThreatChip)' },
   { file: 'components/places/PlaceSwipeDeck.tsx', personal: 'none', holds: 'подсказка показана' },
   { file: 'components/shared/AssistantButton.tsx', personal: 'none', holds: 'случайный номер разговора' },
-  { file: 'components/shared/PageViewTracker.tsx', personal: 'none', holds: 'случайный номер визита' },
+  { file: 'components/shared/PageViewTracker.tsx', personal: 'none', holds: 'случайный номер визита и метка «возврат этого визита уже отмечен»' },
+  {
+    file: 'lib/analytics/return-visit.ts', personal: 'none',
+    holds: 'две даты: день первого и день прошлого посещения (камчатские сутки), без идентификатора',
+    why: 'возврат людей без хранения ПД (#4945): на сервер уходит только грубый ярлык и неделя первого визита',
+  },
   { file: 'hooks/useGeofence.ts', personal: 'none', holds: 'кэш зон тревоги' },
   { file: 'hooks/useInterestTracker.ts', personal: 'none', holds: 'интересы по просмотренным страницам, без имени' },
   { file: 'hooks/usePlaceProximity.ts', personal: 'none', holds: 'места, о которых уже напомнили' },

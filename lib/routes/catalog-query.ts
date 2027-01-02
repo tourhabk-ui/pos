@@ -14,7 +14,7 @@
 
 import { searchTerms } from '@/lib/search/query-words';
 import { everyWordSql, normRu } from '@/lib/search/fuzzy';
-import { unstable_cache } from 'next/cache';
+import { unstable_cache } from '@/lib/cache/display-cache';
 import { z } from 'zod';
 import { query } from '@/lib/database';
 import { routeDurationDays } from '@/lib/routes/route-days';

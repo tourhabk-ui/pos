@@ -7,6 +7,9 @@
 
 import { Pool } from 'pg';
 import { config } from '@/lib/config';
+import {
+  currentDisplayContext, installPublicDisplayContext, publicDisplayArgs, publicDisplayResult,
+} from '@/lib/text/public-display-context';
 
 // DATABASE_SSL=false явно отключает SSL (даже в production).
 // По умолчанию — SSL включён в production, выключен в dev.
@@ -115,6 +118,7 @@ function getPool(): Pool {
     const cfg = buildPoolConfig();
     _limits = { max: cfg.max, connectionTimeoutMillis: cfg.connectionTimeoutMillis, idleTimeoutMillis: cfg.idleTimeoutMillis };
     _pool = new Pool({ ...cfg, keepAlive: true });
+    if (process.env.NEXT_RUNTIME === 'nodejs') installPublicDisplayContext();
     // Без слушателя 'error' обрыв простаивающего соединения (сеть Timeweb,
     // рестарт базы) роняет процесс целиком: pg.Pool пробрасывает его как
     // необработанное событие. Соединение пул и так выбросит сам — нам нужна
@@ -192,16 +196,60 @@ export function poolStats(): PoolStats {
   };
 }
 
+const wrappedClients = new WeakSet<object>();
+
+function displayClient<T>(client: T): T {
+  const ctx = currentDisplayContext();
+  const c = client as any;
+  if (!ctx || (!ctx.enabled && !ctx.originals.size) || !c || typeof c.query !== 'function' || typeof c.release !== 'function') return client;
+  if (wrappedClients.has(c)) return client;
+  wrappedClients.add(c);
+  const query = c.query;
+  const release = c.release;
+  const hadQuery = Object.prototype.hasOwnProperty.call(c, 'query');
+  const hadRelease = Object.prototype.hasOwnProperty.call(c, 'release');
+
+  c.query = function (...args: any[]) {
+    const next = publicDisplayArgs(args);
+    const last = next.length - 1;
+    if (last >= 0 && typeof next[last] === 'function') {
+      const cb = next[last];
+      next[last] = function (err: unknown, result: unknown) {
+        return cb.call(this, err, err ? result : publicDisplayResult(args, result));
+      };
+      return query.apply(c, next);
+    }
+    const context = currentDisplayContext();
+    const result = query.apply(c, next);
+    if (result && typeof result.then === 'function') {
+      return result.then((r: unknown) => publicDisplayResult(args, r, context));
+    }
+    return result;
+  };
+  c.release = function (...args: any[]) {
+    if (hadQuery) c.query = query; else delete c.query;
+    if (hadRelease) c.release = release; else delete c.release;
+    wrappedClients.delete(c);
+    return release.apply(c, args);
+  };
+  return client;
+}
+
 export const pool = {
   // Вызов с колбэком (старый стиль pg) идёт как есть: повтор — только для промисов.
   connect: (...args: unknown[]) =>
     typeof args[0] === 'function'
       ? getPool().connect(...args as [any])
-      : withAcquireRetry('connect', () => getPool().connect()),
-  query: (...args: unknown[]) =>
-    args.some((a) => typeof a === 'function')
-      ? getPool().query(...args as [string, unknown[]?])
-      : withAcquireRetry('query', () => getPool().query(...args as [string, unknown[]?])),
+      : withAcquireRetry('connect', () => getPool().connect()).then(displayClient),
+  query: (...args: unknown[]) => {
+    if (args.some((a) => typeof a === 'function')) {
+      return getPool().query(...args as [string, unknown[]?]);
+    }
+    const context = currentDisplayContext();
+    const result = withAcquireRetry('query', () => getPool().query(...publicDisplayArgs(args) as [string, unknown[]?]));
+    if (!context?.enabled) return result;
+    return result.then((r) => publicDisplayResult(args, r, context));
+  },
   end: () => _pool?.end(),
   on: (...args: unknown[]) => getPool().on(...args as ['error' | 'connect' | 'acquire' | 'remove' | 'release', (...args: unknown[]) => void]),
 } as unknown as Pool;
