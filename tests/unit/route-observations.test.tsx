@@ -33,6 +33,11 @@ describe('блок на странице маршрута', () => {
     expect(screen.getByText(new RegExp(`в пределах ${OBSERVATION_RADIUS_KM} км`))).toBeTruthy();
   });
 
+  it('отметка без описания: название один раз, текст не повторяется', () => {
+    render(<RouteObservationsView data={{ state: 'ok', items: [{ ...ford, id: 'k', type: 'ford_knee', typeLabel: 'Брод: по колено', text: 'Брод: по колено' }] }} />);
+    expect(screen.getAllByText(/Брод: по колено/)).toHaveLength(1);
+  });
+
   it('нет наблюдений — строка «за 2 недели нет», а не пустота', () => {
     render(<RouteObservationsView data={{ state: 'ok', items: [] }} />);
     expect(screen.getByTestId('route-observations-empty').textContent).toBe('За 2 недели наблюдений рядом с маршрутом нет.');

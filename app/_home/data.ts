@@ -53,6 +53,7 @@ import { locationTypeLabel } from '@/lib/places/location-types';
 import { varietyByType } from '@/lib/home/explore-variety';
 import { EXPLORE_PINNED_PLACES, exploreWithPinned } from '@/lib/home/explore-pinned';
 import { rentalSitePauseActive } from '@/lib/rental/site-pause';
+import { REPORT_TYPE_LABELS, isTrailCondition, showsOnHazardRadar } from '@/lib/safety/report-type-labels';
 
 export interface SafetyAlert {
   title: string;
@@ -819,13 +820,15 @@ async function fetchReportHazards(): Promise<Hazard[]> {
         LIMIT 12`,
       [SIGHTING_WINDOW_DAYS],
     );
-    return res.rows.map((r) => {
+    // «Снега нет», «проходит легковая» — новость о тропе, а не опасность:
+    // на радаре точка читалась бы как предупреждение (#5040, миграция 1676).
+    return res.rows.filter((r) => showsOnHazardRadar(r.report_type)).map((r) => {
       const ago = sightingAgeLabel(r.hours_ago);
       return {
         lat: r.lat, lng: r.lng,
         level: (r.report_type === 'bear' ? 'danger' : 'warning') as HazardLevel,
         kind: (r.report_type === 'bear' ? 'bear' : 'report') as HazardKind,
-        label: REPORT_HAZARD_LABEL[r.report_type] ?? 'Наблюдение',
+        label: REPORT_HAZARD_LABEL[r.report_type] ?? (isTrailCondition(r.report_type) ? REPORT_TYPE_LABELS[r.report_type] : undefined) ?? 'Наблюдение',
         note: `${r.text.slice(0, 90)} · ${ago} · наблюдение туриста, прошло модерацию.`,
       };
     });

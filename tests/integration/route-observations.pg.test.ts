@@ -70,6 +70,21 @@ withPg('наблюдения туристов у маршрута на наст�
     );
   });
 
+  it('отметки состояния пути (миграция 1676): CHECK пропускает все девять, чужую — нет; на маршруте — с названием', async () => {
+    const { TRAIL_CONDITION_TYPES: values } = await import('@/lib/safety/report-type-labels');
+    for (const v of values) {
+      await pool.query(`INSERT INTO trail_reports (report_type, text, status) VALUES ($1::varchar, 'отметка', 'rejected')`, [v]);
+    }
+    await expect(pool.query(`INSERT INTO trail_reports (report_type, text) VALUES ('ford_waist', 'Брод по пояс')`))
+      .rejects.toMatchObject({ code: '23514' });
+    await pool.query(
+      `INSERT INTO trail_reports (report_type, text, lat, lng, status) VALUES ('ford_knee', 'Брод: по колено', $1::float8, $2::float8, 'approved')`,
+      [ANCHOR.lat, ANCHOR.lng],
+    );
+    const r = await lib.loadRouteObservations([ANCHOR], q);
+    expect(r.state === 'ok' && r.items.map((o) => [o.type, o.typeLabel, o.text])).toEqual([['ford_knee', 'Брод: по колено', 'Брод: по колено']]);
+  });
+
   it('ничего нет — пустой список с исходом «проверили»', async () => {
     expect(await lib.loadRouteObservations([ANCHOR], q)).toEqual({ state: 'ok', items: [] });
   });

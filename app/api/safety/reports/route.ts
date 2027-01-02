@@ -24,7 +24,9 @@ const reportLimiter = createRateLimiter({ windowMs: 60_000 * 60, max: 5 }); // 5
 
 
 const PostSchema = z.object({
-  report_type: z.enum(['bear', 'rockfall', 'weather', 'other', 'animal', 'plant', 'hazard', 'trail']),
+  // Отметки состояния пути (#5040, миграция 1676) — после прежних значений.
+  report_type: z.enum(['bear', 'rockfall', 'weather', 'other', 'animal', 'plant', 'hazard', 'trail',
+    'snow_none', 'snow_patchy', 'snow_full', 'ford_ankle', 'ford_knee', 'ford_no', 'road_car', 'road_4x4', 'road_no']),
   text: z.string().trim().min(3, 'Опишите наблюдение (минимум 3 символа)').max(500),
   // Границы проверяются отдельно (withinKamchatka) — общий с гео-гейтом
   // маршрутов (migration 709) источник правды, не дублируем bbox здесь.
