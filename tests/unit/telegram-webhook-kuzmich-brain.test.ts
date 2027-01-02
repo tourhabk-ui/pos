@@ -1450,3 +1450,31 @@ describe('/tip — прямой вызов модели тоже под пред
     expect(m.direct).toHaveBeenCalledTimes(MESSENGER_PER_MINUTE);
   });
 });
+
+describe('погода города — с источником и временем (#5032)', () => {
+  const city = { current_condition: [{ temp_C: '-4', FeelsLikeC: '-9', humidity: '80', windspeedKmph: '12', weatherDesc: [{ value: 'Snow' }], lang_ru: [{ value: 'Снег' }] }] };
+  afterEach(() => { vi.useRealTimers(); });
+
+  for (const ask of ['/weather', 'Погода']) {
+    it(`«${ask}» — последней строкой, откуда данные и когда получены`, async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2027-01-02T09:40:30Z'));
+      vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(city))));
+      await post(ask);
+      expect(sent()).toHaveLength(1);
+      expect(sent()[0]).toContain('-4°C');
+      expect(sent()[0].split('\n').at(-1)).toBe('Источник: wttr.in, получено в 21:40 по Камчатке');
+      expect(m.tools).not.toHaveBeenCalled();
+    });
+
+    it(`«${ask}», источник не ответил — так и сказано, времени и «Источник» нет`, async () => {
+      await post(ask);
+      expect(sent()).toHaveLength(1);
+      expect(sent()[0]).toContain('Погода временно недоступна');
+      expect(sent()[0]).toContain('Проверить не удалось: wttr.in.');
+      expect(sent()[0]).not.toMatch(/Источник:|получено/);
+      const logged = (console.error as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => c.map(String).join(' ')).join('\n');
+      expect(logged).toContain('погода города');
+    });
+  }
+});

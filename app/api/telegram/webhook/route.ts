@@ -65,6 +65,7 @@ import { takeMessengerSlot } from '@/lib/kuzmich/messenger-chat-guard';
 import { getModelForAgent } from '@/lib/ai/agent-models';
 import { collapseRepeatedReply, requestButton, telegramOfferLinks } from '@/lib/kuzmich/answer-quality';
 import { KUZMICH_SYSTEM, aiChat, getHistory, type ReplyFn } from '@/lib/kuzmich/core';
+import { formatLiveSourceLine } from '@/lib/kuzmich/live-source-line';
 import { detectEmergency, withSosBlock } from '@/lib/safety/sos-detector';
 import { stripTags } from '@/lib/html/text';
 import { logSwallowedFailure, logUndelivered } from '@/lib/observability/swallowed';
@@ -647,6 +648,7 @@ async function getWeather(): Promise<string> {
     );
     if (!res.ok) throw new Error('wttr.in unavailable');
     const data = await res.json() as { current_condition: WttrCurrent[] };
+    const at = new Date().toISOString();
     const c = data.current_condition[0];
     const desc = c.lang_ru?.[0]?.value ?? c.weatherDesc[0]?.value ?? '';
     const t = parseInt(c.temp_C);
@@ -659,9 +661,13 @@ async function getWeather(): Promise<string> {
       desc ? `☁️ ${esc(desc)}` : '',
       `💨 Ветер: ${c.windspeedKmph} км/ч`,
       `💧 Влажность: ${c.humidity}%`,
+      // Та же строка, что под ответом Кузьмича (#5032): откуда данные и когда получены.
+      `\n${formatLiveSourceLine([{ kind: 'weather', source: 'wttr.in', verb: 'received', at }])}`,
     ].filter(Boolean).join('\n');
-  } catch {
-    return 'Погода временно недоступна. Зайди позже.';
+  } catch (err) {
+    logSwallowedFailure('telegram/webhook', 'погода города', err);
+    const failed = formatLiveSourceLine([{ kind: 'weather', source: 'wttr.in', verb: 'received', at: null, unavailable: true }]);
+    return `Погода временно недоступна. Зайди позже.\n${failed}`;
   }
 }
 
