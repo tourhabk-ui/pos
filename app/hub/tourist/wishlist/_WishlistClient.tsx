@@ -2,7 +2,7 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Protected } from '@/components/auth/Protected';
 import { Heart, Loader2, ExternalLink, Mountain } from 'lucide-react';
 import { useApiFetch } from '@/hooks/use-api-fetch';
@@ -10,6 +10,12 @@ import { WISHLIST_TYPE_LABELS, wishlistHref, isWishlistType } from '@/lib/wishli
 import { photoSrc } from '@/lib/images/variant';
 import { CompareToggle } from '@/components/tours/CompareToggle';
 import { CompareBar } from '@/components/tours/CompareBar';
+import { TripDates } from '@/components/marketplace/TripDates';
+import { useTripTours } from '@/hooks/use-trip-tours';
+import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
+import { plural } from '@/lib/home/data-freshness';
+import { rememberedTrip, rememberTrip } from '@/lib/tours/trip-memory';
+import { tripLabel, tripParam, type TripWindow } from '@/lib/tours/trip-window';
 
 interface WishlistItem {
   id: string;
@@ -44,6 +50,9 @@ const DIFFICULTY_LABELS: Record<string, string> = {
   hard: 'Сложный',
 };
 
+/** Тур, о датах которого можно спросить: сервер отвечает по номерам, чужой адрес записи — не «выезда нет». */
+const isCheckedTour = (item: WishlistItem): boolean => item.item_type === 'tour' && /^\d+$/.test(item.item_id);
+
 /** Все роли аккаунта: страница /wishlist открыта любой вошедшей роли (09.10). */
 const ANY_ROLE = ['tourist', 'operator', 'guide', 'transfer', 'agent', 'stay', 'gear', 'cars', 'admin'];
 
@@ -57,7 +66,30 @@ export default function WishlistClient({ anyRole = false }: { anyRole?: boolean 
   const [tourDetails, setTourDetails] = useState<Map<string, TourDetail>>(new Map());
   const fetchedIdsRef = useRef<Set<string>>(new Set());
 
-  const items = data ?? [];
+  // Дни поездки (#5034): какой из сохранённых туров идёт в эти дни — тем же
+  // ответом сервера, что у каталога. Чисел мест в нём нет.
+  const [trip, setTrip] = useState<TripWindow | null>(null);
+  useEffect(() => { setTrip(rememberedTrip(kamchatkaDate(new Date()))); }, []);
+  const changeTrip = (next: TripWindow | null) => { rememberTrip(next); setTrip(next); };
+  const hasTours = (data ?? []).some(isCheckedTour);
+  const tripTours = useTripTours(trip && hasTours ? tripParam(trip) : '');
+  const tripDates = tripTours.tours;
+
+  // С датами: сначала туры с выездом, затем «подтвердит оператор», затем без
+  // выезда; места и маршруты — после туров. Внутри части порядок прежний.
+  const items = useMemo(() => {
+    const list = data ?? [];
+    if (!tripDates) return list;
+    const rank = (item: WishlistItem): number => {
+      if (!isCheckedTour(item)) return 3;
+      const date = tripDates[item.item_id];
+      return date === undefined ? 2 : date === null ? 1 : 0;
+    };
+    return [...list].sort((a, b) => rank(a) - rank(b));
+  }, [data, tripDates]);
+  const tourFits = tripDates ? items.filter(isCheckedTour).map((i) => tripDates[i.item_id]) : [];
+  const tripOpen = tourFits.filter((d) => typeof d === 'string').length;
+  const tripAsk = tourFits.filter((d) => d === null).length;
 
   useEffect(() => {
     if (!data) return;
@@ -113,9 +145,46 @@ export default function WishlistClient({ anyRole = false }: { anyRole?: boolean 
   return (
     <Protected roles={anyRole ? ANY_ROLE : ['tourist', 'admin']}>
       <div className="max-w-5xl mx-auto px-4 py-6 lg:py-8">
-        <h1 className="font-playfair text-2xl sm:text-3xl font-bold text-[var(--text-primary)] mb-6">
-          Избранное
-        </h1>
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <h1 className="font-playfair text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
+            Избранное
+          </h1>
+          {hasTours && (
+            <TripDates
+              trip={trip}
+              onChange={changeTrip}
+              hint="Проверим, какие из сохранённых туров идут в дни вашей поездки."
+              applyLabel="Проверить"
+            />
+          )}
+        </div>
+
+        {trip && hasTours && (
+          <p role="status" data-testid="wishlist-trip" className="mb-6 text-sm text-[var(--text-primary)]">
+            {tripLabel(trip)}:{' '}
+            {tripTours.loading && 'проверяем даты…'}
+            {tripTours.failed && (
+              <>
+                даты туров не проверились.{' '}
+                <button type="button" onClick={tripTours.retry} className="min-h-[44px] underline">Повторить</button>
+              </>
+            )}
+            {tripDates && (tripOpen + tripAsk > 0 ? (
+              <>
+                {tripOpen > 0 && `${tripOpen} ${plural(tripOpen, 'тур', 'тура', 'туров')} с открытой датой`}
+                {tripOpen > 0 && tripAsk > 0 && '; ещё '}
+                {tripAsk > 0 && `${tripAsk} ${plural(tripAsk, 'тур', 'тура', 'туров')} — дату подтвердит оператор`}.
+              </>
+            ) : (
+              <>
+                у сохранённых туров выезда не нашли.{' '}
+                <Link href={`/catalog?trip=${tripParam(trip)}`} className="inline-flex min-h-[44px] items-center underline">
+                  Другие туры на эти даты
+                </Link>
+              </>
+            ))}
+          </p>
+        )}
 
         {loading ? (
           <div className="flex items-center justify-center py-20">
@@ -145,7 +214,9 @@ export default function WishlistClient({ anyRole = false }: { anyRole?: boolean 
               const typeLabel = isWishlistType(item.item_type)
                 ? WISHLIST_TYPE_LABELS[item.item_type]
                 : item.item_type;
-              const href = wishlistHref(item.item_type, item.item_id);
+              // undefined — в эти дни не идёт, null — дату подтвердит оператор.
+              const tripDate = tripDates && isCheckedTour(item) ? tripDates[item.item_id] : undefined;
+              const href = wishlistHref(item.item_type, item.item_id) + (tripDate ? `?date=${tripDate}` : '');
               const detail = item.item_type === 'tour'
                 ? tourDetails.get(item.item_id)
                 : undefined;
@@ -197,6 +268,17 @@ export default function WishlistClient({ anyRole = false }: { anyRole?: boolean 
                           </span>
                         )}
                       </div>
+                    )}
+
+                    {tripDates && isCheckedTour(item) && (
+                      <p
+                        data-testid="wishlist-tour-trip"
+                        className={`text-sm ${tripDate ? 'font-semibold text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'}`}
+                      >
+                        {tripDate
+                          ? `Выезд ${tripLabel({ from: tripDate, to: tripDate })} — в дни вашей поездки`
+                          : tripDate === null ? 'Дату в эти дни подтвердит оператор' : 'На эти даты выезда не нашли'}
+                      </p>
                     )}
 
                     <p className="text-xs text-[var(--text-muted)]">
