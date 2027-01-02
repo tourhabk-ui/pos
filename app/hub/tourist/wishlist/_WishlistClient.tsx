@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Protected } from '@/components/auth/Protected';
 import { Heart, Loader2, ExternalLink, Mountain } from 'lucide-react';
 import { useApiFetch } from '@/hooks/use-api-fetch';
+import { flushPendingWishlist } from '@/lib/wishlist/client';
 import { WISHLIST_TYPE_LABELS, wishlistHref, isWishlistType } from '@/lib/wishlist/contract';
 import { photoSrc } from '@/lib/images/variant';
 import { CompareToggle } from '@/components/tours/CompareToggle';
@@ -57,11 +58,16 @@ const isCheckedTour = (item: WishlistItem): boolean => item.item_type === 'tour'
 const ANY_ROLE = ['tourist', 'operator', 'guide', 'transfer', 'agent', 'stay', 'gear', 'cars', 'admin'];
 
 export default function WishlistClient({ anyRole = false }: { anyRole?: boolean } = {}) {
-  const { data, loading, error, setData } = useApiFetch<WishlistItem[], WishlistItem[]>(
+  const { data, loading, error, setData, refetch } = useApiFetch<WishlistItem[], WishlistItem[]>(
     '/api/tourist/wishlist',
     (d) => d ?? [],
     { errorMessage: 'Не удалось загрузить избранное' },
   );
+
+  // Отмеченное до входа ждёт на устройстве: первая вошедшая страница его досылает.
+  useEffect(() => {
+    void flushPendingWishlist({ afterLogin: true }).then(({ sent }) => { if (sent > 0) void refetch(); });
+  }, [refetch]);
 
   const [tourDetails, setTourDetails] = useState<Map<string, TourDetail>>(new Map());
   const fetchedIdsRef = useRef<Set<string>>(new Set());

@@ -265,3 +265,22 @@ describe('клиентский переход на слабой связи (вы
     expect(await text(value)).toBe('копия');
   });
 });
+
+describe('карта с запросом и областью в адресе (#5064)', () => {
+  const bare = 'https://vedarai.ru/map';
+
+  it('без сети отдаётся копия карты, а не экран «Связи нет»', async () => {
+    const stored = new Map([['/map', new Response('карта')]]);
+    const sw = loadWorker(async () => { throw new Error('offline'); }, stored);
+    const answer = await sw.respond('/map?q=%D0%B0&kind=volcano&at=53.1,158.65,10') as Response;
+    expect(await answer.text()).toBe('карта');
+  });
+
+  it('своя копия на каждый сдвиг карты не заводится, голая карта обновляется', async () => {
+    const sw = loadWorker(async () => new Response('свежая'), new Map());
+    await sw.respond('/map?at=53.1,158.65,10');
+    await sw.respond('/map');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(sw.puts.filter((u) => u.startsWith(bare))).toEqual([bare]);
+  });
+});

@@ -227,7 +227,6 @@ const KNOWN_EMPTY_CATCHES: Record<string, number> = {
   'lib/services/routes/route-description-cache.ts': 1,
   'lib/services/safety/max-channel.ts': 1,
   'lib/share.ts': 1,
-  'lib/wishlist/client.ts': 2,
 };
 
 /**
