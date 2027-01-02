@@ -61,6 +61,37 @@ function sqlState(err: unknown): string {
   return typeof code === 'string' ? code : 'нет кода';
 }
 
+/** Что показывает /confirm и что уйдёт адресату. */
+export interface DraftContent { tool: string; args: Record<string, unknown>; draftText: string; planRevision: string | null }
+
+/** JSON с ключами по алфавиту: jsonb в базе хранит их в своём порядке. */
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
+  if (v !== null && typeof v === 'object') {
+    return `{${Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, x]) => `${JSON.stringify(k)}:${canonical(x)}`).join(',')}}`;
+  }
+  return JSON.stringify(v) ?? 'null';
+}
+
+/**
+ * Отпечаток черновика (#5111): инструмент, данные, текст и ревизия плана.
+ * Страница возвращает отпечаток показанного, и отправка идёт, только если
+ * заявка всё ещё та же: повтор агента с idempotency_key мог обновить текст под
+ * открытой страницей. Внутри — хэш токена: по отпечатку из журнала агента имя
+ * и телефон не подобрать.
+ */
+export function draftHash(token: string, d: DraftContent): string {
+  const stored: unknown = JSON.parse(JSON.stringify(d.args));
+  return createHash('sha256')
+    .update(canonical({ token: hashToken(token), tool: d.tool, args: stored, text: d.draftText, plan: d.planRevision }))
+    .digest('hex');
+}
+
+/** Номер черновика для агента и поддержки: ссылку по нему не открыть. */
+export function draftId(token: string): string {
+  return createHash('sha256').update(`id:${token}`).digest('hex').slice(0, 12);
+}
+
 /** Адрес страницы, где человек отправляет заявку. Токен — во фрагменте: в логи сервера он не попадает. */
 export function confirmPageUrl(token: string): string {
   return `${getPublicBaseUrl()}/confirm#${token}`;
@@ -252,23 +283,23 @@ export async function readKeyedPending(id: RequestIdentity): Promise<KeyedPendin
  */
 export async function createKeyedPendingRequest(
   p: NewPendingRequest, id: RequestIdentity,
-): Promise<{ state: KeyedPendingState; repeated: boolean; minutesLeft: number } | null> {
+): Promise<{ state: KeyedPendingState; repeated: boolean; minutesLeft: number; draftHash?: string } | null> {
   if ((await sweepPendingRequests()) === null) return null;
-  let row: { inserted: boolean; minutes_left: number } | undefined;
+  let row: { inserted: boolean; minutes_left: number; args?: Record<string, unknown>; plan_revision?: string | null } | undefined;
   try {
     await pool.query(
       `UPDATE mcp_pending_requests SET token_hash = token_hash || ':' || id::text
         WHERE token_hash = $1 AND sent_at IS NOT NULL AND request_recorded IS FALSE`,
       [hashToken(id.token)],
     );
-    const { rows } = await pool.query<{ inserted: boolean; minutes_left: number }>(
+    const { rows } = await pool.query<{ inserted: boolean; minutes_left: number; args?: Record<string, unknown>; plan_revision?: string | null }>(
       `INSERT INTO mcp_pending_requests AS t (token_hash, tool, args, draft_text, consent_purposes, plan_revision, via, expires_at, is_self, args_fingerprint)
        VALUES ($1, $2, $3::jsonb, $4, $5::text[], $6, $7, NOW() + make_interval(mins => $8::int), $9::boolean, $10::text)
        ON CONFLICT (token_hash) DO UPDATE
           SET draft_text = EXCLUDED.draft_text, consent_purposes = EXCLUDED.consent_purposes,
               expires_at = CASE WHEN t.expires_at > NOW() THEN t.expires_at ELSE EXCLUDED.expires_at END
         WHERE t.sent_at IS NULL AND t.args_fingerprint = EXCLUDED.args_fingerprint
-       RETURNING (xmax = 0) AS inserted, FLOOR(EXTRACT(EPOCH FROM t.expires_at - NOW()) / 60)::int AS minutes_left`,
+       RETURNING (xmax = 0) AS inserted, t.args, t.plan_revision, FLOOR(EXTRACT(EPOCH FROM t.expires_at - NOW()) / 60)::int AS minutes_left`,
       [hashToken(id.token), p.tool, JSON.stringify(p.args), p.draftText, p.consentPurposes, p.planRevision, p.via, PENDING_REQUEST_TTL_MIN, p.isSelf === true, id.fingerprint],
     );
     row = rows[0];
@@ -283,7 +314,9 @@ export async function createKeyedPendingRequest(
     return state === 'none' || state === 'failed' ? null : { state, repeated: true, minutesLeft: 0 };
   }
   if (row.inserted) await recordDraftStep('agent_draft_created', { tool: p.tool, via: p.via, is_self: p.isSelf === true });
-  return { state: 'waiting', repeated: !row.inserted, minutesLeft: row.minutes_left };
+  // Данные в строке — от первого вызова: телефон там мог быть записан иначе.
+  const shown = { ...p, args: row.args ?? p.args, planRevision: row.plan_revision === undefined ? p.planRevision : row.plan_revision };
+  return { state: 'waiting', repeated: !row.inserted, minutesLeft: row.minutes_left, draftHash: draftHash(id.token, shown) };
 }
 
 /**
@@ -329,7 +362,7 @@ export async function recordPendingSent(claim: { tool: string; via: PendingVia; 
 }
 
 export type PendingRead =
-  | { kind: 'found'; tool: string; draftText: string; name: string; phone: string; comment: string; consentPurposes: PdConsentPurpose[]; expiresAt: string; parts: { tour: boolean; stay: boolean; transfer: boolean; carrier: boolean; car: boolean; selection: boolean } }
+  | { kind: 'found'; tool: string; draftText: string; draftHash: string; name: string; phone: string; comment: string; consentPurposes: PdConsentPurpose[]; expiresAt: string; parts: { tour: boolean; stay: boolean; transfer: boolean; carrier: boolean; car: boolean; selection: boolean } }
   | { kind: 'sent' }
   | { kind: 'expired' }
   | { kind: 'missing' }
@@ -349,8 +382,8 @@ export function wordsToRecipient(args: Record<string, unknown>): string {
 /** Что показать человеку на странице. Отправленная — без данных: они стёрты. */
 export async function readPendingRequest(token: string): Promise<PendingRead> {
   try {
-    const { rows } = await pool.query<{ tool: string; args: Record<string, unknown>; draft_text: string; consent_purposes: string[] | null; expires_at: Date | string; sent_at: Date | string | null; expired: boolean }>(
-      `SELECT tool, args, draft_text, consent_purposes, expires_at, sent_at, expires_at < NOW() AS expired
+    const { rows } = await pool.query<{ tool: string; args: Record<string, unknown>; draft_text: string; plan_revision: string | null; consent_purposes: string[] | null; expires_at: Date | string; sent_at: Date | string | null; expired: boolean }>(
+      `SELECT tool, args, draft_text, plan_revision, consent_purposes, expires_at, sent_at, expires_at < NOW() AS expired
          FROM mcp_pending_requests WHERE token_hash = $1`,
       [hashToken(token)],
     );
@@ -363,6 +396,7 @@ export async function readPendingRequest(token: string): Promise<PendingRead> {
       kind: 'found',
       tool: r.tool,
       draftText: r.draft_text,
+      draftHash: draftHash(token, { tool: r.tool, args: r.args, draftText: r.draft_text, planRevision: r.plan_revision }),
       name: str(r.args.name),
       phone: str(r.args.phone),
       comment: wordsToRecipient(r.args),

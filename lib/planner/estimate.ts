@@ -429,7 +429,7 @@ function tourLine(day: EstimateDay, days: EstimateDay[], people: number): Estima
   if (unit === 'per_tour') {
     return {
       kind: 'tour', label,
-      basis: `${fmt(price)} ₽ за группу${groups > 1 ? ` × ${groups} (до ${cap} чел. в группе)` : ''}`,
+      basis: `${fmt(price)} ₽ за группу${groups > 1 ? ` × ${groups}` : ''}`,
       total, source: 'tour',
       ...(cap > 0 ? {} : { note: 'Вместимость группы у тура не указана — посчитана одна группа.' }),
     };

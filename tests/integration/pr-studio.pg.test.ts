@@ -540,6 +540,110 @@ withPg('PR-студия', () => {
       expect((await pool.query(`SELECT 1 FROM pr_publications WHERE url = 'https://habr.com/ru/articles/agent-write/'`)).rowCount).toBe(1);
     });
 
+    it('список отдаётся страницами без дыр и повторов; обрезка названа (#5056)', async () => {
+      const { listAgentPublications } = await import('@/lib/pr-studio/agent-publications');
+      await pool.query(
+        `INSERT INTO pr_publications (title, platform, platform_label, status, url)
+         SELECT 'Страница ' || n, 'pagetest', 'Проба', 'published', 'https://example.com/page/' || n FROM generate_series(1, 5) n`);
+      const all = { platform: 'pagetest', date1: null, date2: null };
+      const ids: number[] = [];
+      const cuts: Array<[boolean, number | null]> = [];
+      for (let offset: number | null = 0; offset !== null;) {
+        const page: Awaited<ReturnType<typeof listAgentPublications>> = await listAgentPublications({ ...all, limit: 2, offset });
+        ids.push(...page.publications.map((p) => p.id));
+        cuts.push([page.truncated, page.nextOffset]);
+        offset = page.nextOffset;
+      }
+      expect(cuts).toEqual([[true, 2], [true, 4], [false, null]]);
+      expect(new Set(ids).size).toBe(5);
+      // Ровно полная страница — не обрезка.
+      expect(await listAgentPublications({ ...all, limit: 5, offset: 0 })).toMatchObject({ truncated: false, nextOffset: null });
+      await pool.query(`DELETE FROM pr_publications WHERE platform = 'pagetest'`);
+    });
+
+    it('1673: дата старой записи — только из адреса, который её называет, и тем же правилом, что у новых', async () => {
+      const { dateFromUrl } = await import('@/lib/pr-studio/publications-import');
+      const { readFileSync } = await import('node:fs');
+      const urls = [
+        'https://x.com/vedar/status/2002345629118476345', 'https://twitter.com/i/web/status/2002345629118476345?s=20',
+        'https://blog.example.com/2026/10/31/post/', 'https://blog.example.com/2026/02/31/post/',
+        'https://blog.example.com/2019/05/05/post/', 'https://x.com/vedar/status/12345', 'https://vk.com/wall-1_2026',
+        'https://blog.example.com/2026/02/31/2026/10/31/post/', 'https://notx.com/a/status/2002345629118476345', 'https://youtube.com/shorts/abcdef',
+      ];
+      const add = async (url: string, more = '') => (await pool.query<{ id: string }>(
+        `INSERT INTO pr_publications (title, platform, status, url${more ? ', import_snapshot' : ''})
+         VALUES ('Дата', 'datetest', 'published', $1${more ? `, '${more}'::jsonb` : ''}) RETURNING id::text AS id`, [url])).rows[0].id;
+      const ids = [];
+      for (const u of urls) ids.push(await add(u));
+      const withSnapshot = await add(urls[0], '{"date":null,"title":"Дата"}');
+      const erased = await add(urls[0], '{"date":"2026-12-01"}');
+      const draft = (await pool.query<{ id: string }>(
+        `INSERT INTO pr_publications (title, platform, status, url) VALUES ('Дата', 'datetest', 'draft', $1) RETURNING id::text AS id`, [urls[0]])).rows[0].id;
+      const sql = readFileSync('migrations/1673_pr_publications_date_from_url.sql', 'utf8');
+      const read = async () => new Map((await pool.query<{ id: string; day: string | null; snap: string | null }>(
+        `SELECT id::text AS id, to_char(published_at AT TIME ZONE 'Asia/Kamchatka', 'YYYY-MM-DD HH24:MI') AS day, import_snapshot->>'date' AS snap
+           FROM pr_publications WHERE platform = 'datetest'`)).rows.map((r) => [r.id, r]));
+      await pool.query(sql);
+      const rows = await read();
+      const midnight = (d: string | null) => (d ? `${d} 00:00` : null);
+      // Старое (2019) правило новых записей примет, заполнение — нет: Ведара тогда не было.
+      // Негодный день раньше годного миграцию не роняет, и правило у обеих сторон одно.
+      expect(dateFromUrl(urls[7])).toBe('2026-10-31');
+      urls.forEach((u, i) => expect(rows.get(ids[i])!.day, u).toBe(
+        u.includes('/2019/') ? null : midnight(dateFromUrl(u))));
+      expect(rows.get(ids[0])!.day).toMatch(/^202\d-/);
+      expect(rows.get(ids[2])!.day).toBe('2026-10-31 00:00');
+      expect(rows.get(withSnapshot)).toMatchObject({ day: rows.get(ids[0])!.day, snap: dateFromUrl(urls[0]) });
+      expect([rows.get(erased)!.day, rows.get(draft)!.day]).toEqual([null, null]);
+      // Повтор ничего не меняет.
+      await pool.query(sql);
+      expect(await read()).toEqual(rows);
+      await pool.query(`DELETE FROM pr_publications WHERE platform = 'datetest'`);
+    });
+
+    it('площадки аналитики названы по справочнику, а не именем первой записи', async () => {
+      const { loadAnalyticsRange } = await import('@/lib/pr-studio/analytics');
+      await pool.query(
+        `INSERT INTO pr_publications (title, platform, platform_label, status, url, published_at) VALUES
+           ('Клип', 'vk', 'VK Клипы', 'published', 'https://vk.com/labeltest', '2026-12-31T00:00:00+12:00'),
+           ('Каталог', 'catalog', 'mcp.tc', 'published', 'https://mcp.tc/labeltest', '2026-12-31T00:00:00+12:00')`);
+      const a = await loadAnalyticsRange('2026-12-20', '2026-12-26', null);
+      expect(a.platforms.find((p) => p.code === 'vk')?.label).toBe('ВКонтакте');
+      expect(a.platforms.find((p) => p.code === 'catalog')?.label).toBe('Каталоги');
+      await pool.query(`DELETE FROM pr_publications WHERE url LIKE '%/labeltest'`);
+    });
+
+    it('дата из адреса: пустую заполняет, записанную не трогает ни пропуск, ни null (#5056)', async () => {
+      const { recordsFromAgent } = await import('@/lib/pr-studio/agent-publications');
+      const { applyImportedRecords } = await import('@/lib/pr-studio/registry-import');
+      const url = 'https://x.com/vedar/status/2134634923422658617';
+      const send = async (item: object) => {
+        const out = recordsFromAgent([{ platform: 'X', url, ...item }]);
+        if ('error' in out) throw new Error(out.error);
+        await applyImportedRecords(out.records);
+        return (await pool.query<{ day: string | null }>(
+          `SELECT to_char(published_at AT TIME ZONE 'Asia/Kamchatka', 'YYYY-MM-DD') AS day FROM pr_publications WHERE url = $1`, [url])).rows[0].day;
+      };
+      await pool.query(`DELETE FROM pr_publications WHERE url = $1`, [url]);
+      expect(await send({ status: 'draft' })).toBeNull();
+      // Статус не назван, запись — черновик: даты по-прежнему нет.
+      expect(await send({})).toBeNull();
+      expect(await send({ status: 'published' })).toBe('2026-12-21');
+      expect(await send({ date: '2026-12-25' })).toBe('2026-12-25');
+      expect(await send({ date: null })).toBe('2026-12-25');
+      expect(await send({})).toBe('2026-12-25');
+      // Статус вернул в черновик человек: «опубликовано» агента не записывается, и дата из адреса — тоже.
+      const both = `SELECT status, published_at, planned_at FROM pr_publications WHERE url = $1`;
+      await pool.query(`UPDATE pr_publications SET status = 'draft', published_at = NULL, planned_at = NULL WHERE url = $1`, [url]);
+      await send({ status: 'published' });
+      expect((await pool.query(both, [url])).rows[0]).toEqual({ status: 'draft', published_at: null, planned_at: null });
+      // То же без снимка загрузки.
+      await pool.query(`UPDATE pr_publications SET import_snapshot = NULL WHERE url = $1`, [url]);
+      await send({ status: 'published' });
+      expect((await pool.query(both, [url])).rows[0]).toEqual({ status: 'draft', published_at: null, planned_at: null });
+      await pool.query(`DELETE FROM pr_publications WHERE url = $1`, [url]);
+    });
+
     it('пропущенные title и status не затирают записанное', async () => {
       const { recordsFromAgent } = await import('@/lib/pr-studio/agent-publications');
       const { applyImportedRecords } = await import('@/lib/pr-studio/registry-import');

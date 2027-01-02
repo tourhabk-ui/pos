@@ -269,12 +269,19 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
   useEffect(() => {
     if (!place?.name) return;
     const toCity = distanceToCity(place.lat, place.lng);
+    const photo = place.photoUrl ?? (place.images as string[] | undefined)?.[0] ?? null;
+    const photoAuthor = photo
+      ? (place.photoCredits?.[photo]
+        ?? (isHeroPhoto(photo) ? place.photoAttribution?.author : null)
+        ?? null)
+      : null;
     addRecentView({
       kind: 'place',
       id: String(slug ?? id),
       href: `/places/${slug ?? id}`,
       title: place.name,
-      photo: place.photoUrl ?? (place.images as string[] | undefined)?.[0] ?? null,
+      photo,
+      photoAuthor: typeof photoAuthor === 'string' && photoAuthor.trim() ? photoAuthor.trim() : null,
       meta: toCity ? `${toCity.label} от Петропавловска` : null,
     });
   }, [place, slug, id]);

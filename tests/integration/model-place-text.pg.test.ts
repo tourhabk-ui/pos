@@ -63,6 +63,7 @@ const MIGRATION_1652 = readFileSync(join(process.cwd(), 'migrations/1652_seven_r
 const MIGRATION_1648 = readFileSync(join(process.cwd(), 'migrations/1648_empty_places_texts_names_twins.sql'), 'utf-8');
 const MIGRATION_1645 = readFileSync(join(process.cwd(), 'migrations/1645_place_texts_kamchatka_sources.sql'), 'utf-8');
 const MIGRATION_1637 = readFileSync(join(process.cwd(), 'migrations/1637_route_lines_not_to_goal.sql'), 'utf-8');
+const MIGRATION_1675 = readFileSync(join(process.cwd(), 'migrations/1675_mountain_heights_from_card_texts.sql'), 'utf-8');
 const MIGRATION_1620 = readFileSync(join(process.cwd(), 'migrations/1620_passport_mchs_flag_three_routes.sql'), 'utf-8');
 
 withPg('модель не пишет тексты мест (слово владельца 22.10)', () => {
@@ -2359,6 +2360,54 @@ describe('очередь Editor', () => {
       expect((await state()).map((r) => r.description)).toEqual(['Текст владельца.']);
       await clean();
       await pool.query(`DELETE FROM kamchatka_routes WHERE slug = 'sinegore-ot-vladeltsa'`);
+    });
+  });
+
+  describe('1675: высота горы из текста её карточки', () => {
+    const height = async (slug: string) => (await pool.query<{ altitude_m: number | null; profile_source: string | null }>(
+      `SELECT sp.altitude_m, sp.profile_source FROM places p JOIN location_safety_profile sp ON sp.agent_route_id = p.ark_id WHERE p.slug = $1`, [slug],
+    )).rows[0];
+    async function mountain(slug: string, description: string, altitude: number | null, profile = true) {
+      await pool.query(`DELETE FROM places WHERE slug = $1`, [slug]);
+      const { rows } = await pool.query<{ ark_id: string }>(
+        `INSERT INTO places (id, ark_id, slug, name, location_type, lat, lng, is_visible, description)
+         VALUES (gen_random_uuid()::text, gen_random_uuid(), $1::text, $1::text, 'volcano', 53, 158, TRUE, $2::text) RETURNING ark_id`, [slug, description]);
+      await pool.query(`DELETE FROM location_safety_profile WHERE agent_route_id = $1::uuid`, [rows[0].ark_id]);
+      if (profile) {
+        await pool.query(`INSERT INTO location_safety_profile (agent_route_id, altitude_m, profile_source) VALUES ($1::uuid, $2, 'type_template')`, [rows[0].ark_id, altitude]);
+      }
+    }
+
+    it('пустое поле заполняется, остальной профиль и прежняя высота — нет; текст без числа — не повод', async () => {
+      await mountain('vulkan-avachinskij', 'Действующий вулкан; высота — 2751 м (по данным KVERT).', null);
+      await mountain('ajnelkan', 'Через вершину вулкана — 1823,9 м — проходит граница.', null);
+      await mountain('opala', 'Правильный конус высотой 2475 метров.', 2460);
+      await mountain('bezymyannyj', 'Текст исправлен: высота меняется после извержений.', null);
+      await mountain('unana', 'Абсолютная высота — 2192 м.', null, false);
+      // Число исправлено, а прежнее осталось куском нового или чужим числом.
+      await mountain('gruppa-olhovogo', 'Высота — 1681 м.', null);
+      await mountain('sopka-goryachaya', 'Высота — 1 721 м.', null);
+      await mountain('golaya', 'Высота — 860 м, по старой карте отметка 858.', null);
+      await mountain('uka', 'Вершина, 1607\u00A0м, видна с моря.', null);
+      await pool.query(MIGRATION_1675);
+      await pool.query(MIGRATION_1675);
+      expect(await height('vulkan-avachinskij')).toEqual({ altitude_m: 2751, profile_source: 'type_template' });
+      expect((await height('ajnelkan')).altitude_m).toBe(1824);
+      expect((await height('opala')).altitude_m).toBe(2460);
+      expect((await height('bezymyannyj')).altitude_m).toBeNull();
+      expect(await height('unana')).toBeUndefined();
+      for (const slug of ['gruppa-olhovogo', 'sopka-goryachaya', 'golaya']) expect((await height(slug)).altitude_m, slug).toBeNull();
+      expect((await height('uka')).altitude_m).toBe(1607);
+    });
+
+    it('в списке одна строка на гору, высоты — в пределах края', () => {
+      const listed = [...MIGRATION_1675.matchAll(/^ {4}\('([a-z-]+)', (\d+), '([\d,]+)'\)/gm)];
+      expect(listed.length).toBe(65);
+      expect(new Set(listed.map((m) => m[1])).size).toBe(65);
+      for (const [, slug, h, said] of listed) {
+        expect(Number(h), slug).toBe(Math.round(Number(said.replace(',', '.'))));
+        expect(Number(h), slug).toBeLessThanOrEqual(4750);
+      }
     });
   });
 });

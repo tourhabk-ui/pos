@@ -114,12 +114,64 @@ export interface ParsedGvpEruptions {
   eruptions: GvpEruptionData[];
   /** Строки без номера вулкана или извержения — не кандидаты. */
   unparsed: number;
+  /**
+   * Сколько строк сервер объявил (`numberMatched` WFS 2.0 или `totalFeatures`
+   * GeoServer). null — не объявил: полноту по нему не проверить (§4.0).
+   */
+  declared: number | null;
+}
+
+function declaredTotal(json: unknown): number | null {
+  if (!json || typeof json !== 'object') return null;
+  const o = json as Record<string, unknown>;
+  for (const v of [o.numberMatched, o.totalFeatures]) {
+    if (typeof v === 'number' && Number.isInteger(v) && v >= 0) return v;
+  }
+  return null;
+}
+
+/** Виды активности, которые разбор знает. Иной вид — слой поменялся. */
+export const GVP_KNOWN_ACTIVITY = new Set(['Confirmed Eruption', 'Uncertain Eruption']);
+
+/**
+ * Можно ли по этому ответу снимать из очереди выписки, чьих извержений в нём
+ * нет (Bugbot к #4791). Снятие судит по отсутствию, а отсутствие доказывает
+ * только полный ответ. Неполный ответ новые выписки добавляет, а старые не
+ * трогает. Отказ — строка словами, она идёт в отчёт прогона.
+ *
+ * Проверки: нет неразобранных строк; сервер не объявил строк больше, чем
+ * прислал; нет незнакомого вида активности; снять пришлось бы не больше
+ * десятой части нерассмотренных выписок ГВП (но пять можно всегда) — массовое
+ * исчезновение за один прогон похоже на сбой ответа, а не на правку каталога.
+ */
+export function gvpWithdrawalBlocker(input: {
+  features: number;
+  unparsed: number;
+  declared: number | null;
+  unknownActivity: number;
+  gone: number;
+  pendingBefore: number;
+}): string | null {
+  if (input.unparsed > 0) {
+    return `в ответе ГВП ${input.unparsed} неразобранных строк из ${input.features}`;
+  }
+  if (input.declared != null && input.declared !== input.features) {
+    return `ГВП объявил ${input.declared} строк, а прислал ${input.features}`;
+  }
+  if (input.unknownActivity > 0) {
+    return `у ${input.unknownActivity} извержений незнакомый вид активности`;
+  }
+  const limit = Math.max(5, Math.floor(input.pendingBefore / 10));
+  if (input.gone > limit) {
+    return `снять пришлось бы ${input.gone} из ${input.pendingBefore} нерассмотренных выписок, больше предела ${limit}`;
+  }
+  return null;
 }
 
 /** GeoJSON FeatureCollection → записи. Повтор номера извержения — одна запись. */
 export function parseGvpEruptions(json: unknown): ParsedGvpEruptions {
   const features = (json as { features?: Array<{ properties?: Record<string, unknown> }> } | null)?.features;
-  if (!Array.isArray(features)) return { features: 0, eruptions: [], unparsed: 0 };
+  if (!Array.isArray(features)) return { features: 0, eruptions: [], unparsed: 0, declared: declaredTotal(json) };
   const seen = new Set<number>();
   const eruptions: GvpEruptionData[] = [];
   let unparsed = 0;
@@ -130,7 +182,7 @@ export function parseGvpEruptions(json: unknown): ParsedGvpEruptions {
     seen.add(d.Eruption_Number);
     eruptions.push(d);
   }
-  return { features: features.length, eruptions, unparsed };
+  return { features: features.length, eruptions, unparsed, declared: declaredTotal(json) };
 }
 
 const MONTHS_GEN = [

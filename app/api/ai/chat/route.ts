@@ -57,6 +57,7 @@ import { linkNamedPlaces } from '@/lib/kuzmich/answer-place-links';
 import { refersToShownTour, wantsChatBooking } from '@/lib/ai/chat-booking-trigger';
 import { isYes, isNo } from '@/lib/kuzmich/yes-no';
 import { checkAnswerPrices } from '@/lib/kuzmich/answer-quality';
+import { courtesyReply } from '@/lib/kuzmich/courtesy-reply';
 import { resolveCommercialTurn } from '@/lib/kuzmich/commercial-turn';
 import type { CatalogTour } from '@/lib/telegram/tourist-tours';
 import { detectEmergency } from '@/lib/safety/sos-detector';
@@ -549,6 +550,12 @@ async function handleChat(request: NextRequest, onStep?: (label: string) => void
     // витрины.
     let commercialTours: CatalogTour[] = [];
     let commercialHit = false;
+    // «Спасибо» и «ок» — готовой фразой, без модели (#5002).
+    const courtesy = !answer && safeRole === 'tourist' && !emergencyNow && !imageBase64 ? courtesyReply(message, history) : null;
+    if (courtesy) {
+      answer = courtesy.text;
+      commercialHit = true;
+    }
     if (!answer && safeRole === 'tourist' && !emergencyNow) {
       const historyText = history
         .filter((message) => message.role === 'assistant')

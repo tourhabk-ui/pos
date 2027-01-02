@@ -57,6 +57,7 @@ export async function POST(req: NextRequest) {
     data: {
       state: 'pending',
       draft: read.draftText,
+      draft_hash: read.draftHash,
       name: read.name,
       phone: maskedPhone(read.phone),
       comment: read.comment,

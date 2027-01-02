@@ -131,6 +131,9 @@ export function newTripId(): string {
   return 'TRIP-' + randomBytes(3).toString('hex').toUpperCase();
 }
 
+/** Отказы «заявка ждёт человека» — те же коды, что в lib/mcp/tour-risk. */
+const STOPS_TRIP: ReadonlySet<string> = new Set(['risk_unconfirmed', 'risk_unread']);
+
 export async function runTripRequest(raw: Record<string, unknown>, deps: TripDeps): Promise<{ text: string; tripId: string | null; legs: TripLegResult[]; tripUrl?: string | null }> {
   // План (M7): прочитан — его номер уходит в каждую часть, и из него берётся
   // то, чего агент не назвал. Не прочитан — части идут без него, а агент
@@ -230,7 +233,9 @@ export async function runTripRequest(raw: Record<string, unknown>, deps: TripDep
       legs.push({ kind, ok: !failed(text), text });
     } catch (err) {
       // Отказ единственной части — отказ вызова: с его текстом и кодом причины.
-      if (sole) throw err;
+      // Неотмеченная опасность останавливает поездку целиком: тур идёт первым,
+      // и остальные части без решения человека не уходят (#5111).
+      if (sole || STOPS_TRIP.has(String((err as { code?: unknown } | null)?.code))) throw err;
       legs.push({ kind, ok: false, text: partErrorText(err) });
     }
   };

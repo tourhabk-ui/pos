@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Protected } from '@/components/auth/Protected';
 import { Check, History, Loader2, X } from 'lucide-react';
 
@@ -28,35 +28,65 @@ const SIGNAL_LABEL: Record<string, string> = {
  * при двух признаках совпадения разного рода; кнопка у остальных выключена,
  * и причина написана рядом.
  */
+/** Столько мест отдаёт одна страница списка (`PLACES_PER_PAGE` маршрута). */
+const PLACES_PER_PAGE = 25;
+
 export default function HistoryReviewClient() {
   const [items, setItems] = useState<Item[]>([]);
   const [counts, setCounts] = useState<Count[]>([]);
   const [truncated, setTruncated] = useState(false);
+  const [placesTotal, setPlacesTotal] = useState(0);
+  const [page, setPage] = useState(0);
   const [showAll, setShowAll] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [problems, setProblems] = useState<Problem[]>([]);
   const [acting, setActing] = useState<string | null>(null);
   const [reasons, setReasons] = useState<Record<string, string>>({});
+  // Номер последнего запроса списка: ответ на более старый (другая страница,
+  // другой режим) на экран не кладётся (Bugbot к #5147).
+  const loadSeq = useRef(0);
 
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    let redirected = false;
     setLoading(true);
     setError('');
     try {
-      const res = await fetch(`/api/admin/history-attestations${showAll ? '?status=all' : ''}`);
+      const qs = new URLSearchParams({ page: String(page) });
+      if (showAll) qs.set('status', 'all');
+      const res = await fetch(`/api/admin/history-attestations?${qs.toString()}`);
       const json = await res.json().catch(() => null) as {
-        success?: boolean; error?: string; data?: { items: Item[]; counts: Count[]; truncated: boolean };
+        success?: boolean; error?: string; data?: { items: Item[]; counts: Count[]; truncated: boolean; placesTotal: number };
       } | null;
+      if (seq !== loadSeq.current) return;
       if (!res.ok || !json?.success || !json.data) throw new Error(json?.error ?? `HTTP ${res.status}`);
+      // После решения места уходят из ждущих, и эта страница может опустеть,
+      // хотя на прежних ещё есть работа. Тогда — на последнюю непустую страницу,
+      // а не «ждущих нет» (Bugbot к #5147).
+      const lastPage = Math.max(0, Math.ceil((Number(json.data.placesTotal) || 0) / PLACES_PER_PAGE) - 1);
+      if (json.data.items.length === 0 && page > lastPage) {
+        // Старые строки убираются сразу и экран остаётся в загрузке до ответа
+        // на новую страницу: иначе прежний список был бы виден и нажимаем под
+        // чужим номером страницы (Bugbot к #5147).
+        redirected = true;
+        setItems([]);
+        setCounts(json.data.counts);
+        setPlacesTotal(json.data.placesTotal);
+        setTruncated(false);
+        setPage(lastPage);
+        return;
+      }
       setItems(json.data.items);
       setCounts(json.data.counts);
       setTruncated(json.data.truncated);
+      setPlacesTotal(json.data.placesTotal);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Список не загрузился');
+      if (seq === loadSeq.current) setError(e instanceof Error ? e.message : 'Список не загрузился');
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current && !redirected) setLoading(false);
     }
-  }, [showAll]);
+  }, [showAll, page]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -73,14 +103,23 @@ export default function HistoryReviewClient() {
     return [...map.entries()];
   }, [items]);
 
-  async function decide(key: string, ids: string[], action: 'approve' | 'reject' | 'unmatched', reason?: string) {
+  /**
+   * Решение по выпискам: по номерам или по месту целиком. Место решается на
+   * сервере по всем его ждущим выпискам, а не по тем, что видны на экране.
+   */
+  async function decide(
+    key: string,
+    target: { ids: string[] } | { placeId: string; sourceKey?: string },
+    action: 'approve' | 'reject' | 'unmatched',
+    reason?: string,
+  ) {
     setActing(key);
     setError('');
     setProblems([]);
     try {
       const res = await fetch('/api/admin/history-attestations/review', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids, action, reason }),
+        body: JSON.stringify({ ...target, action, reason }),
       });
       const json = await res.json().catch(() => null) as { success?: boolean; error?: string; problems?: Problem[] } | null;
       if (!res.ok || !json?.success) {
@@ -111,7 +150,7 @@ export default function HistoryReviewClient() {
             ))}
           </div>
           <label className="inline-flex items-center gap-2 min-h-[44px] text-sm text-[var(--text-primary)]">
-            <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} className="accent-[var(--accent)]" />
+            <input type="checkbox" checked={showAll} disabled={acting !== null} onChange={(e) => { setShowAll(e.target.checked); setPage(0); }} className="accent-[var(--accent)]" />
             Показывать и рассмотренные
           </label>
         </header>
@@ -126,8 +165,19 @@ export default function HistoryReviewClient() {
             )}
           </div>
         )}
-        {truncated && (
-          <p className="text-sm text-[var(--warning)]">Показаны первые 500 выписок. Решите их, и список подгрузит следующие.</p>
+        {(truncated || page > 0) && (
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <p className="text-[var(--warning)]">
+              Места {Math.min(page * PLACES_PER_PAGE + 1, placesTotal)}–{Math.min((page + 1) * PLACES_PER_PAGE, placesTotal)} из {placesTotal}, каждое со всеми выписками.
+              Места, где есть что решать, идут первыми.
+            </p>
+            <button type="button" disabled={loading || acting !== null || page === 0} onClick={() => setPage((n) => Math.max(0, n - 1))} className="ds-btn ds-btn-secondary">
+              Предыдущие места
+            </button>
+            <button type="button" disabled={loading || acting !== null || !truncated} onClick={() => setPage((n) => n + 1)} className="ds-btn ds-btn-secondary">
+              Следующие места
+            </button>
+          </div>
         )}
 
         {loading ? (
@@ -137,9 +187,12 @@ export default function HistoryReviewClient() {
         ) : (
           <div className="space-y-8">
             {groups.map(([groupKey, list]) => {
-              const approvable = list.filter((it) => it.status === 'pending' && !it.blocker && !it.isBook).map((it) => it.id);
-              const pending = list.filter((it) => it.status === 'pending').map((it) => it.id);
+              const pendingRows = list.filter((it) => it.status === 'pending');
+              const blocked = pendingRows.filter((it) => it.blocker).length;
               const reason = reasons[groupKey] ?? '';
+              // Кнопки карточки решают на сервере все ждущие выписки этого места
+              // и этого источника, а не только загруженные строки (Bugbot к #4785).
+              const scope = { placeId: list[0].placeId, sourceKey: list[0].sourceKey };
               return (
                 <section key={groupKey} className="ds-card p-4 space-y-4">
                   <div className="space-y-1">
@@ -155,7 +208,7 @@ export default function HistoryReviewClient() {
                       ))}
                     </ul>
                   </div>
-                  {pending.length > 0 && (
+                  {pendingRows.length > 0 && (
                     <div className="flex flex-wrap items-center gap-2">
                       {list[0].isBook ? (
                         <p className="w-full text-sm text-[var(--text-secondary)]">
@@ -163,16 +216,17 @@ export default function HistoryReviewClient() {
                         </p>
                       ) : (
                         <button
-                          type="button" disabled={acting !== null || approvable.length === 0}
-                          onClick={() => decide(groupKey, approvable, 'approve')}
+                          type="button" disabled={acting !== null || blocked > 0}
+                          onClick={() => decide(groupKey, scope, 'approve')}
                           className="ds-btn ds-btn-primary inline-flex items-center gap-1"
+                          title={blocked > 0 ? `${blocked} выписок одобрить нельзя — причина у каждой` : undefined}
                         >
-                          <Check className="w-4 h-4" /> Одобрить все, что можно ({approvable.length})
+                          <Check className="w-4 h-4" /> Одобрить все ждущие ({pendingRows.length})
                         </button>
                       )}
                       <button
                         type="button" disabled={acting !== null}
-                        onClick={() => decide(groupKey, pending, 'unmatched')}
+                        onClick={() => decide(groupKey, scope, 'unmatched')}
                         className="ds-btn ds-btn-secondary"
                       >
                         Не наше место
@@ -185,7 +239,7 @@ export default function HistoryReviewClient() {
                       />
                       <button
                         type="button" disabled={acting !== null || reason.trim().length === 0}
-                        onClick={() => decide(groupKey, pending, 'reject', reason.trim())}
+                        onClick={() => decide(groupKey, scope, 'reject', reason.trim())}
                         className="ds-btn ds-btn-danger inline-flex items-center gap-1"
                       >
                         <X className="w-4 h-4" /> Отклонить все
@@ -219,14 +273,14 @@ export default function HistoryReviewClient() {
                           <div className="flex gap-2">
                             <button
                               type="button" disabled={acting !== null || it.blocker !== null}
-                              onClick={() => decide(it.id, [it.id], 'approve')}
+                              onClick={() => decide(it.id, { ids: [it.id] }, 'approve')}
                               className="ds-btn ds-btn-secondary inline-flex items-center gap-1"
                             >
                               <Check className="w-4 h-4" /> Одобрить
                             </button>
                             <button
                               type="button" disabled={acting !== null || reason.trim().length === 0}
-                              onClick={() => decide(it.id, [it.id], 'reject', reason.trim())}
+                              onClick={() => decide(it.id, { ids: [it.id] }, 'reject', reason.trim())}
                               className="ds-btn ds-btn-danger inline-flex items-center gap-1"
                             >
                               <X className="w-4 h-4" /> Отклонить

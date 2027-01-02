@@ -130,6 +130,8 @@ import { plural } from '@/lib/home/data-freshness';
 import { tourPhotoPosition } from '@/lib/tours/photo-focus';
 import { tourPath } from '@/lib/tours/tour-url';
 import { TripDates } from '@/components/marketplace/TripDates';
+import { useTripTours } from '@/hooks/use-trip-tours';
+import { rememberTrip } from '@/lib/tours/trip-memory';
 import { parseTrip, readTrip, tripLabel, tripParam, type TripWindow } from '@/lib/tours/trip-window';
 import { ANY_DATE_LINE, acceptsAnyDate, onRequestLine } from '@/lib/tours/request-window';
 import { anyDayCatalogLine } from '@/lib/tours/schedule-kind';
@@ -546,19 +548,6 @@ function PlannerBanner({ wide }: { wide: boolean }) {
 
 /* ─── Marketplace Client ─── */
 
-interface TripTours { trip: string; tours: Record<string, string | null> | null }
-
-/**
- * Последний ответ на даты поездки. «Назад» из тура собирает каталог заново:
- * без него список на миг пустел, и человек терял место, где смотрел. Живёт,
- * пока открыта вкладка; старше TRIP_KEEP_MS — спрашиваем снова: места уходят.
- */
-const TRIP_KEEP_MS = 5 * 60_000;
-let lastTrip: (TripTours & { at: number }) | null = null;
-function keptTrip(trip: string): TripTours | null {
-  return lastTrip && lastTrip.trip === trip && Date.now() - lastTrip.at < TRIP_KEEP_MS ? lastTrip : null;
-}
-
 interface MarketplaceClientProps {
   /** Первый рендер с сервера (SEO): данные, снятые RSC-страницей каталога. */
   initialTours?: Tour[];
@@ -764,36 +753,7 @@ export default function MarketplaceClient({
   // Дни поездки: какие туры в них помещаются, отвечает сервер — он знает
   // свободные места. Не ответил — туры не прячем и говорим об этом словами.
   const trip = facetState.single.trip ?? '';
-  const [tripAnswer, setTripAnswer] = useState<TripTours | null>(null);
-  const [tripAttempt, setTripAttempt] = useState(0);
-  useEffect(() => {
-    if (!trip) { setTripAnswer(null); return; }
-    const kept = keptTrip(trip);
-    if (kept) { setTripAnswer(kept); return; }
-    let cancelled = false;
-    const [from, to] = trip.split('_');
-    setTripAnswer(null);
-    fetch(`/api/hub/marketplace/tours/trip?from=${from}&to=${to}`)
-      .then(async (r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        const data = (await r.json()) as { tours?: Record<string, string | null> };
-        if (!data.tours) throw new Error('ответ без туров');
-        if (cancelled) return;
-        lastTrip = { trip, tours: data.tours, at: Date.now() };
-        setTripAnswer(lastTrip);
-      })
-      .catch((e: unknown) => {
-        if (cancelled) return;
-        console.error('[catalog] туры на даты поездки не загрузились', e instanceof Error ? e.message : e);
-        setTripAnswer({ trip, tours: null });
-      });
-    return () => { cancelled = true; };
-  }, [trip, tripAttempt]);
-  // Сохранённый ответ — сразу в первом кадре, а не после эффекта.
-  const tripTours = tripAnswer?.trip === trip ? tripAnswer : trip ? keptTrip(trip) : null;
-  const tripDates = trip && tripTours?.trip === trip ? tripTours.tours : null;
-  const tripFailed = trip !== '' && tripTours?.trip === trip && tripTours.tours === null;
-  const tripLoading = trip !== '' && tripTours?.trip !== trip;
+  const { tours: tripDates, failed: tripFailed, loading: tripLoading, retry: retryTrip } = useTripTours(trip);
 
   // Фасетная оценка в памяти (<1 мс для 77–300 туров)
   const specs = useMemo(() => [
@@ -844,6 +804,7 @@ export default function MarketplaceClient({
   }, []);
 
   const setTrip = useCallback((next: TripWindow | null) => {
+    rememberTrip(next);
     setFacetState((prev) => {
       const single = { ...prev.single };
       if (next) single.trip = tripParam(next);
@@ -854,6 +815,7 @@ export default function MarketplaceClient({
   }, []);
 
   const resetAllFilters = useCallback(() => {
+    rememberTrip(null);
     setFacetState(createEmptyFacetState('recommended'));
     setSearchInput('');
     setPage(1);
@@ -861,6 +823,7 @@ export default function MarketplaceClient({
 
   const handleRemoveChip = useCallback((chip: ActiveChip) => {
     if (chip.kind === 'search') setSearchInput('');
+    if (chip.facetId === 'trip') rememberTrip(null);
     setFacetState((prev) => removeActiveChip(prev, chip));
     setPage(1);
   }, []);
@@ -1149,7 +1112,7 @@ export default function MarketplaceClient({
             {tripFailed && (
               <p role="alert" className="mb-3 text-sm text-[var(--text-primary)]">
                 Даты туров не загрузились, показаны туры на любые даты.{' '}
-                <button type="button" onClick={() => setTripAttempt((n) => n + 1)} className="min-h-[44px] underline">Повторить</button>
+                <button type="button" onClick={retryTrip} className="min-h-[44px] underline">Повторить</button>
               </p>
             )}
             {tripDates && tripParsed && filteredCount > 0 && (

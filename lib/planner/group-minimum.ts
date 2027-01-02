@@ -24,7 +24,7 @@ export function groupMinimumNote(minParticipants: number | null | undefined, peo
   if (typeof minParticipants !== 'number' || !Number.isFinite(minParticipants)) return null;
   const min = Math.floor(minParticipants);
   if (min <= 1 || people >= min) return null;
-  return `${GROUP_MINIMUM_PREFIX} от ${min} чел.: вас ${people}. Выезд подтверждает оператор.`;
+  return `${GROUP_MINIMUM_PREFIX}: участников у вас ${people}, и этого может не хватить для выезда. Выезд подтверждает оператор.`;
 }
 
 /** Строки дня с актуальной строкой минимума: прежняя снимается, новая — первой. */

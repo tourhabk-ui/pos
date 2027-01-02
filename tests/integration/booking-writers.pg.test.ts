@@ -1079,6 +1079,7 @@ withPg('общая вставка и гейт брони на настоящем
     it('черновик прямого вызова уходит после «Отправить»: заявка оператору с согласием человека, а не бронь', async () => {
       const { draftDirectCall } = await import('@/lib/bookings/direct-call-draft');
       const { sendPendingRequest } = await import('@/lib/mcp/pending-confirm');
+      const { shownHashOf } = await import('../helpers/mcp-two-step');
       vi.stubEnv('MCP_HASH_SALT', 'соль-теста-броней');
       const day = '2097-08-01';
       await pool.query(`INSERT INTO tour_availability (operator_tour_id, date, available_slots) VALUES ($1, $2::date, 4)`, [tourId, day]);
@@ -1087,7 +1088,7 @@ withPg('общая вставка и гейт брони на настоящем
       if (draft.kind !== 'draft') throw new Error(`черновика нет: ${draft.kind}`);
       const token = draft.url.split('#')[1]!;
       await pool.query(`UPDATE mcp_pending_requests SET opened_at = NOW() - INTERVAL '1 minute' WHERE args->>'phone' = '89140001155'`);
-      const sent = await sendPendingRequest(token, { ip: '203.0.113.77', consentIp: '203.0.113.77', userAgent: 'browser', proof: 'browser' });
+      const sent = await sendPendingRequest(token, { ip: '203.0.113.77', consentIp: '203.0.113.77', userAgent: 'browser', proof: 'browser', draftHash: await shownHashOf(token) });
       expect(sent, JSON.stringify(sent)).toMatchObject({ kind: 'sent', created: true });
       vi.unstubAllEnvs();
       const leads = await pool.query<{ status: string; operator_id: string; pd_consent_source: string }>(

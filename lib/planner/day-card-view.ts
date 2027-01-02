@@ -14,6 +14,7 @@
  * «Дни 1–5» с одной карточкой (`tourRuns`).
  */
 import { KIT_ITEMS } from '@/lib/planner/weather-kit';
+import { hidePlanCapacity } from '@/lib/planner/hide-plan-capacity';
 
 export interface ViewDay {
   day: number;
@@ -82,7 +83,7 @@ export function dayCardWarning(d: ViewDay): string | null {
   if (park) return shortLine(park);
   for (const w of list) {
     if (/срок истёк|срок истек/.test(w)) continue;
-    if (placeStems(w).some((stem) => program.includes(stem))) return shortLine(w);
+    if (placeStems(w).some((stem) => program.includes(stem))) return shortLine(hidePlanCapacity(w));
   }
   return null;
 }
@@ -203,7 +204,7 @@ export function safetyBlock(days: readonly ViewDay[], warnings: readonly PlanWar
     return Boolean(place) && planText.includes(place!);
   };
   for (const d of days) {
-    for (const w of d.dayWarnings ?? []) if (!saidInPlan(w)) add(w, 'important', d.day);
+    for (const w of d.dayWarnings ?? []) if (!saidInPlan(w)) add(hidePlanCapacity(w), 'important', d.day);
   }
   // Длинная строка, внутри которой уже есть другая (от 40 знаков) — одна запись.
   // Короткие общие слова («парк», «ветер») не склеиваются.

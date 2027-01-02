@@ -176,6 +176,11 @@
         "destructiveHint": false,
         "idempotentHint": true,
         "openWorldHint": false
+      },
+      "_meta": {
+        "ui": {
+          "resourceUri": "ui://vedar/tours.html"
+        }
       }
     },
     {
@@ -1894,6 +1899,12 @@
           "accepted": {
             "type": "integer"
           },
+          "is_confirmed_booking": {
+            "type": "boolean"
+          },
+          "human_action_required": {
+            "type": "boolean"
+          },
           "requests": {
             "type": "array",
             "items": {
@@ -2102,6 +2113,12 @@
               },
               "expires_in_min": {
                 "type": "integer"
+              },
+              "draft_id": {
+                "type": "string"
+              },
+              "draft_hash": {
+                "type": "string"
               },
               "state": {
                 "type": "string",

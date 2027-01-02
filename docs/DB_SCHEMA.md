@@ -1,6 +1,6 @@
 # Схема базы данных Ведара
 
-> Снято 2027-01-01 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1669_route_travel_mode_by_passport.sql`.
+> Снято 2027-01-02 с настоящего PostgreSQL 18.7 (Debian 18.7-1.pgdg13+5): baseline прода (`lib/database/baseline/schema-baseline.sql`, снимок 2026-08-15) + миграции новее него, накатанные штатным раннером. Последняя миграция в снимке: `1675_mountain_heights_from_card_texts.sql`.
 > Файл порождён `scripts/gen-db-schema.ts` (`npm run db:schema-doc`); править руками бессмысленно — следующий прогон перепишет.
 > Что здесь НЕ учтено: дрейф прода после baseline, не отражённый миграциями. Судья дрейфа — `GET /api/cron/schema-drift` на проде (`lib/db/schema-drift.ts`). Значений данных в файле нет — только имена и типы.
 
@@ -8,7 +8,7 @@
 |---|---:|
 | Таблиц | 367 |
 | Представлений (VIEW) | 13 |
-| Колонок | 4675 |
+| Колонок | 4677 |
 | Внешних ключей | 421 |
 | Таблиц без единого FK в обе стороны | 107 |
 
@@ -1468,9 +1468,9 @@ B2B-агенты, продающие туры за комиссию. Не пут
 
 `id uuid!=` `user_id uuid!` `type varchar!` `title varchar!` `message text!` `data jsonb=` `is_read boolean=` `is_archived boolean=` `priority varchar=` `action_url text` `created_at timestamptz=` `read_at timestamptz` `expires_at timestamptz` `updated_at timestamptz=`
 
-**page_views** · 21 кол. · PK id · индексов 7
+**page_views** · 23 кол. · PK id · индексов 7
 
-`id bigint!=` `path varchar!` `referrer varchar` `created_at timestamptz=` `visitor_hash text` `session_id text` `from_path text` `dwell_ms integer` `is_bot boolean!=` `is_not_found boolean!=` `is_self boolean!=` `device text` `client_beacon boolean!=` `ua_family text` `ip_hash text` `anomaly_bot boolean!=` `utm_source text` `utm_medium text` `utm_campaign text` `target_step text` `via_offline_sos boolean!=`
+`id bigint!=` `path varchar!` `referrer varchar` `created_at timestamptz=` `visitor_hash text` `session_id text` `from_path text` `dwell_ms integer` `is_bot boolean!=` `is_not_found boolean!=` `is_self boolean!=` `device text` `client_beacon boolean!=` `ua_family text` `ip_hash text` `anomaly_bot boolean!=` `utm_source text` `utm_medium text` `utm_campaign text` `target_step text` `via_offline_sos boolean!=` `return_bucket varchar` `cohort_week varchar`
 
 **platform_settings** · 3 кол. · PK key · индексов 1
 

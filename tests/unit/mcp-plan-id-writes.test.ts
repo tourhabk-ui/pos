@@ -65,7 +65,7 @@ vi.mock('@/lib/mcp/pending-request', async (orig) => (await import('../helpers/m
 
 import { POST } from '@/app/api/mcp/route';
 import { sendPendingRequest } from '@/lib/mcp/pending-confirm';
-import { confirmTokenOf, isDraft, sendAsHuman } from '../helpers/mcp-two-step';
+import { confirmTokenOf, isDraft, sendAsHuman, shownHashOf } from '../helpers/mcp-two-step';
 
 let ip = 0;
 /**
@@ -124,6 +124,7 @@ beforeEach(() => {
 
 describe('план правили между черновиком и отправкой (ревью безопасности #3414)', () => {
   const from = { ip: '10.33.0.1', consentIp: '10.33.0.1', userAgent: 'test-confirm-page', proof: 'browser' as const };
+  const press = async (text: string) => sendPendingRequest(confirmTokenOf(text), { ...from, draftHash: await shownHashOf(confirmTokenOf(text)) });
 
   it('ревизия плана сменилась — отправки нет (plan_changed), заявки нет', async () => {
     const first = await send('create_stay_request', { ...PERSON, accommodation: 'Кутха', plan_id: PLAN });
@@ -131,7 +132,7 @@ describe('план правили между черновиком и отпра�
     expect(h.submitStay).not.toHaveBeenCalled();
     // edit_trip_plan между черновиком и нажатием: тот же id, ревизия +1, другие даты.
     h.loadDraft.mockResolvedValue({ kind: 'found', draft: { ...DRAFT, revision: 2 } });
-    const sent = await sendPendingRequest(confirmTokenOf(first.text), from);
+    const sent = await press(first.text);
     expect(sent).toEqual({ kind: 'plan_changed' });
     expect(h.submitStay).not.toHaveBeenCalled();
     expect(h.createLead).not.toHaveBeenCalled();
@@ -140,13 +141,13 @@ describe('план правили между черновиком и отпра�
   it('ревизия та же — заявка уходит с датами плана; второе нажатие той же ссылки ничего не пишет', async () => {
     const first = await send('create_stay_request', { ...PERSON, accommodation: 'Кутха', plan_id: PLAN });
     expect(isDraft(first.text)).toBe(true);
-    const sent = await sendPendingRequest(confirmTokenOf(first.text), from);
+    const sent = await press(first.text);
     expect(sent).toMatchObject({ kind: 'sent', created: true });
     expect(h.submitStay).toHaveBeenCalledTimes(1);
     expect(h.submitStay.mock.calls[0]?.[0]).toMatchObject({ checkIn: '2027-07-10', checkOut: '2027-07-16', guests: 3 });
     // Согласие — человека на странице, с его адресом, а не заявление агента.
     expect((h.submitStay.mock.calls[0]?.[0] as { consent: Record<string, unknown> }).consent).toMatchObject({ source: 'request-page', ip: from.ip });
-    expect(await sendPendingRequest(confirmTokenOf(first.text), from)).toEqual({ kind: 'gone' });
+    expect(await press(first.text)).toEqual({ kind: 'gone' });
     expect(h.submitStay).toHaveBeenCalledTimes(1);
   });
 });

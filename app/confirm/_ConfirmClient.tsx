@@ -11,11 +11,16 @@
  * данные (те же, что запишет сервер). Отправка — только с галочкой; второе
  * нажатие ничего не отправит. Исход — словами сервера: «создана» только по
  * признаку успеха.
+ *
+ * Уходит ровно то, что человек видел: страница возвращает отпечаток черновика, и
+ * обновившаяся заявка показывается заново. Опасность у мест тура сервер проверяет
+ * при отправке и просит отдельную отметку (#5111).
  */
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { Loader2, Send, CheckCircle2, XCircle } from 'lucide-react';
 import { consentWording, PD_CONSENT_POLICY_URL, type PdConsentPurpose } from '@/lib/legal/pd-consent';
+import { solveConfirmWork } from '@/lib/mcp/confirm-work';
 import { goToLeadLogin, takeLeadDraft } from '@/lib/leads/lead-draft';
 import { LeadLoginHint } from '@/components/leads/LeadLoginHint';
 
@@ -26,7 +31,14 @@ type Loaded =
   | { state: 'sent' | 'expired' | 'missing' }
   /** Ссылка на отмену или перенос заявки (change_request) — подтверждается на своей странице. */
   | { state: 'change' }
-  | { state: 'pending'; draft: string; name: string; phone: string; comment: string; purposes: PdConsentPurpose[]; expiresAt: string };
+  | { state: 'pending'; draft: string; name: string; phone: string; comment: string; purposes: PdConsentPurpose[]; expiresAt: string; draftHash: string };
+
+/** Предупреждение у мест тура: заявка уйдёт, когда человек отметит, что прочитал (#5111). */
+interface Risk { key: string; text: string }
+
+function risksOf(v: unknown): Risk[] {
+  return Array.isArray(v) ? v.filter((x): x is Risk => typeof x?.key === 'string' && typeof x?.text === 'string') : [];
+}
 
 const GONE_WORDS: Record<'sent' | 'expired' | 'missing', string> = {
   sent: 'Эта заявка уже отправлена. Её состояние — по ссылке, которую страница показала после отправки.',
@@ -64,10 +76,36 @@ export function ConfirmClient() {
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
   // Временный отказ (лимит, база не ответила): заявка ещё ждёт — форма остаётся.
   const [sendError, setSendError] = useState<string | null>(null);
+  const [risks, setRisks] = useState<Risk[]>([]);
+  const [riskRead, setRiskRead] = useState(false);
+  // Счётная задача решается, пока человек читает черновик (lib/mcp/confirm-work).
+  const work = useRef<Promise<number | null> | null>(null);
   // После отправки форма с кнопкой исчезает — фокус ставим на итог, иначе
   // клавиатура и экранный диктор начинают страницу сначала (проход 25.11).
   const resultRef = useRef<HTMLElement>(null);
   useEffect(() => { if (result) resultRef.current?.focus(); }, [result]);
+
+  const load = useCallback((t: string): Promise<void> => {
+    return fetch('/api/requests/pending', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) })
+      .then(async (r) => {
+        const j = await r.json().catch(() => null) as { success?: boolean; error?: string; data?: Record<string, unknown> } | null;
+        if (!r.ok || !j?.success || !j.data) { setLoaded({ state: 'error', message: j?.error ?? 'Не удалось загрузить заявку, попробуйте через минуту' }); return; }
+        const d = j.data;
+        if (d.state === 'pending' && d.kind === 'change') { setLoaded({ state: 'change' }); return; }
+        if (d.state === 'pending') {
+          const draftHash = String(d.draft_hash ?? '');
+          work.current = solveConfirmWork(draftHash);
+          setLoaded({
+            state: 'pending', draft: String(d.draft ?? ''), name: String(d.name ?? ''), phone: String(d.phone ?? ''), comment: String(d.comment ?? ''),
+            purposes: (Array.isArray(d.consent_purposes) ? d.consent_purposes : ['operator']) as PdConsentPurpose[],
+            expiresAt: String(d.expires_at ?? ''),
+            draftHash,
+          });
+        } else if (d.state === 'sent' || d.state === 'expired' || d.state === 'missing') setLoaded({ state: d.state });
+        else setLoaded({ state: 'error', message: 'Не удалось загрузить заявку, попробуйте через минуту' });
+      })
+      .catch(() => setLoaded({ state: 'error', message: 'Нет связи с Ведаром. Проверьте интернет и обновите страницу.' }));
+  }, []);
 
   useEffect(() => {
     // Ключ заявки живёт в #-части ссылки и на сервер не уходит, поэтому в адрес
@@ -77,39 +115,40 @@ export function ConfirmClient() {
     if (!window.location.hash && back) window.history.replaceState(null, '', `#${back}`);
     if (!/^[A-Za-z0-9_-]{32}$/.test(t)) { setLoaded({ state: 'bad_link' }); return; }
     setToken(t);
-    fetch('/api/requests/pending', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t }) })
-      .then(async (r) => {
-        const j = await r.json().catch(() => null) as { success?: boolean; error?: string; data?: Record<string, unknown> } | null;
-        if (!r.ok || !j?.success || !j.data) { setLoaded({ state: 'error', message: j?.error ?? 'Не удалось загрузить заявку, попробуйте через минуту' }); return; }
-        const d = j.data;
-        if (d.state === 'pending' && d.kind === 'change') { setLoaded({ state: 'change' }); return; }
-        if (d.state === 'pending') {
-          setLoaded({
-            state: 'pending', draft: String(d.draft ?? ''), name: String(d.name ?? ''), phone: String(d.phone ?? ''), comment: String(d.comment ?? ''),
-            purposes: (Array.isArray(d.consent_purposes) ? d.consent_purposes : ['operator']) as PdConsentPurpose[],
-            expiresAt: String(d.expires_at ?? ''),
-          });
-        } else if (d.state === 'sent' || d.state === 'expired' || d.state === 'missing') setLoaded({ state: d.state });
-        else setLoaded({ state: 'error', message: 'Не удалось загрузить заявку, попробуйте через минуту' });
-      })
-      .catch(() => setLoaded({ state: 'error', message: 'Нет связи с Ведаром. Проверьте интернет и обновите страницу.' }));
-  }, []);
+    void load(t);
+  }, [load]);
 
   async function send() {
-    if (!token || !consent || sending) return;
+    if (!token || loaded.state !== 'pending' || !canSend || sending) return;
     setSending(true);
     setSendError(null);
     try {
+      const answer = await work.current;
+      if (answer === null || answer === undefined) {
+        setSendError('Браузер не смог подготовить отправку — заявка не отправлена, но ещё ждёт. Откройте ссылку в другом браузере.');
+        return;
+      }
       const r = await fetch('/api/requests/pending/send', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token, pd_consent: consent }),
+        body: JSON.stringify({ token, pd_consent: consent, draft_hash: loaded.draftHash, work: answer, risk_ack: risks.map((x) => x.key) }),
       });
       // Без входа заявку не отправить (слово владельца 14.12): введённое — в
       // черновик вкладки, на экран входа и обратно сюда.
       if (r.status === 401) { goToLeadLogin('confirm', { token }); return; }
-      const j = await r.json().catch(() => null) as { success?: boolean; error?: string; reason?: string; data?: { created?: boolean; text?: string } } | null;
+      const j = await r.json().catch(() => null) as { success?: boolean; error?: string; reason?: string; risks?: unknown; data?: { created?: boolean; text?: string } } | null;
       if (r.ok && j?.success && j.data?.text) setResult({ ok: j.data.created === true, text: j.data.text });
       else if (r.status === 503) setSendError(j?.error ?? 'Не удалось отправить заявку — она ещё ждёт. Нажмите «Отправить» через минуту.');
+      else if (r.status === 409 && j?.reason === 'risk') {
+        setRisks(risksOf(j.risks));
+        setRiskRead(false);
+        setSendError(j.error ?? null);
+      } else if (r.status === 409 && j?.reason === 'draft_changed') {
+        // Человек видел другое: показываем заявку заново, отметки ставит снова.
+        setConsent(false);
+        setRisks([]);
+        setSendError(j.error ?? null);
+        await load(token);
+      }
       // Повторяемы только «рано» и «не открывали» — по признаку reason, не по коду: 409 отдаёт и plan_changed
       // (заявка уже забрана, повтор — ложное «ссылка недействительна»), он остаётся итогом.
       else if ((r.status === 425 || r.status === 409) && (j?.reason === 'too_early' || j?.reason === 'not_opened')) setSendError(j?.error ?? 'Заявка ещё не отправлена. Подождите пару секунд и нажмите «Отправить» ещё раз.');
@@ -120,6 +159,8 @@ export function ConfirmClient() {
       setSending(false);
     }
   }
+
+  const canSend = consent && (risks.length === 0 || riskRead);
 
   return (
     <main className="ds-page min-h-screen px-4 py-10">
@@ -175,8 +216,22 @@ export function ConfirmClient() {
                 <a href={PD_CONSENT_POLICY_URL} target="_blank" rel="noopener noreferrer" className="text-[var(--ocean)] hover:underline">политикой конфиденциальности</a>.
               </span>
             </label>
+            {risks.length > 0 && (
+              <div className="rounded-lg border border-[var(--warning)] bg-[var(--bg-card)] p-3 space-y-2">
+                <p className="text-sm font-semibold text-[var(--text-primary)]">Сейчас у мест этого тура</p>
+                <ul className="list-disc pl-5 space-y-1 text-sm text-[var(--text-primary)]">
+                  {risks.map((x) => <li key={x.key}>{x.text}</li>)}
+                </ul>
+                <p className="text-xs text-[var(--text-secondary)]">К дате тура это может измениться. Состоится ли выезд, решает оператор.</p>
+                <label htmlFor="confirm-risk" className="flex items-center gap-3 min-h-[44px] cursor-pointer text-sm text-[var(--text-primary)]">
+                  <input id="confirm-risk" type="checkbox" checked={riskRead} onChange={(e) => setRiskRead(e.target.checked)}
+                    className="w-5 h-5 shrink-0 accent-[var(--accent)]" />
+                  <span>Предупреждение прочитано, отправить заявку</span>
+                </label>
+              </div>
+            )}
             <LeadLoginHint door="login" />
-            <button type="button" onClick={send} disabled={!consent || sending}
+            <button type="button" onClick={send} disabled={!canSend || sending}
               aria-describedby={!consent ? 'confirm-consent-hint' : undefined}
               className="ds-btn ds-btn-primary w-full inline-flex items-center justify-center gap-2 disabled:opacity-50">
               {sending ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden /> : <Send className="w-4 h-4" aria-hidden />}

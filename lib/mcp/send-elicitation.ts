@@ -51,6 +51,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { META_CLIENT_CAPABILITIES } from '@/lib/mcp/modern-request';
 import { askHumanToSend } from '@/lib/mcp/human-confirmation';
+import { writeStructured } from '@/lib/mcp/test-run';
 import { WRITE_TOOL_NAMES } from '@/lib/mcp/public-tools';
 import { PENDING_REQUEST_TTL_MIN, confirmPageUrl, isPendingToken, readPendingRequest } from '@/lib/mcp/pending-request';
 
@@ -177,7 +178,7 @@ export type RetryAnswer =
   | { kind: 'result'; text: string; isError?: true; structured: Record<string, unknown> }
   | { kind: 'state_refused'; message: string };
 
-const NONE_ACCEPTED = { test: false, accepted: 0, requests: [] as unknown[] };
+const NONE_ACCEPTED = writeStructured(false, []);
 
 /**
  * Повтор `tools/call` после окна: инструмент не исполняется заново, черновик
@@ -233,7 +234,7 @@ export async function answerSendRetry(p: { tool: string; args: unknown; params: 
       return {
         kind: 'result',
         text: `${read.draftText}\n\n${lead} ${askHumanToSend(url)}`,
-        structured: { ...NONE_ACCEPTED, ...confirmation },
+        structured: { ...NONE_ACCEPTED, human_action_required: true, ...confirmation },
       };
     }
   }

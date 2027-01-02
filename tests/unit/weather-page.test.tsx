@@ -36,6 +36,7 @@ vi.mock('@/lib/planner/intelligence', async (orig) => ({
 import {
   DEFAULT_WEATHER_SLUG, WEATHER_PLACES, weatherPlaceBySlug, weatherPlaceHref,
 } from '@/lib/weather/places';
+import { leadWarning } from '@/lib/weather/hero-mobile';
 import {
   loadMeteoWarnings, loadPlaceWeather, loadWeatherPage, type WeatherPageData,
 } from '@/lib/weather/weather-page';
@@ -164,6 +165,24 @@ describe('2. загрузчик: предупреждения Росгидром
   const db = (alerts: unknown[], health: unknown[]) => query.mockImplementation(async (sql: string) =>
     /FROM external_alerts/.test(sql) ? { rows: alerts } : { rows: health });
 
+  it('на телефоне первым назван ветер, а не «прочие опасности»; уровень важнее (#5138)', async () => {
+    const row = (title: string, severity: number) => ({ ...ROW, title: `Росгидромет: ${title}`, severity });
+    const first = async (rows: unknown[]) => {
+      db(rows, [{ last_nonempty_at: new Date('2026-10-08T05:55:00Z') }]);
+      const r = await loadMeteoWarnings(NOW);
+      return r.kind === 'ok' ? leadWarning(r.items)?.item.title : r.kind;
+    };
+    expect(await first([
+      row('прочие опасности — оранжевый уровень (юг края)', 2),
+      row('ветер — оранжевый уровень (юг края)', 2),
+      row('снег — жёлтый уровень (юг края)', 1),
+    ])).toBe('Ветер — оранжевый уровень (юг края)');
+    expect(await first([
+      row('прочие опасности — красный уровень (юг края)', 3),
+      row('ветер — оранжевый уровень (юг края)', 2),
+    ])).toBe('Прочие опасности — красный уровень (юг края)');
+  });
+
   it('живой источник — заголовок без «Росгидромет:», уровень, срок', async () => {
     db([ROW, { ...ROW, title: 'Росгидромет: метель — оранжевый уровень (север края)', severity: 2 }],
       [{ last_nonempty_at: new Date('2026-10-08T05:55:00Z') }]);
@@ -172,8 +191,8 @@ describe('2. загрузчик: предупреждения Росгидром
       kind: 'ok',
       checkedAt: '2026-10-08T05:55:00.000Z',
       items: [
-        { title: 'Ветер — жёлтый уровень (юг края)', text: ROW.description, severity: 1, until: '2026-10-09T09:00:00.000Z' },
         { title: 'Метель — оранжевый уровень (север края)', text: ROW.description, severity: 2, until: '2026-10-09T09:00:00.000Z' },
+        { title: 'Ветер — жёлтый уровень (юг края)', text: ROW.description, severity: 1, until: '2026-10-09T09:00:00.000Z' },
       ],
     });
     const [sql, params] = query.mock.calls.find(([s]) => /FROM external_alerts/.test(String(s)))!;
