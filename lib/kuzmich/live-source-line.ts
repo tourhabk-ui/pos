@@ -96,13 +96,13 @@ const PRELOAD_USED: Partial<Record<LiveKind, RegExp>> = {
 const WEATHER_TALK = /погод|температур|прогноз|weather|天气/iu;
 /**
  * Часть фразы о градусах воды или спальника. Слова целиком: «водопад», «season»
- * и «у горячего источника −4» — это воздух. Своего слова о воздухе не требуем:
+ * «в мороз», «in spring» и «у горячего источника −4» — это воздух. Своего слова о воздухе не требуем:
  * число уже совпало с загруженным.
  */
 const NOT_AIR_RE = new RegExp(
-  String.raw`(?:^|[^\p{L}])(?:вод(?:а|ы|е|у|ой)|(?:в|во)\s+(?:\p{L}+\s+)?(?:источник|купальн|бассейн|ванн|мор|океан)\p{L}*`
+  String.raw`(?:^|[^\p{L}])(?:вод(?:а|ы|е|у|ой)|(?:в|во)\s+(?:\p{L}+\s+)?(?:источник\p{L}*|купальн\p{L}*|бассейн\p{L}*|ванн\p{L}*|море|океане)`
   + String.raw`|температур\p{L}*\s+(?:моря|океана|источник\p{L}*)|спальн\p{L}*\s+меш\p{L}*|спальник\p{L}*`
-  + String.raw`|water|sleeping\s+bag|in\s+(?:the\s+)?(?:hot\s+)?(?:springs?|pools?|sea))(?!\p{L})`, 'iu');
+  + String.raw`|water|sleeping\s+bags?|in\s+(?:(?:the|a)\s+)?(?:hot\s+springs?|springs|pools?|sea))(?!\p{L})`, 'iu');
 const WIND_WORDS = /вет(?:ер|р)|порыв|wind|gust|风/iu;
 
 const NUM = String.raw`\d+(?:[.,]\d+)?`;
