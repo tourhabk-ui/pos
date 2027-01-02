@@ -144,7 +144,7 @@ interface VolcanoRow { name: string; acc: string; observed_at?: string | null; k
 interface ClosureRow { name: string; reason: string | null }
 
 /** Опорные точки маршрута: он сам плюс его путевые точки. */
-interface RouteShape {
+export interface RouteShape {
   /** `kamchatka_routes.id` найденной строки: на нём живут путевые точки. */
   dbId: string;
   /** Название маршрута: по нему дорожное ограничение узнаёт свою дорогу (#3858). */
@@ -185,7 +185,7 @@ export const ROUTE_ROW_BY_ANY_ID_SQL = `
    ORDER BY (id::text = $1) DESC
    LIMIT 1`;
 
-async function loadRouteShape(routeId: string, q: QueryFn): Promise<RouteShape | null> {
+export async function loadRouteShape(routeId: string, q: QueryFn): Promise<RouteShape | null> {
   try {
     const route = await q<RouteRow>(ROUTE_ROW_BY_ANY_ID_SQL, [routeId]);
     const r = route.rows[0];

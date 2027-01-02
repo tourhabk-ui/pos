@@ -16,23 +16,12 @@ import { containsProfanity } from '@/lib/services/profanity-filter';
 import { withinKamchatka } from '@/lib/services/routes/geocode';
 import { escapeHtml } from '@/lib/text/escape-html';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
+import { REPORT_TYPE_LABELS } from '@/lib/safety/report-type-labels';
 
 export const dynamic = 'force-dynamic';
 
 const reportLimiter = createRateLimiter({ windowMs: 60_000 * 60, max: 5 }); // 5 в час с IP
 
-const REPORT_TYPE_LABELS: Record<string, string> = {
-  bear: 'Медведь',
-  rockfall: 'Камнепад',
-  weather: 'Опасная погода',
-  other: 'Другое',
-  // Категории полевой формы с экрана маршрута (владелец 27.08, миграция 917).
-  // Старые значения остаются: их используют радар и существующие записи.
-  animal: 'Животное',
-  plant: 'Растение',
-  hazard: 'Опасность',
-  trail: 'Состояние тропы',
-};
 
 const PostSchema = z.object({
   report_type: z.enum(['bear', 'rockfall', 'weather', 'other', 'animal', 'plant', 'hazard', 'trail']),

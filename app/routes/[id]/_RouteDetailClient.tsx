@@ -80,6 +80,7 @@ import { verdictInlineNote, verdictLook } from '@/lib/routes/verdict-presentatio
 import { routeCardVerdict, routeEmergencyLine, routePlaceAlerts, kmWords } from '@/lib/routes/route-card-status';
 import { routeFactCells } from '@/lib/routes/route-facts-grid';
 import { RouteDaylightNote } from '@/components/routes/RouteDaylightNote';
+import { RouteObservations } from '@/components/routes/RouteObservations';
 import { roundTripHours } from '@/lib/weather/daylight';
 import { MCHS_DEADLINE_SHORT, MCHS_CHANNELS, MCHS_REQUIRED_DATA, MCHS_SOURCE } from '@/lib/safety/mchs-registration';
 // Типы мест — один список на платформу (lib/places/location-types).
@@ -1208,6 +1209,14 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
       {daylightAt && (
         <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pt-3">
           <RouteDaylightNote lat={daylightAt.lat} lng={daylightAt.lng} hours={route.durationDays != null && route.durationDays > 1 ? null : roundTripHours(route)} />
+        </div>
+      )}
+
+      {/* Наблюдения туристов у маршрута за две недели (#5040): что видели на
+          тропе — рядом с вердиктом и светлым временем, до подробностей. */}
+      {route.id && (
+        <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pt-3">
+          <RouteObservations routeId={route.id} />
         </div>
       )}
 
