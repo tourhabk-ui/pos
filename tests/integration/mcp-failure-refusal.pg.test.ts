@@ -393,6 +393,8 @@ withPg('заметки Кузьмича — только с источником
     expect((await resolvePlaceCoords('Пробный Теплый Ключ'))?.name).toBe('Пробный Кордон Дальний');
     // Одного общего слова мало: погода чужого места хуже отказа.
     expect(await resolvePlaceCoords('Пробный Мёртвый Овраг')).toBeNull();
+    // Знаки шаблона — не «любое место» (находка ревью #5168).
+    for (const junk of ['%', '__', '% %']) expect(await resolvePlaceCoords(junk)).toBeNull();
     // Точное имя важнее вулкана с этим именем внутри; без точного имени первым идёт вулкан.
     await pool.query(
       `INSERT INTO places (id, name, lat, lng, location_type, is_visible) VALUES
