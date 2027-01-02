@@ -8,7 +8,7 @@ name: xAI — проба пути Claude Code → api.x.ai (Anthropic Messages)
 # адрес POST https://api.x.ai/v1/messages, но в справочнике он помечен
 # «Anthropic SDK compatibility is fully deprecated» (без даты отключения).
 # Эта проба отвечает замером, а не чтением документации:
-#   1. какие модели называет GET /v1/models (есть ли grok-4.7);
+#   1. какие модели называет GET /v1/models (есть ли grok-5-beta);
 #   2. принимает ли /v1/messages ключ как x-api-key, как Bearer, как оба;
 #   3. доходит ли настоящий Claude Code (версия, что ставит пин экшена) с
 #      вызовом инструмента Read до ответа Grok.
@@ -41,7 +41,7 @@ jobs:
           python3 - <<'PY' >> "$GITHUB_ENV"
           import json, re
           m = json.load(open('.github/triggers/xai-claude-path-probe.json'))
-          model = str(m.get('model', 'grok-4.7'))
+          model = str(m.get('model', 'grok-5-beta'))
           if not re.fullmatch(r'[A-Za-z0-9._-]{1,64}', model):
               raise SystemExit('::error::Имя модели в маркере не той формы')
           print('PROBE_MODEL=' + model)

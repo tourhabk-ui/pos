@@ -167,13 +167,13 @@ jobs:
         # tests/unit/agent-write-jobs.test.ts.
         env:
           ANTHROPIC_BASE_URL: ${{ vars.AGENTS_PROVIDER != 'subscription' && (vars.AGENTS_PROVIDER == 'openrouter' && 'https://openrouter.ai/api' || vars.AGENTS_PROVIDER == 'xai' && 'http://127.0.0.1:8787' || 'https://api.anthropic.com') || '' }}
-          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-haiku-5-5' || vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-haiku-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-haiku-5-5' || vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-haiku-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-5-beta' || '' }}
           # AGENTS_PROVIDER=xai: Claude Code сам зовёт лёгкую и среднюю модели
           # (подагенты, служебные запросы) по своим именам claude-*; на api.x.ai
-          # таких нет, поэтому все роли ведут на grok-4.7. Вне xai пусто — как было.
-          ANTHROPIC_DEFAULT_SONNET_MODEL: ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-sonnet-5-6' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
-          ANTHROPIC_DEFAULT_OPUS_MODEL: ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-opus-5-6' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
-          CLAUDE_CODE_SUBAGENT_MODEL: ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-sonnet-5-6' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || '' }}
+          # таких нет, поэтому все роли ведут на grok-5-beta. Вне xai пусто — как было.
+          ANTHROPIC_DEFAULT_SONNET_MODEL: ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-sonnet-5-6' || vars.AGENTS_PROVIDER == 'xai' && 'grok-5-beta' || '' }}
+          ANTHROPIC_DEFAULT_OPUS_MODEL: ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-opus-5-6' || vars.AGENTS_PROVIDER == 'xai' && 'grok-5-beta' || '' }}
+          CLAUDE_CODE_SUBAGENT_MODEL: ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-sonnet-5-6' || vars.AGENTS_PROVIDER == 'xai' && 'grok-5-beta' || '' }}
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
         with:
           # Ключ Console из репозиторного секрета — решение владельца 13.10:
@@ -206,7 +206,8 @@ jobs:
           # экшен выпускает себе токен приложения с правом записи.
           github_token: ${{ github.token }}
           claude_args: |
-            --model ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-sonnet-5-6' || vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-opus-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-4.7' || 'claude-opus-5-5' }}
+            --model ${{ vars.AGENTS_PROVIDER == 'subscription' && 'claude-sonnet-5-6' || vars.AGENTS_PROVIDER == 'openrouter' && 'anthropic/claude-opus-5.5' || vars.AGENTS_PROVIDER == 'xai' && 'grok-5-beta' || 'claude-opus-5-5' }}
+            ${{ vars.AGENTS_PROVIDER == 'xai' && '--fallback-model grok-4.7' || '' }}
             ${{ vars.AGENTS_PROVIDER == 'subscription' && '--fallback-model claude-opus-5-6,claude-haiku-5-5' || '' }}
             --allowedTools "Read,Write,Edit,Glob,Grep"
             --max-turns 40
@@ -336,13 +337,13 @@ jobs:
         # tests/unit/agent-write-jobs.test.ts.
         env:
           ANTHROPIC_BASE_URL: http://127.0.0.1:8787
-          ANTHROPIC_DEFAULT_HAIKU_MODEL: 'grok-4.7'
+          ANTHROPIC_DEFAULT_HAIKU_MODEL: 'grok-5-beta'
           # AGENTS_PROVIDER=xai: Claude Code сам зовёт лёгкую и среднюю модели
           # (подагенты, служебные запросы) по своим именам claude-*; на api.x.ai
-          # таких нет, поэтому все роли ведут на grok-4.7. Вне xai пусто — как было.
-          ANTHROPIC_DEFAULT_SONNET_MODEL: 'grok-4.7'
-          ANTHROPIC_DEFAULT_OPUS_MODEL: 'grok-4.7'
-          CLAUDE_CODE_SUBAGENT_MODEL: 'grok-4.7'
+          # таких нет, поэтому все роли ведут на grok-5-beta. Вне xai пусто — как было.
+          ANTHROPIC_DEFAULT_SONNET_MODEL: 'grok-5-beta'
+          ANTHROPIC_DEFAULT_OPUS_MODEL: 'grok-5-beta'
+          CLAUDE_CODE_SUBAGENT_MODEL: 'grok-5-beta'
           CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: '1'
         with:
           # Ключ Console из репозиторного секрета — решение владельца 13.10:
@@ -371,7 +372,8 @@ jobs:
           # экшен выпускает себе токен приложения с правом записи.
           github_token: ${{ github.token }}
           claude_args: |
-            --model grok-4.7
+            --model grok-5-beta
+            --fallback-model grok-4.7
             --allowedTools "Read,Write,Edit,Glob,Grep"
             --max-turns 40
           show_full_output: true
