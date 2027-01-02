@@ -34,6 +34,11 @@ withPg('одно правило «живой турист»', () => {
   let pool: import('pg').Pool;
   const now = new Date();
   const ago = (min: number) => new Date(now.getTime() - min * 60_000).toISOString();
+  // Сцена занимает последний час и целиком лежит в одних сутках по Камчатке:
+  // серия и человек считаются за сутки. В прогоне в первый час после полуночи
+  // она стоит перед полуночью, иначе числа были бы другими (#5181).
+  const minutesOfDay = Math.floor(((now.getTime() + 12 * 3_600_000) % 86_400_000) / 60_000);
+  const seen = (min: number) => ago(min + (minutesOfDay <= 60 ? minutesOfDay + 1 : 0));
 
   beforeAll(async () => {
     const { Pool } = await import('pg');
@@ -54,23 +59,23 @@ withPg('одно правило «живой турист»', () => {
     );
 
     // Два живых туриста: один из поиска, второй смотрит две страницы.
-    await view({ at: ago(60), hash: 'tourist-a', session: 'sess-tourist-a', ip: 'ip-a', referrer: 'https://yandex.ru/search', dwell: 20_000 });
-    await view({ at: ago(50), path: '/map', hash: 'tourist-b', session: 'sess-tourist-b', ip: 'ip-b', dwell: 15_000 });
-    await view({ at: ago(49), path: '/flights', hash: 'tourist-b', session: 'sess-tourist-b', ip: 'ip-b', from: '/map', dwell: 15_000 });
+    await view({ at: seen(60), hash: 'tourist-a', session: 'sess-tourist-a', ip: 'ip-a', referrer: 'https://yandex.ru/search', dwell: 20_000 });
+    await view({ at: seen(50), path: '/map', hash: 'tourist-b', session: 'sess-tourist-b', ip: 'ip-b', dwell: 15_000 });
+    await view({ at: seen(49), path: '/flights', hash: 'tourist-b', session: 'sess-tourist-b', ip: 'ip-b', from: '/map', dwell: 15_000 });
     // Экран SOS, который открыл сервис-воркер без сети: всё равно живой турист.
-    await view({ at: ago(48), path: '/sos', hash: 'tourist-b', session: 'sess-tourist-b', ip: 'ip-b', offlineSos: true });
+    await view({ at: seen(48), path: '/sos', hash: 'tourist-b', session: 'sess-tourist-b', ip: 'ip-b', offlineSos: true });
 
     // Бот и свой заход.
-    await view({ at: ago(40), hash: 'robot', session: 'sess-robot', ip: 'ip-r', bot: true });
-    await view({ at: ago(39), hash: 'owner', session: 'sess-owner', ip: 'ip-o', self: true });
+    await view({ at: seen(40), hash: 'robot', session: 'sess-robot', ip: 'ip-r', bot: true });
+    await view({ at: seen(39), hash: 'owner', session: 'sess-owner', ip: 'ip-o', self: true });
 
     // Переход из SEO-сервиса: несколько страниц и долгое чтение туристом его не делают.
-    await view({ at: ago(30), path: '/', hash: 'seo-pro', session: 'sess-seo', ip: 'ip-s', referrer: 'https://www.keys.so/ru/domain/vedarai.ru', dwell: 90_000 });
-    await view({ at: ago(29), path: '/catalog', hash: 'seo-pro', session: 'sess-seo', ip: 'ip-s', from: '/', dwell: 90_000 });
+    await view({ at: seen(30), path: '/', hash: 'seo-pro', session: 'sess-seo', ip: 'ip-s', referrer: 'https://www.keys.so/ru/domain/vedarai.ru', dwell: 90_000 });
+    await view({ at: seen(29), path: '/catalog', hash: 'seo-pro', session: 'sess-seo', ip: 'ip-s', from: '/', dwell: 90_000 });
 
     // Серия: одна страница с одного адреса в трёх визитах.
     for (let i = 0; i < SUSPECTED_MIN_REPEATS; i++) {
-      await view({ at: ago(20 - i), path: '/kamchatka-s-detmi', hash: `series-${i}`, session: `sess-series-${i}`, ip: 'ip-series', dwell: 3_000 });
+      await view({ at: seen(20 - i), path: '/kamchatka-s-detmi', hash: `series-${i}`, session: `sess-series-${i}`, ip: 'ip-series', dwell: 3_000 });
     }
   });
 
