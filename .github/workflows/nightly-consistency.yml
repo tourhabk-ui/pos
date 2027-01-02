@@ -62,11 +62,23 @@ jobs:
         timeout-minutes: 11
         run: |
           set -uo pipefail
-          curl -s --max-time 60 "$BASE/llms.txt"    -o llms.txt    || true
           # Компактный /llms.txt ≤64 КБ (#4414) перечисляет не все туры — полный
           # список у /llms-full.txt, сверка каналов идёт по нему (#4426).
-          curl -s --max-time 60 "$BASE/llms-full.txt" -o llms-full.txt || true
-          curl -s --max-time 60 "$BASE/sitemap.xml" -o sitemap.xml || true
+          # #5177: файл не скачался — и ночь объявила «карта сайта похудела: 0
+          # адресов» при живой карте. Спрашиваем до трёх раз; молчит и тогда —
+          # это «не смог снять» (files.problem), а обрывок файла не сверяется.
+          # connect=0 в строке отказа — не открылось соединение, иначе молчит сам сайт.
+          file_try() {
+            for TRY in 1 2 3; do
+              GOT=$(curl -s --max-time 30 "$BASE/$1" -o "$1" -w '%{http_code} connect=%{time_connect}') && OK=1 || OK=0
+              if [ "$OK" = 1 ] && [ "${GOT%% *}" = "200" ] && [ -s "$1" ]; then return 0; fi
+              echo "$1: попытка $TRY из 3 — HTTP $GOT"
+              rm -f "$1"
+              if [ "$TRY" -lt 3 ]; then sleep 10; fi
+            done
+            echo "$1 (HTTP ${GOT%% *})" >> files.problem
+          }
+          for f in llms.txt llms-full.txt sitemap.xml; do file_try "$f"; done
           # Код ответа снимается ОТДЕЛЬНО: `|| true` глушит и сетевой отказ, и
           # пятисотку, а разбор тела их не различает — тело в обоих случаях
           # пустое. Восемь суток issue #1155 повторяла «канал mcp не отдал
