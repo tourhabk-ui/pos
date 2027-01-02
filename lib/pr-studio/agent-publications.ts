@@ -7,7 +7,7 @@ import { pool } from '@/lib/db-pool';
 import { isRealDate } from '@/lib/analytics/kamchatka-day';
 import { pageViewUtm } from '@/lib/analytics/utm';
 import { platformCode } from './platforms';
-import { PUBLICATION_STATUSES, publicationSourceKey, type ImportedPublication, type PrPublicationStatus } from './publications-import';
+import { dateFromUrl, PUBLICATION_STATUSES, publicationSourceKey, type ImportedPublication, type PrPublicationStatus } from './publications-import';
 import { uniqueSets, utmSetsIn, type UtmSet } from './utm-sets';
 
 export const AGENT_BODY_MAX = 64 * 1024;
@@ -97,7 +97,8 @@ export function recordFromAgent(input: AgentPublicationInput, line: number): Age
     platform: platformCode(platformLabel, url),
     platformLabel,
     status,
-    publishedDate: input.date ?? null,
+    // Дату не прислали — берётся из адреса, если он её называет.
+    publishedDate: input.date || (status === 'published' ? dateFromUrl(url) : null),
     url,
     extraUrls: [],
     canonicalUrl: target ?? (utmUrl && /vedarai\.ru/i.test(utmUrl) ? utmUrl.split('?')[0] : null),
@@ -108,7 +109,8 @@ export function recordFromAgent(input: AgentPublicationInput, line: number): Age
     provided: {
       title: input.title !== undefined,
       status: input.status !== undefined,
-      date: input.date !== undefined,
+      // null — «не знаю», а не «сотри»: записанную дату он не трогает.
+      date: typeof input.date === 'string' && input.date !== '',
       canonicalUrl: input.target_url !== undefined || input.utm_url !== undefined,
       utmSets: Boolean(input.utm_url || input.target_url || input.utm_source || input.utm_medium || input.utm_campaign),
     },
@@ -138,19 +140,32 @@ const LIST_SQL = `
      AND ($2::date IS NULL OR (COALESCE(published_at, planned_at) AT TIME ZONE 'Asia/Kamchatka')::date >= $2::date)
      AND ($3::date IS NULL OR (COALESCE(published_at, planned_at) AT TIME ZONE 'Asia/Kamchatka')::date <= $3::date)
    ORDER BY COALESCE(published_at, planned_at) DESC NULLS LAST, id DESC
-   LIMIT $4`;
+   LIMIT $4 OFFSET $5`;
+
+export interface AgentPublicationPage {
+  publications: AgentPublicationRow[];
+  /** Есть записи дальше этой страницы. */
+  truncated: boolean;
+  /** С какой записи просить следующую страницу; null — это последняя. */
+  nextOffset: number | null;
+}
 
 export async function listAgentPublications(filter: {
   platform: string | null;
   date1: string | null;
   date2: string | null;
-}): Promise<AgentPublicationRow[]> {
+  limit: number;
+  offset: number;
+}): Promise<AgentPublicationPage> {
   const { rows } = await pool.query<{
     id: string; title: string | null; platform: string; platform_label: string | null; status: string;
     url: string | null; canonical_url: string | null; utm_sets: UtmSet[]; day: string | null;
-  }>(LIST_SQL, [filter.platform, filter.date1, filter.date2, AGENT_LIST_MAX]);
-  return rows.map((r) => ({
+  }>(LIST_SQL, [filter.platform, filter.date1, filter.date2, filter.limit + 1, filter.offset]);
+  // Просим на одну больше страницы: она и говорит, есть ли что-то дальше.
+  const truncated = rows.length > filter.limit;
+  const publications = rows.slice(0, filter.limit).map((r) => ({
     id: Number(r.id), title: r.title, platform: r.platform, platformLabel: r.platform_label, status: r.status,
     date: r.day, url: r.url, canonicalUrl: r.canonical_url, utmSets: r.utm_sets,
   }));
+  return { publications, truncated, nextOffset: truncated ? filter.offset + filter.limit : null };
 }

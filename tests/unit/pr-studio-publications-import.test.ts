@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
-import { parsePublicationsList, platformCode } from '@/lib/pr-studio/publications-import';
+import { dateFromUrl, parsePublicationsList, platformCode } from '@/lib/pr-studio/publications-import';
 import { platformLabel } from '@/lib/pr-studio/platforms';
 import { utmSetsIn } from '@/lib/pr-studio/utm-sets';
 import { parseArgs } from '../../scripts/import-pr-publications';
@@ -290,5 +290,18 @@ describe('PR-студия: справочник площадок', () => {
     expect(platformLabel(platformCode('Нью Форум (EN)'), 'Нью Форум (EN)')).toBe('Нью Форум');
     expect(platformCode('xAI Docs')).not.toBe('x');
     expect(platformCode('Maxima')).not.toBe('max');
+  });
+});
+
+describe('дата из адреса (#5056)', () => {
+  it('пост X — по номеру, камчатским днём; WordPress — по пути; прочие и чужие адреса — без даты', () => {
+    // Номер собран из 20.12.2026 13:00 UTC: на Камчатке это уже 21 декабря.
+    expect(dateFromUrl('https://x.com/vedar/status/2134634923422658617')).toBe('2026-12-21');
+    expect(dateFromUrl('https://twitter.com/i/web/status/2134634923422658617?s=20')).toBe('2026-12-21');
+    expect(dateFromUrl('https://blog.example.com/2026/10/31/post/')).toBe('2026-10-31');
+    for (const url of ['https://blog.example.com/2026/02/31/post/', 'https://x.com/vedar/status/12345',
+      'https://notx.com/a/status/2134634923422658617', 'https://vk.com/wall-1_2026', 'https://youtube.com/shorts/abc', null]) {
+      expect(dateFromUrl(url), String(url)).toBeNull();
+    }
   });
 });

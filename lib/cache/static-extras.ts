@@ -13,7 +13,7 @@
  * напрямую (тоже через JSON-круг). Так существующие тесты карточки не
  * требуют мока, а на проде путь тот же, что у соседних catalog/related.
  */
-import { unstable_cache } from 'next/cache';
+import { unstable_cache } from '@/lib/cache/display-cache';
 
 /** Тот же круг, что у Data Cache: ловит Set/Map и выравнивает Date. */
 export function asCachedJson<T>(value: T): T {

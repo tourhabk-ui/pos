@@ -45,6 +45,7 @@ import { cleanAIResponse } from '@/lib/kuzmich/clean-answer';
 import { linkNamedPlaces } from '@/lib/kuzmich/answer-place-links';
 import { answerTours, withTourLinks, NO_ANSWER_TOURS, type AnswerTours } from '@/lib/ai/answer-tours';
 import { checkAnswerPrices } from '@/lib/kuzmich/answer-quality';
+import { courtesyReply } from '@/lib/kuzmich/courtesy-reply';
 import { resolveCommercialTurn } from '@/lib/kuzmich/commercial-turn';
 import { finishKuzmichAnswer } from '@/lib/kuzmich/answer-guards';
 import { catalogToolRuns } from '@/lib/kuzmich/offer-claim-guard';
@@ -343,7 +344,13 @@ export async function POST(request: NextRequest) {
           const streamProvenance: { provider?: string } = {};
           const streamTiming = newLoopTiming();
           let commercialHit = false;
-          if (safeRole === 'tourist' && !sosDetection.detected) {
+          // «Спасибо» и «ок» — готовой фразой, без модели (#5002).
+          const courtesy = safeRole === 'tourist' && !sosDetection.detected ? courtesyReply(message, history) : null;
+          if (courtesy) {
+            fullAnswer = courtesy.text;
+            commercialHit = true;
+          }
+          if (safeRole === 'tourist' && !sosDetection.detected && !commercialHit) {
             const historyText = history
               .filter((item) => item.role === 'assistant')
               .map((item) => item.content)

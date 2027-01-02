@@ -292,7 +292,7 @@ export function SeatRequestForm({
             </div>
             {groupSizeUnlimited && (
               <p id="seat-request-participants-more" className="text-xs leading-relaxed text-[var(--text-secondary)]">
-                Группа не ограничена, но одним запросом — до {countCap} человек. Больше — оставьте обычную заявку и напишите о группе в пожеланиях, оператор соберёт её.
+                Для большой группы оставьте обычную заявку и напишите о группе в пожеланиях, оператор соберёт её.
               </p>
             )}
             <label className="block">

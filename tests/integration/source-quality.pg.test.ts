@@ -1,0 +1,84 @@
+/**
+ * Источник визита и его польза (#4948) — на настоящем PostgreSQL.
+ *
+ * Судится: источник по первому просмотру, а без реферера — по метке ссылки;
+ * глубина, возврат по ярлыку и польза — у того же человеко-дня; SEO-сервис и
+ * бот — не в источниках (правило «живой турист»). Без KERNEL_PG_TEST_URL
+ * файл пропускается — «не прогнано», а не «прошло».
+ */
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { createTestDatabase, dropTestDatabase } from '../helpers/pg-schema';
+import { readSourceQuality, sourceQualityLine } from '@/lib/analytics/source-quality';
+import { sourceGroup, sourceHostOf } from '@/lib/analytics/visit-sources';
+
+const PG_URL = process.env.KERNEL_PG_TEST_URL ?? '';
+const withPg = PG_URL ? describe : describe.skip;
+if (!PG_URL) {
+  console.warn('[source-quality.pg] KERNEL_PG_TEST_URL не задан — интеграционные тесты пропущены (не прогнаны, а не зелёные)');
+}
+
+const TEST_DB = 'source_quality_test';
+const now = new Date();
+const ago = (min: number) => new Date(now.getTime() - min * 60_000).toISOString();
+
+describe('хост источника', () => {
+  it('реферер важнее метки; без реферера — метка ссылки', () => {
+    expect(sourceHostOf('https://yandex.ru/search?text=x', 'chatgpt.com')).toBe('yandex.ru');
+    expect(sourceHostOf(null, 'chatgpt.com')).toBe('chatgpt.com');
+    expect(sourceHostOf('', 'dzen')).toBe('dzen.ru');
+    expect(sourceHostOf(null, 'не хост')).toBeNull();
+    expect(sourceHostOf(null, null)).toBeNull();
+  });
+
+  it('метка с именем свойства объекта — не источник и не падение', () => {
+    for (const mark of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+      const host = sourceHostOf(null, mark);
+      expect(host).toBeNull();
+      expect(sourceGroup(host)).toBe('direct');
+    }
+  });
+});
+
+withPg('источники и польза', () => {
+  let pool: import('pg').Pool;
+
+  beforeAll(async () => {
+    const { Pool } = await import('pg');
+    const dbUrl = await createTestDatabase(PG_URL, TEST_DB);
+    pool = new Pool({ connectionString: dbUrl, max: 2 });
+    await pool.query('TRUNCATE page_views, funnel_events');
+    const view = (at: string, hash: string, path: string, o: { ref?: string | null; utm?: string | null; dwell?: number; bucket?: string | null; bot?: boolean } = {}) => pool.query(
+      `INSERT INTO page_views (path, visitor_hash, session_id, is_bot, is_self, client_beacon, ip_hash, dwell_ms, created_at, referrer, utm_source, return_bucket)
+       VALUES ($1, $2, $3, $4, FALSE, TRUE, $5, $6, $7, $8, $9, $10)`,
+      [path, hash, `s-${hash}`, o.bot ?? false, `ip-${hash}`, o.dwell ?? 20_000, at, o.ref ?? null, o.utm ?? null, o.bucket ?? null]);
+    // Яндекс: двое, один читает рейсы и вернулся, другой глянул главную.
+    await view(ago(100), 'y1', '/flights', { ref: 'https://yandex.ru/search', bucket: 'd1_7' });
+    await view(ago(99), 'y1', '/weather', { dwell: 3_000 });
+    await view(ago(90), 'y2', '/', { ref: 'https://ya.ru/', dwell: 2_000, bucket: 'new' });
+    // ChatGPT без реферера, с меткой; открыл карточку места на карте.
+    await view(ago(80), 'g1', '/map', { utm: 'chatgpt.com', dwell: 4_000, bucket: 'new' });
+    await pool.query(`INSERT INTO funnel_events (step, entity_id, visitor_hash, is_self, created_at) VALUES ('tool_map_place', 'p1', 'g1', FALSE, $1)`, [ago(79)]);
+    // Напрямую.
+    await view(ago(70), 'd1', '/sos', { dwell: 30_000 });
+    // SEO-сервис и бот — мимо.
+    await view(ago(60), 'seo', '/', { ref: 'https://keys.so/ru/', dwell: 90_000 });
+    await view(ago(50), 'bot', '/', { ref: 'https://yandex.ru/', bot: true });
+  });
+
+  afterAll(async () => {
+    await pool?.end();
+    await dropTestDatabase(PG_URL, TEST_DB);
+  });
+
+  it('по группам: визиты, глубина, возврат, польза', async () => {
+    const r = await readSourceQuality(new Date(now.getTime() - 86_400_000), new Date(now.getTime() + 60_000), pool as never);
+    if (!r.ok) throw new Error(r.error);
+    expect(r.value).toEqual([
+      { group: 'search', label: 'Поисковики', visits: 2, deep: 1, returned: 1, useful: 1 },
+      { group: 'ai', label: 'Нейросети', visits: 1, deep: 0, returned: 0, useful: 1 },
+      { group: 'direct', label: 'Напрямую', visits: 1, deep: 0, returned: 0, useful: 1 },
+    ]);
+    expect(sourceQualityLine(r, 'за неделю')).toBe(
+      'Источники за неделю: Поисковики 2 (с делом 1, вернулись 1); Нейросети 1 (с делом 1, вернулись 0); Напрямую 1 (с делом 1, вернулись 0)');
+  });
+});

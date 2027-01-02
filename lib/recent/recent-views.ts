@@ -3,7 +3,7 @@ import { logSwallowedFailure } from '@/lib/observability/swallowed';
  * «Недавно смотрели» — туры и места, открытые на этом устройстве.
  * localStorage `vedar_recent_views`, до 10 записей, новое сверху. Без входа и
  * сервера; без сети лента читается отсюда же. Хранятся только публичные
- * данные витрины: вид, номер, адрес, название, снимок и короткая подпись.
+ * данные витрины: вид, номер, адрес, название, снимок, автор снимка и короткая подпись.
  */
 export const RECENT_VIEWS_KEY = 'vedar_recent_views';
 export const RECENT_VIEWS_MAX = 10;
@@ -15,6 +15,8 @@ export interface RecentView {
   href: string;
   title: string;
   photo: string | null;
+  /** Записанный автор именно этого снимка. */
+  photoAuthor?: string | null;
   /** «7 ч · 15 000 ₽», «14 км от Петропавловска». */
   meta: string | null;
   /** Номер тура числом — для кнопки сравнения. */

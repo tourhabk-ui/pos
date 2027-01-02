@@ -297,7 +297,9 @@ function keepOmitted(r: AgentImportedPublication, current: ImportValues): Import
     ...r,
     title: r.provided.title ? r.title : current.title,
     status: r.provided.status ? r.status : (current.status as ImportedPublication['status']),
-    publishedDate: r.provided.date ? r.publishedDate : current.date,
+    // Дату не назвали — записанная остаётся, а пустую у опубликованной заполняет адрес.
+    publishedDate: r.provided.date ? r.publishedDate
+      : current.date ?? ((r.provided.status ? r.status : current.status) === 'published' ? r.publishedDate : null),
     canonicalUrl: r.provided.canonicalUrl ? r.canonicalUrl : current.canonicalUrl,
     utmSets: r.provided.utmSets ? r.utmSets : current.utmSets,
   };
@@ -319,7 +321,12 @@ export async function applyImportedRecords(records: readonly AgentImportedPublic
         continue;
       }
       const incoming = keepOmitted(r, have.current);
-      const pending = importChanges(incoming, have.current, have.snapshot);
+      const all = importChanges(incoming, have.current, have.snapshot);
+      // Дата из адреса — день публикации. Статус «опубликовано» не записался
+      // (его правил человек или снимка нет) — этой даты запись не получает.
+      const status = all.find((c) => c.field === 'status');
+      const finalStatus = status && !status.manual ? status.to : have.current.status;
+      const pending = all.filter((c) => c.field !== 'date' || r.provided.date || finalStatus === 'published');
       const changes = pending.filter((c) => {
         if (!c.manual) return true;
         // Снимка нет: пустое поле можно заполнить, непустое не трогаем.

@@ -1,5 +1,6 @@
 'use client';
 
+import { hidePlanCapacity } from '@/lib/planner/hide-plan-capacity';
 import Link from 'next/link';
 import { leadPhoneProblem } from '@/lib/leads/lead-phone';
 import { useEffect, useState } from 'react';
@@ -440,7 +441,7 @@ export function TripDetailClient({ tripId }: { tripId: string }) {
                         {d.dayWarnings.map((w, i) => (
                           <li key={i} className="flex items-start gap-1.5 text-[11px] text-[var(--warning)]">
                             <AlertTriangle className="w-3 h-3 shrink-0 mt-0.5" aria-hidden />
-                            <span>{w}</span>
+                            <span>{hidePlanCapacity(w)}</span>
                           </li>
                         ))}
                       </ul>

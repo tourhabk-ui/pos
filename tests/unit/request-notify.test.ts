@@ -26,7 +26,7 @@ vi.mock('@/lib/db-pool', () => ({ pool: { query } }));
 
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import {
-  subscribeNotify, notifyLine, snapshotOf, fingerprintOf, changedFields, eventId, buildNotification, type SubscribeOutcome,
+  subscribeNotify, HOST_PROOF_SQL, NOTIFY_UNPROVEN_HOST_MAX, notifyLine, snapshotOf, fingerprintOf, changedFields, eventId, buildNotification, type SubscribeOutcome,
 } from '@/lib/mcp/request-notify';
 import { notifyStatusOf, buildRequestView, catalogTourOf, REQUEST_STATUS_BY_KEY_IDS_SQL, type StatusRow, type RequestCore } from '@/lib/mcp/request-status';
 import { NOTIFY_CHANGED_FIELDS, REQUEST_NOTIFICATION_SCHEMA } from '@/lib/mcp/request-notify-schema';
@@ -136,6 +136,25 @@ describe('подписка при создании заявки', () => {
     expect(logged()).not.toMatch(/vedar\/in|sig=|abc123|sekret-iz-adresa/);
   });
 
+  it('приёмник, не принявший ни одного уведомления, — не больше предела подписок; принял — предела нет (#5113)', async () => {
+    const host = (recent: number, proven: boolean) => query.mockImplementation(async (sql: string) => {
+      if (sql === HOST_PROOF_SQL) return { rows: [{ recent, proven }] };
+      if (sql.includes('INSERT INTO agent_request_notify')) return { rows: [{ id: 'N1' }] };
+      return { rows: [ROW], rowCount: 1 };
+    });
+    host(NOTIFY_UNPROVEN_HOST_MAX, false);
+    const refused = await subscribeNotify(KEY, URL_WITH_SECRETS);
+    expect(refused).toEqual({ ok: false, reason: 'unproven_host' });
+    expect(query.mock.calls.some(([s]) => String(s).includes('INSERT INTO'))).toBe(false);
+    expect(notifyLine(refused)).toMatch(/Заявка создана; о переменах узнавайте опросом get_request_status/);
+    expect(notifyLine(refused)).not.toMatch(/сбой/);
+    expect(logged()).not.toMatch(/vedar\/in|sig=|abc123|sekret-iz-adresa/);
+    host(NOTIFY_UNPROVEN_HOST_MAX - 1, false);
+    expect((await subscribeNotify(KEY, URL_WITH_SECRETS)).ok).toBe(true);
+    host(5000, true);
+    expect((await subscribeNotify(KEY, URL_WITH_SECRETS)).ok).toBe(true);
+  });
+
   it('без строки ключа подписки нет', async () => {
     expect(await subscribeNotify({ ...KEY, keyId: null }, URL_WITH_SECRETS)).toEqual({ ok: false, reason: 'no_key' });
     expect(query).not.toHaveBeenCalled();
@@ -148,6 +167,7 @@ describe('хвост ответа', () => {
     expect(line).toContain('nr_x');
     expect(line).toContain('whsec_y');
     expect(line).toMatch(/показан один раз/);
+    expect(line).toMatch(/человеку не показывайте/);
     expect(line).toMatch(/Standard Webhooks/);
     expect(line).toMatch(/старше 5 минут/);
     expect(line).toMatch(/webhook-id/);
@@ -958,16 +978,16 @@ describe('правило ответа приёмника — одно на от�
     expect(retried4xx.length + disabling4xx.length).toBe(100);
     expect(kind(410)).toBe('gone');
     expect(range(200, 299).every((s) => kind(s) === 'delivered')).toBe(true);
-    expect(range(300, 399).every((s) => kind(s) === 'retry')).toBe(true);
+    expect(range(300, 399).every((s) => kind(s) === 'rejected')).toBe(true);
     expect(range(500, 599).every((s) => kind(s) === 'retry')).toBe(true);
 
     const ru = retried4xx.length > 1 ? `${retried4xx.slice(0, -1).join(', ')} и ${retried4xx.at(-1)}` : retried4xx.join('');
     expect(NOTIFY_RESPONSE_RULES).toContain('2xx — доставлено');
-    expect(NOTIFY_RESPONSE_RULES).toContain(`410 и любой другой 4xx, кроме ${ru}, отключают подписку с первого ответа`);
-    expect(NOTIFY_RESPONSE_RULES).toContain(`3xx (редиректам не следуем), ${ru}, 5xx, таймаут и сетевой отказ — повтор`);
+    expect(NOTIFY_RESPONSE_RULES).toContain(`410 и любой другой 4xx, кроме ${ru}, и 3xx (редиректам не следуем) отключают подписку с первого ответа`);
+    expect(NOTIFY_RESPONSE_RULES).toContain(`. ${ru}, 5xx, таймаут и сетевой отказ — повтор`);
     expect(NOTIFY_RESPONSE_RULES).toContain(`после ${NOTIFY_MAX_FAILURES} неудач подряд`);
-    expect(NOTIFY_RESPONSE_RULES_EN).toContain(`410 or any other 4xx except ${retried4xx.join('/')} disables the subscription on the first reply`);
-    expect(NOTIFY_RESPONSE_RULES_EN).toContain(`3xx (redirects are not followed), ${retried4xx.join('/')}, 5xx, timeouts and network errors are retried`);
+    expect(NOTIFY_RESPONSE_RULES_EN).toContain(`410, any other 4xx except ${retried4xx.join('/')}, or 3xx (redirects are not followed) disables the subscription on the first reply`);
+    expect(NOTIFY_RESPONSE_RULES_EN).toContain(`. ${retried4xx.join('/')}, 5xx, timeouts and network errors are retried`);
     expect(NOTIFY_RESPONSE_RULES_EN).toContain(`after ${NOTIFY_MAX_FAILURES} consecutive failures`);
     expect(NOTIFY_RESPONSE_RULES_EN).not.toMatch(/\b(secret|token|password)\b/i);
   });
