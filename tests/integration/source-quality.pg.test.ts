@@ -134,6 +134,8 @@ withPg('источники и польза', () => {
     // Журнал почистили — записанная неделя не меняется, досчитываются только новые.
     await pool.query('TRUNCATE page_views');
     expect(await n.rollupNeedWeeks(next, pool as never)).toEqual({ counted: 4, failed: 0 });
-    expect((await n.loadNeedWeeks(next, 1, pool as never))[0].people).toBe(4);
+    const all = await n.loadNeedWeeks(next, 20, pool as never);
+    expect(all[0].people).toBe(4);
+    expect(all).toHaveLength(8);
   });
 });
