@@ -19,6 +19,10 @@
  * день; нет и их — сама дата брони. «Следующий день» — по Камчатке: там идёт
  * тур.
  *
+ * Выезд, который оператор предложил перенести (#5013), сам не завершается, пока
+ * впереди хоть одна предложенная дата: тура в исходный день не было, а завершённую
+ * бронь уже не перенести. После последней из дат действует общее правило.
+ *
  * Завершение — тем же путём, что у кнопки «Завершить»: completeBooking
  * (переход по ALLOWED_TRANSITIONS под FOR UPDATE, журнал, событие CRM) и
  * awardCompletionLoyalty. Отказ одной брони не останавливает остальные и
@@ -41,6 +45,13 @@ export const AUTO_COMPLETE_BATCH = 200;
 
 export { TOUR_LAST_DAY_SQL };
 
+const RESCHEDULE_OPEN_SQL = `EXISTS (
+       SELECT 1 FROM departure_reschedule_recipients dr
+         JOIN departure_reschedule_offers o ON o.id = dr.offer_id
+        WHERE dr.source_kind = 'booking' AND dr.source_id = ob.id::text AND dr.superseded_at IS NULL
+          AND o.status IN ('sending', 'sent', 'partially_sent', 'error') AND o.original_date = ob.booking_date
+          AND (NOW() AT TIME ZONE 'Asia/Kamchatka')::date <= ANY(o.alt_dates))`;
+
 export const DUE_BOOKINGS_SQL = `
   SELECT ob.id::text AS id
     FROM operator_bookings ob
@@ -48,6 +59,7 @@ export const DUE_BOOKINGS_SQL = `
    WHERE ob.booking_status = 'confirmed'
      AND ob.deleted_at IS NULL
      AND ${TOUR_LAST_DAY_SQL} < (NOW() AT TIME ZONE 'Asia/Kamchatka')::date
+     AND NOT ${RESCHEDULE_OPEN_SQL}
    ORDER BY ob.booking_date, ob.id
    LIMIT $1`;
 

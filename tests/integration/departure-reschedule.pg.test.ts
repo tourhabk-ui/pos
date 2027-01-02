@@ -293,6 +293,30 @@ withPg('перенос выезда: от предложения до новой
     expect(await waits(-3, -1)).toEqual([false, false]);
   });
 
+  it('бронь с открытым переносом не завершается сама и подтверждается после исходного дня', async () => {
+    const moving = await booking('confirmed', 701);
+    await sendDraft();
+    await press(buttonOf('701', new RegExp(`^${await words(day(5))}`)), 701);
+    const { id } = await one<{ id: string }>('SELECT id::text FROM departure_reschedule_requests WHERE tour_id = $1', [tour]);
+    // Прошло два дня: исходный выезд позади, выбранный впереди.
+    const shift = async (from: number, alts: number[]) => {
+      await pool.query('UPDATE departure_reschedule_offers SET original_date = $2::date, alt_dates = $3::text[]::date[] WHERE tour_id = $1', [tour, day(from), alts.map(day)]);
+      await pool.query('UPDATE departure_reschedule_requests SET from_date = $2::date WHERE tour_id = $1', [tour, day(from)]);
+      await pool.query('UPDATE operator_bookings SET booking_date = $2::date, end_date = NULL WHERE id = $1::bigint', [moving, day(from)]);
+    };
+    const usual = await booking('confirmed', null, day(-1));
+    const { listDueBookings } = await import('@/lib/bookings/auto-complete-past');
+    await shift(-1, [5, 6, 8]);
+    expect(await listDueBookings()).toContain(usual);
+    expect(await listDueBookings()).not.toContain(moving);
+    await shift(-9, [-3, -2]);
+    expect(await listDueBookings()).toContain(moving);
+    await shift(-1, [5, 6, 8]);
+    const q = await import('@/lib/requests/reschedule/requests');
+    expect((await q.confirmRequest(actor(), id, { despiteWarning: true }, { send })).outcome).toBe('confirmed');
+    expect((await one<{ d: string }>('SELECT booking_date::text AS d FROM operator_bookings WHERE id = $1::bigint', [moving])).d).toBe(day(5));
+  });
+
   it('партнёру об одном ответе — одно сообщение, даже если крон идёт разом с нажатием', async () => {
     await lead();
     await sendDraft();
