@@ -37,6 +37,7 @@ import {
 } from '@/lib/on-route/fix-quality';
 import { remainingRelief, distanceAlongTrack, placeOnTrack } from '@/lib/routes/relief';
 import { RouteHeights } from '@/components/field/RouteHeights';
+import { TurnBackLine } from '@/components/field/TurnBackLine';
 import { connectivityState } from '@/lib/on-route/connectivity';
 import {
   trackFidelityLabel, trackFidelityStyle, type TrackFidelity,
@@ -4062,6 +4063,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
   // сама. Запись трека уходит ТЕМ ЖЕ приёмником, что у /field-check.
 
   const recorder = useTrackRecorder();
+  const walkedWay = travelMode === 'foot' ? recorder.way : null;
   // След следует за кнопкой: началась запись — прежний след этого маршрута
   // обнуляется (новая запись — новая линия), идёт запись — крошки пишутся,
   // остановлена — линия остаётся на экране как записанный трек, но не растёт.
@@ -5052,6 +5054,8 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                 с главной «Сообщить о наблюдении с экрана маршрута» приводила
                 на пустой экран выбора маршрута вместо формы (владелец 27.08:
                 «стала открывать маршрут вместо своей формы»). */}
+            {/* Трек пишут и без цели: время разворота нужно и тогда. */}
+            <TurnBackLine way={walkedWay} now={nowTick} />
             <div className="w-full pt-2 border-t border-[var(--border)]">
               <p className="text-xs text-[var(--text-muted)] mb-2 pt-3">Цель не нужна, чтобы сообщить о находке:</p>
               <FieldActionBar actions={fieldActions} error={fieldBarError ?? saveMapError} />
@@ -5121,6 +5125,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                     {daylight.text}. {daylight.late}
                   </p>
                 )}
+                {!calculatedPreview && <TurnBackLine way={walkedWay} now={nowTick} onlyPast className="leading-tight" />}
               </div>
               {/* Квадратной кнопки «развернуть» здесь больше нет (макет
                   24.09): у листа уже есть ручка, и две кнопки одного
@@ -5309,6 +5314,7 @@ function OnTrailTab({ mapPackBaseUrl, topInset }: { mapPackBaseUrl: string | nul
                     {daylight.text}{daylight.late ? `. ${daylight.late}` : ''}
                   </p>
                 )}
+                <TurnBackLine way={walkedWay} now={nowTick} className="mt-1.5" />
 
                 {/* Режим движения: пеший ETA на 30-километровом плече-переезде
                     абсурден, поэтому спрашиваем прямо, а не угадываем. */}
