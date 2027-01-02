@@ -12,6 +12,16 @@
  * адрес сайта. Сторож — tests/unit/sos-sms-button.test.tsx.
  */
 
+/**
+ * «02.01, 07:32 по Камчатке» — как в «SMS близким» (lib/safety/sos-close-sms.ts).
+ * Всегда по Камчатке: телефон без сети мог остаться на московских часах.
+ */
+function sosFixTime(at: number): string {
+  const d = new Date(at + 12 * 3_600_000);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${two(d.getUTCDate())}.${two(d.getUTCMonth() + 1)}, ${two(d.getUTCHours())}:${two(d.getUTCMinutes())} по Камчатке`;
+}
+
 /** Подпись кнопки — её же называет шаг «Что делать». */
 export const SOS_SMS_LABEL = 'SMS на 112';
 
@@ -19,21 +29,22 @@ export const SOS_SMS_LABEL = 'SMS на 112';
 export const SOS_SMS_STEP = `Нет голоса — отправь SMS кнопкой «${SOS_SMS_LABEL}»`;
 
 /** Строка под подписью кнопки: что уйдёт в сообщении. */
-export function sosSmsHint(hasCoords: boolean): string {
-  return hasCoords
-    ? 'Координаты уже в сообщении'
-    : 'Координаты не определились — допишите в сообщении, где вы';
+export function sosSmsHint(hasCoords: boolean, withTime = false): string {
+  if (!hasCoords) return 'Координаты не определились — допишите в сообщении, где вы';
+  return withTime ? 'Координаты и время уже в сообщении' : 'Координаты уже в сообщении';
 }
 
 /** Текст SMS. Без координат — просьба дописать ориентиры, курсор в конце. */
-export function sosSmsBody(coords: { lat: number; lng: number } | null): string {
+export function sosSmsBody(coords: { lat: number; lng: number } | null, fixAt: number | null = null): string {
   if (coords) {
-    return `SOS! Мне нужна помощь. Мои координаты: ${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)} — vedarai.ru`;
+    // Время — того момента, когда определено место, в том же виде, что в «SMS близким».
+    const when = fixAt === null ? '' : ` на ${sosFixTime(fixAt)}`;
+    return `SOS! Мне нужна помощь. Мои координаты: ${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}${when} — vedarai.ru`;
   }
   return 'SOS! Мне нужна помощь. Координаты не определились. Где я: ';
 }
 
 /** Адрес ссылки SMS на 112. */
-export function sosSmsHref(coords: { lat: number; lng: number } | null): string {
-  return `sms:112?body=${encodeURIComponent(sosSmsBody(coords))}`;
+export function sosSmsHref(coords: { lat: number; lng: number } | null, fixAt: number | null = null): string {
+  return `sms:112?body=${encodeURIComponent(sosSmsBody(coords, fixAt))}`;
 }

@@ -675,7 +675,7 @@ export default function SosPage() {
             112 официально принимает SMS во всех сетях РФ — раньше здесь
             стоял плейсхолдер +79000000000, сигнал бедствия уходил в никуда. */}
         <a
-          href={sosSmsHref(coords)}
+          href={!isOnline && fixAt !== null ? sosSmsHref(coords, fixAt) : sosSmsHref(coords)}
           style={{
             display: 'flex',
             flexDirection: 'column',
@@ -699,7 +699,7 @@ export default function SosPage() {
         >
           <span>{SOS_SMS_LABEL}</span>
           <span style={{ fontWeight: 400, fontSize: '12px', color: 'var(--text-secondary)' }}>
-            {sosSmsHint(coords !== null)}
+            {sosSmsHint(coords !== null, !isOnline && fixAt !== null)}
           </span>
         </a>
 
@@ -730,7 +730,7 @@ export default function SosPage() {
             }}
           >
             <span>{CLOSE_SMS_LABEL}</span>
-            <span style={{ fontWeight: 400, fontSize: '12px', color: 'var(--text-secondary)' }}>
+            <span style={{ fontWeight: 400, fontSize: '12px', color: 'var(--text-secondary)', textWrap: 'balance' }}>
               {closeSmsHint(closeFix)}
             </span>
           </a>

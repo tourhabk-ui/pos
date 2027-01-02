@@ -10,7 +10,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { CLOSE_SMS_LABEL, closeSmsBody, closeSmsHint, closeSmsHref } from '@/lib/safety/sos-close-sms';
-import { SOS_SMS_LABEL, sosSmsHint, sosSmsHref } from '@/lib/safety/sos-sms';
+import { SOS_SMS_LABEL, sosSmsBody, sosSmsHint, sosSmsHref } from '@/lib/safety/sos-sms';
 import { toolClickOf } from '@/lib/funnel/tool-click';
 
 vi.mock('@/components/safety/SosQrScanner', () => ({ SosQrScanner: () => null }));
@@ -102,7 +102,18 @@ describe('экран /sos', () => {
     const at112 = order.findIndex((h) => h.startsWith('sms:112'));
     expect(order.findIndex((h) => h.startsWith('sms:?'))).toBe(at112 + 1);
     expect(sms112()).toHaveLength(1);
-    expect(sms112()[0].getAttribute('href')).toBe(sosSmsHref(FIX));
-    expect(sms112()[0].textContent).toBe(SOS_SMS_LABEL + sosSmsHint(true));
+    // Без интернета SMS на 112 несёт время определения места, как «SMS близким».
+    expect(sms112()[0].getAttribute('href')).toBe(sosSmsHref(FIX, AT));
+    expect(decodeURIComponent(sms112()[0].getAttribute('href')!)).toContain(' на 02.01, 07:32 по Камчатке');
+    expect(sms112()[0].textContent).toBe(SOS_SMS_LABEL + sosSmsHint(true, true));
+  });
+});
+
+describe('SMS на 112 со временем', () => {
+  it('время в том же виде, что в «SMS близким»; без времени — прежний текст', () => {
+    expect(sosSmsBody(FIX, AT)).toBe(closeSmsBody(FIX));
+    expect(sosSmsBody(FIX)).toBe('SOS! Мне нужна помощь. Мои координаты: 53.03090, 158.66000 — vedarai.ru');
+    expect(sosSmsBody(FIX, AT).length).toBeLessThanOrEqual(134);
+    expect(sosSmsBody(null, AT)).toBe(sosSmsBody(null));
   });
 });
