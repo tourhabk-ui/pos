@@ -46,23 +46,30 @@ const KEPT = new RegExp(
 const CONTACT_LINK = /^https?:\/\/(?:[^/]+\.)?(?:wa\.me|whatsapp\.com|t\.me|telegram\.me|viber\.com|max\.ru)(?:[/:?#]|$)/iu;
 const keepsNumbers = (url: string) => /^https?:\/\/\S+$/i.test(url) && !CONTACT_LINK.test(url)
   && !/(?:phone|tel|whatsapp)=|tel:/i.test(url)
-  // Почта внутри адреса — тоже контакт; «@имя» в пути (medium.com/@имя) без домена после неё — нет.
-  && !/[^\s/@]+(?:@|%40)[^\s/@]+\.[a-z\u0430-\u044f]{2,}/iu.test(url);
+  // Почта внутри адреса — тоже контакт; «@имя» в пути (medium.com/@имя) и снимок photo@2x.jpg — нет.
+  && !/[^\s/@]+(?:@|%40)(?![1-4]x\.)[^\s/@]+\.[a-z\u0430-\u044f]{2,}/iu.test(url);
 /**
- * Перед суммой — хвост номера: цифра или «+», от которых её отделяют только
- * знаки и пробелы, какими бы они ни были (невидимые, минус, полная ширина).
- * Запятая, точка с запятой, двоеточие и конец строки номер обрывают.
+ * Перед суммой — начало номера: «+» или четыре цифры и больше, от которых её
+ * отделяют только знаки и пробелы, какими бы они ни были (невидимые, минус,
+ * полная ширина). Буквы, знаки препинания, «|», «%», «₽» и конец строки номер
+ * обрывают; номер пункта, оценка («4.8 —») и год («2026 —») — ещё не номер.
  */
-const PHONE_BEFORE = /[\d+\uFF0B][^\p{L}\d,;:!?\n]*$/u;
+const BEFORE_SUM = /[^\p{L},;:!?|%₽\n]*$/u;
+function phoneBefore(text: string): boolean {
+  const tail = BEFORE_SUM.exec(text)?.[0] ?? '';
+  const digits = tail.replace(/\D/g, '');
+  // Цифра вплотную — сумма начата с середины числа.
+  return /\d$|[+\uFF0B]/.test(tail) || (digits.length >= 4 && !/^20\d\d$/.test(digits));
+}
 
 export function cleanAnswer(text: string, max: number): string {
   // «%40» в адресе — та же почта, а общая маска знает только «@».
-  const s = cutBeforeRedact(text, max).text.replace(/%40(?=[^\s/@]+\.[a-z]{2,})/giu, '@');
+  const s = cutBeforeRedact(text, max).text.replace(/%40(?![1-4]x\.)(?=[^\s/@]+\.[a-z]{2,})/giu, '@');
   let out = '';
   let from = 0;
   for (const m of s.matchAll(KEPT)) {
     const isUrl = /^https?:/i.test(m[0]);
-    if (isUrl ? !keepsNumbers(m[0]) : PHONE_BEFORE.test(s.slice(from, m.index))) continue;
+    if (isUrl ? !keepsNumbers(m[0]) : phoneBefore(s.slice(from, m.index))) continue;
     out += redactPII(s.slice(from, m.index)) + m[0];
     from = m.index + m[0].length;
   }

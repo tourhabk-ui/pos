@@ -126,7 +126,11 @@ describe('ответы ИИ', () => {
     for (const sep of [' \u2212 ', '\uFF0D', ' \u200B', ') ']) {
       expect(cleanAnswer(`8 4152${sep}412 318 руб. за место`, 8000), JSON.stringify(sep)).not.toContain('412 318');
     }
-    expect(cleanAnswer('Тур (95 000–140 000 ₽) на 6 дней', 8000)).toBe('Тур (95 000–140 000 ₽) на 6 дней');
+    for (const line of [
+      'Тур (95 000–140 000 ₽) на 6 дней', '1. 95 000–140 000 ₽', '| Вулканы | 6 | 95 000–140 000 ₽ |', 'Оценка 4.8 — 95 000–140 000 ₽',
+      'Скидка 10% — 95 000–140 000 ₽', 'Сезон 2026 — 95 000–140 000 ₽', '| 25 000 ₽ | 95 000–140 000 ₽ |',
+      'https://example.com/photo@2x.jpg?id=2011238506', 'https://example.com/photo%402x.jpg?id=2011238506',
+    ]) expect(cleanAnswer(line, 8000)).toBe(line);
     // Почта в адресе и текст после адреса источника — не адрес страницы.
     for (const mail of ['https://example.com/?mail=ivan@example.com', 'https://example.com/u/ivan%40example.com/20250415']) {
       expect(cleanAnswer(`пишите ${mail}`, 8000), mail).not.toMatch(/ivan(?:@|%40)example/);
