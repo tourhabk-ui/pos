@@ -6,6 +6,7 @@
  * GET /api/discovery/search/similar/[id] - Похожие туры
  */
 
+import { withoutSearchGroupSize } from '@/lib/tours/client-tour';
 import { NextRequest, NextResponse } from 'next/server';
 import { searchService } from '@/lib/services';
 
@@ -41,7 +42,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(
         {
           success: true,
-          data: tours,
+          data: tours.map((t) => withoutSearchGroupSize(t)),
         },
         { status: 200 }
       );
@@ -56,7 +57,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(
         {
           success: true,
-          data: tours,
+          data: tours.map((t) => withoutSearchGroupSize(t)),
         },
         { status: 200 }
       );
@@ -98,7 +99,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json(
         {
           success: true,
-          data: tours,
+          data: tours.map((t) => withoutSearchGroupSize(t)),
         },
         { status: 200 }
       );

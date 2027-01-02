@@ -50,8 +50,14 @@ export function approvalBlocker(row: {
  * читают глазами — речь в нём может идти о другом месте с тем же именем
  * (#4781), поэтому каждый решается отдельно.
  */
-export function batchBlocker(rows: ReadonlyArray<{ source_key: string }>): string | null {
-  return rows.length > 1 && rows.some((r) => historySource(r.source_key)?.kind === 'book')
+export function batchBlocker(
+  rows: ReadonlyArray<{ source_key: string }>,
+  opts: { wholePlace?: boolean } = {},
+): string | null {
+  // Решение «по месту целиком» — всегда пачка, даже когда у места одна ждущая
+  // выписка: отрывок книги одобряют только по его номеру (Bugbot к #4791).
+  const many = opts.wholePlace === true || rows.length > 1;
+  return many && rows.some((r) => historySource(r.source_key)?.kind === 'book')
     ? 'отрывок из книги одобряют отдельно, прочитав его'
     : null;
 }

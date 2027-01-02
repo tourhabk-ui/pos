@@ -386,6 +386,33 @@ withPg('заметки Кузьмича — только с источником
     // Погода по названию места: координаты найдены в обоих написаниях.
     expect((await resolvePlaceCoords('Пробный Мёртвый Бор'))?.name).toBe('Пробный Мертвый Бор');
     expect((await resolvePlaceCoords('Пробная Озерная Падь'))?.name).toBe('Пробная Озёрная Падь');
+
+    // Порядок слов и разговорное имя — как в справке о месте: живой случай 02.01,
+    // «Авачинский вулкан» погоды не получал, каталог зовёт его «Вулкан Авачинский».
+    expect((await resolvePlaceCoords('бор пробный мёртвый'))?.name).toBe('Пробный Мертвый Бор');
+    expect((await resolvePlaceCoords('Пробный Теплый Ключ'))?.name).toBe('Пробный Кордон Дальний');
+    // Одного общего слова мало: погода чужого места хуже отказа.
+    expect(await resolvePlaceCoords('Пробный Мёртвый Овраг')).toBeNull();
+    // Знаки шаблона — не «любое место» (находка ревью #5168).
+    for (const junk of ['%', '__', '% %']) expect(await resolvePlaceCoords(junk)).toBeNull();
+    // Точное имя важнее вулкана с этим именем внутри; без точного имени первым идёт вулкан.
+    await pool.query(
+      `INSERT INTO places (id, name, lat, lng, location_type, is_visible) VALUES
+         ('wx-lake', 'Озеро Пробновское', 51.45, 157.10, 'lake', TRUE),
+         ('wx-volcano', 'Кальдера Озеро Пробновское', 51.50, 157.00, 'volcano', TRUE),
+         ('wx-hidden', 'Скрытая Пробная Гряда', 51.60, 157.20, 'mountain', FALSE)`,
+    );
+    expect((await resolvePlaceCoords('озеро  Пробновское'))?.name).toBe('Озеро Пробновское');
+    expect((await resolvePlaceCoords('Пробновское'))?.name).toBe('Кальдера Озеро Пробновское');
+    expect(await resolvePlaceCoords('Гряда Скрытая Пробная')).toBeNull();
+
+    // Высота горы — из профиля места: по ней считается погода у вершины (#5114).
+    const peak = (await pool.query<{ ark_id: string }>(
+      `INSERT INTO places (id, name, lat, lng, location_type, is_visible, ark_id)
+       VALUES (gen_random_uuid()::text, 'Пробная Вершина Погоды', 53.3, 158.8, 'volcano', TRUE, gen_random_uuid()) RETURNING ark_id::text AS ark_id`)).rows[0].ark_id;
+    expect(await resolvePlaceCoords('Пробная Вершина Погоды')).toMatchObject({ locationType: 'volcano', altitudeM: null });
+    await pool.query(`INSERT INTO location_safety_profile (agent_route_id, altitude_m) VALUES ($1::uuid, 2741)`, [peak]);
+    expect(await resolvePlaceCoords('Пробная Вершина Погоды')).toMatchObject({ locationType: 'volcano', altitudeM: 2741 });
   });
 
   it('«ё» и «е» — одна буква у жилья и проката: район, название и позиция находятся в любом написании', async () => {

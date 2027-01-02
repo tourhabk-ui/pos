@@ -25,13 +25,18 @@ export function parseRequestPrefill(search: string, maxGuests: number): RequestP
   return out;
 }
 
-/** Ссылка на готовую форму заявки тура. */
-export function tourRequestHref(tourPathname: string, opts: RequestPrefill = {}): string {
+/** «?date=…&guests=…» или пусто. */
+export function prefillQuery(opts: RequestPrefill): string {
   const p = new URLSearchParams();
   if (opts.date) p.set('date', opts.date);
   if (opts.guests) p.set('guests', String(opts.guests));
   const q = p.toString();
-  return `${tourPathname}${q ? `?${q}` : ''}#booking`;
+  return q ? `?${q}` : '';
+}
+
+/** Ссылка на готовую форму заявки тура. */
+export function tourRequestHref(tourPathname: string, opts: RequestPrefill = {}): string {
+  return `${tourPathname}${prefillQuery(opts)}#booking`;
 }
 
 /** «<id>~<query>» от request/page.tsx → id карточки и предзаполнение. Без «~» — как было. */

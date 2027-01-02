@@ -19,6 +19,7 @@ import { parseTourDayRead, type TourDayRead } from './tour-day-apply';
 import { TOUR_PRICE_PENDING_TEXT } from './calendar-days';
 import { tourGroupCost } from './estimate';
 import { withGroupMinimum } from './group-minimum';
+import { hidePlanCapacity } from './hide-plan-capacity';
 import { tourGroup } from './plan-ops';
 import { ACTIVITY_CONSTRAINTS, normalizeActivity, type TransportType } from './constants';
 import { weatherKindOfActivity, WEATHER_KIND_SHORT } from './weather-plan-b';
@@ -126,10 +127,10 @@ export function optionTotal(o: DayOption, people: number): number | null {
  * Строка о местах на дату — три исхода и тур без календаря. Дату открыл
  * Ведар (`vedar`) — без числа и не «есть места»: их оператор не подтверждал.
  */
-function seatsFact(availability: 'open' | 'none' | 'unread' | undefined, calendar: 'dated' | 'request' | undefined, remaining?: number, vedar?: boolean): OptionFact {
+function seatsFact(availability: 'open' | 'none' | 'unread' | undefined, calendar: 'dated' | 'request' | undefined, _remaining?: number, vedar?: boolean): OptionFact {
   if (calendar === 'request') return { tone: 'info', text: 'Календаря выездов нет — дату подтвердит оператор по заявке' };
   if (availability === 'open' && vedar === true) return { tone: 'info', text: VEDAR_SEATS_DATE_TEXT };
-  if (availability === 'open') return { tone: 'pro', text: typeof remaining === 'number' ? `На эту дату есть места (свободно ${remaining})` : 'На эту дату есть места' };
+  if (availability === 'open') return { tone: 'pro', text: 'На эту дату есть места' };
   if (availability === 'none') return { tone: 'con', text: 'На эту дату свободных мест нет' };
   return { tone: 'info', text: 'Места на дату не прочитали — уточните у оператора' };
 }
@@ -141,18 +142,14 @@ function seatsFact(availability: 'open' | 'none' | 'unread' | undefined, calenda
  */
 function seatsFacts(seats: OptionFact, warning: string | undefined): OptionFact[] {
   if (!warning) return [seats];
-  const warn: OptionFact = { tone: 'con', text: warning };
+  const warn: OptionFact = { tone: 'con', text: hidePlanCapacity(warning) };
   return warning === VEDAR_SEATS_SHORT_TEXT && seats.text === VEDAR_SEATS_DATE_TEXT ? [warn] : [seats, warn];
 }
 
 /** Строка о наборе группы. */
-function groupFact(min: number | null | undefined, people: number): OptionFact {
-  if (typeof min !== 'number' || !Number.isFinite(min) || min <= 1) {
-    return min === 1 || min === 0 ? { tone: 'pro', text: 'Выезд и для одного человека' } : { tone: 'info', text: 'Минимум группы оператор не указал' };
-  }
-  return people >= min
-    ? { tone: 'pro', text: `Выезд от ${min} чел. — ваша группа проходит` }
-    : { tone: 'con', text: `Нужен набор от ${min} чел., вас ${people} — выезд подтверждает оператор` };
+function groupFact(min: number | null | undefined, people: number): OptionFact[] {
+  if (typeof min !== 'number' || !Number.isFinite(min) || min <= 1 || people >= min) return [];
+  return [{ tone: 'con', text: `Нужен набор группы, вас ${people} — выезд подтверждает оператор` }];
 }
 
 /** Строка о погоде по виду занятия. */
@@ -180,7 +177,7 @@ export function optionFacts(o: DayOption, current: CompareDay, people: number): 
     facts.push({ tone: 'info', text: `${fmt(total)} ₽ на группу — столько же` });
   }
   facts.push(...seatsFacts(seatsFact(o.read?.availability, o.calendar, o.read?.slotsRemaining, o.read?.vedarSeats), o.read?.capacityWarning));
-  facts.push(groupFact(o.minParticipants, people));
+  facts.push(...groupFact(o.minParticipants, people));
   facts.push(weatherFact(o.activityType, o.title));
   if (o.otherZone) facts.push({ tone: 'con', text: 'Тур в другой зоне — понадобится переезд' });
   facts.push({ tone: 'info', text: `Оператор: ${o.operatorName}` });
@@ -195,7 +192,7 @@ export function currentFacts(day: CompareDay, people: number): OptionFact[] {
     ? { tone: 'info', text: day.priceMissing ?? 'Цену на эту дату не посчитали — назовёт оператор' }
     : { tone: 'info', text: `${fmt(total)} ₽ на группу` });
   facts.push(...seatsFacts(seatsFact(day.availability, day.realTour?.calendar, day.slotsRemaining, day.vedarSeats), day.capacityWarning));
-  facts.push(groupFact(day.realTour?.minParticipants, people));
+  facts.push(...groupFact(day.realTour?.minParticipants, people));
   facts.push(weatherFact(day.activityType, day.title));
   if (day.realTour?.operatorName) facts.push({ tone: 'info', text: `Оператор: ${day.realTour.operatorName}` });
   return facts;

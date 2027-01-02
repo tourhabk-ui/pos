@@ -63,6 +63,22 @@ withPg('возврат людей', () => {
     for (const c of r.value.cohorts) expect(c.visit_week).toMatch(/^\d{4}-W\d{2}$/);
   });
 
+  it('до миграции 1671 отчёт выполняется: ярлыков нет, а не «не прочитано»', async () => {
+    // Bugbot после влития PR 4996: колонки читались напрямую, и без миграции
+    // строка дайджеста становилась «не прочитано».
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('ALTER TABLE page_views DROP COLUMN return_bucket, DROP COLUMN cohort_week');
+      const r = await readReturning(new Date(now.getTime() - 86_400_000), new Date(now.getTime() + 60_000), client as never);
+      expect(r.ok).toBe(true);
+      expect(returningLine(r, 'за неделю')).toBe('Возврат за неделю: визитов с отметкой нет');
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  });
+
   it('пустое окно — «визитов с отметкой нет»', async () => {
     const r = await readReturning(new Date(now.getTime() - 9 * 86_400_000), new Date(now.getTime() - 8 * 86_400_000), pool as never);
     expect(returningLine(r, 'за неделю')).toBe('Возврат за неделю: визитов с отметкой нет');

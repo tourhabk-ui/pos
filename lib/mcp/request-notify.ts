@@ -179,7 +179,21 @@ export function buildNotification(a: {
 
 export type SubscribeOutcome =
   | { ok: true; ref: string; signingKey: string }
-  | { ok: false; reason: 'no_encryption' | 'db_error' | 'no_key' };
+  | { ok: false; reason: 'no_encryption' | 'db_error' | 'no_key' | 'unproven_host' };
+
+/**
+ * Сколько подписок за неделю заводится на приёмник, который ещё ни разу не
+ * принял уведомления (#5113). Первое принятое уведомление — доказательство, что адрес живой и
+ * ждёт нас; до него чужой сайт нельзя завалить подписками. Проверочный запрос
+ * при регистрации не шлём: он сломал бы агентов, чей приёмник включается позже.
+ */
+export const NOTIFY_UNPROVEN_HOST_MAX = 20;
+
+export const HOST_PROOF_SQL = `
+  SELECT COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '7 days')::int AS recent,
+         COALESCE(BOOL_OR(delivered_count > 0), FALSE) AS proven
+    FROM agent_request_notify
+   WHERE url_host = $1::varchar`;
 
 const SNAPSHOT_SET = `last_state = $2::varchar, last_date = $3::date, last_alt_date = $4::date,
        last_tour = $5::varchar, last_participants = $6::int, last_fingerprint = $7::char(64)`;
@@ -235,6 +249,11 @@ export async function subscribeNotify(key: IssuedRequestKey, rawUrl: string): Pr
   }
   let notifyId: string;
   try {
+    const proof = (await pool.query<{ recent: number; proven: boolean }>(HOST_PROOF_SQL, [shape.host])).rows[0];
+    if (proof && !proof.proven && proof.recent >= NOTIFY_UNPROVEN_HOST_MAX) {
+      console.error(`${LOG} подписка не заведена: приёмник host=${logText(shape.host, 253)} не принял ни одного уведомления, подписок за неделю ${proof.recent}`);
+      return { ok: false, reason: 'unproven_host' };
+    }
     const { rows } = await pool.query<{ id: string }>(
       // Срок — ровно срок ключа, из его строки (не через JS Date: тот теряет
       // микросекунды, и подписка истекала бы раньше ключа).
@@ -270,10 +289,13 @@ const NOTIFY_WHEN: Record<'request' | 'stay', string> = {
 
 /** Хвост ответа пишущего инструмента про уведомления. */
 export function notifyLine(o: SubscribeOutcome, kind: 'request' | 'stay' = 'request'): string {
+  if (!o.ok && o.reason === 'unproven_host') {
+    return ` Уведомления об этой заявке не заведены: ваш приёмник ещё не принял ни одного уведомления, а подписок на него за неделю уже ${NOTIFY_UNPROVEN_HOST_MAX}. Предел снимется, когда приёмник примет первое уведомление, а если все подписки уже отключены — через неделю после них. Заявка создана; о переменах узнавайте опросом get_request_status.`;
+  }
   if (!o.ok) {
     return ' Уведомления об изменении заявки не заведены: сбой на стороне Ведара. Заявка создана; о переменах узнавайте опросом get_request_status.';
   }
-  return ` Уведомления об изменении заявки: номер подписки ${o.ref}; ключ подписи ${o.signingKey} — показан один раз, сохраните его у себя и не публикуйте.`
+  return ` Уведомления об изменении заявки: номер подписки ${o.ref}; ключ подписи ${o.signingKey} — показан один раз. Это секрет вашего сервера, не сообщение человеку: сохраните его на сервере приёмника, человеку не показывайте и не публикуйте.`
     + NOTIFY_WHEN[kind]
     + ` ${NOTIFY_HOW_TO_VERIFY}`
     + ' Сверка идёт по расписанию примерно раз в 30 минут, срок не гарантирован — задержка бывает часами; get_request_status отвечает сразу.'

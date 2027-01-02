@@ -1,7 +1,9 @@
 /**
  * API PR-агента: список и запись публикаций без браузера.
  *
- * GET  /api/admin/pr-studio/agent/publications?date1=&date2=&platform=
+ * GET  /api/admin/pr-studio/agent/publications?date1=&date2=&platform=&limit=&offset=
+ *      limit — 1–500, без него 500. Ответ: publications, truncated (есть ещё)
+ *      и next_offset (с чего просить дальше; null — страница последняя).
  * POST /api/admin/pr-studio/agent/publications
  *      { "publications": [ { date, platform, title, url, utm_url, utm_source,
  *        utm_campaign, target_url, status } ] }
@@ -26,7 +28,7 @@ import { z } from 'zod';
 import { verifyCronSecret } from '@/lib/auth/cron';
 import { requireAgentCron } from '@/lib/pr-studio/agent-auth';
 import {
-  AGENT_BODY_MAX, AGENT_RECORDS_MAX, listAgentPublications, recordsFromAgent,
+  AGENT_BODY_MAX, AGENT_LIST_MAX, AGENT_RECORDS_MAX, listAgentPublications, recordsFromAgent,
 } from '@/lib/pr-studio/agent-publications';
 import { fail, reason } from '@/lib/pr-studio/http';
 import { PUBLICATION_STATUSES } from '@/lib/pr-studio/publications-import';
@@ -67,6 +69,8 @@ const Query = z.object({
   date1: z.string().nullable(),
   date2: z.string().nullable(),
   platform: z.string().min(1).max(100).nullable(),
+  limit: z.string().regex(/^\d{1,3}$/).transform(Number).pipe(z.number().min(1).max(AGENT_LIST_MAX)).nullable(),
+  offset: z.string().regex(/^\d{1,6}$/).transform(Number).nullable(),
 });
 
 export async function GET(req: NextRequest) {
@@ -77,14 +81,20 @@ export async function GET(req: NextRequest) {
     date1: q.get('date1') || null,
     date2: q.get('date2') || null,
     platform: q.get('platform') || null,
+    limit: q.get('limit') || null,
+    offset: q.get('offset') || null,
   });
-  if (!parsed.success) return fail('Фильтр списка не разобран', 400);
+  if (!parsed.success) return fail(`Фильтр списка не разобран: limit — 1–${AGENT_LIST_MAX}, offset — целое от 0`, 400);
   const { date1, date2, platform } = parsed.data;
   if ((date1 && !isRealDate(date1)) || (date2 && !isRealDate(date2))) return fail('Дата фильтра — YYYY-MM-DD', 400);
   if (date1 && date2 && date1 > date2) return fail('date1 позже date2', 400);
   try {
-    const publications = await listAgentPublications({ platform, date1, date2 });
-    return NextResponse.json({ success: true, data: { publications } });
+    const page = await listAgentPublications({
+      platform, date1, date2, limit: parsed.data.limit ?? AGENT_LIST_MAX, offset: parsed.data.offset ?? 0,
+    });
+    return NextResponse.json({
+      success: true, data: { publications: page.publications, truncated: page.truncated, next_offset: page.nextOffset },
+    });
   } catch (err) {
     console.error('[pr-studio/agent] список не прочитан:', reason(err));
     return fail('Список публикаций не прочитан', 500);

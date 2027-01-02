@@ -970,7 +970,8 @@ withPg('переписка по заявке на настоящем PostgreSQL'
         expect(many.partner_messages?.earlier).toBe(1);
         const out = JSON.stringify(many);
         expect(out).not.toContain('Спасибо, понял');
-        expect(out).not.toMatch(/914|123-45-67|shatun@/);
+        // Не голое «914»: оно совпало с миллисекундами `…45.914Z` в метке времени (02.01).
+        expect(out).not.toMatch(/914 123|123-45-67|shatun@/);
         expect(out).not.toContain(guest);
         // Человек на странице заявки читает тот же ответ целиком.
         const page = await svc.readRequestChat(key);
