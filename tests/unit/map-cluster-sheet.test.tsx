@@ -120,6 +120,8 @@ describe('нажатие на группу точек', () => {
     push.mockClear();
     fireEvent.click(screen.getByRole('button', { name: 'группа из 7' }));
     await waitFor(() => expect(screen.getByText('Места в этой группе · 7')).toBeTruthy());
+    // Свёрнутая панель раскрылась: иначе список группы есть, а на экране его нет.
+    expect(screen.getByRole('button', { name: 'Свернуть панель мест' })).toBeTruthy();
     expect(screen.queryByTestId('mobile-places-sheet')).toBeNull();
     expect(push).not.toHaveBeenCalled();
     expect(window.location.search).not.toContain('sheet');
