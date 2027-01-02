@@ -3,7 +3,8 @@ import type { Metadata } from 'next';
 import { CollectionDetailClient } from './_CollectionDetailClient';
 import { Header } from '@/components/layout/Header';
 import { ogPhotoSrc } from '@/lib/images/variant';
-import { defaultOgImages } from '@/lib/seo/og-image';
+import { JsonLd } from '@/components/seo/JsonLd';
+import { defaultOgImages, topicOgImages, topicPageJsonLd } from '@/lib/seo/og-image';
 import { brandedTitle, fitTitle } from '@/lib/seo/title-fit';
 import { metaDescription } from '@/lib/seo/meta-description';
 import { collectionSearchMeta } from '@/lib/seo/collection-search-meta';
@@ -69,9 +70,18 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       description,
       // Нет обложки — картинка по умолчанию, а не []: Next заменяет openGraph
       // страницы целиком, и пустой массив оставлял ссылку без превью.
-      images: col.cover_image ? [ogPhotoSrc(col.cover_image)] : defaultOgImages(),
+      images: slug === 'ozera-kamchatki'
+        ? topicOgImages('ozera-kamchatki')
+        : (col.cover_image ? [ogPhotoSrc(col.cover_image)] : defaultOgImages()),
     },
-    twitter: { card: 'summary_large_image', title, description },
+    twitter: {
+      card: 'summary_large_image',
+      title,
+      description,
+      ...(slug === 'ozera-kamchatki'
+        ? { images: topicOgImages('ozera-kamchatki').map((i) => i.url) }
+        : {}),
+    },
   };
 }
 
@@ -81,6 +91,12 @@ export default async function CollectionDetailPage({ params }: Props) {
   if (!col) notFound();
   return (
     <>
+      {slug === 'ozera-kamchatki' && (
+        <JsonLd data={topicPageJsonLd('ozera-kamchatki', {
+          url: 'https://vedarai.ru/collections/ozera-kamchatki',
+          name: col.title,
+        })} />
+      )}
       <Header />
       <CollectionDetailClient collection={col} others={await otherCollections(slug)} />
     </>

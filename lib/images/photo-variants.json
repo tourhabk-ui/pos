@@ -4693,7 +4693,31 @@
     ]
   },
   {
+    "src": "/images/og/derevya-kamchatki-1200x630.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/images/og/fish-1200x630.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
     "src": "/images/og/fishing.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/images/og/goryachie-istochniki-1200x630.jpg",
     "widths": [
       320,
       640,
@@ -4869,7 +4893,63 @@
     ]
   },
   {
+    "src": "/images/og/map-1200x630.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/images/og/ozera-kamchatki-1200x630.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/images/og/rasteniya-1200x630.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/images/og/routes-1200x630.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/images/og/safety-1200x630.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
     "src": "/images/og/vedar-1200x630.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/images/og/weather-1200x630.jpg",
+    "widths": [
+      320,
+      640,
+      1280
+    ]
+  },
+  {
+    "src": "/images/og/zima-1200x630.jpg",
     "widths": [
       320,
       640,

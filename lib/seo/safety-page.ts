@@ -268,7 +268,7 @@ export const SAFETY_INCIDENTS_PREP_HEADING = 'Что сделать перед �
 
 const SITE = 'https://vedarai.ru';
 
-export function safetyArticleJsonLd(site: string = SITE): Record<string, unknown> {
+export function safetyArticleJsonLd(site: string = SITE, image?: string): Record<string, unknown> {
   const url = `${site}/safety`;
   const published = recordDateIso(SAFETY_PAGE_DATE);
   const org = { '@type': 'Organization', '@id': `${site}/#organization`, name: 'Ведар Камчатка', url: site };
@@ -281,7 +281,7 @@ export function safetyArticleJsonLd(site: string = SITE): Record<string, unknown
     inLanguage: 'ru',
     mainEntityOfPage: { '@type': 'WebPage', '@id': url },
     url,
-    image: `${site}${DEFAULT_OG_IMAGE}`,
+    image: image ?? `${site}${DEFAULT_OG_IMAGE}`,
     author: { '@type': 'Organization', name: SAFETY_AUTHOR, url: site },
     publisher: org,
     datePublished: published,

@@ -95,7 +95,7 @@ describe('подборка озёр: Кроноцкое и Курильское 
     expect(src).toMatch(/collectionSearchMeta\(slug\)/);
     expect(src).toMatch(/search\?\.title \?\? fitTitle/);
     expect(src).toMatch(/search\?\.description \?\? \(metaDescription/);
-    expect(src).toMatch(/twitter: \{ card: 'summary_large_image', title, description \}/);
+    expect(src).toMatch(/twitter: \{\s+card: 'summary_large_image',\s+title,\s+description,/);
     const client = readFileSync('app/collections/[slug]/_CollectionDetailClient.tsx', 'utf8');
     expect(client).toMatch(/collectionHeading\(/);
     expect(src).not.toMatch(/collectionHeading/);
