@@ -109,7 +109,25 @@ describe('tidyAlertTitle: что правится и что нет', () => {
       'Кроме того, что дорога закрыта, ожидается метель',
       'Также, метель',
       'На Камчатке объявлена лавинная опасность',
+      // Предлог с местоимением, а не вводный оборот (ревью Bugbot 02.01).
+      'При этом ветре выход в море на маломерных судах закрыт',
+      'При этом условии движение по зимнику разрешено',
+      'Кроме того случая, когда перевал открыт, проезда нет',
+      'Помимо этого маршрута закрыт подъезд к Вилючинскому перевалу',
     ]) expect(tidyAlertTitle(t), t).toBe(t);
+  });
+
+  it('длинная фраза с вводным словом: приём и чистка записанного дают один заголовок (ревью Bugbot 02.01)', () => {
+    const LONG = 'Так, на реках Елизовского округа ожидается подъём уровня воды интенсивностью до 20 сантиметров в сутки, '
+      + 'на реках Усть-Большерецкого, Соболевского и Тигильского округов — до 40 сантиметров в сутки, '
+      + 'на реках Мильковского округа — до 30 сантиметров в сутки. Возможен выход воды на пойму.';
+    // Так заголовок лежал в записи до правки: обрезан по слову, с «Так,».
+    const stored = 'Так, на реках Елизовского округа ожидается подъём уровня воды интенсивностью до 20 сантиметров в сутки, '
+      + 'на реках Усть-Большерецкого, Соболевского и Тигильского округов — до 40 сантиметров в сутки…';
+    const fresh = titleFromText(LONG);
+    expect(fresh.startsWith('На реках')).toBe(true);
+    expect(fresh.endsWith('…')).toBe(true);
+    expect(fragmentTitleReplacement(stored)).toBe(fresh);
   });
 
   it('заголовок поста из одной строки правится тем же правилом', () => {
@@ -193,5 +211,37 @@ describe('запись: заголовок любого пути приёма �
     expect(dedup?.[1]).toContain(TIDY);
     // Записанное чистка уже не правит: правило одно.
     expect(fragmentTitleReplacement(TIDY)).toBeNull();
+  });
+});
+
+describe('повтор до чистки: запись с прежним заголовком ещё лежит (ревью Bugbot 02.01)', () => {
+  const OLD = 'Кроме того, лавинная опасность объявлена на территориях Кроноцкого заповедника и Ключевской группы вулканов';
+  const TIDY = 'Лавинная опасность объявлена на территориях Кроноцкого заповедника и Ключевской группы вулканов';
+  const isDedup = (sql: string) => /regexp_replace\(lower\(trim\(title\)\)/i.test(sql);
+
+  it('повтор сверяется и с заголовком как пришёл: второй строки нет', async () => {
+    const ev = classifyMchsItem('y', OLD, 'Выход в горы не рекомендуется.', PUB, 'https://41.mchs.gov.ru/y', 'mchs');
+    expect(ev?.title).toBe(OLD);
+
+    dbQuery.mockReset();
+    dbQuery.mockImplementation(async (sql: string, params: unknown[]) => {
+      // В базе лежит только запись с прежним заголовком.
+      if (isDedup(sql) && params[1] === OLD) return { rows: [{ regraded: false }], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    });
+    expect(await saveEvent(ev!)).toBe('skipped');
+
+    const calls = dbQuery.mock.calls as Array<[string, unknown[]]>;
+    expect(calls.filter(([sql]) => isDedup(sql)).map(([, params]) => params[1])).toEqual([TIDY, OLD]);
+    expect(calls.some(([sql]) => /INSERT INTO external_alerts/i.test(sql))).toBe(false);
+  });
+
+  it('целый заголовок сверяется один раз', async () => {
+    const ev = classifyMchsItem('z', 'На Камчатке объявлена лавинная опасность', 'Выход в горы не рекомендуется.', PUB, 'https://41.mchs.gov.ru/z', 'mchs');
+    dbQuery.mockReset();
+    dbQuery.mockResolvedValue({ rows: [], rowCount: 0 });
+    await saveEvent(ev!);
+    const calls = dbQuery.mock.calls as Array<[string, unknown[]]>;
+    expect(calls.filter(([sql]) => isDedup(sql))).toHaveLength(1);
   });
 });

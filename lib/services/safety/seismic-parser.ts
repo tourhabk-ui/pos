@@ -956,7 +956,7 @@ export async function saveEvent(incoming: SeismicEvent): Promise<'inserted' | 's
     // Условие «ещё жива и не снята» — и на самой строке, а не только в `prev`:
     // при параллельном прогоне (GET и POST) снятая между снимком и записью
     // строка перепроверяется по новой версии и не воскресает.
-    const dup = await query(
+    const dedupBy = (title: string) => query(
       `UPDATE external_alerts
        SET expires_at = GREATEST(external_alerts.expires_at, $4),
            severity = GREATEST(external_alerts.severity, $5),
@@ -1018,12 +1018,19 @@ export async function saveEvent(incoming: SeismicEvent): Promise<'inserted' | 's
                  (external_alerts.volcano_scope IS DISTINCT FROM prev.volcano_scope) AS rescoped,
                  prev.affected_zones AS prev_zones,
                  prev.affected_parks AS prev_parks`,
-      [event.alert_type, event.title, event.description, expiresAt, event.severity, event.affected_zones, [...KRAI_FAR_ZONES],
+      [event.alert_type, title, event.description, expiresAt, event.severity, event.affected_zones, [...KRAI_FAR_ZONES],
         event.published_at_inferred ? null : event.published_at,
         event.affected_parks && event.affected_parks.length > 0 ? event.affected_parks : null,
         isVolcanoApproachBan(event),
         event.volcano_scope ?? null]
     );
+    let dup = await dedupBy(event.title);
+    // Живая запись, принятая до #4942, лежит с заголовком как пришёл, пока её
+    // не поправит чистка ленты, а чистка идёт в прогоне после приёма (ревью
+    // Bugbot 02.01). Повтор того же текста новым постом сверяется и с ним:
+    // иначе он лёг бы рядом, и после чистки в ленте стояли бы две одинаковые
+    // строки. Запрос тот же, меняется только заголовок для сверки.
+    if ((dup.rowCount ?? 0) === 0 && event.title !== incoming.title) dup = await dedupBy(incoming.title);
     if ((dup.rowCount ?? 0) > 0) {
       // Запись только если срок ДЕЙСТВИТЕЛЬНО сдвинулся. Лента отдаёт один и
       // тот же пост каждые пять минут, и `GREATEST` в 287 случаях из 288
@@ -1922,22 +1929,38 @@ export function titleFromText(text: string): string {
   const noGreeting = stripGreeting(raw).trim();
   const clean = noGreeting.length >= 10 && !isWellWishPost(noGreeting) ? noGreeting : raw;
   const sentence = (sentencesOf(clean)[0] ?? clean).replace(/[.!?]+$/u, '').trim();
-  const first = tidyAlertTitle(headingLine(body) ?? (sentence.length >= 10 ? sentence : clean));
-  if (first.length <= ALERT_TITLE_MAX) return first;
+  const first = headingLine(body) ?? (sentence.length >= 10 ? sentence : clean);
+  // Сначала обрезка, потом чистка (#4942, ревью Bugbot 02.01) — в том же
+  // порядке, в каком чистка ленты правит уже записанный заголовок: он лежит
+  // обрезанным. Наоборот длинная фраза с вводным словом дала бы на приёме
+  // заголовок на слово длиннее, чем у записи, и повтор лёг бы второй строкой.
+  if (first.length <= ALERT_TITLE_MAX) return tidyAlertTitle(first);
   // Место под многоточие; последнее слово, не влезшее целиком, и висящая
   // пунктуация перед ним уходят.
   const room = first.slice(0, ALERT_TITLE_MAX - 1);
   const space = room.lastIndexOf(' ');
   const head = (space > ALERT_TITLE_MAX / 2 ? room.slice(0, space) : room).replace(/[\s,;:—–-]+$/u, '');
-  return `${head}…`;
+  return tidyAlertTitle(`${head}…`);
 }
 
 /**
  * Вводное слово продолжения в начале заголовка. Уже, чем
- * `CONTINUATION_START_RE`: «так» — только с запятой («Так называемый…» и «Так
- * как…» — не вводные), а «Кроме того, что …» — придаточное, его не трогаем.
+ * `CONTINUATION_START_RE`: ошибиться можно только в сторону «оставить».
+ *   - «так», «кроме того», «помимо этого» — только с запятой: «Так
+ *     называемый…», «Кроме того случая…», «Помимо этого маршрута закрыт…» —
+ *     не вводные. «Кроме того, что …» — придаточное, его не трогаем.
+ *   - «при этом» запятой не отделяется, а перед существительным это предлог с
+ *     местоимением: «При этом ветре выход в море закрыт» (ревью Bugbot 02.01).
+ *     Снимается только перед предлогом: «При этом в селе Соболево…».
  */
-const TITLE_LEAD_IN_RE = /^(?:так,|(?:также|кроме\s+того|помимо\s+этого|при\s+этом),?)\s+(?!что(?![а-яё]))/iu;
+const TITLE_LEAD_IN_RE = new RegExp(
+  '^(?:'
+  + '(?:так|кроме\\s+того|помимо\\s+этого),\\s+(?!что(?![а-яё]))'
+  + '|также,?\\s+'
+  + '|при\\s+этом,?\\s+(?=(?:в|во|на|по|у|с|со|к|ко|из|за|от|до|для|над|под|около|возле|вблизи)\\s)'
+  + ')',
+  'iu',
+);
 
 /**
  * Заголовок без следов соседней строки (#4942, 31.12).
