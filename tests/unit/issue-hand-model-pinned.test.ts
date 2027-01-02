@@ -93,7 +93,13 @@ const PINNED_OPENROUTER = 'anthropic/claude-opus-5.5';
  * scripts/xai-anthropic-shim.mjs на 127.0.0.1:8787, ключ — секрет XAI_API_KEY.
  * По умолчанию руки по-прежнему на Anthropic; xai включается переменной.
  */
-const PINNED_XAI = 'grok-4.7';
+/**
+ * 02.01 («ты главный сам решай»): запасной xAI — Grok 5 beta,
+ * id из https://docs.grok.com/developers/grok-5-beta.
+ * Основным остаётся Claude по подписке; если Grok 5 занят или недоступен,
+ * Claude Code переходит на grok-4.7.
+ */
+const PINNED_XAI = 'grok-5-beta';
 /**
  * 01.01: снижение расхода xAI. grok-4.3 — из каталога xAI (GET api.x.ai/v1/models,
  * прогон xai-claude-path-probe 48836552646) и docs.x.ai/developers/pricing:
@@ -290,8 +296,17 @@ describe('модель руки задана явно', () => {
       // Второй `--model` — только у запасного шага xAI (02.01).
       expect(code.match(/(?<![\w-])--model /g) ?? []).toHaveLength(2);
       // Запасная модель внутри подписки при перегрузке основной — не больше одной строки.
-      expect((code.match(/--fallback-model /g) ?? []).length).toBe(1);
-      expect(code).toMatch(/id: hand_fb[\s\S]*--model grok-4\.[37]\n/);
+      // Ещё две строки у claude.yml и weekly-chronicle.yml: grok-4.7 после grok-5-beta
+      // в режиме AGENTS_PROVIDER=xai и в запасном шаге xAI.
+      const mainIsXai5 = wf === '.github/workflows/claude.yml' || wf === '.github/workflows/weekly-chronicle.yml';
+      expect((code.match(/--fallback-model /g) ?? []).length).toBe(mainIsXai5 ? 3 : 1);
+      if (mainIsXai5) {
+        expect(code).toContain("vars.AGENTS_PROVIDER == 'xai' && '--fallback-model grok-4.7' || ''");
+        expect(code).toMatch(/id: hand_fb[\s\S]*--model grok-5-beta\n\s+--fallback-model grok-4\.7\n/);
+      } else {
+        expect(code).not.toContain('--fallback-model grok-4.7');
+        expect(code).toMatch(/id: hand_fb[\s\S]*--model grok-4\.3\n/);
+      }
     });
   }
 });
