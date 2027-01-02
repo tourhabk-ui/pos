@@ -4,6 +4,7 @@ import { funnelBeacon } from '@/lib/funnel/beacon';
 import { photoSrc } from '@/lib/images/variant';
 import type { RouteClosure } from '@/lib/routes/closures';
 import { ClosureNotice } from '@/components/routes/ClosureNotice';
+import { RouteEmergencyLine } from '@/components/routes/RouteEmergencyLine';
 import { seasonLabel } from '@/lib/routes/season-label';
 import { shownElevationGainM } from '@/lib/routes/elevation-gain-display';
 import { createElement, useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
@@ -76,7 +77,7 @@ import RouteVerdict, { useRouteVerdict } from '@/components/routes/RouteVerdict'
 import RouteDescriptionNotice from '@/components/routes/RouteDescriptionNotice';
 import { routeFactLead } from '@/lib/routes/fact-lead';
 import { verdictInlineNote, verdictLook } from '@/lib/routes/verdict-presentation';
-import { routeCardVerdict, routePlaceAlerts, kmWords } from '@/lib/routes/route-card-status';
+import { routeCardVerdict, routeEmergencyLine, routePlaceAlerts, kmWords } from '@/lib/routes/route-card-status';
 import { routeFactCells } from '@/lib/routes/route-facts-grid';
 import { RouteDaylightNote } from '@/components/routes/RouteDaylightNote';
 import { roundTripHours } from '@/lib/weather/daylight';
@@ -733,6 +734,7 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
   // Карточке — только правдивые ограничения этого маршрута (слово владельца
   // 12.12): без «статус не известен», без ленты края (lib/routes/route-card-status).
   const cardVerdict = useMemo(() => routeCardVerdict(verdictData), [verdictData]);
+  const emergencyLine = useMemo(() => routeEmergencyLine(verdictData, cardVerdict), [verdictData, cardVerdict]);
 
   const handleStartNavigation = useCallback(() => {
     if (!route) return;
@@ -1191,6 +1193,14 @@ export default function RouteDetailClient({ id, mapPackBaseUrl, summary = null, 
       {cardVerdict && (
         <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pt-3">
           <RouteVerdict routeId={route.id} data={cardVerdict} cardWording />
+        </div>
+      )}
+
+      {/* Экстренное предупреждение МЧС для района — одной строкой (слово владельца
+          02.01.2027). Остальная краевая лента на карточку не выходит. */}
+      {emergencyLine && (
+        <div className="mx-auto w-full max-w-[1920px] px-4 sm:px-6 xl:px-8 2xl:px-10 pt-3">
+          <RouteEmergencyLine line={emergencyLine} />
         </div>
       )}
 

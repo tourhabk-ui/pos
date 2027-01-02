@@ -10,7 +10,7 @@ import React from 'react';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, waitFor } from '@testing-library/react';
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn(), prefetch: vi.fn() }),
@@ -29,7 +29,7 @@ vi.mock('@/hooks/useSourceTracker', () => ({ useSourceTracker: () => undefined }
 vi.mock('@/hooks/use-catalog-return', () => ({ useCatalogReturnHref: () => '/routes' }));
 
 import RouteDetailClient, { type RouteDetail } from '@/app/routes/[id]/_RouteDetailClient';
-import { routeCardVerdict, routePlaceAlerts, kmWords, isRouteSpecificAlert, type CardVerdictInput } from '@/lib/routes/route-card-status';
+import { routeCardVerdict, routeEmergencyLine, routePlaceAlerts, kmWords, isRouteSpecificAlert, type CardVerdictInput } from '@/lib/routes/route-card-status';
 import { routeFactCells } from '@/lib/routes/route-facts-grid';
 import { contradictedEasy, difficultyIfNotContradicted, shownDifficultyCode } from '@/lib/routes/difficulty-scale';
 import type { RouteSignals } from '@/lib/routes/go-verdict';
@@ -175,6 +175,52 @@ describe('честный статус карточки (routeCardVerdict)', () =
   it('километры словами: 3,8 км, а не 3.841648953943846 км', () => {
     expect(kmWords(3.841648953943846)).toBe('3,8 км');
     expect(kmWords(12.4)).toBe('12 км');
+  });
+});
+
+describe('экстренное предупреждение МЧС — одной строкой (слово владельца 02.01.2027)', () => {
+  const COMPLEX = 'Экстренное предупреждение на 2-4 января 2027 г. (комплекс метеорологических явлений)';
+  const SEA = 'Экстренное предупреждение на 3 января 2027 г. (опасное волнение моря)';
+  const krai = { severity: 2, type: 'weather', zonal: true } as const;
+  const ORANGE = { ...krai, title: 'Росгидромет: ветер — оранжевый уровень (юг края)' };
+  const YELLOW = { ...krai, severity: 1, title: 'Росгидромет: снег — жёлтый уровень (юг края)' };
+  const line = (s: Partial<RouteSignals>) => { const d = input(s); return routeEmergencyLine(d, routeCardVerdict(d)); };
+  const show = (alerts: RouteSignals['alerts']) => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => (String(url).includes('/verdict')
+      ? { ok: true, status: 200, json: async () => input({ alerts }) }
+      : { ok: false, status: 503, json: async () => ({}) })));
+    return render(<RouteDetailClient id="r1" initialRoute={route({})} initialRelated={[]} />);
+  };
+
+  it('на карточке одна строка со ссылкой на список; оранжевый и жёлтый уровни скрыты, вердикта от неё нет', async () => {
+    const { container } = show([ORANGE, { ...krai, title: COMPLEX, emergency: COMPLEX }, { ...krai, title: SEA, emergency: SEA }, YELLOW]);
+    const a = await screen.findByTestId('route-emergency');
+    expect(screen.getAllByTestId('route-emergency')).toHaveLength(1);
+    expect(a.textContent).toBe('МЧС: экстренное предупреждение на 2-4 января 2027 г. (комплекс метеорологических явлений) · и ещё 1');
+    expect(a.getAttribute('href')).toBe('/safety#safety-alerts');
+    expect(container.textContent).not.toMatch(/Росгидромет/);
+    expect(container.querySelector('section[aria-label="Вердикт на сегодня"]')).toBeNull();
+  });
+
+  it('только уровни Росгидромета — строки нет', async () => {
+    const { container } = show([ORANGE, YELLOW]);
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([u]) => String(u).includes('/verdict'))).toBe(true));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(container.querySelector('[data-testid="route-emergency"]')).toBeNull();
+    expect(line({ alerts: [ORANGE, YELLOW] })).toBeNull();
+  });
+
+  it('сведённый повтор называется словами МЧС; нет ответа и «не смогли узнать» — строки нет', () => {
+    expect(line({ alerts: [{ ...krai, title: 'О лавинной опасности по краю', emergency: 'Экстренное предупреждение на 2-5 января (лавинная опасность)' }] }))
+      .toEqual({ text: 'МЧС: экстренное предупреждение на 2-5 января (лавинная опасность)', more: 0 });
+    expect(line({ alerts: null })).toBeNull();
+    expect(routeEmergencyLine(null, null)).toBeNull();
+  });
+
+  it('уже названное причиной «Не сегодня» второй раз не повторяется, остальные — остаются', () => {
+    const ban = { title: COMPLEX, emergency: COMPLEX, severity: 2, type: 'weather', zonal: false };
+    expect(line({ alerts: [ban] })).toBeNull();
+    expect(line({ alerts: [ban, { ...krai, title: SEA, emergency: SEA }] })?.text).toContain('волнение моря');
   });
 });
 
