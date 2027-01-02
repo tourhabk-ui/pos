@@ -30,9 +30,19 @@
 
 import { SIGHTING_WINDOW_MS, sightingAgeLabel } from './bear-sightings';
 import type { GeofenceZone } from './geofence';
+import { REPORT_TYPE_LABELS } from './report-type-labels';
 
-/** Роды наблюдений, которые говорят о самой тропе (миграция 917). */
-export const TRAIL_HAZARD_REPORT_TYPES = ['hazard', 'trail', 'rockfall'] as const;
+/**
+ * Роды наблюдений, которые говорят о самой тропе (миграция 917), и отметки
+ * состояния пути с опасной ступенью (миграция 1676, #5040): брод по колено
+ * или непроходимый, снег местами или сплошной, дорога только на 4x4 или не
+ * проехать. Ступени «всё в порядке» зоны не дают. Совпадение с флагом
+ * `hazard` в TRAIL_CONDITION_GROUPS держит тест.
+ */
+export const TRAIL_HAZARD_REPORT_TYPES = [
+  'hazard', 'trail', 'rockfall',
+  'snow_patchy', 'snow_full', 'ford_knee', 'ford_no', 'road_4x4', 'road_no',
+] as const;
 export type TrailHazardReportType = typeof TRAIL_HAZARD_REPORT_TYPES[number];
 
 /** См. шапку: расстояние оповещения. */
@@ -42,6 +52,12 @@ const TITLE: Record<TrailHazardReportType, string> = {
   hazard: 'Опасность на тропе',
   trail: 'Состояние тропы',
   rockfall: 'Камнепад',
+  snow_patchy: REPORT_TYPE_LABELS.snow_patchy,
+  snow_full: REPORT_TYPE_LABELS.snow_full,
+  ford_knee: REPORT_TYPE_LABELS.ford_knee,
+  ford_no: REPORT_TYPE_LABELS.ford_no,
+  road_4x4: REPORT_TYPE_LABELS.road_4x4,
+  road_no: REPORT_TYPE_LABELS.road_no,
 };
 
 export interface TrailObservation {
@@ -60,7 +76,9 @@ export function isTrailHazardType(v: unknown): v is TrailHazardReportType {
 
 export function trailObservationZone(o: TrailObservation, now: number = Date.now()): GeofenceZone {
   const observedAt = now - o.hoursAgo * 3_600_000;
-  const note = (o.text ?? '').trim().slice(0, 120);
+  // Отметка без описания уходит под своим названием (#5040): не повторяем его.
+  const raw = (o.text ?? '').trim();
+  const note = raw === TITLE[o.type] ? '' : raw.slice(0, 120);
   return {
     id: `trail_${o.id}`,
     name: TITLE[o.type],

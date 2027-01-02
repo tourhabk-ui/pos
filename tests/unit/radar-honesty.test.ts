@@ -69,8 +69,9 @@ describe('наблюдения туристов на радаре', () => {
     expect(FRESH_APPROVED_SQL, 'окно исчезло из предиката: на радар полезло бы всё подряд')
       .toMatch(/created_at > NOW\(\) - INTERVAL '1 day' \* \$1/);
     expect(SIGHTING_WINDOW_DAYS).toBe(7);
+    // Первым параметром: с #5040 вторым идёт список «спокойных» отметок.
     expect(data, 'окно не передано параметром — предикат остался без $1')
-      .toContain('[SIGHTING_WINDOW_DAYS]');
+      .toMatch(/\[SIGHTING_WINDOW_DAYS[\],]/);
   });
 
   it('медведь — отдельный kind с уровнем danger', () => {

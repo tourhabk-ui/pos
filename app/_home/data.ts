@@ -53,7 +53,7 @@ import { locationTypeLabel } from '@/lib/places/location-types';
 import { varietyByType } from '@/lib/home/explore-variety';
 import { EXPLORE_PINNED_PLACES, exploreWithPinned } from '@/lib/home/explore-pinned';
 import { rentalSitePauseActive } from '@/lib/rental/site-pause';
-import { REPORT_TYPE_LABELS, isTrailCondition, showsOnHazardRadar } from '@/lib/safety/report-type-labels';
+import { REPORT_TYPE_LABELS, TRAIL_CONDITIONS_CLEAR, isTrailCondition, showsOnHazardRadar } from '@/lib/safety/report-type-labels';
 
 export interface SafetyAlert {
   title: string;
@@ -816,12 +816,14 @@ async function fetchReportHazards(): Promise<Hazard[]> {
          FROM trail_reports
         WHERE lat IS NOT NULL AND lng IS NOT NULL
           AND ${FRESH_APPROVED_SQL}
+          -- «Снега нет», «проходит легковая» — не опасность; отсекаются до
+          -- LIMIT, иначе дюжина таких отметок вытеснила бы с радара медведя.
+          AND report_type <> ALL($2::text[])
         ORDER BY created_at DESC
         LIMIT 12`,
-      [SIGHTING_WINDOW_DAYS],
+      [SIGHTING_WINDOW_DAYS, [...TRAIL_CONDITIONS_CLEAR]],
     );
-    // «Снега нет», «проходит легковая» — новость о тропе, а не опасность:
-    // на радаре точка читалась бы как предупреждение (#5040, миграция 1676).
+    // Второй рубеж к SQL выше: «спокойная» отметка точкой не встаёт (#5040).
     return res.rows.filter((r) => showsOnHazardRadar(r.report_type)).map((r) => {
       const ago = sightingAgeLabel(r.hours_ago);
       return {
