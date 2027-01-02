@@ -126,6 +126,8 @@ describe('/m: «Сегодня у оператора»', () => {
     expect((await show({ outcome: 'failed' })).container.textContent).toContain('это не „спокойно“');
     cleanup();
     expect((await show({ outcome: 'ok' })).container.textContent).toContain('не прочитались');
+    cleanup();
+    expect((await show({ outcome: 'ok', days: [{ date: '2027-01-02', state: 'closed' }] })).container.textContent).toContain('не прочитались');
   });
 
   it('менеджер видит заявку «перенос», но без кнопок ответа', async () => {

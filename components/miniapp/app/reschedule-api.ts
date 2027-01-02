@@ -25,8 +25,10 @@ async function call<T extends { outcome: string }>(url: string, init?: RequestIn
 
 export async function loadToday(): Promise<TodayView | Trouble> {
   const v = await call<TodayView>(API);
-  // Ответ без списка дней — не «выездов нет», а «не прочиталось».
-  return v.outcome === 'ok' && !Array.isArray(v.days) ? { outcome: 'failed' } : v;
+  // Ответ не той формы — не «выездов нет», а «не прочиталось».
+  if (v.outcome !== 'ok') return v;
+  const whole = [v.warnings, v.requests, v.days].every(Array.isArray) && v.days.every((d) => Array.isArray(d.departures));
+  return whole ? v : { outcome: 'failed' };
 }
 export const loadMove = (offer: string, month?: string): Promise<MoveReply> =>
   call<MoveView>(`${API}?${new URLSearchParams({ offer, ...(month ? { month } : {}) }).toString()}`);
