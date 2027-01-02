@@ -12,7 +12,7 @@ import { isPublicTourOutput, withPublicTourOutput } from '@/lib/mcp/public-tour-
 import { travelFactsBlock } from '@/lib/kuzmich/travel-facts';
 import { KUZMICH_WRITING_STYLE } from '@/lib/kuzmich/writing-style';
 import { toolSource } from '@/lib/kuzmich/answer-sources';
-import { packLive, unpackLive, type LiveStamp } from '@/lib/kuzmich/live-source-line';
+import { packLive, unpackLive, type LiveStamp, type WeatherValues } from '@/lib/kuzmich/live-source-line';
 import { seasonFactsBlock } from '@/lib/kuzmich/season-facts';
 import { completeTourList, completionSources, questionQueries, type ToursCall } from '@/lib/kuzmich/tour-list-complete';
 import { askedOperator } from '@/lib/telegram/tourist-tours';
@@ -389,6 +389,7 @@ let _tourCatalogDay = '';
 const CATALOG_TTL_MS = 3 * 60 * 1000;      // туры: слоты/цены — 3 мин
 let _enrichmentCache = '';
 let _enrichmentAt = 0;
+let _enrichmentWeather: WeatherCache | null = null;
 const ENRICHMENT_TTL_MS = 15 * 60 * 1000;  // места/знания/live — 15 мин
 
 // ── Bot Memory (TG / MAX — без регистрации, хранится в agent_memory) ─────────
@@ -936,6 +937,8 @@ async function buildEnrichment(): Promise<string> {
     return '';
   });
 
+  // Погода живёт в обогащении дольше своего кэша: её время запоминается вместе с текстом.
+  _enrichmentWeather = _weatherCache.text && liveBlock.includes(_weatherCache.text) ? { ..._weatherCache } : null;
   _enrichmentCache = [
     placesLines.length ? 'МЕСТА И ДОСТОПРИМЕЧАТЕЛЬНОСТИ КАМЧАТКИ (из базы платформы):' : '',
     ...placesLines,
@@ -975,11 +978,13 @@ export async function buildTourContext(): Promise<string> {
 // ── Live Context: weather, news, MChS ────────────────────────────────────────
 
 interface LiveCache { text: string; at: number }
-const _weatherCache: LiveCache = { text: '', at: 0 };
+interface WeatherCache extends LiveCache { values: WeatherValues }
+const _weatherCache: WeatherCache = { text: '', at: 0, values: { tempC: [], windKmh: [] } };
 /** Чья и какого времени погода города, подмешанная в обогащение (#5032). */
-function cityWeatherStamps(): LiveStamp[] {
-  if (!_weatherCache.text || Date.now() - _weatherCache.at >= WEATHER_TTL) return [];
-  return [{ kind: 'weather', source: 'wttr.in', verb: 'received', at: new Date(_weatherCache.at).toISOString() }];
+function cityWeatherStamps(tourContext: string): LiveStamp[] {
+  const w = _enrichmentWeather;
+  if (!w || !tourContext.includes(w.text)) return [];
+  return [{ kind: 'weather', source: 'wttr.in', verb: 'received', at: new Date(w.at).toISOString(), values: w.values }];
 }
 const _newsCache: LiveCache = { text: '', at: 0 };
 const _mchsCache: LiveCache = { text: '', at: 0 };
@@ -1024,6 +1029,7 @@ async function fetchWeather(): Promise<string> {
     const f = parseInt(c.FeelsLikeC);
     _weatherCache.text = `Петропавловск-Камчатский: ${sign(t)}C (ощущается ${sign(f)}C), ${desc}, ветер ${c.windspeedKmph} км/ч, влажность ${c.humidity}%`;
     _weatherCache.at = Date.now();
+    _weatherCache.values = { tempC: [t, f], windKmh: [parseInt(c.windspeedKmph)] };
     return _weatherCache.text;
   } catch (err) {
     logSwallowed('прогноз погоды', err);
@@ -3041,7 +3047,7 @@ async function runTool(name: string, args: Record<string, string>, opts: ToolSur
       const volcanoes = volcanoInput ? volcanoLinesForSafetyStatus(volcanoInput) : null;
       const live = [
         ...feedReadStamps(rows),
-        ...(volcanoInput ? volcanoLiveStamps(volcanoInput) : [{ kind: 'volcano' as const, source: 'KVERT', verb: 'received' as const, at: null, unavailable: true }]),
+        ...(volcanoInput ? volcanoLiveStamps(volcanoInput) : [{ kind: 'volcano' as const, source: 'KVERT' as const, verb: 'received' as const, at: null, unavailable: true }]),
       ];
       return packLive(formatSafetyStatusForAgent(status, volcanoes), live);
     }
@@ -3107,7 +3113,7 @@ async function runTool(name: string, args: Record<string, string>, opts: ToolSur
       const { getTourAvailabilityForKuzmich } = await import('@/lib/kuzmich/tour-availability-tool');
       const { tourAvailabilityLive } = await import('@/lib/kuzmich/live-stamp-facts');
       const seen: import('@/lib/kuzmich/tour-availability-tool').AvailabilityCheck = { outcome: 'none' };
-      const text = await getTourAvailabilityForKuzmich({ tour: args.tour, date_from: args.date_from, days: args.days, people: args.people, context: opts.question });
+      const text = await getTourAvailabilityForKuzmich({ tour: args.tour, date_from: args.date_from, days: args.days, people: args.people, context: opts.question }, seen);
       return packLive(text, tourAvailabilityLive(seen.outcome, new Date().toISOString()));
     }
     if (name === 'compare_tours') {
@@ -3548,7 +3554,8 @@ export async function kuzmichTurnFacts(question: string): Promise<KuzmichTurnFac
     facts: [askedDatesBlock(askedDates(question)), turnPlaces.text, travelFactsBlock([question, ...turnPlaces.places.map((p) => p.name)].join('\n')), seasonFactsBlock(question), routeCtx, toursCtx, zoneWeather, legalCtx]
       .filter(Boolean).join('\n\n'),
     places: turnPlaces.places,
-    live: [...(zoneLive.length > 0 ? zoneLive : cityWeatherStamps()), ...feedReadStamps(feedRows)],
+    // Обе погоды стоят в данных хода; чья попала в ответ, видно по цифрам.
+    live: [...zoneLive, ...cityWeatherStamps(tourContext), ...feedReadStamps(feedRows)],
   };
 }
 

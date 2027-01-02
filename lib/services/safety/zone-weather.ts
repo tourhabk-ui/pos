@@ -222,6 +222,10 @@ export async function zoneWeatherLive(query: string): Promise<import('@/lib/kuzm
     source: 'Open-Meteo',
     verb: 'received',
     at,
+    values: {
+      tempC: rows.flatMap((r) => (r ? [r.tempC, r.feelsC] : [])),
+      windKmh: rows.flatMap((r) => (r ? [r.windKmh, ...(r.gustKmh === null ? [] : [r.gustKmh])] : [])),
+    },
   }];
 }
 

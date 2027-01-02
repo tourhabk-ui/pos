@@ -1440,7 +1440,7 @@ async function platformClosedLines(tourId: number | string, from: string, to: st
  */
 async function emptyWindowAnswer(
   tour: ResolvedTour, from: string, to: string, today: string, people: number | null,
-  cache: ReturnType<typeof createPlannerCache>, keepsSchedule: true, seen: AvailabilityCheck,
+  cache: ReturnType<typeof createPlannerCache>, keepsSchedule: true,
 ): Promise<string[]> {
   const horizon = yearAhead(today);
   const afterFrom = addDays(to, 1);
@@ -1453,7 +1453,6 @@ async function emptyWindowAnswer(
   const after = afterFrom <= horizon
     ? await firstFreeSlot(tour.id, afterFrom, horizon, people, 'после окна', cache)
     : null;
-  if (before?.state === 'failed' || after?.state === 'failed') seen.outcome = 'failed';
   const forGroup = people !== null ? ` на ${people} чел.` : '';
   // Группу, которую гейт заявки берёт запросом и без мест на дате (тур без
   // предела группы, группа сверх потолка тура), «другим туром» не отсылаем:
@@ -1499,7 +1498,7 @@ async function emptyWindowAnswer(
  */
 async function shortGroupLines(
   tour: ResolvedTour, slots: Array<{ date: string; remaining: number; vedarSeats?: boolean }>, people: number,
-  to: string, today: string, cache: ReturnType<typeof createPlannerCache>, seen: AvailabilityCheck,
+  to: string, today: string, cache: ReturnType<typeof createPlannerCache>,
 ): Promise<string[]> {
   // Дату узнают по словам строки, а не по «свободно N»: на дате с пометкой
   // (число мест назвал Ведар) числа в строке нет.
@@ -1520,7 +1519,6 @@ async function shortGroupLines(
   if (after.state === 'none') {
     return [`${head} До ${dayIn(horizon, today)} даты, где хватит мест на ${people} чел., нет — предложи разделить группу или другой тур.`];
   }
-  seen.outcome = 'failed';
   return [`${head} Ближайшую дату, где хватит мест на ${people} чел., после этого окна проверить не смог — не говори, что её нет.`];
 }
 
@@ -1546,7 +1544,10 @@ export function invalidDateFromText(raw: string): string {
 export type AvailabilityOutcome = 'checked' | 'failed' | 'none';
 export interface AvailabilityCheck { outcome: AvailabilityOutcome }
 
-/** seen — куда записать исход; тому, кому нужен только текст, он не нужен. */
+/**
+ * seen — куда записать исход; тому, кому нужен только текст, он не нужен.
+ * Исход — об окне, которое просили: не вышло заглянуть за него — это говорит текст.
+ */
 export async function getTourAvailabilityForKuzmich(
   args: AvailabilityArgs, seen: AvailabilityCheck = { outcome: 'none' },
 ): Promise<string> {
@@ -1663,7 +1664,7 @@ async function availabilityForTour(
       }
       // Отказ поиска за окном — свой третий исход внутри emptyWindowAnswer,
       // а не внешний «Занятость временно недоступна»: окно-то прочитано.
-      const body = await emptyWindowAnswer(tour, from, to, today, people, cache, keeps, seen);
+      const body = await emptyWindowAnswer(tour, from, to, today, people, cache, keeps);
       return [...notes, ...body, ...await platformClosedLines(tour.id, from, to, today)].join('\n');
     }
     const SHOWN = 12;
@@ -1708,7 +1709,7 @@ async function availabilityForTour(
       : [];
     const groupLines = people !== null
       ? [
-        ...(shown.some(refused) ? await shortGroupLines(tour, slots, people, to, today, cache, seen) : []),
+        ...(shown.some(refused) ? await shortGroupLines(tour, slots, people, to, today, cache) : []),
         ...(shown.some(viaRequest) ? [groupRequestLine(people)] : []),
       ]
       : [];

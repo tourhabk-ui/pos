@@ -126,7 +126,10 @@ describe('get_tour_availability: группа больше свободных м
 
     calendarTour();
     availability.mockResolvedValueOnce([{ date: '2027-01-15', remaining: 2 }]).mockRejectedValueOnce(Object.assign(new Error('x'), { code: '57014' }));
-    expect((await checkTourAvailability(ask)).outcome).toBe('failed');
+    const beyond = await checkTourAvailability(ask);
+    // Дата, о которой спросили, прочитана; не вышло заглянуть дальше — это говорит сам ответ.
+    expect(beyond.text).toContain('после этого окна проверить не смог');
+    expect(beyond.outcome).toBe('checked');
 
     expect((await checkTourAvailability({ tour: ' ' })).outcome).toBe('none');
   });

@@ -14,10 +14,20 @@ export type LiveKind = 'weather' | 'volcano' | 'warning' | 'closure' | 'flight' 
 /** Как подписано время: когда вышло, когда мы получили, когда проверили. */
 export type TimeVerb = 'published' | 'received' | 'checked';
 
+/** Источники словами. Другого имени в строке быть не может: по ним же узнаётся «Проверить не удалось». */
+export const LIVE_SOURCES = [
+  'KVERT', 'Open-Meteo', 'wttr.in', 'Камчатский УГМС', 'МЧС', 'Росгидромет', 'Минтур', 'табло Елизово', 'Ведар',
+] as const;
+export type LiveSource = (typeof LIVE_SOURCES)[number];
+
+/** Цифры заранее загруженной погоды: по ним видно, что ответ взял именно её. */
+export interface WeatherValues { tempC: readonly number[]; windKmh: readonly number[] }
+
 export interface LiveStamp {
   kind: LiveKind;
-  /** Имя источника словами: KVERT, Open-Meteo, МЧС, Ведар. */
-  source: string;
+  source: LiveSource;
+  /** Только у заранее загруженной погоды. */
+  values?: WeatherValues;
   verb: TimeVerb;
   /** Момент ISO. null — время неизвестно, так и пишем. */
   at: string | null;
@@ -74,14 +84,46 @@ const VERB_RU: Record<TimeVerb, string> = {
 
 /**
  * Заранее загруженное попадает в строку, только если ответ им пользуется:
- * назвал цифры погоды, предупреждение или закрытие троп. Слово в вопросе
+ * назвал её цифры, предупреждение или закрытие троп. Слово в вопросе
  * («какой снег в марте?») источником ответ не делает.
  */
 const PRELOAD_USED: Partial<Record<LiveKind, RegExp>> = {
-  weather: /\d\s*(?:°|градус|м\/с|км\/ч)/iu,
   warning: /предупрежден\p{L}*|лавинн\p{L}*\s+опасн|штормов\p{L}*\s+ветер/iu,
   closure: /(?:маршрут|парк|троп|посещени)\p{L}*[^.\n]{0,60}(?:закрыт|приостановлен)|(?:закрыт|приостановлен)\p{L}*[^.\n]{0,60}(?:маршрут|парк|троп|посещени)/iu,
 };
+
+/** Погода не прочитана — цифр нет: о ней говорим, только если о погоде говорит ответ. */
+const WEATHER_TALK = /погод|температур|прогноз|weather|天气/iu;
+const WEATHER_WORDS = /погод|температур|мороз|тепл|холод|ощуща|снег|снеж|дожд|ясно|облач|пасмур|вет(?:ер|р)|порыв|weather|wind|snow|rain|天气/iu;
+const WIND_WORDS = /вет(?:ер|р)|порыв|wind|gust|风/iu;
+
+/**
+ * Ответ назвал цифры ЭТОЙ погоды — «+5C», «−4 °C», «минус 4», «ветер 12 км/ч».
+ * Вода источника в 40 градусов и предел скорости погодой не становятся.
+ */
+function usesWeather(answer: string, values: WeatherValues): boolean {
+  const temps = /(^|[^\p{L}\d.,])(?:([+−–-])|(плюс|минус)\s+)?(\d+(?:[.,]\d+)?)(\s*(?:°|градус|[CС](?!\p{L})))?/giu;
+  for (const m of answer.matchAll(temps)) {
+    const value = Math.round(Number(m[4].replace(',', '.')));
+    const sign = m[2] === '+' || /^плюс$/i.test(m[3] ?? '') ? 1 : m[2] || m[3] ? -1 : 0;
+    // Без единицы измерения годится только число со знаком, и не начало телефона «+7 (914)…».
+    const rest = answer.slice((m.index ?? 0) + m[0].length);
+    if (!m[5] && (sign === 0 || /^[\s(]*[\d%₽]/.test(rest) || !WEATHER_WORDS.test(answer))) continue;
+    if (values.tempC.some((t) => Math.abs(t) === value && (sign === 0 || t === 0 || Math.sign(t) === sign))) return true;
+  }
+  if (!WIND_WORDS.test(answer)) return false;
+  for (const m of answer.matchAll(/(\d+(?:[.,]\d+)?)\s*(км\/ч|м\/с|km\/h|m\/s)/giu)) {
+    const value = Number(m[1].replace(',', '.'));
+    const kmh = /^к|^k/i.test(m[2]);
+    if (values.windKmh.some((w) => (kmh ? Math.round(value) === w : Math.abs(value - w / 3.6) < 1))) return true;
+  }
+  return false;
+}
+
+function usedByAnswer(stamp: LiveStamp, answer: string): boolean {
+  if (stamp.kind !== 'weather') return PRELOAD_USED[stamp.kind]?.test(answer) ?? false;
+  return stamp.values ? usesWeather(answer, stamp.values) : WEATHER_TALK.test(answer);
+}
 
 function part(parts: Intl.DateTimeFormatPart[], type: Intl.DateTimeFormatPartTypes): string {
   return parts.find((p) => p.type === type)?.value ?? '';
@@ -150,8 +192,16 @@ export function formatLiveSourceLine(stamps: readonly LiveStamp[], now: Date = n
   return parts.join('\n');
 }
 
-/** Наш хвост узнаётся по времени или его отсутствию: «Источник: сайт заповедника» — слова ответа, их не трогаем. */
-const FOOTER_RE = /^(?:Источник:.*(?:получено|проверено|опубликовано|время данных неизвестно|данные сохранённые)|Проверить не удалось:)/;
+/**
+ * Наш хвост узнаётся по времени или его отсутствию: «Источник: сайт заповедника» —
+ * слова ответа, их не трогаем. Отказ — по именам наших источников: «Проверить
+ * не удалось: расписание оператора» человек обязан прочитать.
+ */
+const SOURCE_NAME = `(?:${LIVE_SOURCES.map((s) => s.replace('.', '\\.')).join('|')})`;
+const FOOTER_RE = new RegExp(
+  '^(?:Источник:.*(?:получено|проверено|опубликовано|время данных неизвестно|данные сохранённые)'
+  + `|Проверить не удалось:[*_\\s]*${SOURCE_NAME}(?:[;,]\\s*${SOURCE_NAME})*[*_.\\s]*$)`,
+);
 
 /** Та же строка из-под руки модели: с маркером списка, жирным, в середине ответа. */
 const MODEL_MARK_RE = /^[\s>*_•·–—-]+/;
@@ -206,8 +256,11 @@ export function usedLiveStamps(opts: {
   nonTravel?: boolean;
 }): LiveStamp[] {
   if (opts.nonTravel) return [];
-  const asked = new Set(opts.toolStamps.map((s) => s.kind));
-  const pre = (opts.preloaded ?? []).filter((s) => !asked.has(s.kind) && (PRELOAD_USED[s.kind]?.test(opts.answer) ?? false));
+  // Погоду, прочитанную инструментом, загруженная не повторяет. У лент — по
+  // источнику: предупреждение Росгидромета из прогноза не отменяет сводку МЧС.
+  const asked = (s: LiveStamp): boolean => opts.toolStamps.some((t) =>
+    t.source === s.source || (s.kind === 'weather' && t.kind === 'weather' && !t.unavailable));
+  const pre = (opts.preloaded ?? []).filter((s) => !asked(s) && usedByAnswer(s, opts.answer));
   return [...opts.toolStamps, ...pre];
 }
 

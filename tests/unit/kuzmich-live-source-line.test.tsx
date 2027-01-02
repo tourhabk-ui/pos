@@ -132,7 +132,7 @@ describe('чужого не трогаем', () => {
 
 describe('когда строку не ставить', () => {
   const warning = stamp({ kind: 'warning', source: 'МЧС' });
-  const weather = stamp({ kind: 'weather', source: 'Open-Meteo' });
+  const weather = stamp({ kind: 'weather', source: 'Open-Meteo', values: { tempC: [-4, -9], windKmh: [22] } });
   const used = (answer: string, toolStamps: LiveStamp[] = []) => usedLiveStamps({ answer, toolStamps, preloaded: [weather, warning] });
 
   it('приветствие и ответ без живых данных — пусто', () => {
@@ -145,6 +145,34 @@ describe('когда строку не ставить', () => {
   it('заранее загруженное — только когда ответ им пользуется', () => {
     expect(used('Сейчас −4°C, ветер 6 м/с.')).toEqual([weather]);
     expect(used('Действует предупреждение о метели.')).toEqual([warning]);
+  });
+
+  it.each([
+    'Сейчас в городе -4C, ощущается как -9C.', 'Там −4, идёт снег.', 'Минус 4 градуса.', 'Там минус 4, мороз.',
+    'Сейчас 4 градуса мороза.', 'Ветер 22 км/ч.', 'Ветер около 6 м/с.', 'It is -4°C now.',
+  ])('цифры загруженной погоды в любой записи: «%s»', (answer) => {
+    expect(used(answer)).toEqual([weather]);
+  });
+
+  it.each([
+    'Вода в источнике около 40 градусов.', 'Вода нагревается до 90°C.', 'На трассе предел 90 км/ч.', 'Снегоход идёт 22 км/ч.',
+    'Летом здесь +4°C по ночам.', 'Берите еду на 2-4 дня, будет снег.', 'Звоните +9 (000) 000, погода ясная.', '- 4 тура по снегу',
+  ])('чужие градусы и числа погодой не становятся: «%s»', (answer) => {
+    expect(used(answer)).toEqual([]);
+  });
+
+  it('погода не прочиталась — говорим об этом, только когда ответ о погоде', () => {
+    const dead = stamp({ kind: 'weather', source: 'Open-Meteo', at: null, unavailable: true });
+    const line = (answer: string) => usedLiveStamps({ answer, toolStamps: [], preloaded: [dead] });
+    expect(line('Погоду там проверить не смог.')).toEqual([dead]);
+    expect(line('Тропа начинается от кордона.')).toEqual([]);
+  });
+
+  it('предупреждение Росгидромета из прогноза не отменяет сводку МЧС', () => {
+    const tool = stamp({ kind: 'warning', source: 'Росгидромет' });
+    const twice = stamp({ kind: 'warning', source: 'Росгидромет', at: YESTERDAY });
+    expect(usedLiveStamps({ answer: 'Действует предупреждение о метели.', toolStamps: [tool], preloaded: [twice, warning] }))
+      .toEqual([tool, warning]);
   });
 
   it('о том же ответил инструмент — заранее загруженное не добавляется', () => {
@@ -250,6 +278,22 @@ describe('строка источника, которую написала мо�
     expect(out.text).toContain('Что ещё подсказать?');
   });
 
+  it('отказ, написанный моделью от имени нашего источника, снимается', () => {
+    const out = finishKuzmichAnswer({
+      surface: 'web', answer: 'Тропа сухая.\n\n**Проверить не удалось:** KVERT; МЧС.\n\nЧто ещё подсказать?', question: 'Как пройти маршрут на Авачинский?',
+      toolRuns: [], context: '', now: NOW, sos: false,
+    });
+    expect(out.text).not.toContain('Проверить не удалось');
+  });
+
+  it.each(['Проверить не удалось: расписание оператора, позвоните ему.', 'Проверить не удалось: телефон гида.'])('«%s» — слова ответа, остаются', (said) => {
+    const out = finishKuzmichAnswer({
+      surface: 'web', answer: `Тур есть.\n${said}`, question: 'Есть ли тур на Авачинский?',
+      toolRuns: [], context: '', now: NOW, sos: false,
+    });
+    expect(out.text).toContain(said);
+  });
+
   it('слова ответа об источнике без отметки времени остаются', () => {
     const out = finishKuzmichAnswer({
       surface: 'web', answer: 'Источник: сайт заповедника.\nИсточник горячий, вода 40 градусов.', question: 'Расскажи про источники',
@@ -278,7 +322,7 @@ describe('каналы и запасной ответ', () => {
       question: 'Какая погода на Мутновском?',
       toolRuns: null,
       context: '',
-      preloadedLive: [weather],
+      preloadedLive: [{ ...weather, values: { tempC: [-12], windKmh: [20] } }],
       now: NOW,
       sos: false,
     });

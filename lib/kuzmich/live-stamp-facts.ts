@@ -4,7 +4,7 @@
  * Сети здесь нет: инструмент передаёт то, что сам прочитал. Время неизвестно —
  * так и записано, а не подменено «сейчас».
  */
-import type { LiveStamp } from '@/lib/kuzmich/live-source-line';
+import type { LiveSource, LiveStamp } from '@/lib/kuzmich/live-source-line';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import type { AvailabilityOutcome } from '@/lib/kuzmich/tour-availability-tool';
 import { KVERT_POLL_STALE_MS, loadVolcanoInput, type VolcanoInput } from '@/lib/kuzmich/volcano-tool';
@@ -19,7 +19,7 @@ const READ_OK = new Set(['ok', 'empty']);
  * «Данные сохранённые» — только когда источник не ответил и отдан прошлый
  * ответ. Обычная память прогноза на три часа названа временем получения.
  */
-export function weatherStamp(opts: { source: string; at: string | null; failed?: boolean; saved?: boolean }): LiveStamp {
+export function weatherStamp(opts: { source: LiveSource; at: string | null; failed?: boolean; saved?: boolean }): LiveStamp {
   if (opts.failed) return { kind: 'weather', source: opts.source, verb: 'received', at: null, unavailable: true };
   return { kind: 'weather', source: opts.source, verb: 'received', at: opts.at, ...(opts.saved ? { saved: true } : {}) };
 }
@@ -57,7 +57,7 @@ export function flightLiveStamps(board: PkcBoard, now: Date = new Date()): LiveS
   }];
 }
 
-const FEED_AUTHOR: ReadonlyArray<{ name: string; keys: readonly string[]; kind: LiveStamp['kind'] }> = [
+const FEED_AUTHOR: ReadonlyArray<{ name: LiveSource; keys: readonly string[]; kind: LiveStamp['kind'] }> = [
   { name: 'МЧС', keys: ['mchs_rss', 'vk_mchs'], kind: 'warning' },
   { name: 'Росгидромет', keys: ['meteoalert'], kind: 'warning' },
   { name: 'Минтур', keys: ['visitkamchatka'], kind: 'closure' },
