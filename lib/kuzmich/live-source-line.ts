@@ -94,28 +94,47 @@ const PRELOAD_USED: Partial<Record<LiveKind, RegExp>> = {
 
 /** Погода не прочитана — цифр нет: о ней говорим, только если о погоде говорит ответ. */
 const WEATHER_TALK = /погод|температур|прогноз|weather|天气/iu;
-const WEATHER_WORDS = /погод|температур|мороз|тепл|холод|ощуща|снег|снеж|дожд|ясно|облач|пасмур|вет(?:ер|р)|порыв|weather|wind|snow|rain|天气/iu;
+const AIR_WORDS = /погод|воздух|мороз|ощуща|снег|снеж|дожд|ясно|облач|пасмур|вет(?:ер|р)|порыв|weather|\bair\b|wind|snow|rain|天气/iu;
+/** Градусы не воздуха: вода, источник, спальник. */
+const NOT_AIR_WORDS = /(?:^|[^\p{L}])(?:вод[аыеуо]|источник|купальн|бассейн|ванн|термальн|мор[еяю]|океан|спальник|комфорт)|\b(?:water|spring|pool|sea)/iu;
 const WIND_WORDS = /вет(?:ер|р)|порыв|wind|gust|风/iu;
+
+const NUM = String.raw`\d+(?:[.,]\d+)?`;
+const DEGREES = String.raw`\s*(?:°|градус|[CС](?!\p{L}))`;
+/** Знак, число, единица — своя или второй границы диапазона: «4–6 °C», «от −4 до −6 градусов». */
+const TEMPERATURE_RE = new RegExp(
+  String.raw`(^|[^\p{L}\d.,])(?:([+−–-])|(плюс|минус)\s+)?(${NUM})`
+  + String.raw`(?=(${DEGREES}|\s*(?:[–—…-]|\.{2,3}|до)\s*[+−–-]?${NUM}${DEGREES})?)`, 'giu');
+/** После числа со знаком без единицы: телефон, скидка, метры, дни — не температура. */
+const NOT_DEGREES_RE = /^[\s(]*(?:\d|%|₽|\$|(?:м|км|см|мм|кг|г|л|ч|час\p{L}*|мин\p{L}*|дн\p{L}*|ден\p{L}*|тур\p{L}*|чел\p{L}*|руб\p{L}*|балл\p{L}*)(?!\p{L}))/iu;
 
 /**
  * Ответ назвал цифры ЭТОЙ погоды — «+5C», «−4 °C», «минус 4», «ветер 12 км/ч».
- * Вода источника в 40 градусов и предел скорости погодой не становятся.
+ * Судится каждая фраза: вода источника, предел скорости и телефон погодой не
+ * становятся, даже если число совпало.
  */
 function usesWeather(answer: string, values: WeatherValues): boolean {
-  const temps = /(^|[^\p{L}\d.,])(?:([+−–-])|(плюс|минус)\s+)?(\d+(?:[.,]\d+)?)(\s*(?:°|градус|[CС](?!\p{L})))?/giu;
-  for (const m of answer.matchAll(temps)) {
+  return answer.split(/[.!?;](?=\s|$)|\n/u).some((phrase) =>
+    namesTemperature(phrase, values.tempC) || namesWind(phrase, values.windKmh));
+}
+
+function namesTemperature(phrase: string, tempC: readonly number[]): boolean {
+  if (NOT_AIR_WORDS.test(phrase) && !AIR_WORDS.test(phrase)) return false;
+  for (const m of phrase.matchAll(TEMPERATURE_RE)) {
     const value = Math.round(Number(m[4].replace(',', '.')));
     const sign = m[2] === '+' || /^плюс$/i.test(m[3] ?? '') ? 1 : m[2] || m[3] ? -1 : 0;
-    // Без единицы измерения годится только число со знаком, и не начало телефона «+7 (914)…».
-    const rest = answer.slice((m.index ?? 0) + m[0].length);
-    if (!m[5] && (sign === 0 || /^[\s(]*[\d%₽]/.test(rest) || !WEATHER_WORDS.test(answer))) continue;
-    if (values.tempC.some((t) => Math.abs(t) === value && (sign === 0 || t === 0 || Math.sign(t) === sign))) return true;
+    if (!m[5] && (sign === 0 || NOT_DEGREES_RE.test(phrase.slice((m.index ?? 0) + m[0].length)))) continue;
+    if (tempC.some((t) => Math.abs(t) === value && (sign === 0 || t === 0 || Math.sign(t) === sign))) return true;
   }
-  if (!WIND_WORDS.test(answer)) return false;
-  for (const m of answer.matchAll(/(\d+(?:[.,]\d+)?)\s*(км\/ч|м\/с|km\/h|m\/s)/giu)) {
+  return false;
+}
+
+function namesWind(phrase: string, windKmh: readonly number[]): boolean {
+  if (!WIND_WORDS.test(phrase)) return false;
+  for (const m of phrase.matchAll(/(\d+(?:[.,]\d+)?)\s*(км\/ч|м\/с|km\/h|m\/s)/giu)) {
     const value = Number(m[1].replace(',', '.'));
     const kmh = /^к|^k/i.test(m[2]);
-    if (values.windKmh.some((w) => (kmh ? Math.round(value) === w : Math.abs(value - w / 3.6) < 1))) return true;
+    if (windKmh.some((w) => (kmh ? Math.round(value) === w : Math.abs(value - w / 3.6) < 1))) return true;
   }
   return false;
 }
@@ -258,8 +277,9 @@ export function usedLiveStamps(opts: {
   if (opts.nonTravel) return [];
   // Погоду, прочитанную инструментом, загруженная не повторяет. У лент — по
   // источнику: предупреждение Росгидромета из прогноза не отменяет сводку МЧС.
-  const asked = (s: LiveStamp): boolean => opts.toolStamps.some((t) =>
-    t.source === s.source || (s.kind === 'weather' && t.kind === 'weather' && !t.unavailable));
+  // Отказ инструмента загруженного не прячет: в ответ могло пойти именно оно.
+  const asked = (s: LiveStamp): boolean => opts.toolStamps.some((t) => !t.unavailable
+    && (t.source === s.source || (s.kind === 'weather' && t.kind === 'weather')));
   const pre = (opts.preloaded ?? []).filter((s) => !asked(s) && usedByAnswer(s, opts.answer));
   return [...opts.toolStamps, ...pre];
 }
