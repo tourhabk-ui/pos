@@ -10,6 +10,7 @@ import React from 'react';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup, act, fireEvent, waitFor } from '@testing-library/react';
 import { buildMapAddressSearch, mapAddressFromSearch, mapSharePath } from '@/lib/map/map-address';
+import { OVERVIEW_MIN_ZOOM } from '@/lib/map/pack-source';
 import type { MapFocus } from '@/lib/map/map-target';
 
 const seen = vi.hoisted(() => ({
@@ -212,6 +213,17 @@ describe('адрес карты', () => {
     expect(last?.center).toEqual([53.1, 158.65]);
     expect(last?.zoom).toBe(11);
     expect(screen.getByTestId('mobile-places-sheet').getAttribute('data-size')).toBe('half');
+  });
+
+  it('без параметров карта открывается обзором края', async () => {
+    await open({});
+    await waitFor(() => expect(seen.leaflet.length).toBeGreaterThan(0));
+    const first = seen.leaflet[0];
+    expect(first.zoom).toBe(OVERVIEW_MIN_ZOOM + 1);
+    expect(first.center[0]).toBeGreaterThan(55);
+    expect(first.center[0]).toBeLessThan(57);
+    expect(first.center[1]).toBeGreaterThan(158.5);
+    expect(first.center[1]).toBeLessThan(161);
   });
 
   it('пока карту не двигали, области в адресе нет; сдвинули — есть, не точнее ста метров', async () => {
