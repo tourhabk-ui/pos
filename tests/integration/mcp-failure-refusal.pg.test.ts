@@ -389,8 +389,8 @@ withPg('заметки Кузьмича — только с источником
 
     // Высота горы — из профиля места: по ней считается погода у вершины (#5114).
     const peak = (await pool.query<{ ark_id: string }>(
-      `INSERT INTO places (name, lat, lng, location_type, is_visible, ark_id)
-       VALUES ('Пробная Вершина Погоды', 53.3, 158.8, 'volcano', TRUE, gen_random_uuid()) RETURNING ark_id::text AS ark_id`)).rows[0].ark_id;
+      `INSERT INTO places (id, name, lat, lng, location_type, is_visible, ark_id)
+       VALUES (gen_random_uuid()::text, 'Пробная Вершина Погоды', 53.3, 158.8, 'volcano', TRUE, gen_random_uuid()) RETURNING ark_id::text AS ark_id`)).rows[0].ark_id;
     expect(await resolvePlaceCoords('Пробная Вершина Погоды')).toMatchObject({ locationType: 'volcano', altitudeM: null });
     await pool.query(`INSERT INTO location_safety_profile (agent_route_id, altitude_m) VALUES ($1::uuid, 2741)`, [peak]);
     expect(await resolvePlaceCoords('Пробная Вершина Погоды')).toMatchObject({ locationType: 'volcano', altitudeM: 2741 });
