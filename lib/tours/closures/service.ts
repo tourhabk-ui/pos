@@ -276,13 +276,18 @@ export interface Closure {
   appliedTours: string[];
 }
 
+/**
+ * Одно закрытие может держать туры двух карточек одного человека. Дни и туры
+ * читаются только по своим карточкам ($1): чужая часть правила не видна и не снимается.
+ */
+const OWN_DAYS = `FROM tour_closure_days cd JOIN operator_tours own ON own.id = cd.tour_id AND own.operator_id = ANY($1::uuid[])`;
 const CLOSURE_COLUMNS = `
   c.id::text AS id, c.partner_id::text AS partner_id, c.status, c.scope, c.tour_ids::text[] AS tour_ids, c.mode,
   to_char(c.date_from, 'YYYY-MM-DD') AS date_from, to_char(c.date_to, 'YYYY-MM-DD') AS date_to, c.weekdays::int[] AS weekdays, c.reason, c.seen,
-  ARRAY(SELECT DISTINCT cd.tour_id::text FROM tour_closure_days cd WHERE cd.closure_id = c.id AND cd.released_at IS NULL ORDER BY 1) AS active_tours,
-  ARRAY(SELECT DISTINCT to_char(cd.date, 'YYYY-MM-DD') FROM tour_closure_days cd WHERE cd.closure_id = c.id AND cd.released_at IS NULL ORDER BY 1) AS active,
-  ARRAY(SELECT DISTINCT to_char(cd.date, 'YYYY-MM-DD') FROM tour_closure_days cd WHERE cd.closure_id = c.id ORDER BY 1) AS dates,
-  ARRAY(SELECT DISTINCT cd.tour_id::text FROM tour_closure_days cd WHERE cd.closure_id = c.id ORDER BY 1) AS applied_tours`;
+  ARRAY(SELECT DISTINCT cd.tour_id::text ${OWN_DAYS} WHERE cd.closure_id = c.id AND cd.released_at IS NULL ORDER BY 1) AS active_tours,
+  ARRAY(SELECT DISTINCT to_char(cd.date, 'YYYY-MM-DD') ${OWN_DAYS} WHERE cd.closure_id = c.id AND cd.released_at IS NULL ORDER BY 1) AS active,
+  ARRAY(SELECT DISTINCT to_char(cd.date, 'YYYY-MM-DD') ${OWN_DAYS} WHERE cd.closure_id = c.id ORDER BY 1) AS dates,
+  ARRAY(SELECT DISTINCT cd.tour_id::text ${OWN_DAYS} WHERE cd.closure_id = c.id ORDER BY 1) AS applied_tours`;
 
 interface ClosureRow extends Record<string, unknown> {
   id: string; partner_id: string; status: Closure['status']; scope: Closure['scope']; tour_ids: string[]; mode: ClosureMode; date_from: string | null;
@@ -299,8 +304,10 @@ export const specOf = (c: Closure): ClosureSpec => ({
 /** null — закрытия нет или оно чужое. */
 export async function loadClosure(actor: Pick<ClosureActor, 'partnerIds'>, id: string, exec: Db = db, lock = false): Promise<Closure | null> {
   const { rows: [r] } = await exec.query<ClosureRow>(
-    `SELECT ${CLOSURE_COLUMNS} FROM tour_closures c WHERE c.id = $1::uuid AND c.partner_id = ANY($2::uuid[])${lock ? ' FOR UPDATE OF c' : ''}`,
-    [id, [...actor.partnerIds]],
+    `SELECT ${CLOSURE_COLUMNS} FROM tour_closures c
+      WHERE c.id = $2::uuid AND (c.partner_id = ANY($1::uuid[]) OR (c.status = 'applied' AND EXISTS (SELECT 1 ${OWN_DAYS} WHERE cd.closure_id = c.id)))
+      ${lock ? 'FOR UPDATE OF c' : ''}`,
+    [[...actor.partnerIds], id],
   );
   return r ? toClosure(r) : null;
 }
@@ -309,8 +316,8 @@ export async function loadClosure(actor: Pick<ClosureActor, 'partnerIds'>, id: s
 export async function listClosures(partnerIds: readonly string[], from: string, to: string, exec: Db = db): Promise<Closure[]> {
   const { rows } = await exec.query<ClosureRow>(
     `SELECT ${CLOSURE_COLUMNS} FROM tour_closures c
-      WHERE c.partner_id = ANY($1::uuid[]) AND c.status = 'applied' AND c.date_to >= $2::date AND c.date_from <= $3::date
-        AND EXISTS (SELECT 1 FROM tour_closure_days cd WHERE cd.closure_id = c.id AND cd.released_at IS NULL AND cd.date BETWEEN $2::date AND $3::date)
+      WHERE c.status = 'applied' AND c.date_to >= $2::date AND c.date_from <= $3::date
+        AND c.id IN (SELECT cd.closure_id ${OWN_DAYS} WHERE cd.released_at IS NULL AND cd.date BETWEEN $2::date AND $3::date)
       ORDER BY c.date_from, c.created_at LIMIT 60`,
     [[...partnerIds], from, to],
   );
@@ -321,7 +328,7 @@ export async function listClosures(partnerIds: readonly string[], from: string, 
 
 const RELEASE_SQL = `
   UPDATE tour_closure_days SET released_at = NOW()
-   WHERE closure_id = $1::uuid AND released_at IS NULL AND ($2::date IS NULL OR date = $2::date)
+   WHERE closure_id = $1::uuid AND released_at IS NULL AND ($2::date IS NULL OR date = $2::date) AND tour_id = ANY($3::bigint[])
   RETURNING tour_id::text AS tour_id, to_char(date, 'YYYY-MM-DD') AS date, wrote`;
 
 /**
@@ -396,7 +403,7 @@ export async function reopenClosure(actor: ClosureActor, id: string, date: strin
     const c = await loadClosure(actor, id, tx, true);
     if (!c || c.status !== 'applied') return { outcome: 'not_found' };
     await tx.query('SELECT id FROM operator_tours WHERE id = ANY($1::bigint[]) ORDER BY id FOR UPDATE', [c.appliedTours]);
-    const { rows: released } = await tx.query<TourDay & { wrote: boolean }>(RELEASE_SQL, [c.id, date]);
+    const { rows: released } = await tx.query<TourDay & { wrote: boolean }>(RELEASE_SQL, [c.id, date, c.appliedTours]);
     await openUncovered(tx, released.filter((r) => r.wrote), reasonLabel(c.reason!), actor.via);
     await tx.query(
       `UPDATE tour_closures SET reopened_at = NOW(), updated_at = NOW()

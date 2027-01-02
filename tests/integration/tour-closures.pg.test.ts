@@ -196,6 +196,23 @@ withPg('календарь занятости: закрыть, увидеть з
     expect(await closed(tour)).toEqual([day(10), day(11), day(12)]);
   });
 
+  it('одно закрытие на две карточки одного человека: каждый владелец видит и снимает только свои туры', async () => {
+    const other = await newTour(stranger, 'Вторая карточка');
+    const s = await svc();
+    const r = await s.applyClosure({ partnerIds: [partner, stranger], userId: null, via: 'miniapp' }, { id: randomUUID(), spec: spec({ mode: 'day', from: day(10), to: day(10) }), reason: 'not_working', seen: 'none' }, TODAY);
+    if (r.outcome !== 'closed') throw new Error(r.outcome);
+    for (const [p, tours] of [[partner, [tour, second]], [stranger, [other]]] as const) {
+      const [c] = await s.listClosures([p], day(0), day(30));
+      expect(new Set(c?.activeTours)).toEqual(new Set(tours));
+    }
+    expect((await s.reopenClosure(actor(partner), r.id)).outcome).toBe('opened');
+    expect([await closed(tour), await closed(other)]).toEqual([[], [day(10)]]);
+    expect(await s.listClosures([partner], day(0), day(30))).toEqual([]);
+    expect((await s.reopenClosure(actor(stranger), r.id)).outcome).toBe('opened');
+    expect(await closed(other)).toEqual([]);
+    expect((await s.reopenClosure(actor(await mkPartner('Третий')), r.id)).outcome).toBe('not_found');
+  });
+
   it('дату, закрытую Ведаром, правило не берёт и не открывает', async () => {
     await slot(tour, day(11), { cancelled: true, reason: 'решение Ведара', by: 'platform' });
     const r = await mustClose(spec({ tours: [tour] }));
