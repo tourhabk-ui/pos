@@ -257,7 +257,7 @@ describe('предупреждения 01.01.2027 (#5106, #5108)', () => {
     // Копия без записанной важности стоит последней, а судится строже первой и
     // вытесняет её: экстренный заголовок переходит к ней.
     const swapped = await signals([
-      { ...row(AV3, 'avalanche', 1), external_id: 'mchs/tb2' },
+      { ...row(AV3, 'avalanche', 0), external_id: 'mchs/tb2' },
       { ...row(AV2, 'avalanche'), severity: null, external_id: 'max_mchs/2027-01-01/te5' },
     ]);
     expect(swapped.alerts?.map((a) => [a.title, a.emergency])).toEqual([[AV2, AV3]]);
