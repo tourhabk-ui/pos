@@ -127,6 +127,9 @@ withPg('источники и польза', () => {
     expect(weeks[0].week_start).toBe(start);
     expect(weeks[0].people).toBe(4);
     expect(weeks[1].people).toBe(0);
+    // Самая старая из окна — в первой же порции: её журнал уберут раньше.
+    const monday = Date.parse(`${start}T00:00:00Z`);
+    expect(weeks.map((w) => (monday - Date.parse(`${w.week_start}T00:00:00Z`)) / 604_800_000)).toEqual([0, 8, 9, 10]);
     const marked = start >= n.MARKS_FROM_WEEK;
     expect(weeks[0].useful).toBe(marked ? 3 : null);
     expect(weeks[0].back_1_7).toBe(marked ? 1 : null);

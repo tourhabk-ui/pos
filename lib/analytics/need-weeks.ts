@@ -16,16 +16,21 @@ import { kamchatkaDate, kamchatkaDayStart, shiftDate } from '@/lib/analytics/kam
 import { readReturning } from '@/lib/analytics/returning';
 import { readSourceQuality } from '@/lib/analytics/source-quality';
 import { SOURCE_GROUP_LABEL, type SourceGroup } from '@/lib/analytics/visit-sources';
-import { loadAgentClients, type AgentClientsReport } from '@/lib/mcp/agent-clients';
+import { AGENT_WINDOW_DAYS, loadAgentClients, type AgentClientsReport } from '@/lib/mcp/agent-clients';
 
 type Exec = Pick<typeof pool, 'query'>;
 
 /** Первая полная неделя с отметками возврата (#4945) и полезных действий (#4946). */
 export const MARKS_FROM_WEEK = '2027-01-04';
-/** Журналы целы 90 суток: 12 недель. */
-const WEEKS_BACK = 12;
+/**
+ * Журналы целы 90 суток. Начало 11-й недели назад — не старше 83 суток в любой
+ * день недели; у 12-й к воскресенью первый день уже почищен, и итог был бы занижен.
+ */
+const WEEKS_BACK = 11;
 /** Недель за один прогон: первый запуск досчитывает прошлое за три утра. */
 const WEEKS_PER_RUN = 4;
+/** Сколько недель в строке «Люди по неделям». */
+const TREND_WEEKS = 8;
 /** Меньше посещений — о доле вернувшихся из источника говорить рано. */
 export const MIN_SOURCE_VISITS = 10;
 
@@ -72,13 +77,15 @@ export const SAVE_WEEK_SQL = `
   VALUES ($1::date, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
   ON CONFLICT (week_start) DO NOTHING`;
 
-/** Досчитать закрытые недели, которых в итоге нет; новые — первыми. Число упавших. */
+/** Досчитать закрытые недели, которых в итоге нет; сначала последнюю, затем самые старые: их журналы уберут раньше. Число упавших. */
 export async function rollupNeedWeeks(now: Date, exec: Exec = pool): Promise<{ counted: number; failed: number }> {
   const current = weekStart(now);
   const { rows } = await exec.query<{ week: string }>(
     `SELECT to_char(week_start, 'YYYY-MM-DD') AS week FROM need_weeks WHERE week_start >= $1::date`, [shiftDate(current, -7 * WEEKS_BACK)]);
   const have = new Set(rows.map((r) => r.week));
-  const missing = Array.from({ length: WEEKS_BACK }, (_, i) => shiftDate(current, -7 * (i + 1))).filter((w) => !have.has(w));
+  const last = shiftDate(current, -7);
+  const older = Array.from({ length: WEEKS_BACK - 1 }, (_, i) => shiftDate(current, -7 * (WEEKS_BACK - i)));
+  const missing = [last, ...older].filter((w) => !have.has(w));
   const result = { counted: 0, failed: 0 };
   for (const start of missing.slice(0, WEEKS_PER_RUN)) {
     try {
@@ -95,7 +102,7 @@ export async function rollupNeedWeeks(now: Date, exec: Exec = pool): Promise<{ c
 }
 
 /** Закрытые недели, новые первыми. */
-export async function loadNeedWeeks(now: Date, limit = 8, exec: Exec = pool): Promise<NeedWeek[]> {
+export async function loadNeedWeeks(now: Date, limit = TREND_WEEKS, exec: Exec = pool): Promise<NeedWeek[]> {
   const { rows } = await exec.query<NeedWeek>(
     `SELECT to_char(week_start, 'YYYY-MM-DD') AS week_start, people, useful, visits, back_1_7, back_8_30, back_later, back_unknown, sources
        FROM need_weeks WHERE week_start < $1::date ORDER BY week_start DESC LIMIT $2`, [weekStart(now), limit]);
@@ -137,7 +144,12 @@ export function needLines(weeks: readonly NeedWeek[] | null, agents: AgentClient
   const prev = weeks[1]?.week_start === shiftDate(last, -7) ? weeks[1] : null;
   const back = returnedOf(w);
   const split = back ? `; через 1–7 дней ${w.back_1_7}, 8–30 — ${w.back_8_30}, позже — ${w.back_later}` : '';
-  const trend = weeks.length > 2 ? [`Люди по неделям: ${[...weeks].reverse().map((x) => x.people).join(' → ')}`] : [];
+  // Пропущенная неделя названа: без неё стрелка соединила бы несоседние.
+  const byWeek = new Map(weeks.map((x) => [x.week_start, x.people]));
+  const row = Array.from({ length: TREND_WEEKS }, (_, i) => byWeek.get(shiftDate(last, -7 * i)) ?? null);
+  while (row.length > 0 && row[row.length - 1] === null) row.pop();
+  const trend = row.length > 2 ? [`Люди по неделям: ${row.reverse().map((n) => n ?? NOT_COUNTED).join(' → ')}`] : [];
+  const partial = agents && agents.days_counted < AGENT_WINDOW_DAYS ? ` (посчитано суток: ${agents.days_counted}, числа неполные)` : '';
   const unknown = [
     ...(w.back_unknown ? [`у ${w.back_unknown} посещений отметки возврата не узнать`] : []),
     'возврат — нижняя оценка: другой телефон или очищенный браузер выглядит новым человеком',
@@ -149,8 +161,8 @@ export function needLines(weeks: readonly NeedWeek[] | null, agents: AgentClient
     `Вернулись в другой день: ${share(back, w.visits, prev && returnedOf(prev), prev?.visits ?? null)}${split}`,
     `Чаще возвращаются из: ${bestSource(w)}`,
     agents && agents.days_counted > 0
-      ? `ИИ-программы за 30 дней: ${agents.named}, вернулись ${agents.returned}; их ссылок открыли люди ${agents.bridge.links_opened} из ${agents.bridge.links}`
-      : `ИИ-программы за 30 дней: ${agents ? NOT_COUNTED : 'не прочитано'}`,
+      ? `ИИ-программы за ${AGENT_WINDOW_DAYS} дней${partial}: ${agents.named}, вернулись ${agents.returned}; их ссылок открыли люди ${agents.bridge.links_opened} из ${agents.bridge.links}`
+      : `ИИ-программы за ${AGENT_WINDOW_DAYS} дней: ${agents ? NOT_COUNTED : 'не прочитано'}`,
     ...trend,
     `Чего не знаем: ${unknown.join('; ')}.`,
   ];
