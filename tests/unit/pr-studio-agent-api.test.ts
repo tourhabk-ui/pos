@@ -135,7 +135,7 @@ describe('запись и список', () => {
     };
     expect(dateOf({})).toBe('2026-12-21');
     expect(dateOf({ date: '2026-12-25' })).toBe('2026-12-25');
-    expect(dateOf({ status: 'planned' })).toBeNull();
+    expect(dateOf({ status: '' })).toBeNull();
     expect(dateOf({ url: 'https://vk.com/wall-1_2' })).toBeNull();
   });
 
