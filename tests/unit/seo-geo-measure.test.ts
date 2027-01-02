@@ -3,7 +3,7 @@
  * (docs/agents/SEO_GEO_WORKSPACE.md §4.2–4.3). Вызовом функций, без базы.
  */
 import { describe, expect, it } from 'vitest';
-import { aiItems, aiMissTasks, lowCtrTasks, priorityPages, recheckTask, searchItems, summarizeAi } from '@/lib/seo-geo/measure';
+import { aiItems, cleanAnswer, aiMissTasks, lowCtrTasks, priorityPages, recheckTask, searchItems, summarizeAi } from '@/lib/seo-geo/measure';
 import { ourPage, parseMeasurement, TaskPatch, type AiMeasurement, type SearchMeasurement } from '@/lib/seo-geo/schema';
 import { postMeasurement, webmasterMeasurement } from '@/lib/seo-geo/webmaster-slice';
 import type { CensusResult } from '@/lib/seo/webmaster-census';
@@ -99,6 +99,34 @@ describe('ответы ИИ', () => {
 
   it('телефон из ответа в базу не идёт', () => {
     expect(JSON.stringify(aiItems(ai(ANSWERS)))).not.toContain('123-45-67');
+  });
+
+  it('цена и адрес источника сохраняются как есть (#5000)', () => {
+    const urls = [
+      'https://ria.ru/20250415/kamchatka-2011238506.html', 'https://vegatourkamchatka.ru/tproduct/980567083242-avachinskii-vulkan',
+      'https://vk.com/wall-123456789_1234', 'https://www.tripadvisor.ru/Attraction_Review-g298574-d12345678',
+    ];
+    for (const text of ['15 000–25 000 ₽', '95 000–140 000 ₽', 'от 8 000 до 12 000 руб.', '1 250 000 рублей', ...urls]) {
+      expect(cleanAnswer(`Цена: ${text} за тур`, 8000)).toBe(`Цена: ${text} за тур`);
+    }
+    const [a] = aiItems(ai([{ ...ANSWERS[2], sources: urls }])).answers;
+    expect(a.sources).toEqual(urls);
+  });
+
+  it('телефон скрыт рядом с ценой, в ссылке-контакте и в вопросе', () => {
+    for (const phone of ['+7 914 123-45-67', '8(4152)12-34-56', '8 914 123 45 67']) {
+      for (const text of [`звоните ${phone}, тур 15 000–25 000 ₽`, `15 000–25 000 ₽ ${phone}`, `${phone} 95 000–140 000 ₽`, `${phone} руб`]) {
+        const out = cleanAnswer(text, 8000);
+        expect(out, text).toContain('[телефон]');
+        expect(out.replace(/\D/g, ''), text).not.toMatch(/9141234567|4152123456/);
+      }
+    }
+    for (const link of ['https://wa.me/79141234567', 'https://api.whatsapp.com/send?phone=79141234567', 'https://t.me/+79141234567', 'https://example.com/?tel=79141234567']) {
+      expect(cleanAnswer(`пишите ${link}`, 8000), link).not.toContain('79141234567');
+      expect(JSON.stringify(aiItems(ai([{ ...ANSWERS[2], sources: [link] }]))), link).not.toContain('79141234567');
+    }
+    const [a] = aiItems(ai([{ ...ANSWERS[2], question: 'Сколько стоит, +7 914 123-45-67?' }])).answers;
+    expect(a.question).toBe('Сколько стоит, [телефон]?');
   });
 });
 
