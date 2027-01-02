@@ -18,6 +18,7 @@ import MarketplaceClient from '@/components/marketplace/MarketplaceClient';
 import { toCatalogTour } from '@/lib/search/catalog-facets';
 import BottomNav from '@/components/shared/BottomNav';
 import { CatalogFooter } from '@/components/marketplace/CatalogFooter';
+import { CompareBar } from '@/components/tours/CompareBar';
 import KuzmichContacts from '@/components/shared/KuzmichContacts';
 import {
   queryMarketplaceToursForPage,
@@ -345,6 +346,7 @@ export default async function CatalogPage(props: { searchParams?: Promise<RawSea
       {/* Таб-бар с активным «Туры»: пункт объявлен activeOn для этих путей
           (BottomNav.tsx), а страницы его не рендерили — подсветка не
           срабатывала нигде (аудит П5, #56/#62/#98). На md+ он скрыт сам. */}
+      <CompareBar />
       <BottomNav activePath="/catalog" />
     </>
   );

@@ -94,27 +94,13 @@ describe('public/sw.js — массовая закачка с tile.openstreetmap
   });
 });
 
-describe('lib/offline/useOfflineRegion.ts — честный отказ + настоящий таймаут', () => {
-  it('TILES_UNAVAILABLE отклоняет download() с причиной от SW, а не тихо теряется', () => {
-    expect(OFFLINE_REGION).toContain("data.type === 'TILES_UNAVAILABLE'");
-    const at = OFFLINE_REGION.indexOf("data.type === 'TILES_UNAVAILABLE'");
-    const body = OFFLINE_REGION.slice(at, at + 300);
-    expect(body).toContain('reject(');
-  });
-
-  it('таймаут очищается ТОЛЬКО настоящим завершением, не сразу после postMessage', () => {
-    // Регрессия 28.08 (объяснена в комментарии рядом с кодом, поэтому здесь
-    // проверяем не отсутствие СЛОВ, а отсутствие РАБОЧЕГО вызова): раньше
-    // `void Promise.resolve().then(() => clearTimeout(timeout));` стоял
-    // сразу после postMessage и гасил таймер почти мгновенно.
-    expect(OFFLINE_REGION).not.toMatch(/void Promise\.resolve\(\)\.then/);
-    const timeoutAt = OFFLINE_REGION.indexOf('const timeout = setTimeout');
-    const postAt = OFFLINE_REGION.indexOf('postMessage({');
-    expect(timeoutAt).toBeGreaterThan(0);
-    expect(postAt).toBeGreaterThan(timeoutAt);
-    // clearTimeout живёт внутри самого handler'а (TILES_DONE/TILES_UNAVAILABLE), не сразу после отправки.
-    const clearCount = (OFFLINE_REGION.match(/clearTimeout\(timeout\)/g) ?? []).length;
-    expect(clearCount).toBeGreaterThanOrEqual(2); // TILES_DONE + TILES_UNAVAILABLE
+describe('регион не просит тайлы OSM (01.01.2027)', () => {
+  // Карта региона — свои файлы (tests/unit/offline-region-map.test.tsx).
+  it('ни хук, ни сохранение региона не шлют CACHE_TILES и не строят адреса OSM', () => {
+    for (const src of [OFFLINE_REGION, read('lib/offline/region-map-save.ts')]) {
+      expect(src).not.toContain('CACHE_TILES');
+      expect(src).not.toMatch(/generateTileUrls|tile\.openstreetmap/);
+    }
   });
 });
 

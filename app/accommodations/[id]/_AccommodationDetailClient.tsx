@@ -5,7 +5,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import {
   MapPin, Star, Clock, BedDouble, Users, Sparkles,
-  ChevronLeft, Wifi, ExternalLink, Phone, Send, MessageCircle,
+  ChevronLeft, Check, ExternalLink, Phone, Send, MessageCircle,
 } from 'lucide-react';
 import { Header } from '@/components/layout/Header';
 import { StayBookingForm } from '@/components/booking/StayBookingForm';
@@ -269,7 +269,7 @@ export default function AccommodationDetailClient({ accommodationId, initialData
           <div className="flex flex-wrap gap-2 mb-8">
             {data.amenities.map(a => (
               <span key={a} className="ds-badge border border-[var(--border)] text-[var(--text-secondary)] inline-flex items-center gap-1">
-                <Wifi className="w-3 h-3" /> {a}
+                <Check className="w-3 h-3" aria-hidden /> {a}
               </span>
             ))}
           </div>

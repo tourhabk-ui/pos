@@ -21,7 +21,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   MCP_CONNECT_OPTIONS, MCP_ENDPOINT, MCP_JSON_CONFIG, MCP_SERVER_KEY,
-  MCP_SYSTEM_PROMPT_LINE_EN, MCP_SYSTEM_PROMPT_LINE_RU,
+  MCP_SYSTEM_PROMPT_LINE_EN, MCP_SYSTEM_PROMPT_LINE_RU, ALICE_PLUGIN_NAME, ALICE_PLUGIN_DESCRIPTION,
 } from '@/lib/mcp/connect';
 import { CANONICAL_BASE_URL } from '@/lib/config';
 import { GET as manifestGet } from '@/app/.well-known/mcp.json/route';
@@ -37,17 +37,33 @@ describe('варианты подключения — все на один ад�
     expect(MCP_ENDPOINT).toBe(`${CANONICAL_BASE_URL}/api/mcp`);
   });
 
-  it('варианты поимённо: пять ссылок, семь команд, шесть чатов шагами, JSON и YAML конфигов', () => {
+  it('варианты поимённо: пять ссылок, семь команд, восемь чатов шагами, JSON и YAML конфигов', () => {
     expect(MCP_CONNECT_OPTIONS.map((o) => o.id).sort()).toEqual([
-      'chatbox', 'chatgpt', 'cherry_studio', 'claude_ai', 'claude_code', 'cline', 'codebuddy', 'coze', 'cursor',
+      'alice', 'chatbox', 'chatgpt', 'cherry_studio', 'claude_ai', 'claude_code', 'cline', 'codebuddy', 'coze', 'cursor',
       'deepseek_harness', 'devin_desktop', 'gemini_app', 'gemini_cli', 'gemini_settings', 'goose', 'grok', 'hermes', 'json', 'kilo', 'kimi', 'mistral', 'openclaw',
       'qwen_chat', 'qwen_code', 'trae', 'trae_cn', 'vscode', 'zed', 'zhipu_glm',
     ]);
     expect(MCP_CONNECT_OPTIONS.filter((o) => o.kind === 'command').map((o) => o.id).sort())
       .toEqual(['claude_code', 'codebuddy', 'devin_desktop', 'gemini_cli', 'hermes', 'openclaw', 'qwen_code']);
     expect(MCP_CONNECT_OPTIONS.filter((o) => o.kind === 'link').map((o) => o.id).sort()).toEqual(['chatbox', 'cursor', 'trae', 'trae_cn', 'vscode']);
-    expect(MCP_CONNECT_OPTIONS.filter((o) => o.kind === 'steps').map((o) => o.id).sort()).toEqual(['chatgpt', 'claude_ai', 'coze', 'gemini_app', 'grok', 'kimi', 'mistral']);
+    expect(MCP_CONNECT_OPTIONS.filter((o) => o.kind === 'steps').map((o) => o.id).sort()).toEqual(['alice', 'chatgpt', 'claude_ai', 'coze', 'gemini_app', 'grok', 'kimi', 'mistral']);
     expect(new Set(MCP_CONNECT_OPTIONS.map((o) => o.id)).size).toBe(MCP_CONNECT_OPTIONS.length);
+  });
+
+  // Алиса AI (#5016): поля плагина по отдельности, правила агенту — той же
+  // строкой, что для всех хостов, и честная оговорка о непроверенном.
+  it('Алиса: четыре поля плагина, адрес — канонический, инструкция — строка промпта', () => {
+    const a = MCP_CONNECT_OPTIONS.find((o) => o.id === 'alice')!;
+    expect(a.kind).toBe('steps');
+    expect(a.fields!.map((f) => f.label)).toEqual(['Название', 'Описание', 'Адрес MCP-сервера', 'Инструкция для агента']);
+    const field = (label: string) => a.fields!.find((f) => f.label === label)!.value;
+    expect(field('Адрес MCP-сервера')).toBe(MCP_ENDPOINT);
+    expect(field('Инструкция для агента')).toBe(MCP_SYSTEM_PROMPT_LINE_RU);
+    expect(field('Название')).toBe(ALICE_PLUGIN_NAME);
+    expect(ALICE_PLUGIN_DESCRIPTION.length).toBeLessThanOrEqual(200);
+    for (const f of a.fields!) expect(a.value, f.label).toContain(f.value);
+    // Пока никто не добавил плагин живьём, оговорка обязана это говорить.
+    expect(a.note).toMatch(/живьём не проверен/);
   });
 
   // Сверка клиентов 16.10 (документация и исходники): у каждого своё написание

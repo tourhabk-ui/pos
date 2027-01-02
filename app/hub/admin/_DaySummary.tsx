@@ -152,7 +152,7 @@ export default function DaySummaryStrip({ days = 1, refreshToken = 0 }: { days?:
       key: 'people', label: 'Люди', href: '/hub/admin/traffic', Icon: Users, metric: data.people,
       value: (m) => {
         const x = m as Extract<DaySummary['people'], { ok: true }>;
-        return { today: x.today.visitors, yesterday: x.yesterday.visitors, sub: `просмотров ${x.today.views} · ботов ${x.today.bot_views}` };
+        return { today: x.today.visitors, yesterday: x.yesterday.visitors, sub: `просмотров ${x.today.views} · роботов ${x.today.bot_views}` };
       },
     },
     {

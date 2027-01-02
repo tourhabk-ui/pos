@@ -3,6 +3,7 @@ import FishIndexAbout, { FishIndexFirstSection, FishIndexIntro, FishIndexSources
 import { FishToday } from '@/components/fish/FishToday';
 import { FishSpeciesNav } from '@/components/fish/FishSpeciesNav';
 import { FishFactChips } from '@/components/fish/FishFactChips';
+import { FishFormats } from '@/components/fish/FishFormats';
 import { FishChips } from '@/components/fish/FishChips';
 import { FishRiverStrip } from '@/components/fish/FishRiverStrip';
 import { FishSpeciesRows } from '@/components/fish/FishSpeciesRows';
@@ -100,6 +101,7 @@ export default async function FishIndexPage() {
         <FishToday />
         <FishSpeciesNav />
         <FishFactChips tours={tours} />
+        <FishFormats />
         <FishMonths />
         <FishChips />
         <FishRiverStrip />

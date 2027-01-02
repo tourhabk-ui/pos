@@ -325,6 +325,20 @@ withPg('поиск маршрута по виду места пути', () => {
       await legacy(off.id);
       await tour(pub, off.id, 2000, 'per_person', { active: false });
 
+      // Форма шлёт номер карточки, тур привязан `route_id` к номеру строки — так
+      // записаны живые туры. И маршрут с турами двух компаний.
+      // Цена за группу: в «от» и в сортировку эти туры не идут.
+      const direct = await route('Ц Привязка route_id', true);
+      const directTour = await tour(pub, two.id, 90000, 'per_group');
+      await pool.query('UPDATE operator_tours SET agent_route_id = NULL, route_id = $2::uuid WHERE id = $1::bigint', [directTour, direct.id]);
+      id.directCard = direct.ark_id!;
+      const pub2 = await partner('ц-вторая-на-витрине', true);
+      const both = await route('Ц Две компании', false);
+      await legacy(both.id);
+      await tour(pub, both.id, 50000, 'per_group');
+      await tour(pub2, both.id, 51000, 'per_group');
+      Object.assign(id, { pub, row: row.ark_id!, none: none.id, hidden: hidden.id, off: off.id, both: both.id });
+
       // Тур, привязанный к МЕСТУ (номер места есть в старой таблице знаний):
       // у места цены нет (§9) — ни на карточке, ни в фильтре.
       const place = await pool.query<{ ark_id: string }>(
@@ -402,6 +416,12 @@ withPg('поиск маршрута по виду места пути', () => {
       expect(by['Ц Два тура']).toBe(9500);
       expect(by['Ц Номера разошлись']).toBe(12000);
       expect(by['Ц Без тура']).toBeNull();
+    });
+
+    it('заявка с карточки: адресат — единственная компания её туров; две, ни одной или снятая с витрины — без адресата (01.01)', async () => {
+      const { soleRouteOperator } = await import('@/lib/leads/route-operator');
+      for (const k of ['two', 'ark', 'row', 'directCard']) expect(await soleRouteOperator(id[k]!), k).toBe(id.pub);
+      for (const k of ['none', 'hidden', 'off', 'both']) expect(await soleRouteOperator(id[k]!), k).toBeNull();
     });
 
     it('карточка маршрута: туры по номеру карточки находятся, цена тура — base_price, не зачёркнутая', async () => {
@@ -646,6 +666,28 @@ withPg('поиск маршрута по виду места пути', () => {
 
     it('туры по главному месту и по точке пути; «рядом», неразмеченная связь и черновик — нет; без туров — 0', async () => {
       expect(await placeTours()).toEqual({ 'ТТ место a': 2, 'ТТ место b': 0 });
+    });
+
+    // #5003: список, сравнение, даты и план называют закрытое место сами.
+    it('ответ агенту о туре несёт статус его главного места; черновик и чужой номер — нет', async () => {
+      await pool.query(
+        `INSERT INTO location_real_time_status (agent_route_id, is_open, recommender_status, updated_at)
+         VALUES ($1::uuid, FALSE, 'red', NOW())
+         ON CONFLICT (agent_route_id) DO UPDATE SET is_open = FALSE, recommender_status = 'red', updated_at = NOW()`,
+        [ark.a],
+      );
+      const { withTourPlaces } = await import('@/lib/kuzmich/tour-places-note');
+      const [main, way, , , draft] = created.tours;
+      const text = await withTourPlaces(`ID${main}: тур\nID${way}: тур\nID${draft}: черновик\nID999999999`);
+      expect(text).toContain(`- «ТТ место a» (ID${main}): сегодня отмечено ЗАКРЫТЫМ (статус для выхода КРАСНЫЙ).`);
+      expect(text).toContain(`главное место не записано, статуса нет: ID${way}.`);
+      expect(text).toContain(`на витрине сейчас нет, статуса нет: ID${draft}, ID999999999.`);
+      await pool.query('DELETE FROM location_real_time_status WHERE agent_route_id = $1::uuid', [ark.a]);
+    });
+
+    it('ленты предупреждений: время опроса читается из журнала', async () => {
+      const { loadWarningSourcesLine, WARNING_SOURCES_NOT_READ } = await import('@/lib/safety/source-freshness');
+      expect(await loadWarningSourcesLine()).not.toContain(WARNING_SOURCES_NOT_READ);
     });
 
     it('число — то же, что блок «Туры к этому месту» на странице места', async () => {

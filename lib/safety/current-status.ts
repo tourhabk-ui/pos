@@ -37,6 +37,7 @@ import { FEED_ALERT_TYPES, isFeedAlertType } from '@/lib/services/safety/feed-ty
 import { FEED_TOPIC_ZONES_SQL } from '@/lib/safety/feed-zones-sql';
 import { feedHead, filterAndDedupeFeedRows, isNonTravelDomesticIncident } from '@/lib/safety/feed-filter';
 import { isUnnamedRoadClosure, namedRoadsFirst, UNNAMED_ROAD_NOTE } from '@/lib/safety/unnamed-road-closure';
+import { REOPENED_LATER_NOTE, reopenedLater } from '@/lib/safety/reopened-later';
 
 export interface CurrentSafetyStatus {
   hasAlert: boolean;
@@ -552,12 +553,14 @@ export function formatSafetyStatusForAgent(
   }
   if (status.feedTitles && status.feedTitles.length > 0) {
     lines.push('Лента предупреждений (как на сайте):');
+    const reopened = reopenedLater(status.feedTitles, status.feedWhen);
     status.feedTitles.forEach((t, i) => {
       lines.push(`- ${t}`);
       // Когда появилось и до какого срока — строкой под пунктом (#2495):
       // летнее объявление без даты читалось как сегодняшнее.
       const when = feedWhenLine(status.feedWhen?.[i] ?? null, nowMs);
       if (when) lines.push(`  ${when}`);
+      if (reopened[i]) lines.push(`  ${REOPENED_LATER_NOTE}.`);
       if (isUnnamedRoadClosure(t)) lines.push(`  ${UNNAMED_ROAD_NOTE}: какой участок закрыт, неизвестно.`);
       // Основание — документом, а не пересказом: агент обязан различать
       // «внесено вручную» и «распознано со снимка» и так и передать человеку.

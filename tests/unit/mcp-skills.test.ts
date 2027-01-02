@@ -110,7 +110,7 @@ describe('объявление расширения', () => {
 
   it('initialize (legacy): tools как были, resources и io.modelcontextprotocol/skills {}', async () => {
     const json = await (await post({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 't', version: '1' } } })).json();
-    expect(json.result.capabilities).toEqual({ tools: {}, resources: {}, extensions: { [SKILLS_EXTENSION_ID]: {} } });
+    expect(json.result.capabilities).toEqual({ tools: {}, resources: {}, extensions: { [SKILLS_EXTENSION_ID]: {}, 'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] } } });
   });
 
   it('server/discover (modern): то же объявление', async () => {
@@ -202,10 +202,11 @@ describe('skills/list, skills/get, resources/read', () => {
     expect(badRead.error.code).toBe(-32602);
   });
 
-  it('resources/list и templates/list — файлы обоих навыков и пустые шаблоны', async () => {
+  it('resources/list и templates/list — файлы обоих навыков, карточка MCP Apps и пустые шаблоны', async () => {
     const list = await (await legacy('resources/list')).json();
-    expect(list.result.resources.map((r: { uri: string }) => r.uri)).toEqual(SKILL_URIS);
-    expect(list.result.resources.map((r: { name: string }) => r.name)).toEqual(SKILL_NAMES);
+    // После навыков — ресурс карточки туров MCP Apps (#5018, tests/unit/mcp-tours-app.test.ts).
+    expect(list.result.resources.map((r: { uri: string }) => r.uri)).toEqual([...SKILL_URIS, 'ui://vedar/tours.html']);
+    expect(list.result.resources.map((r: { name: string }) => r.name)).toEqual([...SKILL_NAMES, 'vedar-tours']);
     const tpl = await (await legacy('resources/templates/list')).json();
     expect(tpl.result.resourceTemplates).toEqual([]);
   });
@@ -299,7 +300,7 @@ describe('содержание навыка', () => {
 
   it('русские фразы-маркеры подбора тура — дословно из инструкции сервера (её сторож сверяет их с ответами)', () => {
     const { files } = skillNamed(false, TOUR_PICK_SKILL_NAME);
-    for (const phrase of ['Мест: …', 'Расписания в системе нет', 'любой день сезона', 'не подтверждены оператором', 'ЗЕЛЁНЫЙ']) {
+    for (const phrase of ['Есть места', 'Расписания в системе нет', 'любой день сезона', 'не подтверждены оператором', 'ЗЕЛЁНЫЙ']) {
       expect(files[0].text).toContain(phrase);
       expect(SERVER_INSTRUCTIONS).toContain(phrase);
     }

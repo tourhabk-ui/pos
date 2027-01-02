@@ -170,5 +170,7 @@ describe('fade правого края у горизонтальных лент'
     ] as never} />);
     expect(container.querySelector('[data-testid="scroll-fade"]')).not.toBeNull();
     expect([...container.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['/park/nalychevo', '/park/bystrinskij']);
+    // Палец в перчатке: до 01.01 кнопка была 30 точек высотой.
+    for (const link of container.querySelectorAll('a')) expect(link.className).toContain('min-h-[44px]');
   });
 });

@@ -34,7 +34,7 @@ describe('подробная карточка тура — колонки + Ве
     // Партнёрских агрегаторов в списке больше нет: решение владельца 04.08 —
     // на карточке тура их не должно быть вовсе (реклама чужих юрлиц под
     // карточкой нашего оператора читается как подмена продавца).
-    for (const c of ['BookingFormClient', 'MessageOperatorButton', 'SafetyWarnings']) {
+    for (const c of ['TourRequestFormV3', 'MessageOperatorButton', 'SafetyWarnings']) {
       expect(src.includes(`<${c}`), `${c} пропал с карточки`).toBe(true);
     }
   });

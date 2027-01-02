@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import {
   ChevronLeft, ChevronRight, Users, Clock, Star,
-  CheckCircle, X, SlidersHorizontal, CalendarDays,
+  X, SlidersHorizontal, CalendarDays,
   CloudLightning, TrendingDown, Zap, AlertTriangle,
 } from 'lucide-react';
 import { kamchatkaTodayIso } from '@/lib/booking/date-param';
@@ -21,8 +21,6 @@ import { pageContainer } from '@/lib/layout/page-width';
 interface DayAvail {
   date: string;
   tourCount: number;
-  /** null — в дне есть тур с датой, которую открыл Ведар: сумма мест не называется. */
-  freeSlots: number | null;
   priceFrom: number | null;
   activities: string[];
   operators: number;
@@ -39,24 +37,15 @@ interface Tour {
   priceUnit?: string | null;
   durationHours: number | null;
   durationType: string | null;
-  /**
-   * Числа мест на дату. null — дату открыл Ведар, а не оператор (метка 1543):
-   * вместо чисел слова сервера в `vedarSeats`.
-   */
-  freeSlots: number | null;
-  availableSlots: number | null;
-  /** Предел группы тура — потолок формы, когда числа мест на дате нет. */
-  maxParticipants?: number | null;
+  /** Слова о наличии мест вместо чисел. null — дату открыл Ведар (метка 1543). */
+  availabilityLevel?: 'none' | 'low' | 'available' | 'many' | null;
   vedarSeats?: { tag: string; dateNote: string } | null;
   /** Даты Ведара тура, которые можно выбрать, и строка о такой дате — для формы заявки. */
   bookingVedarSeats?: { dateNote: string; dates: string[] } | null;
-  /** Группа тура не ограничена (1342); нет поля — FALSE. */
-  groupSizeUnlimited?: boolean;
   weatherStatus: string;
   operator: {
     id: string;
     name: string;
-    verified: boolean;
     /** Оценка — только при отзывах (publicRating); нет отзывов — null. */
     rating: number | null;
     reviewCount?: number | null;
@@ -96,6 +85,11 @@ function toursWord(n: number): string {
   return `${n} ${plural(n, 'тур', 'тура', 'туров')}`;
 }
 
+/** «3 января» — для экранного диктора: в клетке стоят одни числа. */
+function dayLabel(iso: string): string {
+  return new Date(iso + 'T12:00:00').toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
+}
+
 function toISO(y: number, m: number, d: number) {
   return `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
 }
@@ -117,13 +111,6 @@ function dayBg(tourCount: number, selected: boolean): string {
   return 'color-mix(in srgb, var(--accent) 30%, transparent)';
 }
 
-function slotsBadge(free: number, total: number) {
-  const pct = free / total;
-  if (pct <= 0.25) return { color: 'var(--danger)',  label: 'Мало мест' };
-  if (pct <= 0.6)  return { color: 'var(--warning)', label: 'Есть места' };
-  return               { color: 'var(--success)',    label: 'Много мест' };
-}
-
 // ─── Tour Card ────────────────────────────────────────────────────────────────
 
 function TourCard({
@@ -133,11 +120,9 @@ function TourCard({
   selectedDate: string;
   onBook: (tour: Tour) => void;
 }) {
-  // Дату открыл Ведар: ни числа мест, ни «Мало/Много мест» — оператор этих
+  // Дату открыл Ведар: о наличии мест утверждения нет — оператор этих
   // мест не подтверждал.
-  const badge   = tour.freeSlots != null && tour.availableSlots != null && !tour.vedarSeats
-    ? slotsBadge(tour.freeSlots, tour.availableSlots)
-    : null;
+  const availability = tour.availabilityLevel && !tour.vedarSeats ? tour.availabilityLevel : null;
   const weather = tour.weatherStatus === 'alert';
 
   return (
@@ -150,13 +135,13 @@ function TourCard({
           </h3>
           <div className="flex items-center gap-1.5 mt-1 flex-wrap">
             {tour.activityLabel && (
-              <span className="text-[10px] px-1.5 py-0.5 rounded font-medium"
+              <span className="text-xs px-1.5 py-0.5 rounded font-medium"
                 style={{ background: 'var(--bg-hover)', color: 'var(--text-secondary)' }}>
                 {tour.activityLabel}
               </span>
             )}
             {tour.locationName && (
-              <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+              <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
                 {tour.locationName}
               </span>
             )}
@@ -166,24 +151,33 @@ function TourCard({
           <div className="font-bold text-base" style={{ color: 'var(--accent)' }}>
             {RUB(tour.price)}
           </div>
-          <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>за чел.</div>
+          <div className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>за чел.</div>
         </div>
       </div>
 
       {/* Мета */}
       <div className="flex items-center gap-3 text-xs flex-wrap" style={{ color: 'var(--text-secondary)' }}>
-        {tour.durationHours && (
-          <span className="flex items-center gap-1">
-            <Clock className="w-3 h-3" />
-            {formatDuration(tour.durationHours, tour.durationType)}
+        <div data-calendar-meta className="flex items-center gap-3 flex-nowrap whitespace-nowrap shrink-0 empty:hidden">
+          {tour.durationHours && (
+            <span className="flex items-center gap-1 shrink-0">
+              <Clock className="w-3 h-3 shrink-0" />
+              {formatDuration(tour.durationHours, tour.durationType)}
+            </span>
+          )}
+          {availability && (
+            <span className="flex items-center gap-1 shrink-0"
+              style={{ color: availability === 'none' ? 'var(--danger)' : 'var(--success)' }}>
+              <Users className="w-3 h-3 shrink-0" />
+              {availability === 'none' ? 'Нет мест' : 'Есть места'}
+            </span>
+          )}
+        </div>
+        {!availability && tour.vedarSeats?.tag && (
+          <span data-vedar-seats className="flex items-center gap-1" style={{ color: 'var(--text-muted)' }}>
+            <Users className="w-3 h-3 shrink-0" />
+            {tour.vedarSeats.tag}
           </span>
         )}
-        <span className="flex items-center gap-1">
-          <Users className="w-3 h-3" />
-          {badge
-            ? <span style={{ color: badge.color }}>{tour.freeSlots} мест</span>
-            : <span data-vedar-seats style={{ color: 'var(--text-muted)' }}>{tour.vedarSeats?.tag ?? ''}</span>}
-        </span>
         {weather && (
           <span className="flex items-center gap-1" style={{ color: 'var(--warning)' }}>
             <CloudLightning className="w-3 h-3" />
@@ -193,33 +187,22 @@ function TourCard({
       </div>
 
       {/* Оператор */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-1.5">
-          <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-            <OperatorNameLink name={tour.operator.name} slug={tour.operator.slug} isPublic={tour.operator.isPublic} />
-          </span>
-          {tour.operator.verified && (
-            <CheckCircle className="w-3 h-3" style={{ color: 'var(--success)' }} />
-          )}
-          {/* Оценка — только с отзывами и с их числом рядом (§4.0): «★ 0.0» без
-              единого отзыва стоял здесь до 16.11. */}
-          {tour.operator.rating !== null && (tour.operator.reviewCount ?? 0) > 0 && (
-            <div className="flex items-center gap-0.5">
-              <Star className="w-3 h-3 fill-[var(--warning)] text-[var(--warning)]" />
-              <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                {tour.operator.rating.toFixed(1)}
-              </span>
-              <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                · {reviewsWord(tour.operator.reviewCount ?? 0)}
-              </span>
-            </div>
-          )}
+      <div data-calendar-operator className="flex items-center justify-between gap-2">
+        <div className="flex-1 min-w-0 text-xs whitespace-normal break-words" style={{ color: 'var(--text-muted)', overflowWrap: 'anywhere' }}>
+          <OperatorNameLink name={tour.operator.name} slug={tour.operator.slug} isPublic={tour.operator.isPublic} />
         </div>
-        {badge && (
-          <span className="text-[10px] px-2 py-0.5 rounded-full font-medium"
-            style={{ background: `color-mix(in srgb, ${badge.color} 12%, transparent)`, color: badge.color }}>
-            {badge.label}
-          </span>
+        {/* Оценка — только с отзывами и с их числом рядом (§4.0): «★ 0.0» без
+            единого отзыва стоял здесь до 16.11. */}
+        {tour.operator.rating !== null && (tour.operator.reviewCount ?? 0) > 0 && (
+          <div data-calendar-rating className="flex items-center gap-0.5 shrink-0" style={{ whiteSpace: 'nowrap' }}>
+            <Star className="w-3 h-3 shrink-0 fill-[var(--warning)] text-[var(--warning)]" />
+            <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+              {tour.operator.rating.toFixed(1)}
+            </span>
+            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              · {reviewsWord(tour.operator.reviewCount ?? 0)}
+            </span>
+          </div>
         )}
       </div>
 
@@ -396,12 +379,12 @@ export default function CalendarClient() {
 
           {/* ── Фильтры + сводка ────────────────────────────────────────── */}
           <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
-            <div className="flex items-center gap-2 flex-wrap">
-              <SlidersHorizontal className="w-4 h-4" style={{ color: 'var(--text-muted)' }} />
+            <div className="flex items-center gap-2 max-w-full overflow-x-auto scrollbar-hide sm:flex-wrap sm:overflow-visible">
+              <SlidersHorizontal className="w-4 h-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
               {[{ value: '', label: 'Все типы' }, ...chips].map(a => (
                 <button key={a.value}
                   onClick={() => setActivity(a.value)}
-                  className="text-xs px-3 py-1.5 rounded-full border transition-all"
+                  className="text-sm min-h-[44px] px-4 rounded-full border transition-all shrink-0 whitespace-nowrap"
                   style={{
                     borderColor: activity === a.value ? 'var(--accent)' : 'var(--border)',
                     background:  activity === a.value ? 'var(--accent)' : 'transparent',
@@ -452,7 +435,7 @@ export default function CalendarClient() {
                 {/* Заголовки дней недели */}
                 <div className="grid grid-cols-7 gap-1.5 mb-2">
                   {WEEKDAYS.map(w => (
-                    <div key={w} className="text-center text-[11px] font-bold uppercase py-1"
+                    <div key={w} className="text-center text-xs font-bold uppercase py-1"
                       style={{ color: 'var(--text-muted)' }}>{w}</div>
                   ))}
                 </div>
@@ -490,7 +473,8 @@ export default function CalendarClient() {
                           key={iso}
                           onClick={() => { if (!isPast) selectDay(iso); }}
                           disabled={isPast}
-                          title={count > 0 ? `${count} туров` : undefined}
+                          title={count > 0 ? toursWord(count) : undefined}
+                          aria-label={`${dayLabel(iso)}${count > 0 ? `, ${toursWord(count)}` : ''}`}
                           className={[
                             'relative aspect-square lg:aspect-[2/1] rounded-lg flex flex-col items-center justify-center transition-all text-sm font-semibold',
                             !isPast && count > 0 ? 'cursor-pointer hover:scale-105 hover:shadow-md' : '',
@@ -503,16 +487,12 @@ export default function CalendarClient() {
                             color:      isSel ? 'var(--on-accent)' : count > 0 ? 'var(--text-primary)' : 'var(--text-muted)',
                           }}
                         >
-                          <span>{day}</span>
-                          {count > 0 && !isSel && (
-                            <span className="text-[8px] font-bold leading-none mt-0.5"
-                              style={{ color: count >= 4 ? 'var(--accent)' : 'var(--ocean)' }}>
-                              {toursWord(count)}
-                            </span>
-                          )}
-                          {isSel && count > 0 && (
-                            <span className="text-[8px] font-bold leading-none mt-0.5" style={{ color: 'var(--on-accent)' }}>
-                              {toursWord(count)}
+                          <span className="leading-tight">{day}</span>
+                          {count > 0 && (
+                            <span className="text-xs font-semibold leading-none mt-0.5"
+                              style={{ color: isSel ? 'var(--on-accent)' : count >= 4 ? 'var(--accent)' : 'var(--ocean)' }}>
+                              <span className="lg:hidden">{count}</span>
+                              <span className="hidden lg:inline">{toursWord(count)}</span>
                             </span>
                           )}
                         </button>
@@ -523,8 +503,9 @@ export default function CalendarClient() {
 
                 {/* Легенда */}
                 {!loadingMonth && !monthFailed && (
-                  <div className="flex flex-wrap gap-3 mt-4 pt-3 border-t text-[10px]"
+                  <div className="flex flex-wrap gap-3 mt-4 pt-3 border-t text-xs"
                     style={{ borderColor: 'var(--border)', color: 'var(--text-muted)' }}>
+                    <span className="basis-full lg:hidden">Под датой — сколько туров в этот день</span>
                     <span className="flex items-center gap-1">
                       <span className="w-3 h-3 rounded"
                         style={{ background: dayBg(2, false) }} />
@@ -561,7 +542,7 @@ export default function CalendarClient() {
                       </div>
                       {selDayData && (
                         <div className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                          {toursWord(selDayData.tourCount)}{selDayData.freeSlots != null && <> · {selDayData.freeSlots} мест</>}
+                          {toursWord(selDayData.tourCount)}
                           {selDayData.priceFrom !== null && (
                             <> · от {RUB(selDayData.priceFrom)}</>
                           )}
@@ -607,7 +588,7 @@ export default function CalendarClient() {
                   ) : (
                     <div className="space-y-3 max-h-[70vh] overflow-y-auto pr-1">
                       {/* Правило порядка — словами на самой странице (CLAUDE.md §0, правило 1в). */}
-                      <p className="text-[11px] leading-snug" style={{ color: 'var(--text-muted)' }}>
+                      <p className="text-xs leading-snug" style={{ color: 'var(--text-muted)' }}>
                         {OFFER_ORDER_NOTE_DAY_RU}
                       </p>
                       {dayTours.map(tour => (
@@ -668,8 +649,6 @@ export default function CalendarClient() {
           priceBase={bookingTour.price}
           priceUnit={bookingTour.priceUnit}
           duration={{ multi_day_count: null, duration_hours: bookingTour.durationHours }}
-          maxGroupSize={bookingTour.availableSlots ?? bookingTour.maxParticipants ?? null}
-          groupSizeUnlimited={bookingTour.groupSizeUnlimited === true}
           nextDeparture={selectedDate}
           vedarSeats={bookingTour.bookingVedarSeats ?? null}
         />

@@ -36,7 +36,8 @@ export interface Top<T> {
 }
 
 export interface Analytics {
-  days: AnalyticsDays;
+  /** Длина текущего периода в камчатских сутках. */
+  days: number;
   platform: string | null;
   periods: Periods;
   /** Площадки фильтра: реестр и источники переходов; пусто, если ничего не прочиталось. */
@@ -180,11 +181,26 @@ function filterPlatforms(
   return [...map].map(([code, label]) => ({ code, label }));
 }
 
-export async function loadAnalytics(days: AnalyticsDays, platform: string | null, now: Date = new Date()): Promise<Analytics> {
-  const { day: today, end } = kamchatkaDayBounds(now);
-  const periods = periodsFor(today, days);
+function daysInclusive(from: string, to: string): string[] {
+  const out: string[] = [];
+  for (let d = from; d <= to; d = shiftDate(d, 1)) out.push(d);
+  return out;
+}
+
+function periodsForRange(date1: string, date2: string): Periods {
+  const current = daysInclusive(date1, date2);
+  const previousEnd = shiftDate(date1, -1);
+  return { current, previous: daysInclusive(shiftDate(previousEnd, 1 - current.length), previousEnd) };
+}
+
+async function loadAnalyticsForPeriods(
+  days: number,
+  platform: string | null,
+  periods: Periods,
+  rangeEnd: Date,
+): Promise<Analytics> {
   const from = periods.previous[0];
-  const range = [kamchatkaDayStart(from).toISOString(), end.toISOString()] as const;
+  const range = [kamchatkaDayStart(from).toISOString(), rangeEnd.toISOString()] as const;
 
   const [publications, visits, steps, referrers, ai, crawlers] = await Promise.all([
     block('публикации для аналитики', loadPublications),
@@ -229,4 +245,15 @@ export async function loadAnalytics(days: AnalyticsDays, platform: string | null
     ai,
     crawlers,
   };
+}
+
+export async function loadAnalytics(days: AnalyticsDays, platform: string | null, now: Date = new Date()): Promise<Analytics> {
+  const { day: today, end } = kamchatkaDayBounds(now);
+  return loadAnalyticsForPeriods(days, platform, periodsFor(today, days), end);
+}
+
+/** Та же сводка, что вкладка «Аналитика», за произвольный камчатский отрезок date1…date2 включительно. */
+export async function loadAnalyticsRange(date1: string, date2: string, platform: string | null): Promise<Analytics> {
+  const periods = periodsForRange(date1, date2);
+  return loadAnalyticsForPeriods(periods.current.length, platform, periods, kamchatkaDayStart(shiftDate(date2, 1)));
 }

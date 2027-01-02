@@ -101,6 +101,17 @@ describe('календарь туров: на телефоне сетка не �
     await waitFor(() => expect(scrolled).toEqual([panel]));
   });
 
+  // 01.01: «28 туров» в клетке шириной 43 px стояло шрифтом 8 px — не прочесть.
+  it('в клетке телефона — одно число туров читаемым шрифтом, целиком фраза — диктору и широкому экрану', async () => {
+    await layout();
+    const cell = day(22)!;
+    const phone = cell.querySelector('.lg\\:hidden')!;
+    expect(phone.textContent).toMatch(/^\d+$/);
+    expect(cell.getAttribute('aria-label')).toMatch(new RegExp(`^22 октября, ${phone.textContent} тур`));
+    expect(screen.getByText('Под датой — сколько туров в этот день')).toBeTruthy();
+    expect(document.body.innerHTML).not.toMatch(/text-\[(?:[0-9]|1[01])px\]/);
+  });
+
   it('ближайший день, выбранный при открытии, страницу не двигает', async () => {
     await layout();
     expect(scrolled).toEqual([]);

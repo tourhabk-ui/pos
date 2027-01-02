@@ -71,7 +71,7 @@ import { routePermitCaseFor, routePermitLines } from '@/lib/parks/route-permit';
 import { approvedRouteCaseByParkName, approvedRouteLines } from '@/lib/parks/approved-routes';
 import { kamchatkaToday } from '@/lib/seat-requests/core';
 import { placeZoneLabel, routeDifficultyLabel, routeSeasonLabel, routeTypeLabel } from '@/lib/places/zone-labels';
-import { groupSentenceIfUnlimited } from '@/lib/tours/group-size';
+import { publicPriceNote } from '@/lib/tours/public-price-note';
 import { cardDuration } from '@/lib/tours/card-facts';
 import { routeDistanceWords } from '@/lib/routes/distance-words';
 import { registryPassportAgentLine } from '@/lib/routes/registry-passport';
@@ -373,9 +373,7 @@ async function fetchTour(key: string, base: string): Promise<FetchResult> {
     line('Цена', price),
     line('Длительность', duration),
     line('Сложность', t.difficulty),
-    // Группа — только у тура без предела (1342): прочим fetch, как и прежде,
-    // числа не называет — max_participants бывает заглушкой (1176), §4.0.
-    groupSentenceIfUnlimited(t),
+    // Размер группы публичный MCP не называет — как сайт и открытый API.
     t.season_start && t.season_end ? `Сезон: ${t.season_start} — ${t.season_end}` : null,
     t.short_description,
     t.description,
@@ -385,7 +383,7 @@ async function fetchTour(key: string, base: string): Promise<FetchResult> {
     line('Что взять с собой', t.what_to_bring),
     line('Безопасность', t.safety_notes),
     `Условия отмены: ${cancellationShownText(t.cancellation_policy)}`,
-    line('Примечание к цене', t.price_note),
+    line('Примечание к цене', publicPriceNote(t.price_note, t.base_price, t.price_unit)),
     'Заявка на тур подтверждается оператором; оплата — напрямую оператору.',
   ]);
   return {

@@ -280,6 +280,23 @@ const nextConfig = {
 
   webpack: (config, { isServer, dev }) => {
     config.resolve.fallback = { fs: false, net: false, tls: false };
+    if (!isServer) {
+      // Исправление React #418 при повторной гидрации после приостановки.
+      const path = require('path');
+      const loaderPath = path.join(__dirname, 'scripts', 'react-hydration-loader.js');
+      const target = /[\\/]next[\\/]dist[\\/]compiled[\\/]react-dom[\\/]cjs[\\/]react-dom-(client|profiling)\.(development|production|profiling)\.js$/;
+      const dir = path.join(path.dirname(require.resolve('next/package.json', { paths: [__dirname] })), 'dist', 'compiled', 'react-dom', 'cjs');
+      const file = path.join(dir, dev ? 'react-dom-client.development.js' : 'react-dom-client.production.js');
+      if (!target.test(file) || !require('fs').existsSync(file)) {
+        throw new Error('Cannot apply the React hydration patch: React DOM target file not found: ' + file);
+      }
+      require(loaderPath).patchReactHydration(require('fs').readFileSync(file, 'utf8'));
+      config.module.rules.push({
+        test: target,
+        enforce: 'pre',
+        use: [loaderPath]
+      });
+    }
     // Общие части сайта — из макета, а не из чужой страницы: иначе каждая
     // страница тянет скрипты главной (scripts/next-shared-chunks-plugin.js).
     if (!isServer && !dev) config.plugins.push(new (require('./scripts/next-shared-chunks-plugin').SharedChunksPlugin)());

@@ -22,6 +22,7 @@ import type { FunnelRequestKind } from '@/lib/funnel/steps';
 import { TRIP_MANAGER_LEAD_KIND } from '@/lib/leads/followup-scope';
 import { QUEUE_STATE_KEYS } from '@/lib/leads/followup-state';
 import { noteLeadAdminCard } from '@/lib/leads/admin-card';
+import { soleRouteOperator } from '@/lib/leads/route-operator';
 import { LEAD_RELEASED_SQL, contactVerifyForEntry, type LeadContactVerify } from '@/lib/leads/contact-verify';
 
 /**
@@ -272,19 +273,13 @@ export async function createLeadDetailed(params: CreateLeadParams): Promise<{ id
   const sourceChannel = normalizeLeadChannel({ source_url, source_data, telegram_chat_id });
 
   // Оператор назначается ТОЛЬКО детерминированно: лид пришёл с маршрута, и
-  // активные туры по этому маршруту есть ровно у одного оператора. Матчер
+  // туры на его карточке — ровно у одного оператора (lib/leads/route-operator). Матчер
   // lead-processor для атрибуции не годится — он подбирает туры ORDER BY
   // RANDOM() с fallback на любые, приписывать по нему спрос партнёру нечестно.
   let resolvedOperatorId = operator_id ?? null;
   if (!resolvedOperatorId && route_id) {
     try {
-      const owners = await pool.query<{ operator_id: string }>(
-        `SELECT DISTINCT operator_id FROM operator_tours
-          WHERE route_id = $1 AND is_active = true AND deleted_at IS NULL
-          LIMIT 2`,
-        [route_id],
-      );
-      if (owners.rows.length === 1) resolvedOperatorId = owners.rows[0].operator_id;
+      resolvedOperatorId = await soleRouteOperator(route_id);
     } catch (err) {
       // Атрибуция опциональна — лид важнее, но отказ называется, не молчит.
       const e = err as { code?: string; message?: string };

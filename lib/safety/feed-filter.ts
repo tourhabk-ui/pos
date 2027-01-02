@@ -27,6 +27,14 @@
  *    опасность» и «На Камчатке объявлена лавинная опасность», 25.12) — одна
  *    строка, если и районы у них записаны одинаково. Строка с местом или
  *    датами — уже другое сообщение и остаётся.
+ *  - Одно датированное объявление другим порядком слов («Со 2 по 5 января на
+ *    территории края будет действовать лавинная опасность» и «О лавинной
+ *    опасности, которая будет действовать на территории края со 2 по 5
+ *    января», 01.01) — тоже одна строка. Правило знает только лавинную
+ *    опасность по всему краю: у дорог и нескольких мест порядок слов меняет смысл.
+ *    С #5108 — и заголовок МЧС «Экстренное предупреждение на 2-5 января 2027 г.
+ *    (лавинная опасность)»; тем же ключом схлопываются предупреждения места
+ *    (safety-ingest) и маршрута (collect-signals).
  */
 
 import { APPROACH_TITLE_RE } from '@/lib/safety/approach-title';
@@ -150,6 +158,41 @@ export function isSameAnnouncement(titleA: string, titleB: string): boolean {
   return a !== '' && a === topic(titleB);
 }
 
+/**
+ * Слова объявления о лавинной опасности по всему краю — закрытым списком.
+ * Слово вне списка («перевал», «отменена», «будни», «не», район) — уже другое
+ * сообщение. Поэтому при любом порядке слов смысл один: явление одно,
+ * территория одна, и переставить «закрыто» и «открыто» негде.
+ */
+const KRAI_AVALANCHE_WORD_RE =
+  /^(?:о|с|со|по|на|в|экстренное|предупреждение|которая|будет|действовать|действует|объявлена|лавинн(?:ая|ой|ую)|опасност[ьи]|территории|камчатского|края|январ[ья]|феврал[ья]|марта?|апрел[ья]|ма[йя]|октябр[ья]|ноябр[ья]|декабр[ья]|\d+|г|года?)$/;
+
+/**
+ * Ключ датированного объявления о лавинной опасности по краю: его даты. Другие
+ * слова или нет дат — null, и правило молчит.
+ *
+ * Край назван словом «края» или формой МЧС «Экстренное предупреждение … (лавинная
+ * опасность)». Год не в счёт (#5108): одна сводка его пишет, другая нет, а
+ * действующих объявлений с разницей в год не бывает.
+ */
+export function kraiAvalancheKey(title: string): string | null {
+  const norm = normalizeAlertText(title);
+  const words = norm.split(/[\s.]+/).filter(Boolean);
+  if (!words.every((w) => KRAI_AVALANCHE_WORD_RE.test(w))) return null;
+  if (!/лавинн/.test(norm) || !/края|экстренное предупреждение/.test(norm)) return null;
+  const found = words.filter((w) => /^\d{1,2}$/.test(w) || /^(?:янв|фев|мар|апр|ма[йя]$|окт|ноя|дек)/.test(w));
+  return found.some((w) => /^\d+$/.test(w)) ? found.join(' ') : null;
+}
+
+/**
+ * Одно объявление о лавинной опасности в крае, сказанное другими словами.
+ * Даты должны совпасть целиком и по порядку.
+ */
+export function isSameDatedNotice(titleA: string, titleB: string): boolean {
+  const a = kraiAvalancheKey(titleA);
+  return a !== null && a === kraiAvalancheKey(titleB);
+}
+
 function sameZones(a: FeedRowLike, b: FeedRowLike): boolean {
   const key = (r: FeedRowLike) => [...new Set(r.zones ?? [])].sort().join('|');
   return key(a) === key(b);
@@ -218,9 +261,25 @@ export function filterAndDedupeFeedRows<T extends FeedRowLike>(rows: readonly T[
     for (let i = 0; i < out.length; i++) {
       const rel = nearDuplicateRelation(out[i].title, row.title);
       if (!rel) {
-        if (!sameZones(out[i], row) || !isSameAnnouncement(out[i].title, row.title)) continue;
-        const [keep, drop] = row.title.length > out[i].title.length ? [row, out[i]] : [out[i], row];
-        out[i] = strongerOf(mergeRowMeta(keep, drop), drop);
+        if (!sameZones(out[i], row)) continue;
+        // Обёртка добавляет, где объявлено, — остаётся длинный заголовок. Тот же
+        // набор слов в другом порядке — остаётся короткий, он без «которая будет».
+        const wrapped = isSameAnnouncement(out[i].title, row.title);
+        if (!wrapped && !isSameDatedNotice(out[i].title, row.title)) continue;
+        const rowWins = wrapped ? row.title.length > out[i].title.length : row.title.length < out[i].title.length;
+        const [keep, drop] = rowWins ? [row, out[i]] : [out[i], row];
+        const joined = strongerOf(mergeRowMeta(keep, drop), drop);
+        // Разные описания одной лавинной опасности: ни запрет, ни район
+        // из второго описания не теряются (#5109).
+        const keptDescription = keep.description?.trim();
+        const droppedDescription = drop.description?.trim();
+        if (isSameDatedNotice(keep.title, drop.title) && keptDescription && droppedDescription
+            && !keptDescription.includes(droppedDescription)) {
+          joined.description = droppedDescription.includes(keptDescription)
+            ? drop.description
+            : keptDescription + '\n\n' + droppedDescription;
+        }
+        out[i] = joined;
       } else if (rel === 'b_refines') {
         out[i] = mergeRowMeta(row, out[i]);
       } else {

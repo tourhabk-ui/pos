@@ -103,6 +103,25 @@ describe('фото: во всю ширину, текста поверх нет',
   });
 });
 
+describe('начало тура — в первом экране', () => {
+  const START = 'Аэропорт Елизово, вылет в 10:00; сбор за 2 часа до вылета.';
+  it.each([
+    ['встреча в назначенном месте', { pickup_type: 'meeting_point', pickup_details: START }, `Начало: ${START}`],
+    ['прежнее поле без рода', { pickup_type: null, meeting_point: START }, `Начало: ${START}`],
+    ['забирают, подробностей нет', {}, 'Начало: Оператор забирает туриста сам.'],
+  ])('%s: строка ведёт к блоку, и блок есть', (_n, over, text) => {
+    render(<TourDetailClient tour={{ ...TOUR, ...over }} reviews={[]} />);
+    const line = within(first()).getByTestId('tour-start-line');
+    expect(line.textContent).toBe(text);
+    expect(document.querySelectorAll(line.getAttribute('href')!)).toHaveLength(1);
+  });
+
+  it('не записано — строки нет', () => {
+    render(<TourDetailClient tour={{ ...TOUR, pickup_type: null }} reviews={[]} />);
+    expect(screen.queryByTestId('tour-start-line')).toBeNull();
+  });
+});
+
 describe('факты одной строкой', () => {
   it('«длительность · место», без размера группы, хотя в записи тура он есть', () => {
     render(<TourDetailClient tour={{ ...TOUR, short_description: null }} reviews={[]} />);

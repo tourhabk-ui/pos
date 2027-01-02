@@ -6,6 +6,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { loadRouteDetail, logQueryFailure } from '@/lib/routes/route-detail';
+import { publicRouteDetail } from '@/lib/routes/public-route-detail';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,7 +42,7 @@ export async function GET(
     if (detail.kind === 'not_found') {
       return NextResponse.json({ success: false, error: 'Маршрут не найден' }, { status: 404 });
     }
-    return NextResponse.json({ success: true, data: detail.data });
+    return NextResponse.json({ success: true, data: publicRouteDetail(detail.data) });
   } catch (error) {
     // Раньше причина уходила только в ответ и только в dev — то есть в
     // проде не сохранялась нигде. Теперь она в логе всегда, с SQLSTATE и

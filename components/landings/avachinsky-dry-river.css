@@ -29,15 +29,18 @@
   list-style: none;
   padding-left: 0;
 }
+/* Номер шага стоит отдельно, текст — обычной строкой: во flex ссылки на источники уходили в свою колонку. */
 [data-landing="voshozhdenie-na-avachinskij-vulkan"] .landing-body > h3 + ol > li {
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
+  position: relative;
+  min-height: 28px;
+  padding-left: 38px;
 }
 [data-landing="voshozhdenie-na-avachinskij-vulkan"] .landing-body > h3 + ol > li::before {
   counter-increment: avacha-step;
   content: counter(avacha-step);
-  flex: none;
+  position: absolute;
+  top: 0;
+  left: 0;
   width: 28px;
   height: 28px;
   border-radius: 50%;

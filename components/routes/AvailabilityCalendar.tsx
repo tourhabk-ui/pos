@@ -110,7 +110,6 @@ interface OfferInfo {
   tourId: number;
   tourName: string;
   nextDeparture: string | null;
-  nextSlots: number | null;
 }
 
 interface AvailabilityCalendarProps {

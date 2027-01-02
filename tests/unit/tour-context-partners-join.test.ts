@@ -77,8 +77,9 @@ describe('buildTourContext: обогащение не роняет катало�
 describe('перф-аудит 08.08, пп. 4-5: тонкий каталог и раздельные TTL', () => {
   it('get_tours отдаёт только каталог — без блоба мест и знаний; отказ базы ≠ пустота', async () => {
     const out = await getTours([row(1, { title: 'Сплав' })], {});
-    // Один запрос — каталог туров; мест и базы знаний инструмент не читает.
-    expect(q).toHaveBeenCalledTimes(1);
+    // Каталог туров и статус их главных мест (#5003); базы знаний инструмент не читает.
+    expect(q).toHaveBeenCalledTimes(2);
+    expect(String(q.mock.calls[1]![0])).toContain('main_place_id');
     expect(ids(out)).toEqual(['ID1']);
     expect(out).not.toContain('МЕСТА И ДОСТОПРИМЕЧАТЕЛЬНОСТИ');
     expect(out).not.toContain('БАЗА ЗНАНИЙ');
@@ -140,7 +141,7 @@ describe('get_tours: проводка страниц', () => {
 
   it('на MCP — всегда страницы, и одна страница называет себя', async () => {
     const one = await getTours([row(1, { title: 'Сплав' })], {}, 'mcp');
-    expect(one).toMatch(/Страница 1 из 1, туров всего 1\. Других страниц нет\.$/);
+    expect(one).toMatch(/Страница 1 из 1, туров всего 1\. Других страниц нет\.$/m);
     const p1 = await getTours(many, {}, 'mcp');
     expect(ids(p1)).toHaveLength(7);
     expect(p1).toContain('Страница 1 из 2, туров всего 10.');

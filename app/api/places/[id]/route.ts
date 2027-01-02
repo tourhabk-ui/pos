@@ -20,5 +20,11 @@ export async function GET(
   const r = req.nextUrl.searchParams.get('view') === '0'
     ? await loadPlaceDetail(id, { countView: false })
     : await loadPlaceDetail(id, { countView: true });
+  const body = r.body as { data?: unknown };
+  if (body.data && typeof body.data === 'object') {
+    const publicData = { ...(body.data as Record<string, unknown>) };
+    delete publicData.optimalGroupSize;
+    return NextResponse.json({ ...r.body, data: publicData }, { status: r.status });
+  }
   return NextResponse.json(r.body, { status: r.status });
 }

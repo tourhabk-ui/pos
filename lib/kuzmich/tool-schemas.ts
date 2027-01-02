@@ -289,7 +289,7 @@ const compareToursSchema = z.object({
     ...(date ? { date } : {}),
   };
 })
-  .refine((v) => !!v.tours, { path: ['tours'], params: { missing: true }, message: 'нужно указать tours: 2–4 тура номерами через запятую («61, 70») или названиями через «;»' })
+  .refine((v) => !!v.tours, { path: ['tours'], params: { missing: true }, message: 'нужно указать tours: 2–3 тура номерами через запятую («61, 70») или названиями через «;»' })
   .superRefine((v, ctx) => {
     const refusal = v.tours ? tourCountRefusal(v.tours) : null;
     if (refusal) ctx.addIssue({ code: 'custom', path: ['tours'], message: refusal });

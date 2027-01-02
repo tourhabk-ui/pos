@@ -86,7 +86,7 @@ describe('блок туров — из полей базы', () => {
     render(<LandingContent landing={l} tours={[tour({ id: '5', slug: 'kizhuch', title: 'Рыбалка на кижуча', season_start: '2027-07-01', season_end: '2027-09-30' })]} />);
     const block = document.querySelector('[data-landing-tours]') as HTMLElement;
     expect(within(block).getByRole('link', { name: 'Рыбалка на кижуча' }).getAttribute('href')).toContain('kizhuch');
-    expect(within(block).getByText(/сезон: июл–сен/)).toBeTruthy();
+    expect(within(block).getByText('Сезон: 1 июл — 30 сен')).toBeTruthy();
     cleanup();
     render(<LandingContent landing={l} tours={null} />);
     expect(screen.getByText(/Туры сейчас не загрузились/)).toBeTruthy();

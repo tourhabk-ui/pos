@@ -25,6 +25,7 @@ import { pageViewUtm } from '@/lib/analytics/utm';
 import { targetStepForPath } from '@/lib/analytics/target-step';
 import { handleAiCrawlerReport } from '@/lib/analytics/ai-crawler-report';
 import { INTERNAL_REPORT_HEADER } from '@/lib/analytics/internal-report-key';
+import { COHORT_WEEK_RE, RETURN_BUCKETS } from '@/lib/analytics/return-visit';
 
 const HitSchema = z.object({
   path:      z.string().min(1).max(500),
@@ -52,6 +53,19 @@ const HitSchema = z.object({
   viewId:      z.union([z.string().regex(/^\d+$/), z.number().int().positive()]).optional(),
   /** Маркер 404 появился в разметке после отправки просмотра: пометить строку. */
   notFoundFix: z.boolean().optional(),
+  /**
+   * Экран SOS показал сервис-воркер вместо страницы без сети (/sos#from=…),
+   * а не открыл человек (#4944). Принимается только для пути /sos.
+   */
+  offlineSos:  z.boolean().optional(),
+  /**
+   * Возврат без идентификатора (#4945): ярлык «через сколько вернулся» и
+   * неделя первого визита — только у первого просмотра визита. Дат и
+   * идентификатора браузер не присылает. Негодный ярлык отбрасывается сам,
+   * а не роняет просмотр: счётчик важнее метки.
+   */
+  returnBucket: z.enum(RETURN_BUCKETS).optional().catch(undefined),
+  cohortWeek:   z.string().regex(COHORT_WEEK_RE).optional().catch(undefined),
 });
 
 const hitLimiter = createRateLimiter({ windowMs: 10_000, max: 20 });
@@ -289,7 +303,32 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  return NextResponse.json({ ok: true, id: res?.rows[0]?.id ?? null, audience });
+  // Показ SOS вместо страницы без сети — пометка строки, а не новый просмотр.
+  // Нет колонки (миграция 1661 не накатана) — просмотр уже записан, метки нет.
+  const newId = res?.rows[0]?.id ?? null;
+  if (newId && parsed.data.offlineSos === true && isSosPath(path)) {
+    await pool.query(`UPDATE page_views SET via_offline_sos = TRUE WHERE id = $1`, [newId])
+      .catch((e: { code?: string; message?: string }) => {
+        console.error('[analytics/hit] метка SOS без сети не записана:', e?.code ?? 'нет SQLSTATE', (e?.message ?? '').slice(0, 200));
+      });
+  }
+
+  // Ярлык возврата — пометка той же строки (миграция 1671). Нет колонок —
+  // просмотр уже записан, ярлыка нет, и это пишется в лог.
+  if (newId && parsed.data.returnBucket) {
+    await pool.query(`UPDATE page_views SET return_bucket = $2, cohort_week = $3 WHERE id = $1`,
+      [newId, parsed.data.returnBucket, parsed.data.cohortWeek ?? null])
+      .catch((e: { code?: string; message?: string }) => {
+        console.error('[analytics/hit] ярлык возврата не записан:', e?.code ?? 'нет SQLSTATE', (e?.message ?? '').slice(0, 200));
+      });
+  }
+
+  return NextResponse.json({ ok: true, id: newId, audience });
+}
+
+/** Экран SOS: только сюда сервис-воркер переадресует без сети. */
+function isSosPath(path: string): boolean {
+  return path.split('?')[0].split('#')[0].replace(/\/+$/, '') === '/sos';
 }
 
 function sqlState(e: unknown): string {

@@ -25,16 +25,16 @@ export function ActiveFacetChips({ chips, onRemove, onResetAll }: ActiveFacetChi
           type="button"
           onClick={() => onRemove(chip)}
           aria-label={`Убрать фильтр: ${chip.label}`}
-          className="inline-flex items-center gap-1 min-h-[32px] rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
+          className="inline-flex items-center gap-1.5 min-h-[44px] rounded-full border border-[var(--border-strong)] bg-[var(--bg-card)] px-3.5 text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors"
         >
           <span>{chip.label}</span>
-          <X size={13} aria-hidden className="text-[var(--text-secondary)]" />
+          <X size={16} aria-hidden className="text-[var(--text-secondary)]" />
         </button>
       ))}
       <button
         type="button"
         onClick={onResetAll}
-        className="min-h-[32px] px-2 text-xs font-medium text-[var(--accent)] underline underline-offset-2 hover:text-[var(--accent-hover)]"
+        className="min-h-[44px] px-2 text-sm font-medium text-[var(--accent)] underline underline-offset-2 hover:text-[var(--accent-hover)]"
       >
         Сбросить
       </button>

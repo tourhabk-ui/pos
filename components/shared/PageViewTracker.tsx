@@ -7,6 +7,8 @@ import { stripPathToken, stripUrlToken } from '@/lib/analytics/token-path';
 import { cleanUtmMarks, hasUtm, utmFromSearch, type UtmMarks } from '@/lib/analytics/utm';
 import { isMaxHref } from '@/lib/analytics/target-step';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
+import { pageBehindSos } from '@/lib/offline/page-behind-sos';
+import { markVisitDay, type ReturnBucket } from '@/lib/analytics/return-visit';
 
 /**
  * Первичный счётчик платформы. Пишет не только факт захода, но и поведение:
@@ -118,6 +120,28 @@ interface CurrentView {
   maxPending: boolean;
 }
 
+/** Визит уже отметил возврат: ярлык уходит один раз, с первым просмотром. */
+const VISIT_MARKED_KEY = 'vedar_visit_marked';
+
+/**
+ * Ярлыки возврата для первого просмотра визита (#4945). Устройство помнит две
+ * даты (lib/analytics/return-visit), наружу уходят только ярлык и неделя.
+ * Нет sessionStorage — не шлём ничего: иначе каждый просмотр визита
+ * считался бы «снова в тот же день».
+ */
+function visitReturnMarks(): { returnBucket?: ReturnBucket; cohortWeek?: string } {
+  try {
+    if (sessionStorage.getItem(VISIT_MARKED_KEY)) return {};
+    sessionStorage.setItem(VISIT_MARKED_KEY, '1');
+  } catch {
+    return {};
+  }
+  let store: Storage | null = null;
+  try { store = window.localStorage; } catch { store = null; }
+  const m = markVisitDay(store);
+  return m.cohortWeek ? { returnBucket: m.bucket, cohortWeek: m.cohortWeek } : { returnBucket: m.bucket };
+}
+
 /** Пометка клика по MAX на строке просмотра. sendBeacon переживает уход со страницы. */
 function sendMaxClick(id: string, path: string | undefined): void {
   const payload = JSON.stringify({ path, maxClick: true, viewId: id });
@@ -220,6 +244,11 @@ export default function PageViewTracker() {
         utmSource: utm.utm_source,
         utmMedium: utm.utm_medium,
         utmCampaign: utm.utm_campaign,
+        // Экран SOS открыл сервис-воркер вместо страницы без сети (#4944):
+        // адрес, с которого шли, во фрагменте и наружу не уходит — только факт.
+        offlineSos: pathname === '/sos' && pageBehindSos(window.location.hash) !== null ? true : undefined,
+        // Возврат без идентификатора (#4945): только у первого просмотра визита.
+        ...visitReturnMarks(),
       }),
     })
       .then(r => r.json())

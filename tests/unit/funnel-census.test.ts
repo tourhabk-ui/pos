@@ -106,7 +106,9 @@ describe('перепись не заводит своего правила и н
 
   it('различает «ходят краулеры» и «не ходит никто»', () => {
     expect(SRC).toContain('bot_views');
-    expect(SRC).toMatch(/is_bot = TRUE/);
+    // С #4944 «роботы» — всё, что не живой турист и не свой: боты, аномалия
+    // по адресу и подозрение на автоматику (lib/analytics/suspected-bot).
+    expect(SRC).toMatch(/FILTER \(WHERE NOT \$\{LIVE_TOURIST\} AND NOT is_self\)::int AS bot_views/);
   });
 
   it('различает «не трогали форму» и «маяк никогда не работал»', () => {

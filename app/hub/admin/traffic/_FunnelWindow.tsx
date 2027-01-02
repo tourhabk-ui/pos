@@ -358,7 +358,7 @@ export default function FunnelWindow() {
             </p>
             <p className="text-[11px] text-[var(--text-muted)]">
               ИИ, исполнившие скрипт: {r.visit_aside ? r.visit_aside.ai.toLocaleString('ru-RU') : 'не сосчитано'} (обходчики ИИ скрипт не исполняют, их здесь не видно).{' '}
-              {r.bot_views !== null && `Краулеры: ${r.bot_views.toLocaleString('ru-RU')} просмотров — в цифры выше не входят. `}
+              {r.bot_views !== null && `Роботы и подозрение на автоматику: ${r.bot_views.toLocaleString('ru-RU')} просмотров — в цифры выше не входят. `}
               Последний просмотр записан: {fmtKamchatka(r.liveness.views_last_at) ?? 'нет данных'}
               {'; '}
               последнее касание формы брони: {fmtKamchatka(r.liveness.beacon_last_at) ?? 'нет данных'}.

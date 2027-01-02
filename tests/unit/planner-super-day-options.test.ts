@@ -71,8 +71,8 @@ describe('«Сравнить и заменить»: честные «за» и �
     const facts = optionFacts(option(), heli, PEOPLE);
     const text = facts.map((f) => `${f.tone}:${f.text}`);
     expect(text).toContain('pro:96 000 ₽ на группу — дешевле на 14 000 ₽');
-    expect(text).toContain('pro:На эту дату есть места (свободно 6)');
-    expect(text).toContain('con:Нужен набор от 4 чел., вас 2 — выезд подтверждает оператор');
+    expect(text).toContain('pro:На эту дату есть места');
+    expect(text).toContain('con:Нужен набор группы, вас 2 — выезд подтверждает оператор');
     expect(text.some((t) => t.startsWith('con:Зависит от погоды: вертолёт'))).toBe(true);
     expect(text).toContain('info:Оператор: Вертолёты Камчатки');
   });
@@ -90,7 +90,7 @@ describe('«Сравнить и заменить»: честные «за» и �
     const request = optionFacts(option({ calendar: 'request' }), heli, PEOPLE).map((f) => f.text);
     expect(request).toContain('Календаря выездов нет — дату подтвердит оператор по заявке');
     const noMin = optionFacts(option({ minParticipants: null }), heli, PEOPLE).map((f) => f.text);
-    expect(noMin).toContain('Минимум группы оператор не указал');
+    expect(noMin.some((t) => /минимум группы|нужен набор/i.test(t))).toBe(false);
   });
 
   it('«Поставить»: тур в дне, цена — «ещё не перечитали», строка набора группы; ответ перечитки ставит цену', () => {
@@ -107,6 +107,14 @@ describe('«Сравнить и заменить»: честные «за» и �
     expect(read.priceMissing).toBeUndefined();
     // Прежний тур не задет.
     expect(heli.realTour?.tourId).toBe('98');
+  });
+
+  it('«Поставить»: точка дня известна ровно тогда, когда она есть у нового тура', () => {
+    const lost = { ...heli, pointUnknown: true, weatherPoint: [55.1, 158.1] as [number, number] };
+    expect(dayWithOption(lost, option(), PEOPLE).weatherPoint).toBeUndefined();
+    expect(dayWithOption(lost, option(), PEOPLE)).toMatchObject({ coords: [54.4, 160.1] });
+    expect(dayWithOption(lost, option(), PEOPLE).pointUnknown).toBeUndefined();
+    expect(dayWithOption(heli, option({ coords: null }), PEOPLE).pointUnknown).toBe(true);
   });
 
   it('«Поставить»: транспорт, сложность и возраст — нового тура, не прежнего (ревью #3708)', () => {

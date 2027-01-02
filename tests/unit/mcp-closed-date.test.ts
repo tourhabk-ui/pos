@@ -200,7 +200,7 @@ describe('дата, которую закрыл Ведар, — заявка о�
     const r = await call(BASE);
     expect(closureAsked()).toHaveLength(0);
     expect(createLeadMock).not.toHaveBeenCalled();
-    expect(r.content[0]!.text).toMatch(/только 1 мест, а нужно 2 — заявка не создана/);
+    expect(r.content[0]!.text).toMatch(/мест на 2 чел. не хватает — заявка не создана/);
   });
 
   it('пробный вызов: сказано, что ушло бы оператору вопросом; заявки нет', async () => {

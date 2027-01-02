@@ -21,6 +21,9 @@
  * не выдаётся: `fetchedAt` — время самого старого из показанных направлений.
  * Снимок старше двух часов не отдаётся: о рейсах он уже ничего не говорит.
  *
+ * При запуске сервера табло читается один раз заранее (`warmFlightsOnStart`):
+ * снимка ещё нет, и первый гость после выкладки ждал бы сайт аэропорта до 8 с.
+ *
  * Исходы (§4.0): табло прочитано — рейсы; не прочитано — `failed` с
  * причиной, и никто ниже не говорит «задержек нет». Разметка без строк
  * И без шапки таблицы — тоже отказ: сайт сменил вёрстку, а не опустели рейсы.
@@ -208,13 +211,21 @@ export const BOARD_HELD_MAX_MS = 2 * 60 * 60 * 1000;
 /** Свой агент: сайт аэропорта видит, кто читает табло (подмена под поисковик запрещена). */
 const USER_AGENT = 'Mozilla/5.0 (compatible; VedarBot/1.0; +https://vedarai.ru)';
 
-let cached: { board: PkcBoard; expiresAt: number } | null = null;
-
 type OkRead = Extract<BoardRead, { kind: 'ok' }>;
 interface Snapshot { read: OkRead; at: number }
-/** Последнее удачное чтение каждого направления. */
-let lastGood: Partial<Record<FlightDirection, Snapshot>> = {};
-let inFlight: Promise<PkcBoard> | null = null;
+interface BoardMemory {
+  cached: { board: PkcBoard; expiresAt: number } | null;
+  /** Последнее удачное чтение каждого направления. */
+  lastGood: Partial<Record<FlightDirection, Snapshot>>;
+  inFlight: Promise<PkcBoard> | null;
+}
+/**
+ * Память — одна на процесс, а не на сборочный слой: прогрев при старте
+ * (instrumentation.ts) Next собирает отдельно от страниц, и обычная
+ * переменная модуля у них была бы своя у каждого.
+ */
+const shared = globalThis as typeof globalThis & { __vedarPkcBoard?: BoardMemory };
+const mem: BoardMemory = shared.__vedarPkcBoard ??= { cached: null, lastGood: {}, inFlight: null };
 
 async function readOne(url: string, direction: FlightDirection, now: Date, fetchImpl: typeof fetch): Promise<BoardRead> {
   try {
@@ -232,12 +243,12 @@ async function readOne(url: string, direction: FlightDirection, now: Date, fetch
   } catch (err: unknown) {
     const reason = err instanceof Error ? err.message : String(err);
     console.error(`[pkc-board] ${direction}: не прочитано —`, reason);
-    return { kind: 'failed', reason: `сайт аэропорта не ответил (${reason})` };
+    return { kind: 'failed', reason: 'сайт аэропорта не ответил' };
   }
 }
 
 function heldSnapshot(direction: FlightDirection, now: Date): Snapshot | null {
-  const snap = lastGood[direction];
+  const snap = mem.lastGood[direction];
   return snap && now.getTime() - snap.at <= BOARD_HELD_MAX_MS ? snap : null;
 }
 
@@ -251,7 +262,7 @@ async function refreshBoard(now: Date, fetchImpl: typeof fetch): Promise<PkcBoar
   const times: number[] = [];
   const settle = (direction: FlightDirection, read: BoardRead): BoardRead => {
     if (read.kind === 'ok') {
-      lastGood[direction] = { read, at: now.getTime() };
+      mem.lastGood[direction] = { read, at: now.getTime() };
       times.push(now.getTime());
       return read;
     }
@@ -270,7 +281,7 @@ async function refreshBoard(now: Date, fetchImpl: typeof fetch): Promise<PkcBoar
     ...(held.length > 0 ? { held: { directions: held, cause: 'failed' as const } } : {}),
   };
   const ok = dep.kind === 'ok' && arr.kind === 'ok';
-  cached = { board, expiresAt: now.getTime() + (ok ? BOARD_TTL_MS : BOARD_FAIL_TTL_MS) };
+  mem.cached = { board, expiresAt: now.getTime() + (ok ? BOARD_TTL_MS : BOARD_FAIL_TTL_MS) };
   return board;
 }
 
@@ -281,12 +292,12 @@ async function refreshBoard(now: Date, fetchImpl: typeof fetch): Promise<PkcBoar
  * Одновременные вызовы читают сайт один раз.
  */
 export async function loadPkcBoard(now: Date = new Date(), fetchImpl: typeof fetch = fetch): Promise<PkcBoard> {
-  if (cached && cached.expiresAt > now.getTime()) return cached.board;
-  if (!inFlight) {
-    const run: Promise<PkcBoard> = refreshBoard(now, fetchImpl).finally(() => { if (inFlight === run) inFlight = null; });
-    inFlight = run;
+  if (mem.cached && mem.cached.expiresAt > now.getTime()) return mem.cached.board;
+  if (!mem.inFlight) {
+    const run: Promise<PkcBoard> = refreshBoard(now, fetchImpl).finally(() => { if (mem.inFlight === run) mem.inFlight = null; });
+    mem.inFlight = run;
   }
-  const refresh = inFlight;
+  const refresh = mem.inFlight;
   const dep = heldSnapshot('dep', now);
   const arr = heldSnapshot('arr', now);
   if (!dep || !arr) return refresh;
@@ -319,17 +330,17 @@ export function heldWords(board: PkcBoard): string | null {
  * же, что у `dateModified` на /flights: хотя бы одно направление прочитано.
  */
 export function peekPkcBoardFetchedAt(): string | null {
-  if (!cached) return null;
-  const { board } = cached;
+  if (!mem.cached) return null;
+  const { board } = mem.cached;
   const hasSnapshot = board.departures.kind === 'ok' || board.arrivals.kind === 'ok';
   return hasSnapshot ? board.fetchedAt : null;
 }
 
 /** Для тестов: забыть снятое табло. */
 export function resetPkcBoardCache(): void {
-  cached = null;
-  lastGood = {};
-  inFlight = null;
+  mem.cached = null;
+  mem.lastGood = {};
+  mem.inFlight = null;
 }
 
 /** «1 ч 25 мин», «6 дн 3 ч», «40 мин». */

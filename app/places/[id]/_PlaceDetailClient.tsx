@@ -59,6 +59,7 @@ import { PlaceHistoryBlock, placeHistoryHeight, placeHistoryTitle } from '@/comp
 import { PlaceColumns, PlaceColumnItem, PlaceColumnTail, PLACE_FIRST_AREA, PLACE_GRID } from '@/components/places/PlaceColumns';
 import { rowsHeight, textHeight } from '@/lib/places/place-columns';
 import { descriptionLead } from '@/lib/places/description-lead';
+import { addRecentView } from '@/lib/recent/recent-views';
 
 /*
  * КАРТОЧКА МЕСТА v2 — ПЯТЬ ЧИСТЫХ БЛОКОВ (макет Эскиза 04-place-stalo,
@@ -265,6 +266,26 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
   const autoRoute = typeof window !== 'undefined'
     && new URLSearchParams(window.location.search).get('route') === '1';
   const [place, setPlace] = useState<PlaceData | null>(initialPlace);
+  // «Недавно смотрели»: открытое место запоминается на устройстве.
+  useEffect(() => {
+    if (!place?.name) return;
+    const toCity = distanceToCity(place.lat, place.lng);
+    const photo = place.photoUrl ?? (place.images as string[] | undefined)?.[0] ?? null;
+    const photoAuthor = photo
+      ? (place.photoCredits?.[photo]
+        ?? (isHeroPhoto(photo) ? place.photoAttribution?.author : null)
+        ?? null)
+      : null;
+    addRecentView({
+      kind: 'place',
+      id: String(slug ?? id),
+      href: `/places/${slug ?? id}`,
+      title: place.name,
+      photo,
+      photoAuthor: typeof photoAuthor === 'string' && photoAuthor.trim() ? photoAuthor.trim() : null,
+      meta: toCity ? `${toCity.label} от Петропавловска` : null,
+    });
+  }, [place, slug, id]);
   const [loading, setLoading] = useState(!initialPlace);
   const [error, setError] = useState<string | null>(null);
   const [fromCache, setFromCache] = useState(false);
@@ -871,10 +892,10 @@ export default function PlaceDetailClient({ id, slug = null, initialPlace = null
 
         {placeFirst && <PlaceColumnItem height={250}><AvachQuieter /></PlaceColumnItem>}
 
-        {/* Экскурсии на Tripster — отдельная карточка после «Маршруты и места рядом»,
-            перед «Вопросы и ответы» (макет Эскиза, слово владельца 18.12 «Да, одобряю
-            такой блок Tripster на страницах мест»). Данные приходят с сервера, весь
-            список — в серверном HTML, включая свёрнутое. Блок «Туры к этому месту» выше не меняется. */}
+        {/* Экскурсии на Tripster — в колонке после маршрутов, до «Рядом»
+            (макет Эскиза, слово владельца 18.12 «Да, одобряю такой блок Tripster
+            на страницах мест»). Если в тексте места есть туры Ведара, страница
+            ставит Tripster сразу после них, а сюда не передаёт: туры всегда первые (#4991). */}
         {tripster && <PlaceColumnItem height={60}><PlaceTripsterExcursions data={tripster} /></PlaceColumnItem>}
 
         {/* Жильё Суточно.ру рядом — компактный свёрнутый SSR-блок строго ниже

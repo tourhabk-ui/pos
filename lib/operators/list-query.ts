@@ -23,7 +23,7 @@
 
 import { TEST_STAND_PARTNER_IDS } from '@/lib/seat-requests/test-stand';
 import { z } from 'zod';
-import { unstable_cache } from 'next/cache';
+import { unstable_cache } from '@/lib/cache/display-cache';
 import { query } from '@/lib/database';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { sqlState } from '@/lib/guides/db-failure';

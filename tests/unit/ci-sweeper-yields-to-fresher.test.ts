@@ -287,14 +287,16 @@ describe('«не смог спросить» не выдаётся за «реш
 });
 
 describe('PR-ветки — поведение прежнее', () => {
-  it('красный PR при более свежем прогоне main — агент зовётся, про main не спрашиваем', () => {
+  it('красный PR при более свежем прогоне main — агент зовётся, спрашиваем только о своей ветке', () => {
     const s = simulate({
       branch: 'claude/feature',
       runs: [ourRun, { id: 1001, status: 'in_progress', conclusion: null }],
       files: ['.github/triggers/images-repack.json'],
     });
     expect(s.ran).toContain(AGENT_STEP);
-    expect(s.gh.some((l) => l.includes('/actions/workflows/ci.yml/runs'))).toBe(false);
+    const asked = s.gh.filter((l) => l.includes('/actions/workflows/ci.yml/runs'));
+    expect(asked.some((l) => l.includes('branch=main'))).toBe(false);
+    expect(asked.some((l) => l.includes('branch=claude%2Ffeature'))).toBe(true);
   });
 
   it('зелёный CI — свипера нет вовсе', () => {

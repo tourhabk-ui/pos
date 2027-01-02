@@ -19,6 +19,7 @@ import { MapSearchStart, type MapSearchStartProps } from '@/components/map/MapSe
 import type { MapPanelPlace, MapSearchState } from '@/components/map/MapDesktopPanel';
 import type { SheetPlace } from '@/components/map/MobilePlacesSheet';
 import { PLACE_KIND_COLOR } from '@/lib/map/place-marker-icons';
+import type { PlaceReach } from '@/lib/map/place-reach';
 import { pushOverlay } from '@/lib/ui/overlay-stack';
 
 /** Мест под строкой — немного: ниже должны быть видны туры и маршруты. */
@@ -27,7 +28,7 @@ export const MAP_SEARCH_SHOWN = 4;
 export interface MapSearchResultsProps {
   query: string;
   places: readonly SheetPlace[];
-  distanceTo: ((p: MapPanelPlace) => number) | null;
+  reach: PlaceReach;
   /** Мест в списке карты до поиска: ноль после загрузки — список не пришёл. */
   total: number;
   loading: boolean;
@@ -41,7 +42,7 @@ export interface MapSearchResultsProps {
   searchRef: RefObject<HTMLElement | null>;
 }
 
-export function MapSearchResults({ query, places, distanceTo, total, loading, search, start, onPick, onShowAll, onClose, searchRef }: MapSearchResultsProps) {
+export function MapSearchResults({ query, places, reach, total, loading, search, start, onPick, onShowAll, onClose, searchRef }: MapSearchResultsProps) {
   const listRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   useEffect(() => { onCloseRef.current = onClose; });
@@ -96,7 +97,7 @@ export function MapSearchResults({ query, places, distanceTo, total, loading, se
                 <MapPin className="w-4 h-4 shrink-0" style={{ color: PLACE_KIND_COLOR[place.locationType ?? 'other'] ?? PLACE_KIND_COLOR.other }} aria-hidden="true" />
                 <span className="min-w-0">
                   <span className="block text-sm font-semibold text-[var(--text-primary)]"><FoundTitle title={place.title} foundAs={place.foundAs} query={search.mark} /></span>
-                  <PlaceFacts place={place} metres={distanceTo ? distanceTo(place) : null} />
+                  <PlaceFacts place={place} reach={reach} />
                 </span>
               </button>
             </li>

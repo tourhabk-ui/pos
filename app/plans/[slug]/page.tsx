@@ -17,7 +17,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { OperatorNameLink } from '@/components/operators/OperatorNameLink';
 import { notFound } from 'next/navigation';
-import { unstable_cache } from 'next/cache';
+import { unstable_cache } from '@/lib/cache/display-cache';
 import { Header } from '@/components/layout/Header';
 import { JsonLd } from '@/components/seo/JsonLd';
 import { recommendTrip, type DayPlan } from '@/lib/planner';
@@ -329,6 +329,16 @@ export default async function PlanPresetPage({ params }: PageProps) {
                   Календарь клёва, виды рыб и нормы вылова — в справочнике{' '}
                   <Link href="/fish" className="underline" style={{ color: 'var(--ocean)' }}>
                     «Рыбалка на Камчатке»
+                  </Link>
+                  .
+                </p>
+              )}
+              {/* SEO-GEO №78: ссылка с зимнего плана на статью о зиме. */}
+              {preset.slug === 'kamchatka-zimoy' && (
+                <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+                  Погода зимой и чем заняться — в статье{' '}
+                  <Link href="/articles/zima" className="underline" style={{ color: 'var(--ocean)' }}>
+                    «Зима на Камчатке: погода и чем заняться»
                   </Link>
                   .
                 </p>
