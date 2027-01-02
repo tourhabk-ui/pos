@@ -34,7 +34,7 @@ import {
 import { BOOKING_STATUSES, LEAD_STATUSES, UNATTENDED_LEAD_STATUSES } from '@/lib/types/statuses';
 import { REQUEST_STATES, REQUEST_KINDS, REQUEST_KEY_MIN_CHARS, CONSENT_PURPOSES, ADDRESSEE_WORDS, ANSWER_RELAY_RULE, ANSWER_RELAY_RULE_EN } from '@/lib/mcp/request-status-schema';
 import { NOTICE_ANSWERS } from '@/lib/requests/chat-answer';
-import {
+import { LISTED_REQUEST_TOOL_NAMES,
   PUBLIC_MCP_TOOLS, TOOL_ANNOTATIONS, TOOL_ENGLISH, PARAM_ENGLISH, WRITE_TOOL_NAMES,
   CREATE_LEAD_TOOL, BOOKING_REQUEST_TOOL, STAY_REQUEST_TOOL, REQUEST_CHARTER_TOOL,
 } from '@/lib/mcp/public-tools';
@@ -64,16 +64,16 @@ describe('объявление', () => {
     expect(GET_REQUEST_STATUS_TOOL.outputSchema.properties.state.enum).toEqual([...REQUEST_STATES]);
   });
 
-  it('описание называет все пять пишущих инструмента и срок ключа — иначе агент не знает, откуда ключ', () => {
+  it('описание называет заявку и срок ключа — иначе агент не знает, откуда ключ', () => {
     // Судится то, что видит агент: описание наружу — английская фраза и
     // правила (withAnnotations, с 26.11). Описание обязано помещаться в 1024
     // знака моста вместе с правилом доставки ответа (vedar-mcp-bridge.test.ts).
     const published = PUBLIC_MCP_TOOLS.find((t) => t.name === REQUEST_STATUS_TOOL_NAME)?.description ?? '';
-    for (const w of WRITE_TOOL_NAMES) {
+    for (const w of LISTED_REQUEST_TOOL_NAMES) {
       expect(published, w).toContain(w);
       expect(TOOL_ENGLISH[REQUEST_STATUS_TOOL_NAME]?.lead).toContain(w);
     }
-    expect(WRITE_TOOL_NAMES.size).toBe(6);
+    expect(LISTED_REQUEST_TOOL_NAMES).toEqual(['create_trip_request']);
     expect(GET_REQUEST_STATUS_TOOL.description).toContain(`${REQUEST_KEY_TTL_DAYS} дней`);
     expect(GET_REQUEST_STATUS_TOOL.outputSchema.properties.kind.enum).toEqual([...REQUEST_KINDS]);
   });

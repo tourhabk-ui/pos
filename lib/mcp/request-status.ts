@@ -616,8 +616,8 @@ function humanText(state: RequestState, purpose: ConsentPurpose): string {
 
 /** Куда идти дальше у заявки на машину и прокат: не в каталог туров. */
 const OTHER_OFFERS: Record<'carrier' | 'rental', string> = {
-  carrier: 'другие перевозчики по направлению — search_transfers, новая заявка — request_charter',
-  rental: 'другие предложения проката — search_car_rental, новая заявка — create_car_rental_request',
+  carrier: 'другие перевозчики по направлению — search_transfers, новая заявка — create_trip_request (transfer_destination)',
+  rental: 'другие предложения проката — search_car_rental, новая заявка — create_trip_request (car)',
 };
 
 function nextText(state: RequestState, purpose: ConsentPurpose): string {
@@ -651,12 +651,12 @@ const NEXT: Record<RequestState, string> = {
   operator_contacted: 'Дальнейшее человек согласует с оператором по телефону.',
   in_progress: 'Дальнейшее человек согласует с оператором по телефону.',
   confirmed: 'Оплата — оператору напрямую, он скажет как. Через платформу оплаты нет.',
-  declined: 'Можно выбрать другой тур или дату: get_tours, get_tour_availability; подбор — create_lead.',
+  declined: 'Можно выбрать другой тур или дату: get_tours, get_tour_availability; подбор — create_trip_request с selection.',
   other_date: 'Если дата подходит, человек подтверждает её оператору по телефону; иначе — другой тур или дата.',
-  no_answer: 'Это не значит, что мест нет: можно оставить заявку через create_lead — менеджер свяжется с оператором сам.',
-  cancelled: 'Можно оставить новую заявку: create_booking_request или create_lead.',
-  failed: 'Человеку стоит связаться с оператором напрямую; можно оставить заявку через create_lead.',
-  unknown: 'Человеку стоит связаться с оператором напрямую; можно оставить заявку через create_lead.',
+  no_answer: 'Это не значит, что мест нет: можно оставить заявку через create_trip_request с selection — менеджер свяжется с оператором сам.',
+  cancelled: 'Можно оставить новую заявку: create_trip_request.',
+  failed: 'Человеку стоит связаться с оператором напрямую; можно оставить заявку через create_trip_request с selection.',
+  unknown: 'Человеку стоит связаться с оператором напрямую; можно оставить заявку через create_trip_request с selection.',
   test: 'Ничего делать не нужно. Чтобы заявка ушла адресату, повторите вызов без test: true.',
 };
 
@@ -778,12 +778,12 @@ function sellerClosedView(reason: string | null | undefined, status: string | nu
       ? {
         state: 'declined',
         human: 'Оператор закрыл заявку: по его словам, связаться с человеком по телефону из заявки не удалось.',
-        next: 'Если поездка ещё нужна, человек может позвонить оператору сам или оставить новую заявку: create_booking_request.',
+        next: 'Если поездка ещё нужна, человек может позвонить оператору сам или оставить новую заявку: create_trip_request.',
       }
       : {
         state: 'declined',
         human: 'Оператор закрыл заявку: по его словам, человек отказался от поездки.',
-        next: 'Если это не так, человеку стоит позвонить оператору; новая заявка — create_booking_request.',
+        next: 'Если это не так, человеку стоит позвонить оператору; новая заявка — create_trip_request.',
       };
   }
   return tourAnswerView('decline', reason, status, null);
@@ -991,7 +991,7 @@ function stayAnswerView(answer: string | null | undefined): AnswerView | null {
       return {
         state: 'declined',
         human: 'Владелец ответил: на эти даты занято.',
-        next: 'Другое жильё в той же зоне на эти ночи — в поле other_stays (если оно не null); искать шире — search_accommodations; новая заявка — create_stay_request.',
+        next: 'Другое жильё в той же зоне на эти ночи — в поле other_stays (если оно не null); искать шире — search_accommodations; новая заявка — create_trip_request (stay).',
       };
     case 'call':
       return {

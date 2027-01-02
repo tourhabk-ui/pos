@@ -18,7 +18,16 @@
  * Модуль чистый: без базы и без сети.
  */
 
-export type LegName = 'tour' | 'stay' | 'transfer';
+export type LegName = 'tour' | 'stay' | 'transfer' | 'car' | 'selection';
+
+/**
+ * Как часть названа в ответе поездки. Один список на того, кто пишет ответ
+ * (`runTripRequest`), и на разбор здесь: часть, которой разбор не знает,
+ * пропала бы из слов человеку — и отказ по ней тоже (ревью #5117).
+ */
+export const LEG_LABEL: Record<LegName, string> = {
+  tour: 'Тур', stay: 'Жильё', transfer: 'Машина', car: 'Прокат', selection: 'Подбор тура',
+};
 
 export interface LegOutcome { name: LegName; created: boolean; reason: string | null }
 
@@ -56,7 +65,8 @@ export function textCreated(text: string): boolean {
   return CREATED.test(text) && !/^\s*Черновик/i.test(text);
 }
 
-const LEG: Record<string, LegName> = { 'Тур': 'tour', 'Жильё': 'stay', 'Машина': 'transfer' };
+const LEG = new Map((Object.keys(LEG_LABEL) as LegName[]).map((k) => [LEG_LABEL[k], k]));
+const LEG_LINE = new RegExp(`^— (${[...LEG.keys()].join('|')}): (создано|НЕ создано)\\.\\s?(.*)$`, 'gm');
 
 /**
  * Причина отказа словами человека. Текст исполнителя написан агенту: в нём
@@ -93,9 +103,11 @@ export function requestOutcome(text: string | null | undefined): RequestOutcome 
   const trip = /Поездка (TRIP-[A-Z0-9]+):/.exec(t)?.[1] ?? null;
   if (trip) {
     const legs: LegOutcome[] = [];
-    for (const m of t.matchAll(/^— (Тур|Жильё|Машина): (создано|НЕ создано)\.\s?(.*)$/gm)) {
+    for (const m of t.matchAll(LEG_LINE)) {
+      const name = LEG.get(m[1]);
+      if (!name) continue;
       const created = m[2] === 'создано';
-      legs.push({ name: LEG[m[1]], created, reason: created ? null : humanReason(m[3]) });
+      legs.push({ name, created, reason: created ? null : humanReason(m[3]) });
     }
     if (new RegExp(`Поездка ${trip}: ни одна часть не создана`).test(t) || (legs.length > 0 && legs.every((l) => !l.created))) {
       const reasons = legs.filter((l) => l.reason).map((l) => `${LEG_WORD[l.name]} — ${l.reason}`);
@@ -111,4 +123,4 @@ export function requestOutcome(text: string | null | undefined): RequestOutcome 
   return { kind: 'unknown' };
 }
 
-export const LEG_WORD: Record<LegName, string> = { tour: 'тур', stay: 'жильё', transfer: 'транспорт' };
+export const LEG_WORD: Record<LegName, string> = { tour: 'тур', stay: 'жильё', transfer: 'транспорт', car: 'прокат машины', selection: 'подбор тура' };

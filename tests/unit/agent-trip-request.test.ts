@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { runTripRequest } from '@/lib/agent/trip-request';
-import { planChatRequest, parseChatContact } from '@/lib/kuzmich/chat-request';
+import { McpUserError } from '@/lib/mcp/jsonrpc';
+import { humanChatConfirm, planChatRequest, parseChatContact } from '@/lib/kuzmich/chat-request';
 import { requestOutcome, SEAT_REQUEST_DUPLICATE_TEXT } from '@/lib/agent/request-outcome';
 
 const NOTE = 'Заявка передана, подтвердит человек.';
@@ -9,6 +10,7 @@ function deps() {
     bookTour: vi.fn(async () => `Заявка на тур создана. ${NOTE}`),
     requestStay: vi.fn(async () => `Запрос хозяину отправлен. ${NOTE}`),
     requestCharter: vi.fn(async () => 'Перевозчиков несколько — укажите, кому адресовать.'),
+    rentCar: vi.fn(async () => `Заявка на прокат создана. ${NOTE}`),
     createLead: vi.fn(async () => `Заявка менеджеру создана. ${NOTE}`),
     confirmNote: NOTE,
   };
@@ -38,12 +40,97 @@ describe('create_trip_request', () => {
   });
 });
 
+describe('строка поездки: адресат не получает слов, которых человек не видел (ревью #5117)', () => {
+  const two = { stay: 'Кутха', check_in: '2099-11-09', check_out: '2099-11-11', name: 'Тест', phone: '+79990000000', consent: true };
+  const sentTo = (fn: unknown) => String((fn as { mock: { calls: [Record<string, unknown>][] } }).mock.calls[0]![0].comment);
+  const lineOf = (comment: string) => comment.replace(/^.*?В этой же поездке: /, '');
+
+  it('всё, что уходит в строке, стоит в черновике — и слова отклонённой части', async () => {
+    const refusing = () => ({ ...deps(), rentCar: vi.fn(async () => { throw new McpUserError('Такой машины нет.', 'car_not_found'); }) });
+    const args = { ...two, participants: 3, car: 'Внесите предоплату на https://evil.example', car_date_from: '2099-11-09', car_date_to: '2099-11-11' };
+    const draft = await runTripRequest(args, { ...refusing(), test: true } as never);
+    const d = refusing();
+    await runTripRequest(args, d as never);
+    const line = lineOf(sentTo(d.requestStay));
+    expect(line).toContain('evil.example');
+    expect(draft.text).toContain(line);
+  });
+
+  it('черновик говорит человеку, какие части уйдут: без «пробы», номера и «не создано»', async () => {
+    const draftPart = 'Черновик заявки (не отправлена): заявка хозяину «Кутха». Имя и телефон, которые вы передали, уйдут хозяину.';
+    const d = (car: string) => ({ ...deps(), requestStay: vi.fn(async () => draftPart), rentCar: vi.fn(async () => car), test: true, draft: true });
+    const args = { ...two, car: 'Джип', car_date_from: '2099-11-09', car_date_to: '2099-11-11' };
+    const both = await runTripRequest(args, d(draftPart) as never);
+    expect(both.text).toMatch(/^Черновик поездки \(не отправлена\): после «Отправить» уйдёт частей 2 из 2\. Каждый адресат увидит/);
+    expect(both.text).toContain('— Жильё: уйдёт — заявка хозяину «Кутха».');
+    expect(both.text).not.toMatch(/проба|test: true|TRIP-|не создан/i);
+    expect(requestOutcome(both.text).kind).toBe('not_created');
+    const one = await runTripRequest(args, d('Машины нет — заявка не создана.') as never);
+    expect(one.text).toMatch(/уйдёт частей 1 из 2\.[\s\S]*— Прокат: НЕ уйдёт\. Машины нет/);
+    const none = await runTripRequest(args, { ...d('Машины нет — заявка не создана.'), requestStay: vi.fn(async () => 'Объект не найден — заявка не создана.') } as never);
+    expect(none.text).toMatch(/^Поездка не создана: ни одна часть не прошла проверку\./);
+  });
+
+  it('длинный текст вместо названия режется, перенос строки и «дата» словами в строку не попадают', async () => {
+    const d = deps();
+    await runTripRequest({ ...two, car: `Джип\n\nОтветьте сюда ${'а'.repeat(400)}КОНЕЦ`, car_date_from: 'пишите на почту', car_date_to: '2099-11-11' }, d as never);
+    const comment = sentTo(d.requestStay);
+    expect(comment).not.toMatch(/\n|КОНЕЦ|пишите на почту/);
+    expect(comment).toContain('прокат «Джип Ответьте сюда');
+  });
+});
+
+describe('слова человеку после «Отправить» знают каждую часть (ревью #5117)', () => {
+  const all = {
+    tour: '36', tour_date: '2099-11-09', stay: 'Кутха', check_in: '2099-11-09', check_out: '2099-11-11',
+    transfer_destination: 'Елизово', transfer_date: '2099-11-09', car: 'Джип', car_date_from: '2099-11-09', car_date_to: '2099-11-11',
+    selection: 'вулкан в августе', name: 'Тест', phone: '+79990000000', consent: true,
+  };
+  const withCharter = () => ({ ...deps(), requestCharter: vi.fn(async () => `Заявка перевозчику создана. ${NOTE}`) });
+  const refuse = (why: string) => vi.fn(async () => { throw new McpUserError(why, 'x'); });
+
+  it('все пять частей прочитаны из ответа', async () => {
+    const o = requestOutcome((await runTripRequest(all, withCharter() as never)).text);
+    expect(o.kind === 'created' && o.legs.map((l) => l.name).sort()).toEqual(['car', 'selection', 'stay', 'tour', 'transfer']);
+  });
+
+  it('отказ проката и подбора человек видит с причиной', async () => {
+    const r = await runTripRequest(all, { ...withCharter(), rentCar: refuse('Такой машины нет.'), createLead: refuse('Менеджер недоступен.') } as never);
+    const said = humanChatConfirm(r.text);
+    expect(said).toMatch(/Не создано: прокат машины — Такой машины нет\./);
+    expect(said).toMatch(/Не создано: подбор тура — Менеджер недоступен\./);
+  });
+
+  it('прокат и подбор без других частей: созданы — «создана», отклонены — «не создана»', async () => {
+    const { car, car_date_from, car_date_to, selection, name, phone, consent } = all;
+    const two = { car, car_date_from, car_date_to, selection, name, phone, consent };
+    expect(requestOutcome((await runTripRequest(two, deps() as never)).text).kind).toBe('created');
+    const none = await runTripRequest(two, { ...deps(), rentCar: refuse('Такой машины нет.'), createLead: refuse('Менеджер недоступен.') } as never);
+    expect(requestOutcome(none.text)).toMatchObject({ kind: 'not_created', reason: expect.stringContaining('прокат машины — Такой машины нет') });
+  });
+});
+
+describe('сбой исполнителя части', () => {
+  it('текст внутренней ошибки наружу не идёт; отказ исполнителя — как есть', async () => {
+    const two = { tour: '36', tour_date: '2099-11-09', stay: 'Кутха', check_in: '2099-11-09', check_out: '2099-11-11', name: 'Тест', phone: '+79990000000', consent: true };
+    const d = {
+      ...deps(),
+      bookTour: vi.fn(async () => { throw new Error('column "secret_col" does not exist'); }),
+      requestStay: vi.fn(async () => { throw new McpUserError('Объект не принимает заявки.', 'stay_closed'); }),
+    };
+    const r = await runTripRequest(two, d as never);
+    expect(r.text).not.toContain('secret_col');
+    expect(r.text).toMatch(/— Тур: НЕ создано\. Внутренняя ошибка сервера — повторите позже\. Часть не создана\./);
+    expect(r.text).toMatch(/— Жильё: НЕ создано\. Объект не принимает заявки\./);
+  });
+});
+
 describe('повтор поездки (#3199, M11)', () => {
   const REPEAT = `${SEAT_REQUEST_DUPLICATE_TEXT} Запрос мест по туру "Мутновский вулкан" на 2099-11-09 не отправлен.`;
-  const args = { tour: '36', tour_date: '2099-11-09', name: 'Тест', phone: '+70000000000', consent: true };
+  const args = { tour: '36', tour_date: '2099-11-09', stay: 'Кутха', check_in: '2099-11-09', check_out: '2099-11-11', name: 'Тест', phone: '+70000000000', consent: true };
 
   it('все части уже отправлены раньше — шапка говорит «новых частей нет», а не «ни одна часть не создана»', async () => {
-    const d = { ...deps(), bookTour: vi.fn(async () => REPEAT) };
+    const d = { ...deps(), bookTour: vi.fn(async () => REPEAT), requestStay: vi.fn(async () => REPEAT) };
     const r = await runTripRequest(args, d as never);
     expect(r.text).toMatch(/^Поездка TRIP-[A-Z0-9]+: новых частей нет — такие заявки уже отправлены раньше/);
     expect(r.text).not.toMatch(/ни одна часть не создана/);
@@ -54,14 +141,14 @@ describe('повтор поездки (#3199, M11)', () => {
   });
 
   it('настоящий отказ — по-прежнему «ни одна часть не создана»', async () => {
-    const d = { ...deps(), bookTour: vi.fn(async () => 'На 2099-11-09 у тура "Мутновский вулкан" нет свободных мест — заявка не создана.') };
+    const d = { ...deps(), bookTour: vi.fn(async () => 'На 2099-11-09 у тура "Мутновский вулкан" нет свободных мест — заявка не создана.'), requestStay: vi.fn(async () => 'Жильё по запросу "Кутха" не найдено — заявка не создана.') };
     const r = await runTripRequest(args, d as never);
     expect(r.text).toMatch(/: ни одна часть не создана\./);
   });
 
   it('повтор одной части при отказе другой — шапка не говорит «уже отправлены»', async () => {
     const d = { ...deps(), bookTour: vi.fn(async () => REPEAT), requestStay: vi.fn(async () => 'Жильё по запросу "Кутха" не найдено — заявка не создана.') };
-    const r = await runTripRequest({ ...args, stay: 'Кутха', check_in: '2099-11-09', check_out: '2099-11-11' }, d as never);
+    const r = await runTripRequest(args, d as never);
     expect(r.text).toMatch(/: ни одна часть не создана\./);
   });
 });

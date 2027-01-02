@@ -14,7 +14,8 @@
 import { pool } from '@/lib/db-pool';
 import { logMcpFailure } from '@/lib/mcp/log-failure';
 import { visitorHash, currentDay } from '@/lib/analytics/visitor-hash';
-import { PUBLIC_MCP_TOOL_NAMES } from '@/lib/mcp/public-tools';
+import { CALLABLE_MCP_TOOL_NAMES } from '@/lib/mcp/public-tools';
+import type { ToolAliasKind } from '@/lib/mcp/unknown-tool';
 import type { SourceNote } from '@/lib/mcp/source-note';
 import { normalizeClientName, normalizeClientVersion, uaFamily } from '@/lib/mcp/client-id';
 
@@ -52,11 +53,11 @@ export interface McpCallLogEntry {
   requestedTool?: string;
   /**
    * Имя пришло алиасом (21.11): род пишется в requested_tool как
-   * `алиас: префикс` / `алиас: написание` — без самого текста, без миграции.
+   * `алиас: префикс` / `алиас: написание` / `алиас: старое имя` (#4293) — без самого текста, без миграции.
    * Панель неизвестных имён читает только error_kind = 'unknown_tool', поэтому
    * эти строки туда не попадают.
    */
-  aliasKind?: 'префикс' | 'написание' | null;
+  aliasKind?: ToolAliasKind | null;
   /** Свой клиент: метка владельца в адресе коннектора (self-visit, 02.10). */
   self?: boolean;
   /** Причина ошибки машинным кодом (1143): no_consent, pg:42P08, timeout… */
@@ -74,7 +75,7 @@ export interface McpCallLogEntry {
  * инъекций в дашборд остаются одной строкой 'unknown'.
  */
 export function safeToolName(name: string): string {
-  return PUBLIC_MCP_TOOL_NAMES.has(name) ? name : 'unknown';
+  return CALLABLE_MCP_TOOL_NAMES.has(name) ? name : 'unknown';
 }
 
 /**
@@ -88,7 +89,7 @@ export function safeToolName(name: string): string {
 /** Значение колонки requested_tool: имя при unknown_tool, род алиаса у остальных, иначе null. */
 export function requestedToolColumn(entry: Pick<McpCallLogEntry, 'errorKind' | 'requestedTool' | 'aliasKind'>): string | null {
   if (entry.errorKind === 'unknown_tool') return entry.requestedTool ? safeRequestedName(entry.requestedTool) : null;
-  return entry.aliasKind === 'префикс' || entry.aliasKind === 'написание' ? `алиас: ${entry.aliasKind}` : null;
+  return entry.aliasKind ? `алиас: ${entry.aliasKind}` : null;
 }
 
 export function safeRequestedName(name: string): string {

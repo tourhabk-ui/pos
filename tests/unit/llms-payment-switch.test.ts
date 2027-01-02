@@ -78,9 +78,9 @@ describe('правило оплаты по выключателю — одно �
       expect(en, String(re)).not.toMatch(re);
       expect(zh, String(re)).not.toMatch(re);
     }
-    // Остальное в файле на месте: пять заявок и человек, который их подтверждает.
-    expect(en).toMatch(/human-confirmed requests/);
-    expect(zh).toMatch(/均由人工确认/);
+    // Остальное в файле на месте: заявка и человек, который их подтверждает.
+    expect(en).toMatch(/one human-confirmed request/);
+    expect(zh).toMatch(/由人工确认/);
   });
 
   it('без параметра файлы берут положение выключателя', () => {

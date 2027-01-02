@@ -251,7 +251,7 @@ describe('notify_url модели не отдаётся (29.10)', () => {
     expect(built).toBe(read(`${DIR}/vedar_tools.json`));
     expect(built).not.toMatch(/notify_url/);
     // Фраза о согласии на ПД не отрезана обрезкой в 1024 знака.
-    const booking = (JSON.parse(built) as Array<{ function: { name: string; description: string } }>).find((t) => t.function.name === 'create_booking_request');
+    const booking = (JSON.parse(built) as Array<{ function: { name: string; description: string } }>).find((t) => t.function.name === 'create_trip_request');
     // С 15.11 последним стоит правило «заявку отправляет сам человек по ссылке» (#3399, п. 4);
     // с 26.11 описания наружу — по-английски.
     expect(booking?.function.description).toMatch(/they press Send on the Vedar page themselves\.$/);
@@ -269,12 +269,9 @@ describe('notify_url модели не отдаётся (29.10)', () => {
     expect(status?.function.description).toContain(ANSWER_RELAY_RULE_EN);
     expect(status?.function.description.length).toBeLessThan(1024);
     expect(status?.function.description).toMatch(/if they differ, the booking was moved\.$/);
-    // Заявка на прокат (12.11): описание кончалось обрывом «Никогда не с» —
-    // ровно 1024 знака посреди правила о согласии. С 17.11 прокат идёт тем же
-    // путём /confirm, и последним стоит то же правило, что у брони.
-    const rental = (JSON.parse(built) as Array<{ function: { name: string; description: string } }>).find((t) => t.function.name === 'create_car_rental_request');
-    expect(rental?.function.description.length).toBeLessThan(1024);
-    expect(rental?.function.description).toMatch(/they press Send on the Vedar page themselves\.$/);
+    // Заявка целиком: 12.11 описание проката кончалось обрывом посреди правила
+    // о согласии — ровно 1024 знака. С #4293 заявка одна и обязана помещаться.
+    expect(booking?.function.description.length).toBeLessThan(1024);
   });
 
   it('ни одно описание в снимке не кончается обрывом фразы', () => {

@@ -834,13 +834,13 @@ export async function loadTourCatalogEntries(): Promise<TourCatalog | null> {
         : null;
       // «В любой день сезона» (#3476): слово оператора, а не пробел в данных.
       const slots = window?.kind === 'season' && r.any_day_open === true
-        ? ` | ${anyDayLine(window)} (create_booking_request с датой сезона)`
+        ? ` | ${anyDayLine(window)} (create_trip_request с датой сезона)`
         : window?.kind === 'season'
-        ? ` | Расписания в системе нет — только заявка оператору на дату сезона (${windowLabel(window)}), это не бронь: create_booking_request; места подтверждает он`
+        ? ` | Расписания в системе нет — только заявка оператору на дату сезона (${windowLabel(window)}), это не бронь: create_trip_request; места подтверждает он`
         : r.has_schedule === false && pastSeason
-        ? ` | Расписания в системе нет, ${pastSeason}: даты не подтверждены, заявка оператору на дату — create_booking_request; возьмёт ли он дату, скажет он сам`
+        ? ` | Расписания в системе нет, ${pastSeason}: даты не подтверждены, заявка оператору на дату — create_trip_request; возьмёт ли он дату, скажет он сам`
         : r.has_schedule === false
-        ? ' | Расписания в системе нет — все даты свободны для заявки оператору (create_booking_request с датой отправит ему запрос; места подтверждает он)'
+        ? ' | Расписания в системе нет — все даты свободны для заявки оператору (create_trip_request с датой отправит ему запрос; места подтверждает он)'
         : r.available_slots != null && r.available_slots > 0 && r.vedar_seats === true
           ? ` | Мест: ${VEDAR_SEATS_CATALOG_WORDS}`
         : r.available_slots != null

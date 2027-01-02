@@ -16,7 +16,8 @@ import { REQUEST_KINDS, REQUEST_STATES } from '@/lib/mcp/request-status-schema';
 export { NOTIFY_PUBLIC_REASONS, publicDisabledReason, NOTIFY_STATUS_PROPERTY, type NotifyPublicReason, type RequestNotifyStatus } from '@/lib/mcp/request-status-schema';
 
 /**
- * Инструменты, принимающие notify_url, — все шесть заявок. Жильё — с 22.12
+ * Инструменты, принимающие notify_url, — заявка и пять её прежних имён (#4293):
+ * в уведомлении `tool` называет часть заявки прежним именем её исполнителя. Жильё — с 22.12
  * (#4479): состояние его заявки меняют ответ хозяина кнопкой (1359) и
  * вышедший срок ответа (1567), а агент узнавал об этом только опросом.
  */
@@ -105,7 +106,7 @@ export const REQUEST_NOTIFICATION_SCHEMA = {
     type: { type: 'string', enum: ['request.updated'] },
     ref: { type: 'string', description: 'Номер подписки из ответа пишущего инструмента (nr_…): по нему сопоставляйте уведомление с заявкой' },
     kind: { type: 'string', enum: [...REQUEST_KINDS] },
-    tool: { type: 'string', enum: [...NOTIFY_TOOL_NAMES], description: 'Каким инструментом создана заявка' },
+    tool: { type: 'string', enum: [...NOTIFY_TOOL_NAMES], description: 'Чем создана заявка: у частей create_trip_request — имя исполнителя части (create_booking_request — тур, create_stay_request — жильё, request_charter — машина, create_car_rental_request — прокат, create_lead — подбор)' },
     state: { type: 'string', enum: [...REQUEST_STATES], description: 'Состояние сейчас — тот же словарь, что у get_request_status' },
     previous_state: { type: ['string', 'null'], enum: [...REQUEST_STATES, null], description: 'Состояние в прошлом доставленном уведомлении (или при создании подписки); null — неизвестно (reason)' },
     changed: { type: 'array', items: { type: 'string', enum: [...NOTIFY_CHANGED_FIELDS] }, description: 'Что изменилось с прошлого доставленного уведомления' },

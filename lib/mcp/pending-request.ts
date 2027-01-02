@@ -329,11 +329,22 @@ export async function recordPendingSent(claim: { tool: string; via: PendingVia; 
 }
 
 export type PendingRead =
-  | { kind: 'found'; tool: string; draftText: string; name: string; phone: string; comment: string; consentPurposes: PdConsentPurpose[]; expiresAt: string; parts: { tour: boolean; stay: boolean; transfer: boolean; carrier: boolean } }
+  | { kind: 'found'; tool: string; draftText: string; name: string; phone: string; comment: string; consentPurposes: PdConsentPurpose[]; expiresAt: string; parts: { tour: boolean; stay: boolean; transfer: boolean; carrier: boolean; car: boolean; selection: boolean } }
   | { kind: 'sent' }
   | { kind: 'expired' }
   | { kind: 'missing' }
   | { kind: 'failed' };
+
+/**
+ * Свободный текст заявки, который уйдёт адресату под именем человека: его
+ * пишет агент, и человек обязан увидеть его до «Отправить». Поле `selection`
+ * (подбор тура, #4293) становится текстом заявки так же, как `comment`.
+ */
+export function wordsToRecipient(args: Record<string, unknown>): string {
+  const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const selection = str(args.selection);
+  return [selection ? `Подбор тура: ${selection}` : '', str(args.comment)].filter(Boolean).join('\n');
+}
 
 /** Что показать человеку на странице. Отправленная — без данных: они стёрты. */
 export async function readPendingRequest(token: string): Promise<PendingRead> {
@@ -354,11 +365,10 @@ export async function readPendingRequest(token: string): Promise<PendingRead> {
       draftText: r.draft_text,
       name: str(r.args.name),
       phone: str(r.args.phone),
-      // Комментарий уходит адресату вместе с заявкой — человек должен его видеть.
-      comment: str(r.args.comment),
+      comment: wordsToRecipient(r.args),
       consentPurposes: (r.consent_purposes ?? []).filter(isPurpose),
       expiresAt: new Date(r.expires_at).toISOString(),
-      parts: { tour: Boolean(r.args.tour), stay: Boolean(r.args.stay), transfer: Boolean(r.args.transfer_destination || r.args.stay_wanted), carrier: Boolean(r.args.carrier) },
+      parts: { tour: Boolean(r.args.tour), stay: Boolean(r.args.stay), transfer: Boolean(r.args.transfer_destination || r.args.stay_wanted), carrier: Boolean(r.args.carrier), car: Boolean(r.args.car), selection: Boolean(r.args.selection) },
     };
   } catch (err) {
     console.error('[mcp-pending] заявка не прочитана, SQLSTATE', sqlState(err));

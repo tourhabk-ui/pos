@@ -40,12 +40,9 @@ describe('/api/mcp — паритет с реестром Кузьмича', () 
     const json = await res.json();
     const tools = json.result.tools as Array<{ name: string; description: string; inputSchema: unknown }>;
 
-    // НЕ-реестровых инструментов три, все — заявки (сознательно MCP-only: у
-    // Кузьмича лид- и бронь-поверхности живут вне tool-реестра):
-    // create_lead — подбор, create_booking_request — бронь тура на дату
-    // (Эволюция 3.0 п.4, план согласован владельцем 08.08),
-    // request_charter — вахтовка целой машиной под заказ (владелец 10.10).
-    // create_stay_request — заявка хозяину жилья (решение владельца 10.10).
+    // create_trip_request — единственная заявка (#4293), сознательно MCP-only: у
+    // Кузьмича лид- и бронь-поверхности живут вне tool-реестра. Пять прежних
+    // имён заявок сервер исполняет, но в список не ставит.
     // Любой другой инструмент вне реестра — возврат параллельного набора, падение.
     // search и fetch — пара коннекторов ChatGPT (ступень 2, 12.10): ChatGPT
     // без этих двух имён сервер не подключает, а Кузьмичу поиск по словам
@@ -61,11 +58,6 @@ describe('/api/mcp — паритет с реестром Кузьмича', () 
       ...Object.keys(TOOL_REGISTRY).filter((n) => !EXCLUDED.includes(n)),
       'search',
       'fetch',
-      'create_lead',
-      'create_booking_request',
-      'create_stay_request',
-      'request_charter',
-      'create_car_rental_request',
       'get_request_status',
       'change_request',
       'create_trip_request',

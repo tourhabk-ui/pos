@@ -130,7 +130,7 @@ describe('согласие спрашивается и объясняется', 
 
   it('все заявочные инструменты ТРЕБУЮТ consent в схеме', () => {
     const requests = PUBLIC_MCP_TOOLS.filter((t) => WRITE_TOOL_NAMES.has(t.name));
-    expect(requests.length).toBe(6);
+    expect(requests.length).toBe(1);
     for (const t of requests) {
       expect((t.inputSchema as { required: string[] }).required, t.name).toContain('consent');
     }

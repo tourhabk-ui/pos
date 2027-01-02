@@ -19,12 +19,15 @@ export function writeToolRequirements(): Array<{ tool: string; required: string[
     .map((t) => ({ tool: t.name, required: [...(((t.inputSchema as { required?: string[] }).required) ?? [])] }));
 }
 
+/** Части заявки и поля, без которых часть не создаётся (проверяет lib/agent/trip-request). */
+const REQUEST_PARTS = 'tour + tour_date; stay + check_in + check_out; transfer_destination + transfer_date; car + car_date_from + car_date_to; selection';
+
 const list = (): string => writeToolRequirements().map((r) => `${r.tool} (${r.required.join(', ')})`).join('; ');
 
 export function writeToolRequirementsRu(): string {
-  return `Обязательные поля заявок MCP: ${list()}. Имя, телефон и согласие (consent: true) агент берёт только у человека: спросите их до вызова и не придумывайте; без согласия заявка не создаётся. Отказ по входу называет все поля разом и строку «Missing: …» — спросите человека и повторите вызов.`;
+  return `Обязательные поля заявки MCP: ${list()}. У create_trip_request нужна ещё хотя бы одна часть: ${REQUEST_PARTS}. Имя, телефон и согласие (consent: true) агент берёт только у человека: спросите их до вызова и не придумывайте; без согласия заявка не создаётся. Отказ по входу называет все поля разом и строку «Missing: …» — спросите человека и повторите вызов.`;
 }
 
 export function writeToolRequirementsEn(): string {
-  return `Required fields of MCP request tools: ${list()}. Name, phone and consent (consent: true) come only from the person: ask before calling and never invent them; without consent no request is created. An input refusal lists every field at once with a "Missing: …" line — ask the person and call again.`;
+  return `Required fields of MCP request tools: ${list()}. create_trip_request also needs at least one part: ${REQUEST_PARTS}. Name, phone and consent (consent: true) come only from the person: ask before calling and never invent them; without consent no request is created. An input refusal lists every field at once with a "Missing: …" line — ask the person and call again.`;
 }

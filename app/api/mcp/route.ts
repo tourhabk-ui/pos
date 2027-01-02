@@ -39,7 +39,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { ONE_LINE, oneLine } from '@/lib/security/one-line';
 import { validateToolArgs } from '@/lib/kuzmich/tool-schemas';
-import { PUBLIC_MCP_TOOLS, PUBLIC_MCP_TOOL_NAMES, WRITE_TOOL_NAMES, KEY_ARG_TOOL_NAMES, CREATE_LEAD_TOOL, BOOKING_REQUEST_TOOL, REQUEST_CHARTER_TOOL, STAY_REQUEST_TOOL, CAR_RENTAL_REQUEST_TOOL, TRIP_REQUEST_TOOL, MCP_SERVER_INFO, MCP_READ_PER_MINUTE } from '@/lib/mcp/public-tools';
+import { PUBLIC_MCP_TOOLS, CALLABLE_MCP_TOOL_NAMES, WRITE_TOOL_NAMES, KEY_ARG_TOOL_NAMES, CREATE_LEAD_TOOL, BOOKING_REQUEST_TOOL, REQUEST_CHARTER_TOOL, STAY_REQUEST_TOOL, CAR_RENTAL_REQUEST_TOOL, TRIP_REQUEST_TOOL, MCP_SERVER_INFO, MCP_READ_PER_MINUTE } from '@/lib/mcp/public-tools';
 import { SERVER_INSTRUCTIONS } from '@/lib/mcp/server-instructions';
 import { requestConfirmNote, operatorReachLine, type OperatorReach } from '@/lib/mcp/request-confirm-note';
 import { reachForPartner } from '@/lib/partners/reach';
@@ -67,7 +67,7 @@ import { normalizeToolHeadcount } from '@/lib/agent/headcount';
 import { runTripRequest, type TripManagerPart } from '@/lib/agent/trip-request';
 import { TRIP_MANAGER_LEAD_KIND } from '@/lib/leads/followup-scope';
 import { oneLineArgs, readToolArguments, argsRefusal, unreadableArgsNote, type ArgumentsShape, type ReadArguments } from '@/lib/mcp/tool-arguments';
-import { resolveToolAliasDetailed, unknownToolResponse, type ToolAliasKind } from '@/lib/mcp/unknown-tool';
+import { legacyRequestKind, resolveToolAliasDetailed, unknownToolResponse, type ToolAliasKind } from '@/lib/mcp/unknown-tool';
 import { normalizePhone, implausiblePhone } from '@/lib/mcp/normalize-phone';
 import {
   CONSENT_ALSO_NOTE, REQUEST_NOT_CREATED, argsRefusalEn, consentProblem, inputRefusalText, phoneProblem, problemsFromIssues,
@@ -603,12 +603,12 @@ async function requestSeatsFromOperator(a: {
     // ok=false в журнале (до 29.09 журнал считал его успехом).
     if (reason === 'check_failed' || reason === 'delivery_failed') {
       const failure = SEAT_REQUEST_FAILURE[reason]!;
-      throw new McpUserError(`${failure.error} Запрос мест по туру "${a.tourTitle}" на ${a.date} не отправлен. Можно оставить заявку через create_lead.`, `seats_${reason}`);
+      throw new McpUserError(`${failure.error} Запрос мест по туру "${a.tourTitle}" на ${a.date} не отправлен. Можно оставить заявку на подбор через create_trip_request (selection).`, `seats_${reason}`);
     }
     const failure = reason === 'duplicate'
       ? { error: SEAT_REQUEST_DUPLICATE_TEXT }
       : SEAT_REQUEST_FAILURE[reason] ?? SEAT_REQUEST_FAILURE.check_failed!;
-    return notCreated(a.ctx, `seats_${reason}`, `${failure.error} Запрос мест по туру "${a.tourTitle}" на ${a.date} не отправлен. Можно оставить заявку через create_lead — менеджер свяжется с оператором сам.`);
+    return notCreated(a.ctx, `seats_${reason}`, `${failure.error} Запрос мест по туру "${a.tourTitle}" на ${a.date} не отправлен. Можно оставить заявку на подбор через create_trip_request (selection) — менеджер свяжется с оператором сам.`);
   }
   const deadline = result.deadlineAt.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kamchatka' });
   const keyTail = await issueKeyWithNotify({ seatRequestId: result.requestId }, BOOKING_REQUEST_TOOL.name, a.notifyUrl, 'request', { onIssued: collectIssued(a.ctx, BOOKING_REQUEST_TOOL.name) });
@@ -616,7 +616,7 @@ async function requestSeatsFromOperator(a: {
     + `Места этим запросом НЕ закреплены, и это не оплата: если оператор ответит «Есть места», заявка подтвердится, ${seatRequestPaymentNote()}. `
     + `Передайте человеку эту ссылку (в ней ключ доступа, храните её только у него): ${statusUrl(result.statusToken)} `
     + (a.hasComment ? 'Комментарий оператору не передан — в запросе мест только тур, дата и число человек. ' : '')
-    + 'Если оператор не ответит за 2 часа, это не значит, что мест нет — можно оставить заявку через create_lead.'
+    + 'Если оператор не ответит за 2 часа, это не значит, что мест нет — можно оставить заявку на подбор через create_trip_request (selection).'
     + a.parkNote
     + keyTail;
 }
@@ -709,7 +709,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
   if (choice.kind === 'ambiguous') {
     ctx.wrongToolCode = 'tour_ambiguous';
     return notCreated(ctx, 'tour_ambiguous', [
-      `По запросу «${tourQuery}» подходят туры разных компаний — заявка не создана. Повторите create_booking_request с номером тура (поле tour):`,
+      `По запросу «${tourQuery}» подходят туры разных компаний — заявка не создана. Повторите create_trip_request с номером тура (поле tour):`,
       ...candidateLines(choice.candidates),
       'Порядок списка — правило платформы, а не рекомендация. Спросите человека, какой тур и какая компания ему нужны.',
     ].join('\n'));
@@ -721,7 +721,7 @@ async function executeCreateBookingRequest(rawArgs: Record<string, unknown>, ctx
   if (choice.kind === 'seller' || choice.kind === 'weak') {
     ctx.wrongToolCode = 'tour_ambiguous';
     return notCreated(ctx, 'tour_ambiguous', [
-      `По запросу «${tourQuery}» ${choiceListReason(choice)} — заявка не создана. Повторите create_booking_request с номером тура (поле tour).`,
+      `По запросу «${tourQuery}» ${choiceListReason(choice)} — заявка не создана. Повторите create_trip_request с номером тура (поле tour).`,
       ...choiceListLines(tourQuery, choice),
       'Спросите человека, какой тур ему нужен; не выбирайте тур и компанию за него.',
     ].join('\n'));
@@ -1029,7 +1029,7 @@ async function executeRequestCharter(rawArgs: Record<string, unknown>, ctx: McpC
   });
   const pick = pickCarrier(carriers, parsed.data.carrier);
   if (pick.kind === 'none') {
-    return notCreated(ctx, 'no_carriers', 'Перевозчиков «под заказ» с прайсом сейчас нет в системе — заявка не создана. Можно оставить заявку на подбор через create_lead.');
+    return notCreated(ctx, 'no_carriers', 'Перевозчиков «под заказ» с прайсом сейчас нет в системе — заявка не создана. Можно оставить заявку на подбор через create_trip_request (selection).');
   }
   if (pick.kind === 'ambiguous') {
     return notCreated(ctx, 'carrier_ambiguous', `Перевозчиков несколько (${pick.names.join(', ')}) — укажите, кому адресовать заявку (параметр carrier). Заявка не создана.`);
@@ -1168,7 +1168,7 @@ async function executeCarRentalRequest(rawArgs: Record<string, unknown>, ctx: Mc
     throw new McpUserError('Не удалось проверить прокатчиков — заявка не создана, повторите позже.', 'rental_lookup_failed');
   });
   const pick = pickRentalCompany(companies, parsed.data.company);
-  if (pick.kind === 'none') return notCreated(ctx, 'no_companies', 'Прокатчиков с прайсом сейчас нет на платформе — заявка не создана. Можно оставить заявку на подбор через create_lead.');
+  if (pick.kind === 'none') return notCreated(ctx, 'no_companies', 'Прокатчиков с прайсом сейчас нет на платформе — заявка не создана. Можно оставить заявку на подбор через create_trip_request (selection).');
   if (pick.kind === 'ambiguous') return notCreated(ctx, 'company_ambiguous', `Прокатчиков несколько (${pick.names.join(', ')}) — укажите, кому адресовать заявку (параметр company). Заявка не создана.`);
   if (pick.kind !== 'ok') return notCreated(ctx, 'company_not_found', `Прокатчик «${parsed.data.company}» не найден среди тех, у кого есть прайс (${pick.names.join(', ')}). Заявка не создана.`);
   const company = pick.company;
@@ -1486,10 +1486,12 @@ async function executeTool(
       bookTour: (a) => executeCreateBookingRequest(a, ctx),
       requestStay: (a) => executeCreateStayRequest(a, ctx),
       requestCharter: (a) => executeRequestCharter(a, ctx),
+      rentCar: (a) => executeCarRentalRequest(a, ctx),
       createLead: (a, tripPart) => executeCreateLead(a, ctx, tripPart),
       confirmNote: requestConfirmNote(),
       confirmNoteFor: (reach) => requestConfirmNote(undefined, reach),
       test: ctx.test === true,
+      draft: ctx.draft === true,
       readPlan: planFromDraft,
     });
     // Ни одной части: чего не хватило, сказано текстом и кодом. Отказ части — свой код у части.
@@ -1785,8 +1787,13 @@ export async function runPublicTool(call0: PublicToolCall): Promise<PublicToolOu
   // проверки входа не меняются. Всё прочее идёт дальше как есть и получает
   // отказ со списком имён.
   const alias = resolveToolAliasDetailed(call0.toolName);
-  const call = alias && alias.kind ? { ...call0, toolName: alias.name, aliasKind: alias.kind } : call0;
-  const entry = leadEntryOf(call);
+  const named = alias && alias.kind ? { ...call0, toolName: alias.name, aliasKind: alias.kind } : call0;
+  const entry = leadEntryOf(named);
+  // Прежнее имя заявки (#4293) помечается только у внешнего агента: чат Кузьмича
+  // зовёт исполнителей под ними сам, а нажатие человека на /confirm исполняет
+  // имя из черновика — ни то, ни другое не говорит, что агент ещё зовёт по-старому.
+  const legacy = call0.consentFrom || call0.sentByHuman ? null : legacyRequestKind(named.toolName);
+  const call = legacy ? { ...named, aliasKind: legacy } : named;
   const run = () => withLeadEntry({ entry, tool: call.toolName }, () => runPublicToolCore(call));
   return entry === 'mcp' || entry === 'a2a' ? withPublicTourOutput(run) : run();
 }
@@ -1847,7 +1854,7 @@ async function runPublicToolCore(call: PublicToolCall): Promise<PublicToolOutcom
   // Неизвестный инструмент — ошибка протокола, не результат (спецификация
   // tools, «Error Handling»): агент, перепутавший имя, должен перечитать
   // tools/list, а не пересказывать человеку «инструмент не сработал».
-  if (!PUBLIC_MCP_TOOL_NAMES.has(toolName)) {
+  if (!CALLABLE_MCP_TOOL_NAMES.has(toolName)) {
     logMcpToolCall({ tool: toolName, aliasKind: call.aliasKind, ok: false, errorKind: 'unknown_tool', errorCode: 'unknown_tool', requestedTool: toolName, argKey: arg.key, ip, userAgent, self });
     // Списком живых имён и ближайшим по написанию, а не голым отказом:
     // клиенты зовут старые названия и не узнают, чем заменить (02.10).

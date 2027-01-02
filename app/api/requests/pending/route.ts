@@ -64,6 +64,7 @@ export async function POST(req: NextRequest) {
       // догадка по аргументам — только у строки, где их не записали.
       consent_purposes: read.consentPurposes.length > 0 ? read.consentPurposes : consentPurposesForTool(read.tool, {
         tour: read.parts.tour, stay: read.parts.stay, transfer_destination: read.parts.transfer, carrier: read.parts.carrier,
+        car: read.parts.car, selection: read.parts.selection,
       }),
       expires_at: read.expiresAt,
     },

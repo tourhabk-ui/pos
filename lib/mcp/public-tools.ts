@@ -36,7 +36,7 @@ import { compactOutputSchema } from '@/lib/mcp/compact-output-schema';
 export const EXCLUDED_TOOLS = new Set(['search_kamchatka', 'search_taaft']);
 
 /**
- * Общий договор шести заявок (ревью MCP 08.11): поле `test` — пробный прогон
+ * Общий договор заявок (ревью MCP 08.11): поле `test` — пробный прогон
  * (lib/mcp/test-run) и `outputSchema` — ключ, страница и подписка структурно.
  * Куски общие, а стоят в каждой из шести схем: до 08.11 проба была только у
  * проката, и поле разошлось между инструментами. Что все шесть их несут,
@@ -66,7 +66,7 @@ const WRITE_CONTRACT_PHRASE = ' Проверить интеграцию или �
  */
 const HUMAN_SENDS_PHRASE = ' Имя и телефон — персональные данные. Вызов не отправляет заявку: в ответе черновик и ссылка — дай её человеку, на странице Ведара он сам нажмёт «Отправить».';
 
-/** Английская фраза поля `test` — одна у шести заявок (PARAM_ENGLISH). */
+/** Английская фраза поля `test` — одна у заявки (PARAM_ENGLISH). */
 const WRITE_TEST_ENGLISH = { lead: 'true for a dry run: the same checks as a real request, nothing stored or sent; the reply has a test_ key, and get_request_status answers state test.', example: false } as const;
 
 /**
@@ -235,38 +235,47 @@ export const REQUEST_CHARTER_TOOL = {
 } as const;
 
 /**
- * create_trip_request — ОДНА заявка на поездку: тур + жильё + машина (break-map
- * 01.11: внешний агент делал три несвязанные заявки трём людям). Части те же,
- * что у create_booking_request / create_stay_request / request_charter, но
- * под одним номером поездки: каждый партнёр видит в заявке, что ещё
- * заказано в этой поездке, менеджер — всю поездку целиком. Машина без
- * названного перевозчика уходит менеджеру Ведара (он подберёт), а не
+ * create_trip_request — единственная заявка наружу (#4293, 02.01.2027): тур,
+ * жильё, машина с водителем, прокат и подбор тура — частями одного вызова.
+ * До этого заявок было шесть, и они весили 45% списка инструментов, а чужой
+ * агент тратил ходы на выбор между ними. Части исполняет код прежних пяти
+ * инструментов; сами имена живут скрытыми (HIDDEN_REQUEST_TOOL_NAMES).
+ *
+ * Частей несколько — общий номер поездки (break-map 01.11): каждый партнёр
+ * видит, что ещё заказано. Часть одна — обычная заявка её исполнителя. Машина
+ * без названного перевозчика уходит менеджеру Ведара (он подберёт), а не
  * отказом. Всё подтверждает человек; оплаты через платформу нет.
  */
 export const TRIP_REQUEST_TOOL = {
   name: 'create_trip_request',
-  description: 'Одна заявка на поездку целиком: тур на дату и/или жильё на даты и/или машина под заказ (трансфер) — одним вызовом, под общим номером поездки. Передай хотя бы одну часть: tour+tour_date, stay+check_in+check_out, transfer_destination+transfer_date. Каждая часть уходит своему партнёру (оператор тура, владелец жилья, менеджер с перевозчиком), и каждый видит, что ещё заказано в поездке. Перевозчик не назван — машину подберёт менеджер Ведара. Это заявка, не бронь: даты, места и цену подтверждает человек, оплаты через платформу нет.' + NOTIFY_TOOL_PHRASE + WRITE_CONTRACT_PHRASE + HUMAN_SENDS_PHRASE,
+  description: 'Заявка на Камчатку — одна на всё: тур на дату, жильё, машина с водителем, прокат без водителя, подбор тура. Передай хотя бы одну часть: tour+tour_date; stay+check_in+check_out; transfer_destination+transfer_date; car+car_date_from+car_date_to; selection (что подобрать, если тура или даты ещё нет). Нужно несколько — передай вместе: общий номер поездки, каждый партнёр видит остальное. Каждая часть уходит своему партнёру: оператору тура, владельцу жилья, перевозчику, прокатчику; подбор — туроператорам, партнёрам Ведара, может уйти нескольким. Перевозчик не назван — машину подберёт менеджер Ведара. Сначала проверь даты тура через get_tour_availability. Неоднозначный tour (туры разных компаний, имя компании или гида, совпала часть слов) — заявки нет: в ответе туры с номерами; спроси человека и повтори с номером. Нет мест — заявки нет, в ответе ближайшие свободные даты. Запрос оператору вместо отказа, места не закрепляются: нет расписания, группа больше, чем берёт тур, дату закрыл Ведар. Жильё со своими номерами на платформе или сайтом брони заявку не принимает — ответ скажет, где бронировать. Занятость машин не ведётся. Отказ одной части другие не отменяет. Это заявка, не бронь: даты, места и цену подтверждает человек, оплаты через платформу нет.' + NOTIFY_TOOL_PHRASE + WRITE_CONTRACT_PHRASE + HUMAN_SENDS_PHRASE,
   inputSchema: {
     type: 'object',
     properties: {
-      participants: { type: 'string', description: 'Сколько человек в поездке (1–30). Принимаются и guests, passengers, participants_count' },
-      tour: { type: 'string', description: 'Тур: числовой ID или название из get_tours' },
+      participants: { type: 'string', description: 'Сколько человек (1–30). Принимаются и guests, passengers, participants_count. Не сказано — из плана, без плана — 1' },
+      tour: { type: 'string', description: 'Тур: числовой ID или название из get_tours. Имя компании или гида заявку не создаёт' },
       tour_date: { type: 'string', description: 'Дата тура, YYYY-MM-DD' },
       stay: { type: 'string', description: 'Жильё: название или ID из search_accommodations' },
       check_in: { type: 'string', description: 'Заезд, YYYY-MM-DD' },
       check_out: { type: 'string', description: 'Выезд, YYYY-MM-DD' },
-      transfer_destination: { type: 'string', description: 'Машина под заказ: куда/откуда («аэропорт Елизово → база»)' },
-      transfer_date: { type: 'string', description: 'Дата поездки на машине, YYYY-MM-DD' },
+      transfer_destination: { type: 'string', description: 'Машина с водителем: куда/откуда («аэропорт Елизово → база»)' },
+      transfer_date: { type: 'string', description: 'Дата выезда, YYYY-MM-DD' },
       transfer_date_to: { type: 'string', description: 'Дата возвращения машины, YYYY-MM-DD, если нужна' },
       carrier: { type: 'string', description: 'Перевозчик из search_transfers; можно не указывать — подберёт менеджер' },
+      car: { type: 'string', description: 'Прокат без водителя: машина как в прайсе search_car_rental, например «Suzuki Jimny»' },
+      car_date_from: { type: 'string', description: 'С какого числа нужна машина, YYYY-MM-DD' },
+      car_date_to: { type: 'string', description: 'По какое число включительно, YYYY-MM-DD' },
+      car_company: { type: 'string', description: 'Прокатчик из search_car_rental; один на платформе — можно не указывать' },
+      car_pickup: { type: 'string', description: 'Где забрать машину проката, если человек сказал' },
+      selection: { type: 'string', description: 'Подбор тура, когда тур или дата не выбраны: даты, сколько человек, что интересует. Не меньше 10 знаков' },
       name: { type: 'string', description: 'Имя туриста' },
       phone: { type: 'string', description: 'Телефон для связи (обязателен)' },
-      comment: { type: 'string', description: 'Пожелания ко всей поездке' },
-      plan_id: { type: 'string', description: 'Номер плана из make_trip_plan, если поездка — по этому плану: каждая часть уходит с планом; не названы — число людей, дата тура (по номеру тура из плана) и даты жилья берутся из плана, и ответ это скажет.' },
+      comment: { type: 'string', description: 'Пожелания' },
+      plan_id: { type: 'string', description: 'Номер плана из make_trip_plan, если заявка — по этому плану: партнёры видят план; не названы — число людей, дата тура (по номеру тура из плана), даты жилья и проката берутся из плана, и ответ это скажет.' },
       notify_url: NOTIFY_URL_PROPERTY,
       test: WRITE_TEST_PROPERTY,
       idempotency_key: IDEMPOTENCY_PROPERTY,
-      consent: { type: 'boolean', description: 'Человек согласен на обработку имени и телефона и их передачу партнёрам поездки (оператор, владелец жилья, перевозчик). Спроси человека; отправляет заявку он сам по ссылке из ответа.' },
+      consent: { type: 'boolean', description: 'Человек согласен на обработку имени и телефона и их передачу партнёрам выбранных частей (оператор, владелец жилья, перевозчик, прокатчик; у подбора — туроператоры, партнёры Ведара). Спроси человека; отправляет заявку он сам по ссылке из ответа.' },
     },
     required: ['name', 'phone', 'consent'],
   },
@@ -293,7 +302,7 @@ export const TRIP_REQUEST_TOOL = {
  */
 export const CHANGE_REQUEST_TOOL = {
   name: 'change_request',
-  description: 'Отменить заявку на тур или перенести её на другую дату — по ключу статуса, который create_booking_request выдал при создании заявки. '
+  description: 'Отменить заявку на тур или перенести её на другую дату — по ключу статуса, который create_trip_request выдал при создании заявки. '
     + 'Вызывайте, только когда человек сам попросил. '
     + 'Вызов заявку не меняет: ответ даёт ссылку confirm_url — передайте её человеку, меняет заявку только его нажатие на странице Ведара. '
     + 'После подтверждения: оператор ещё не ответил — заявка отменяется или дата меняется сразу; уже ответил, есть бронь или договорённость — ему уходит просьба, решает он. '
@@ -306,7 +315,7 @@ export const CHANGE_REQUEST_TOOL = {
     properties: {
       key: {
         type: 'string',
-        description: `Ключ статуса из ответа create_booking_request, как есть (${REQUEST_KEY_MIN_CHARS}–${REQUEST_KEY_MAX_CHARS} знаков).`,
+        description: `Ключ статуса из ответа create_trip_request, как есть (${REQUEST_KEY_MIN_CHARS}–${REQUEST_KEY_MAX_CHARS} знаков).`,
       },
       action: { type: 'string', enum: [...CHANGE_ACTIONS], description: 'cancel — отменить заявку; change_date — перенести на дату из поля date.' },
       date: { type: 'string', description: 'Новая дата тура, YYYY-MM-DD. Обязательна для change_date.' },
@@ -390,11 +399,6 @@ export const TOOL_ANNOTATIONS: Record<string, Omit<McpToolAnnotations, 'title'>>
   search:                READ,
   fetch:                 READ,
   get_request_status:    READ,
-  create_lead:           WRITE,
-  create_booking_request: WRITE,
-  create_stay_request:   WRITE,
-  request_charter:       WRITE,
-  create_car_rental_request: WRITE,
   create_trip_request:   WRITE,
   // Меняет уже существующую заявку, и отмену не вернуть — честный ответ хосту
   // «может необратимо изменить». Повтор не всегда пуст: просьба оператору о
@@ -447,7 +451,7 @@ export const TOOL_ENGLISH: Record<string, { title: string; lead: string; rules?:
   },
   get_tour_availability: {
     title: 'Tour availability',
-    lead: 'Use when the user asks if a Kamchatka tour has free seats: live availability by date, free seats and nearest open dates. Then booking via create_booking_request.',
+    lead: 'Use when the user asks if a Kamchatka tour has free seats: live availability by date, free seats and nearest open dates. Then booking via create_trip_request.',
     rules: 'Never give dates or seats from memory, only from here. If the window has no seats, the reply names the nearest free date after it (within a year) and, when the window does not start today, before it.',
   },
   compare_tours: {
@@ -492,17 +496,17 @@ export const TOOL_ENGLISH: Record<string, { title: string; lead: string; rules?:
   },
   search_accommodations: {
     title: 'Stays',
-    lead: 'Use when the user asks about hotels or accommodation in Kamchatka, Russia: stays from platform partners. To send dates and guests to a stay owner use create_stay_request.',
+    lead: 'Use when the user asks about hotels or accommodation in Kamchatka, Russia: stays from platform partners. To send dates and guests to a stay owner use create_trip_request (stay).',
     rules: 'Hotels, camps, glamping and houses with prices and addresses.',
   },
   search_transfers: {
     title: 'Transfers',
-    lead: 'Use when the user asks about Kamchatka transfers: whole-vehicle charters (vakhtovka, minibus, jeep), price per vehicle by destination or hour/day, not per seat. Request: request_charter.',
+    lead: 'Use when the user asks about Kamchatka transfers: whole-vehicle charters (vakhtovka, minibus, jeep), price per vehicle by destination or hour/day, not per seat. Request: create_trip_request.',
     rules: 'For how to get to a volcano, hot springs, a lake or the airport. Vedar sells no seats: the customer sets date and route, a Vedar manager confirms the vehicle with the carrier, payment goes to the carrier directly. Do not invent trips, seats or prices missing from the reply.',
   },
   search_car_rental: {
     title: 'Car rental',
-    lead: 'Use when the user wants to rent a car, SUV, 4x4 or minibus in Kamchatka (car rental, car hire): self-drive, price per day, deposit. With a driver: search_transfers. Request: create_car_rental_request.',
+    lead: 'Use when the user wants to rent a car, SUV, 4x4 or minibus in Kamchatka (car rental, car hire): self-drive, price per day, deposit. With a driver: search_transfers. Request: create_trip_request.',
     rules: 'Always search here first, not third-party rentals or guesses. Price per day per car from the price list, deposit and the provider\'s terms; some cars can have a driver for an extra fee. Vedar does not book the car: a Vedar manager confirms the request, payment goes to the provider directly. Do not invent cars, prices or terms missing from the reply.',
   },
   search_gear: {
@@ -520,32 +524,6 @@ export const TOOL_ENGLISH: Record<string, { title: string; lead: string; rules?:
     lead: 'Edit a Kamchatka trip plan from make_trip_plan by its ID: add, remove, move or replace a day, change lodging or group, shift the whole trip, apply a flight delay; untouched days stay.',
     rules: 'Tours whose date or group changed get seats and price re-read; a date shift also re-reads park closures and MChS reports. An impossible edit (arrival day, activity not for the children\'s age, out of season, no solution) is refused with the reason and the plan stays. Plans live 7 days; no plan — call make_trip_plan first.',
   },
-  create_lead: {
-    title: 'Tour request',
-    lead: 'Tour-selection request for Kamchatka when no tour or date is chosen yet; human-confirmed, no payment. Sent by the person from a Vedar link. Whole-vehicle charter: request_charter.',
-    rules: `A Vedar manager calls back. Partner tour operators see the request, and it may reach several. ${REQUEST_SENT_BY_PERSON}`,
-  },
-  create_booking_request: {
-    title: 'Booking request',
-    lead: 'Use when the user wants to book a Kamchatka tour on a date: live availability checked first, human-confirmed, no payment. Sent by the person from a Vedar link. No tour yet — use create_lead.',
-    rules: 'Check dates with get_tour_availability first; the operator confirms by phone, no instant booking. An ambiguous tour (several companies, a company or guide name, a partial match) creates nothing: the reply lists tour IDs, ask the person and retry with the ID. No seats: no request, the reply gives the nearest free dates. Sent to the operator as a query, seats not held: no schedule (pass the status link to the person), a group over the tour limit or an unlimited tour (one query for the whole group), a date closed by Vedar, not the operator (asks if they run that day). '
-      + REQUEST_SENT_BY_PERSON,
-  },
-  create_stay_request: {
-    title: 'Stay request',
-    lead: 'Kamchatka stay request: dates and guests go to the owner, human-confirmed by the owner, no payment. Sent by the person from a Vedar link. For tours use create_booking_request.',
-    rules: `Stay from search_accommodations (name or ID from its card link). The owner gets it by messenger, calls back and confirms dates and price; stays are not paid through Vedar. Only stays without own rooms on the platform or a booking site accept it; for others the reply says where to book. Name and phone go to the stay owner. ${REQUEST_SENT_BY_PERSON}`,
-  },
-  create_car_rental_request: {
-    title: 'Car rental request',
-    lead: 'Kamchatka self-drive car rental request: car from the price list, dates, pickup; human-confirmed, no payment. Sent by the person from a Vedar link.',
-    rules: `Cars and companies come from search_car_rental; name the car as in the price list. Vedar does not track car availability: a Vedar manager confirms with the rental company, payment goes to it directly. Name and phone go to the rental company. ${REQUEST_SENT_BY_PERSON}`,
-  },
-  request_charter: {
-    title: 'Charter request',
-    lead: 'Whole-vehicle (vakhtovka, minibus) request to a Kamchatka charter carrier: destination, dates, group size; human-confirmed, no payment. Sent by the person from a Vedar link.',
-    rules: `Prices and carriers: search_transfers. Carriers have no calendar, so availability is not checked: a Vedar manager agrees the trip with the carrier and confirms. Price per vehicle from the carrier list, by destination or per hour/day; a destination not on the list is accepted and the carrier quotes. Payment goes to the carrier directly. Name and phone go to the carrier. ${REQUEST_SENT_BY_PERSON}`,
-  },
   // Имена «search» и «fetch» — требование коннекторов ChatGPT (deep research
   // зовёт только их); форма ответа — по документации OpenAI.
   search: {
@@ -560,18 +538,19 @@ export const TOOL_ENGLISH: Record<string, { title: string; lead: string; rules?:
   },
   create_trip_request: {
     title: 'Trip request',
-    lead: 'Whole Kamchatka trip in one request: tour + stay + charter vehicle under one trip id; each partner sees the rest. Human-confirmed, no payment. Sent by the person from a Vedar link.',
-    rules: `Pass at least one part: tour + tour_date, stay + check_in + check_out, or transfer_destination + transfer_date. Each part goes to its partner (tour operator, stay owner, manager with carrier); no carrier named — a Vedar manager picks one. ${REQUEST_SENT_BY_PERSON}`,
+    lead: 'The one request for a Kamchatka trip: tour, stay, vehicle with driver, self-drive car, tour selection — one part or several. Human-confirmed; the person sends it from a Vedar link, no payment.',
+    rules: 'Pass at least one: tour + tour_date; stay + check_in + check_out; transfer_destination + transfer_date; car + car_date_from + car_date_to; selection (no tour or date yet). Each part goes to its own partner; a refused part does not cancel the others. Check seats with get_tour_availability first. An ambiguous tour creates nothing: the reply lists tour IDs, ask the person and retry with the ID. No seats: no request, the reply gives free dates. No schedule, a group over the limit or a date closed by Vedar: sent to the operator as a query, seats not held. '
+      + REQUEST_SENT_BY_PERSON,
   },
   get_request_status: {
     title: 'Request status',
-    lead: 'Kamchatka request status by key from create_lead, create_booking_request, create_stay_request, request_charter, create_car_rental_request, create_trip_request. No client name or phone.',
+    lead: 'Kamchatka request status by the key from a create_trip_request reply. No client name or phone.',
     rules: 'A trip has a key per part. Each key lives 90 days; without it there is no status. page is the person\'s request page: they confirm consent there and see replies. ' + ANSWER_RELAY_RULE_EN + ' date is the current date, requested_date the one asked for; if they differ, the booking was moved. notify shows whether the notify_url subscription is alive.',
   },
   change_request: {
     title: 'Change request',
     lead: 'Cancel or move a Kamchatka tour request by its status key when the person asks; the call returns a Vedar link, the person confirms there.',
-    rules: 'Key from create_booking_request; call only when the person asked. The call changes nothing: give the person confirm_url; only their click on the Vedar page changes the request. Then: operator has not answered yet — cancelled or moved at once; already answered, booked or agreed — a request goes to the operator, who decides. A request is not a booking. A cancelled request cannot be restored. Moves only to a date with seats for everyone (get_tour_availability), at most three a day. A repeat-call key or another request\'s key cannot change it. Pass outcome, changed and told to the person as is.',
+    rules: 'Key from a create_trip_request reply with a tour part; call only when the person asked. The call changes nothing: give the person confirm_url; only their click on the Vedar page changes the request. Then: operator has not answered yet — cancelled or moved at once; already answered, booked or agreed — a request goes to the operator, who decides. A request is not a booking. A cancelled request cannot be restored. Moves only to a date with seats for everyone (get_tour_availability), at most three a day. A repeat-call key or another request\'s key cannot change it. Pass outcome, changed and told to the person as is.',
   },
 };
 
@@ -608,7 +587,7 @@ export const PARAM_ENGLISH: Record<string, Record<string, { lead: string; exampl
     key: { lead: `Status key from the reply of the writing tool, as is (${REQUEST_KEY_MIN_CHARS}–${REQUEST_KEY_MAX_CHARS} characters).` },
   },
   change_request: {
-    key: { lead: `Status key from the create_booking_request reply that created the request, as is (${REQUEST_KEY_MIN_CHARS}–${REQUEST_KEY_MAX_CHARS} characters).` },
+    key: { lead: `Status key from the create_trip_request reply that created the request, as is (${REQUEST_KEY_MIN_CHARS}–${REQUEST_KEY_MAX_CHARS} characters).` },
     action: { lead: 'cancel to cancel the request; change_date to move it to the date in the date field.', example: 'cancel' },
     date: { lead: 'New tour date, YYYY-MM-DD; required for change_date.', example: '2027-07-18' },
     test: { lead: 'true for a dry run: the reply says what would happen; nothing is changed or sent.', example: false },
@@ -700,93 +679,31 @@ export const PARAM_ENGLISH: Record<string, Record<string, { lead: string; exampl
     start_date: { lead: 'For shift_dates: the new first day of the trip, by the Kamchatka calendar — YYYY-MM-DD, DD.MM.YYYY, or a day or month in Russian words; the trip keeps its length.', example: '2027-07-20' },
     shift_days: { lead: 'For shift_dates without start_date: how many days to move the trip, signed — 7 is a week later, -3 is three days earlier.', example: '7' },
   },
-  create_lead: {
-    name: { lead: `Traveller's name, required; ${NAME_ASK_ENGLISH}` },
-    phone: { lead: `Contact phone, required; ${PHONE_ASK_ENGLISH}` },
-    comment: { lead: 'The request: dates, group size, interests.' },
-    interest: { lead: 'Tour or route name, if already chosen.' },
-    plan_id: { lead: 'Plan ID from make_trip_plan when the request is for that plan: the manager gets the whole plan (group, tours by day, estimate).', example: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed' },
-    notify_url: { lead: NOTIFY_URL_ENGLISH },
-    test: WRITE_TEST_ENGLISH,
-    idempotency_key: IDEMPOTENCY_ENGLISH,
-    consent: { lead: "Explicit consent to process name and phone and pass them to Vedar's partner tour operators (the request has no named operator and may reach several); ask the person and pass true, otherwise the request is not created.", example: true },
-  },
-  create_booking_request: {
-    tour: { lead: 'Numeric tour ID or tour title from get_tours / get_tour_availability. A company or guide name, or a partial word match, creates no request: the reply lists tours by ID.' },
-    date: { lead: 'Tour date, YYYY-MM-DD.', example: '2027-07-15' },
-    participants: { lead: 'Number of people, 1–30; default 1.', example: '2' },
-    name: { lead: `Traveller's name, required; ${NAME_ASK_ENGLISH}` },
-    phone: { lead: `Phone for confirmation, required; ${PHONE_ASK_ENGLISH}` },
-    comment: { lead: 'Wishes, questions, group composition.' },
-    plan_id: { lead: 'Plan ID from make_trip_plan when this tour is part of that plan: the operator sees the whole trip.', example: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed' },
-    notify_url: { lead: NOTIFY_URL_ENGLISH },
-    test: WRITE_TEST_ENGLISH,
-    idempotency_key: IDEMPOTENCY_ENGLISH,
-    consent: { lead: 'Explicit consent to process name and phone for this request; ask the person and pass true, otherwise the request is not created.', example: true },
-  },
   create_trip_request: {
-    participants: { lead: 'Number of people in the trip; aliases guests, passengers, participants_count, guest_count are accepted.', example: '5' },
-    tour: { lead: 'Tour ID or name from get_tours.' },
+    participants: { lead: 'Number of people, 1–30; aliases guests, passengers, participants_count, guest_count are accepted. Default from the plan, otherwise 1.', example: '5' },
+    tour: { lead: 'Numeric tour ID or title from get_tours; a company or guide name creates nothing.' },
     tour_date: { lead: 'Tour date, YYYY-MM-DD.', example: '2026-11-15' },
     stay: { lead: 'Stay name or ID from search_accommodations.' },
     check_in: { lead: 'Check-in date, YYYY-MM-DD.', example: '2026-11-15' },
     check_out: { lead: 'Check-out date, YYYY-MM-DD.', example: '2026-11-18' },
-    transfer_destination: { lead: 'Transfer route or destination.', example: 'Yelizovo airport - Paratunka' },
-    transfer_date: { lead: 'Transfer date, YYYY-MM-DD.', example: '2026-11-15' },
+    transfer_destination: { lead: 'Vehicle with driver: route or destination.', example: 'Yelizovo airport - Paratunka' },
+    transfer_date: { lead: 'Departure date, YYYY-MM-DD.', example: '2026-11-15' },
     transfer_date_to: { lead: 'Last day of the charter, YYYY-MM-DD, if several days.' },
     carrier: { lead: 'Carrier name from search_transfers; omit and a Vedar manager picks one.' },
+    car: { lead: 'Self-drive car exactly as in the search_car_rental price list.', example: 'Suzuki Jimny' },
+    car_date_from: { lead: 'Rental start, YYYY-MM-DD.', example: '2026-11-10' },
+    car_date_to: { lead: 'Rental end, inclusive, YYYY-MM-DD.', example: '2026-11-14' },
+    car_company: { lead: 'Rental company from search_car_rental; may be omitted when there is only one.' },
+    car_pickup: { lead: 'Pickup place if the person named one.' },
+    selection: { lead: 'Tour selection when no tour or date is chosen: dates, group size, interests; at least 10 characters.' },
     name: { lead: `Traveller's name, required; ${NAME_ASK_ENGLISH}` },
     phone: { lead: `Phone partners will call back, required; ${PHONE_ASK_ENGLISH}` },
-    comment: { lead: 'Wishes for all partners of the trip.' },
-    plan_id: { lead: 'Plan ID from make_trip_plan when the trip follows that plan: every part carries the plan; omitted people, tour date (for a tour ID from the plan) and stay dates are taken from the plan.', example: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed' },
+    comment: { lead: 'Wishes for the partners.' },
+    plan_id: { lead: 'Plan ID from make_trip_plan when the request follows that plan: every part carries the plan; omitted people, tour date (for a tour ID from the plan), stay and rental dates are taken from it.', example: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed' },
     notify_url: { lead: NOTIFY_URL_ENGLISH },
     test: WRITE_TEST_ENGLISH,
     idempotency_key: IDEMPOTENCY_ENGLISH,
-    consent: { lead: 'Explicit consent to process name and phone and pass them to every partner of the trip; pass true, otherwise refused.', example: true },
-  },
-  create_stay_request: {
-    accommodation: { lead: 'Stay name or ID from search_accommodations.' },
-    check_in: { lead: 'Check-in date, YYYY-MM-DD; with plan_id, omitted means the first day of the plan.', example: '2027-07-15' },
-    check_out: { lead: 'Check-out date, YYYY-MM-DD, after check-in, at most 60 nights; with plan_id, omitted means the last day of the plan.', example: '2027-07-17' },
-    guests: { lead: 'Number of guests, 1–50; default from the plan, otherwise 1.', example: '4' },
-    name: { lead: `Guest's name, required; ${NAME_ASK_ENGLISH}` },
-    phone: { lead: `Phone the owner will call back, required; ${PHONE_ASK_ENGLISH}` },
-    comment: { lead: 'Wishes for the owner.' },
-    plan_id: { lead: 'Plan ID from make_trip_plan when the request belongs to that plan: the owner sees the whole trip; omitted dates and guests are taken from the plan, and a mismatch with the plan is named in the reply.', example: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed' },
-    notify_url: { lead: NOTIFY_URL_ENGLISH },
-    test: WRITE_TEST_ENGLISH,
-    idempotency_key: IDEMPOTENCY_ENGLISH,
-    consent: { lead: "Explicit consent to process name and phone and pass them to the stay's owner; ask the person and pass true, otherwise the request is not created.", example: true },
-  },
-  create_car_rental_request: {
-    company: { lead: 'Rental company name or slug from search_car_rental; may be omitted when there is only one.', example: 'laguna-prokat' },
-    car: { lead: 'Car exactly as in the search_car_rental price list.', example: 'Suzuki Jimny' },
-    date_from: { lead: 'Rental start, YYYY-MM-DD; with plan_id, omitted means the first day of the plan.', example: '2026-11-10' },
-    date_to: { lead: 'Rental end, inclusive, YYYY-MM-DD; with plan_id, omitted means the last day of the plan.', example: '2026-11-14' },
-    pickup: { lead: 'Pickup place if the person named one: airport, town, address.', example: 'аэропорт Елизово' },
-    name: { lead: `Renter's name, required; ${NAME_ASK_ENGLISH}` },
-    phone: { lead: `Contact phone, required; ${PHONE_ASK_ENGLISH}` },
-    comment: { lead: 'Wishes: child seat, drop-off elsewhere, etc.' },
-    plan_id: { lead: 'Plan ID from make_trip_plan when the request belongs to that plan: the manager and the rental company see the whole trip; omitted dates are taken from the plan, and a mismatch with the plan is named in the reply.', example: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed' },
-    notify_url: { lead: NOTIFY_URL_ENGLISH },
-    test: WRITE_TEST_ENGLISH,
-    idempotency_key: IDEMPOTENCY_ENGLISH,
-    consent: { lead: 'Explicit consent to process name and phone and pass them to the rental company; ask the person and pass true, otherwise the request is not created.', example: true },
-  },
-  request_charter: {
-    destination: { lead: 'Where to go: a word from the carrier price list or your own destination.', example: 'Горелый' },
-    date_from: { lead: 'Departure date, YYYY-MM-DD.', example: '2027-07-15' },
-    date_to: { lead: 'Return date, YYYY-MM-DD, if known.', example: '2027-07-17' },
-    passengers: { lead: 'Number of people, 1–60; with plan_id, omitted means the people of the plan.', example: '8' },
-    name: { lead: `Customer's name, required; ${NAME_ASK_ENGLISH}` },
-    phone: { lead: `Contact phone, required; ${PHONE_ASK_ENGLISH}` },
-    carrier: { lead: 'Carrier name or slug from search_transfers; required when there is more than one carrier.', example: 'shatun' },
-    comment: { lead: 'Wishes: how many days the vehicle is needed, what to carry, pickup place.' },
-    plan_id: { lead: 'Plan ID from make_trip_plan when the request belongs to that plan: the manager and the carrier see the whole trip; an omitted number of people is taken from the plan, and a mismatch with the plan is named in the reply.', example: '1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed' },
-    notify_url: { lead: NOTIFY_URL_ENGLISH },
-    test: WRITE_TEST_ENGLISH,
-    idempotency_key: IDEMPOTENCY_ENGLISH,
-    consent: { lead: 'Explicit consent to process name and phone for this request; ask the person and pass true, otherwise the request is not created.', example: true },
+    consent: { lead: "Explicit consent to process name and phone and pass them to the partners of the chosen parts (tour operator, stay owner, carrier, rental company; for selection — Vedar's partner tour operators, possibly several); ask the person and pass true, otherwise refused.", example: true },
   },
 };
 
@@ -882,11 +799,6 @@ const SOURCE_TOOLS: readonly SourceTool[] = [
   // Отмена и перенос заявки на тур по её ключу (12.11): тоже не из реестра
   // Кузьмича — у человека в чате для этого кнопки «Моей поездки».
   CHANGE_REQUEST_TOOL,
-  CREATE_LEAD_TOOL,
-  BOOKING_REQUEST_TOOL,
-  STAY_REQUEST_TOOL,
-  REQUEST_CHARTER_TOOL,
-  CAR_RENTAL_REQUEST_TOOL,
   TRIP_REQUEST_TOOL,
 ];
 
@@ -924,7 +836,25 @@ export const PUBLIC_MCP_TOOL_DESCRIPTIONS_RU: Readonly<Record<string, string>> =
   SOURCE_TOOLS.map((t) => [t.name, t.description]),
 );
 
+/** Имена из tools/list — то, что Ведар предлагает агенту. */
 export const PUBLIC_MCP_TOOL_NAMES = new Set(PUBLIC_MCP_TOOLS.map((t) => t.name));
+
+/**
+ * Пять прежних имён заявок (#4293): вызов исполняется, как раньше, своим кодом
+ * и со своей схемой, но в tools/list, карточках и документах их нет. Хосты
+ * держат старый список у себя — отказ по живому вчера имени сломал бы их
+ * молча. Каждый такой вызов ложится в журнал пометкой «алиас: старое имя»
+ * (lib/mcp/call-log).
+ *
+ * Снимаются, когда за 30 дней таких вызовов ноль, и не раньше чем через 60 дней
+ * после выката.
+ */
+export const HIDDEN_REQUEST_TOOL_NAMES: ReadonlySet<string> = new Set([
+  CREATE_LEAD_TOOL, BOOKING_REQUEST_TOOL, STAY_REQUEST_TOOL, REQUEST_CHARTER_TOOL, CAR_RENTAL_REQUEST_TOOL,
+].map((t) => t.name));
+
+/** Всё, что сервер исполнит: список и скрытые имена заявок. */
+export const CALLABLE_MCP_TOOL_NAMES: ReadonlySet<string> = new Set([...PUBLIC_MCP_TOOL_NAMES, ...HIDDEN_REQUEST_TOOL_NAMES]);
 
 /**
  * Human-work write tools (see below). Kept explicit, not derived from
@@ -932,7 +862,8 @@ export const PUBLIC_MCP_TOOL_NAMES = new Set(PUBLIC_MCP_TOOLS.map((t) => t.name)
  * this set from readOnlyHint would put plan editing under the strict
  * 5-per-hour request limit and label it as sending data to a human.
  */
-// Human-work writes: the six request tools. They send a traveller's
+// Human-work writes: create_trip_request and the five hidden legacy names
+// (#4293) — the same executors, consent and limits. They send a traveller's
 // name/phone to the platform/operator and therefore need explicit consent
 // and the strict write rate limit. edit_trip_plan is a write by annotation
 // (it persists an anonymous draft) but is deliberately not in this set:
@@ -945,6 +876,9 @@ export const WRITE_TOOL_NAMES = new Set([
   'create_car_rental_request',
   'create_trip_request',
 ]);
+
+/** Заявки, которые Ведар предлагает агенту, — без скрытых прежних имён. Число заявок в текстах берётся отсюда. */
+export const LISTED_REQUEST_TOOL_NAMES: readonly string[] = [...WRITE_TOOL_NAMES].filter((n) => PUBLIC_MCP_TOOL_NAMES.has(n));
 
 /**
  * Инструменты, которые меняют уже существующую заявку по её ключу (12.11).
@@ -975,7 +909,7 @@ export const MCP_SERVER_INFO = {
   // коннектор числится в каталогах.
   title: 'Ведар — Камчатка',
   version: '2.10.3',
-  description: 'Ведар — живые местные данные о безопасности Камчатки: предупреждения МЧС, статус вулканов, зимники, перевалы и закрытия дорог, а также туры местных операторов. Заявок шесть: поездка целиком (create_trip_request), подбор (create_lead), тур на дату (create_booking_request), машина целиком (request_charter), жильё на даты (create_stay_request), прокат без водителя (create_car_rental_request) — все подтверждает человек.',
+  description: 'Ведар — живые местные данные о безопасности Камчатки: предупреждения МЧС, статус вулканов, зимники, перевалы и закрытия дорог, а также туры местных операторов. Заявка одна — create_trip_request: тур на дату, жильё, машина с водителем, прокат без водителя, подбор тура; подтверждает человек.',
   // Ревизия 2025-11-25: ссылка на страницу подключения (та же, что
   // websiteUrl в server.json) и значок — тот же файл, что apple-touch-icon
   // сайта, на постоянном адресе домена.

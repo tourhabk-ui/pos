@@ -75,10 +75,7 @@ describe('китайский текст — один на все поверхн�
     }
     expect(MCP_DESCRIPTION_ZH).toContain('vedarai.ru');
     expect(MCP_DESCRIPTION_ZH).toContain('112');
-    // Четыре записи — те же четыре инструмента, что в реестре, по именам.
-    for (const t of ['create_lead', 'create_booking_request', 'create_stay_request', 'request_charter']) {
-      expect(MCP_DESCRIPTION_ZH).toContain(t);
-    }
+    expect(MCP_DESCRIPTION_ZH).toContain('create_trip_request');
     // Честно про язык данных: китайского поиска по турам не обещается.
     expect(MCP_DESCRIPTION_ZH).toMatch(/俄文/);
   });

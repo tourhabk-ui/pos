@@ -218,8 +218,8 @@ describe('документ OpenAPI 3.1', () => {
     }
     const extra = Object.keys(doc.components.schemas).filter((k) => k.startsWith('ToolCall_')).map((k) => k.slice('ToolCall_'.length));
     expect(extra.sort()).toEqual([...names].sort());
-    // Четыре заявки названы в описании документа — и 112.
-    for (const w of ['create_lead', 'create_booking_request', 'create_stay_request', 'request_charter']) {
+    // Заявка названа в описании документа — и 112.
+    for (const w of ['create_trip_request']) {
       expect(names).toContain(w);
       expect(doc.info.description).toContain(w);
     }

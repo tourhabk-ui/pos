@@ -100,8 +100,8 @@ describe('howConfirmedLine', () => {
 
   it('ни расписания, ни мессенджера — запрос мест может не уйти: ни отказ, ни передачу командой не обещаем (ревью #4498)', () => {
     const line = howConfirmedLine({ kind: 'operator', reach: 'none', hasCalendar: false, datesConfirmedOn: null });
-    expect(line).toContain('если create_booking_request ответит, что запрос мест не отправлен');
-    expect(line).toContain('create_lead');
+    expect(line).toContain('если create_trip_request ответит, что запрос мест не отправлен');
+    expect(line).toContain('create_trip_request с selection');
     expect(line).not.toContain('заявку ему передаст команда');
   });
 

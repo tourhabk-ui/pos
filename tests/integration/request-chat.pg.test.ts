@@ -648,7 +648,7 @@ withPg('переписка по заявке на настоящем PostgreSQL'
         ['5а с номерами & Ко', withRooms, 'Гостевой дом', 'calendar', 14000],
         ['5а по заявке', byRequest, 'Гостевой дом', 'by_request', null],
       ]);
-      expect(view.other_stays!.how).toContain('create_stay_request');
+      expect(view.other_stays!.how).toContain('create_trip_request');
       expect(JSON.stringify(view.other_stays)).not.toMatch(/Глеб|79995550961|отказавший|закрыл ночь/);
       expect(pageOtherStays((await status.readRequestStatus(first.key, { reader: 'page', seen: true })).other_stays))
         .toEqual((({ how: _how, ...rest }) => rest)(view.other_stays!));
@@ -2648,7 +2648,7 @@ withPg('переписка по заявке на настоящем PostgreSQL'
       expect([String(tB), String(tB2)]).toContain(view.other_offers!.offers[0]!.tour_id);
       expect(view.other_offers!.offers[1]!.tour_id).toBe(String(tC));
       expect(view.other_offers!.offers[0]!.url).toMatch(new RegExp(`\\?date=${D}&guests=2#booking$`));
-      expect(view.other_offers!.how).toContain('create_booking_request');
+      expect(view.other_offers!.how).toContain('create_trip_request');
       expect(JSON.stringify(view.other_offers)).not.toMatch(/Нина|79995550941|Отказавшая/);
       // Страница заявки — тот же список, без слов для агента.
       const { pageOtherOffers } = await import('@/lib/requests/other-offers-status');

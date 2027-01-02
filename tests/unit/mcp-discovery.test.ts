@@ -46,7 +46,8 @@ describe('манифест не расходится с сервером', () =>
 });
 
 describe('наружу — только то, что можно', () => {
-  it('пишущих инструментов ровно три, и все — заявки, которые подтверждает человек', () => {
+  it('заявка ровно одна, и её подтверждает человек', () => {
+    // С #4293 заявка одна, create_trip_request; прежние имена в список не входят.
     // create_booking_request добавлен Эволюцией 3.0 п.4 (план согласован
     // владельцем 08.08): это заявка на бронь с проверкой реальной занятости,
     // НЕ мгновенная бронь — исполнение идёт в общий createLead, оператор
@@ -55,14 +56,11 @@ describe('наружу — только то, что можно', () => {
     // даты и цену подтверждает хозяин. Мгновенной брони и оплаты наружу
     // по-прежнему нет.
     const writers = PUBLIC_MCP_TOOLS.filter((t) => /create|book|order|pay|cancel|delete|update/i.test(t.name));
-    expect(writers.map((t) => t.name).sort()).toEqual(['create_booking_request', 'create_car_rental_request', 'create_lead', 'create_stay_request', 'create_trip_request']);
+    expect(writers.map((t) => t.name).sort()).toEqual(['create_trip_request']);
   });
 
   it('мгновенной брони и оплаты наружу нет', () => {
     for (const t of PUBLIC_MCP_TOOLS) {
-      // Единственное исключение — заявка на бронь (см. выше): слово booking в
-      // имени есть, самой брони — нет (сторож исполнения: mcp-booking.test.ts).
-      if (t.name === 'create_booking_request') continue;
       expect(t.name, `${t.name}: бронирование анонимному агенту не отдаём`).not.toMatch(/booking|payment|invoice/i);
     }
   });

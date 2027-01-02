@@ -899,17 +899,18 @@ describe('сверка: исходы прогона и хранение', () => 
 });
 
 // ── Объявление (правило 10.09: объявленное — с производителем и потребителем) ──
-import { PUBLIC_MCP_TOOLS, PARAM_ENGLISH, MCP_SERVER_INFO, WRITE_TOOL_NAMES } from '@/lib/mcp/public-tools';
+import { LISTED_REQUEST_TOOL_NAMES, PUBLIC_MCP_TOOLS, PARAM_ENGLISH, MCP_SERVER_INFO, WRITE_TOOL_NAMES } from '@/lib/mcp/public-tools';
 import { NOTIFY_TOOL_NAMES, NOTIFY_URL_PROPERTY, NOTIFY_TOOL_PHRASE, NOTIFY_DISABLED_REASONS } from '@/lib/mcp/request-notify-schema';
 import { GET_REQUEST_STATUS_TOOL, NOTIFY_PUBLIC_REASONS } from '@/lib/mcp/request-status-schema';
 import { readFileSync } from 'node:fs';
 
 describe('объявление notify_url', () => {
-  it('поле есть у всех шести заявок, жильё в их числе; описание и английский слой называют его', () => {
+  it('поле есть у заявки; описание и английский слой называют его', () => {
     const withField = PUBLIC_MCP_TOOLS.filter((t) => (t.inputSchema as { properties?: Record<string, unknown> }).properties?.notify_url).map((t) => t.name);
-    expect(withField.sort()).toEqual([...NOTIFY_TOOL_NAMES].sort());
-    expect(withField.sort()).toEqual([...WRITE_TOOL_NAMES].sort());
-    for (const name of NOTIFY_TOOL_NAMES) {
+    expect(withField).toEqual([...LISTED_REQUEST_TOOL_NAMES]);
+    // Прежние имена подписку принимают тоже: уведомление называет часть именем её исполнителя.
+    expect([...NOTIFY_TOOL_NAMES].sort()).toEqual([...WRITE_TOOL_NAMES].sort());
+    for (const name of withField) {
       const t = PUBLIC_MCP_TOOLS.find((x) => x.name === name)!;
       // С 26.11 наружу — один английский текст поля, без повтора в описании
       // инструмента; русские тексты остались источником для страницы /mcp.

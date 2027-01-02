@@ -152,7 +152,7 @@ export function ConfirmClient() {
 
         {loaded.state === 'pending' && !result && (
           <section className="ds-card p-5 space-y-4" aria-label="Заявка">
-            <p className="text-sm leading-relaxed text-[var(--text-primary)]">{loaded.draft}</p>
+            <p className="text-sm leading-relaxed text-[var(--text-primary)] whitespace-pre-line break-words">{loaded.draft}</p>
             <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
               <dt className="text-[var(--text-secondary)]">Имя</dt><dd className="text-[var(--text-primary)]">{loaded.name || 'не указано'}</dd>
               <dt className="text-[var(--text-secondary)]">Телефон</dt><dd className="text-[var(--text-primary)]">{loaded.phone}</dd>

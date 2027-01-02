@@ -119,7 +119,7 @@ describe('прайс', () => {
 
   it('request_charter назван только внешнему агенту (MCP): у Кузьмича в чате такого инструмента нет', async () => {
     const mcp = await searchTransfersForKuzmich({}, { surface: 'mcp' });
-    expect(mcp).toContain('request_charter');
+    expect(mcp).toContain('create_trip_request (transfer_destination');
     // Какой перевозчик адресуется — названо словом, а не выводится агентом из ссылки.
     expect(mcp).toContain('Параметр carrier — shatun (Шатун)');
     expect(mcp).toContain('можно не передавать');

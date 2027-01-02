@@ -391,12 +391,12 @@ describe('request_charter: заявка НЕ создаётся', () => {
     noLead();
   });
 
-  it('перевозчиков с прайсом нет вовсе — честный ответ, путь через create_lead', async () => {
+  it('перевозчиков с прайсом нет вовсе — честный ответ, путь через create_trip_request с selection', async () => {
     carriersMock.mockResolvedValue([]);
     const r = await send(base());
     expect(r.isError).toBe(false);
     expect(r.text).toContain('нет в системе');
-    expect(r.text).toContain('create_lead');
+    expect(r.text).toContain('create_trip_request (selection)');
     noLead();
   });
 

@@ -39,7 +39,7 @@ vi.mock('@/lib/mcp/pending-request', async (orig) => (await import('../helpers/m
 
 import { POST } from '@/app/api/mcp/route';
 import type { PublicToolOutcome } from '@/lib/mcp/tool-outcome';
-import { STAY_REQUEST_TOOL, WRITE_TOOL_NAMES, PUBLIC_MCP_TOOL_NAMES } from '@/lib/mcp/public-tools';
+import { STAY_REQUEST_TOOL, WRITE_TOOL_NAMES, CALLABLE_MCP_TOOL_NAMES } from '@/lib/mcp/public-tools';
 import { PD_CONSENT_STAY_VERSION } from '@/lib/legal/pd-consent';
 import { isDraft, sendAsHuman } from '../helpers/mcp-two-step';
 
@@ -121,7 +121,7 @@ beforeEach(() => {
 
 describe('инструмент объявлен как заявка', () => {
   it('пишущий, требует объект, имя, телефон и согласие; даты — названные или из плана', () => {
-    expect(PUBLIC_MCP_TOOL_NAMES.has('create_stay_request')).toBe(true);
+    expect(CALLABLE_MCP_TOOL_NAMES.has('create_stay_request')).toBe(true);
     expect(WRITE_TOOL_NAMES.has('create_stay_request')).toBe(true);
     // Даты обязательны без плана — это держит исполнение (отказ «Дата заезда»);
     // с plan_id они берутся из плана (аудит планировщика 07.11, M7).

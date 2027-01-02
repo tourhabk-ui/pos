@@ -325,7 +325,7 @@ describe('вид заявки: поле other_stays', () => {
     });
     expect(load).toHaveBeenCalledWith({ accommodationId: REFUSED, checkIn: IN, checkOut: OUT, guests: 2 });
     expect(o!.how).toContain('не ответ хозяев этих объектов');
-    expect(o!.how).toContain('create_stay_request');
+    expect(o!.how).toContain('create_trip_request');
     expect(o!.how).toContain('только после его согласия');
     expect(o!.how).toContain('жильё выбирает человек, не вы');
     expect(o!.how).toContain(OTHER_STAYS_ORDER_NOTE_RU);

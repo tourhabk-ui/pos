@@ -63,13 +63,13 @@ export const A2A_DESCRIPTION =
   + 'Ask in free text (Russian or English) or call a tool via DataPart {"tool", "arguments"} with schemas from tools/list at /api/mcp; '
   + 'each tool skill shows the call in its first example. A call ends as a completed Task with the tool text; bad input is rejected with the reason; '
   + 'a failure on Vedar\'s side is failed. '
-  + 'Requests: six human-confirmed requests (create_trip_request, create_lead, create_booking_request, create_stay_request, request_charter, create_car_rental_request); '
+  + 'Requests: one human-confirmed request, create_trip_request (tour, stay, vehicle with driver, self-drive car, tour selection — one part or several); '
   + 'the call returns a draft and a link, the person sends it on a Vedar page; no instant booking, no payment, no auth. '
   + 'make_trip_plan and edit_trip_plan save an anonymous plan draft for 7 days; change_request prepares cancelling or moving a tour request by its status key; the person confirms on a Vedar page. '
   + 'Optional notify_url in a request tool gets a signed POST (Standard Webhooks). Details: /llms.txt. '
   + 'Русский: «Ведар Камчатка» — информационный портал и ИИ-проводник: туры с живой занятостью, безопасность, жильё, трансферы, погода, план поездки. '
-  + 'Заявок шесть, все подтверждает человек: create_trip_request, create_lead, create_booking_request, create_stay_request, request_charter, '
-  + 'create_car_rental_request — заявку отправляет сам человек на странице Ведара. make_trip_plan и edit_trip_plan сохраняют черновик плана: '
+  + 'Заявка одна — create_trip_request (тур, жильё, машина с водителем, прокат, подбор тура), подтверждает человек: '
+  + 'заявку отправляет сам человек на странице Ведара. make_trip_plan и edit_trip_plan сохраняют черновик плана: '
   + 'анонимно, на 7 дней; change_request готовит отмену или перенос заявки на тур по её ключу — подтверждает человек на странице Ведара. Брони и оплаты через агента нет. '
   + 'Задача завершается в ответе и хранится час. '
   // Китайский хвост (12.10) — текст в lib/mcp/zh-layer, один на все поверхности.
@@ -99,12 +99,7 @@ export const SKILL_TAGS: Record<string, string[]> = {
   edit_trip_plan:         ['kamchatka', 'trip-plan', 'itinerary', 'edit'],
   search:                 ['kamchatka', 'search', 'catalogue', 'places', 'stays', 'routes'],
   fetch:                  ['kamchatka', 'document', 'details', 'citation'],
-  create_lead:            ['kamchatka', 'request', 'tour-selection', 'human-confirmed', 'consent'],
-  create_booking_request: ['kamchatka', 'request', 'booking', 'human-confirmed', 'consent'],
-  create_stay_request:    ['kamchatka', 'request', 'stay', 'human-confirmed', 'consent'],
-  request_charter:        ['kamchatka', 'request', 'charter', 'vakhtovka', 'human-confirmed', 'consent'],
-  create_trip_request: ['kamchatka', 'request', 'trip', 'tour', 'stay', 'transfer', 'human-confirmed', 'consent'],
-  create_car_rental_request: ['kamchatka', 'request', 'car-rental', 'self-drive', 'human-confirmed', 'consent'],
+  create_trip_request: ['kamchatka', 'request', 'booking', 'trip', 'tour', 'tour-selection', 'stay', 'charter', 'vakhtovka', 'car-rental', 'self-drive', 'human-confirmed', 'consent'],
   get_request_status:     ['kamchatka', 'request', 'status', 'operator-answer'],
   // Не заявка: согласия не просит, ПД не берёт — тега consent нет.
   change_request:         ['kamchatka', 'request', 'cancel', 'reschedule', 'status-key'],

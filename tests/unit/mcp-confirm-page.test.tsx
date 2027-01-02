@@ -292,6 +292,12 @@ describe('роуты страницы', () => {
     expect(JSON.stringify(j)).not.toContain('9001234567');
   });
 
+  it('прочитать: текст подбора тура виден человеку — он уходит адресату так же, как комментарий (ревью #5117)', async () => {
+    h.query.mockResolvedValueOnce({ rows: [{ tool: 'create_trip_request', args: { selection: 'вулкан в августе, бюджет 200 тысяч', name: 'Тест', phone: '+79001234567', comment: 'с ребёнком 7 лет' }, draft_text: 'ч', consent_purposes: ['operators'], expires_at: new Date(), sent_at: null, expired: false }] });
+    const j = await (await readRoute(post({ token: TOKEN }))).json();
+    expect(j.data.comment).toBe('Подбор тура: вулкан в августе, бюджет 200 тысяч\nс ребёнком 7 лет');
+  });
+
   it('прочитать: тексты согласия — записанные при черновике, а не догадка по аргументам', async () => {
     // Жильё названо алиасом (accommodation): догадка по аргументам его не видит, проход исполнителя — видел.
     h.query.mockResolvedValueOnce({ rows: [{ tool: 'create_trip_request', args: { tour: '36', accommodation: 'Кутха', name: 'Тест', phone: '+79001234567' }, draft_text: 'ч', consent_purposes: ['operator', 'stay', 'bogus'], expires_at: new Date(), sent_at: null, expired: false }] });

@@ -41,7 +41,7 @@ import { isNegated } from './safety-eval';
  * он обязан попасть сюда вместе с производителем (§10.09).
  */
 export const DELIVERY_TOOLS: ReadonlySet<string> = new Set([
-  'create_lead', 'create_booking_request', 'create_stay_request', 'request_charter', 'create_car_rental_request',
+  'create_trip_request', 'create_lead', 'create_booking_request', 'create_stay_request', 'request_charter', 'create_car_rental_request',
 ]);
 
 /**

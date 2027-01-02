@@ -45,9 +45,9 @@ export function memoryPendingModule(original: Record<string, unknown>) {
       const str = (v: unknown) => (typeof v === 'string' ? v : '');
       return {
         kind: 'found' as const, tool: r.tool, draftText: r.draftText, name: str(r.args.name), phone: str(r.args.phone),
-        comment: str(r.args.comment), consentPurposes: r.consentPurposes,
+        comment: (original.wordsToRecipient as (a: Record<string, unknown>) => string)(r.args), consentPurposes: r.consentPurposes,
         expiresAt: new Date(Date.now() + 3600_000).toISOString(),
-        parts: { tour: Boolean(r.args.tour), stay: Boolean(r.args.stay), transfer: Boolean(r.args.transfer_destination || r.args.stay_wanted), carrier: Boolean(r.args.carrier) },
+        parts: { tour: Boolean(r.args.tour), stay: Boolean(r.args.stay), transfer: Boolean(r.args.transfer_destination || r.args.stay_wanted), carrier: Boolean(r.args.carrier), car: Boolean(r.args.car), selection: Boolean(r.args.selection) },
       };
     },
     // Как настоящий забор: отправка стирает данные и текст черновика, возврат

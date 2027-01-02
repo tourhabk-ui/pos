@@ -13,7 +13,7 @@ import { render, cleanup } from '@testing-library/react';
 vi.mock('@/components/layout/Header', () => ({ Header: () => null }));
 
 import McpLandingPage from '@/app/mcp/page';
-import { WRITE_TOOL_NAMES } from '@/lib/mcp/public-tools';
+import { LISTED_REQUEST_TOOL_NAMES } from '@/lib/mcp/public-tools';
 import { requestCountClaims } from '@/lib/mcp/sister-repos';
 
 afterEach(cleanup);
@@ -24,7 +24,7 @@ describe('/mcp: число заявок', () => {
     const text = container.textContent ?? '';
     const claims = requestCountClaims(text);
     expect(claims.length, 'страница не называет число заявок вовсе').toBeGreaterThan(0);
-    expect([...new Set(claims)]).toEqual([WRITE_TOOL_NAMES.size]);
+    expect([...new Set(claims)]).toEqual([LISTED_REQUEST_TOOL_NAMES.length]);
   });
 
   it('«заявки те же четыре» узнаётся как число заявок', () => {

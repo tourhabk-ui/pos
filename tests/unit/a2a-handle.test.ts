@@ -252,7 +252,7 @@ describe('визитка обещает те исходы задачи, кото
   // всех навыков-инструментов, а не повтор в каждом из 25.
   const cardText = buildAgentCard('https://vedarai.ru').description as string;
 
-  it.each(['get_request_status', 'create_booking_request'])('%s: каждый исход исполнителя — состояние, названное в карточке', async (tool) => {
+  it.each(['get_request_status', 'create_trip_request'])('%s: каждый исход исполнителя — состояние, названное в карточке', async (tool) => {
     // До этой правки читающий навык обещал только completed, а неизвестный
     // ключ статуса и лимит отдают rejected, сбой — failed.
     const skill = buildSkills().find((x) => x.id === tool);

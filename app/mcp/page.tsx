@@ -15,10 +15,10 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { Header } from '@/components/layout/Header';
 import { JsonLd } from '@/components/seo/JsonLd';
-import { PUBLIC_MCP_TOOLS, MCP_SERVER_INFO, MCP_READ_PER_MINUTE, PUBLIC_MCP_TOOL_DESCRIPTIONS_RU } from '@/lib/mcp/public-tools';
+import { PUBLIC_MCP_TOOLS, MCP_SERVER_INFO, MCP_READ_PER_MINUTE, PUBLIC_MCP_TOOL_DESCRIPTIONS_RU, TRIP_REQUEST_TOOL } from '@/lib/mcp/public-tools';
 import { CHANGE_REQUEST_RULE } from '@/lib/mcp/change-request-schema';
 import { DATE_CHANGE_DAILY_LIMIT } from '@/lib/requests/date-change-limit';
-import { NOTIFY_TOOL_NAMES, NOTIFY_HOW_TO_VERIFY, NOTIFY_RESPONSE_RULES } from '@/lib/mcp/request-notify-schema';
+import { NOTIFY_HOW_TO_VERIFY, NOTIFY_RESPONSE_RULES } from '@/lib/mcp/request-notify-schema';
 // Числа лимитов — из модуля без базы: страница пререндерится на сборке, где
 // DATABASE_URL нет, а write-guard тянет lib/db-pool (no-build-time-db).
 import { CLIENT_WINDOW_MINUTES, CLIENT_MAX_PER_WINDOW, CLIENT_MAX_PER_DAY } from '@/lib/mcp/write-limits';
@@ -278,7 +278,7 @@ export default function McpLandingPage() {
               <p style={{ color: 'var(--text-secondary)' }}>
                 GPT Actions, Copilot Studio и OpenAPI-наборы фреймворков читают описание OpenAPI 3.1: в нём REST-биндинг A2A
                 (любой инструмент одним POST), публичные читающие эндпоинты и входы обнаружения. Авторизации нет; запись —
-                те же шесть заявок, подтверждает человек.
+                та же заявка, подтверждает человек.
               </p>
               <p style={{ color: 'var(--text-primary)' }}>
                 OpenAPI:{' '}
@@ -316,9 +316,7 @@ export default function McpLandingPage() {
             <h2 className="ds-h2">Уведомления об изменении заявки</h2>
             <div className="ds-card p-4 space-y-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
               <p>
-                Необязательное поле <code>notify_url</code> у {NOTIFY_TOOL_NAMES.map((n, i) => (
-                  <span key={n}>{i > 0 ? ', ' : ''}<code>{n}</code></span>
-                ))}: когда меняются состояние заявки, дата, предложенная оператором дата, тур или число человек, на адрес
+                Необязательное поле <code>notify_url</code> у <code>{TRIP_REQUEST_TOOL.name}</code>: когда меняются состояние заявки, дата, предложенная оператором дата, тур или число человек, на адрес
                 приходит POST с JSON. Номер подписки (<code>nr_…</code>) и ключ подписи (<code>whsec_…</code>) — в ответе
                 инструмента, один раз. Адрес — только https по имени хоста, порт 443.
               </p>
@@ -556,10 +554,9 @@ export default function McpLandingPage() {
               В любом MCP-клиенте (Yandex AI Studio и других без готового способа выше)
               укажите тип подключения Streamable HTTP, адрес
               {' '}<code>https://vedarai.ru/api/mcp</code> и «без авторизации».
-              Чтение анонимно. Заявок шесть — на подбор тура, оператору на тур
-              и дату, на машину целиком, владельцу жилья, прокатчику
-              на машину без водителя и на поездку целиком (тур, жильё и машина одним вызовом);
-              для каждой нужны согласие
+              Чтение анонимно. Заявка одна — на тур и дату, жильё,
+              машину с водителем, прокат без водителя и подбор тура, по отдельности или
+              вместе одним вызовом; нужны согласие
               и телефон, подтверждает её человек. Мгновенной брони и оплаты через MCP нет.
               Проверить подключение, не отправляя заявку, — <code>test: true</code>: те же
               проверки, но ничего не записывается и никому не уходит. Ключ статуса, страница

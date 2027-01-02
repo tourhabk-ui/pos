@@ -729,8 +729,8 @@ describe('отказ говорит, чего не хватает и кого с
   it('поездка без единой части — отказ и агенту, и в журнале: «выполнено» там не пишется', async () => {
     // Та же выгрузка: пустой create_trip_request записан «выполнено» дважды, заявки не было.
     const cases: Array<[Record<string, unknown>, string]> = [
-      [{}, 'В поездке нет ни одной части — заявка не создана'],
-      [{ ...PERSON }, 'В поездке нет ни одной части — заявка не создана'],
+      [{}, 'В заявке нет ни одной части — заявка не создана'],
+      [{ ...PERSON }, 'В заявке нет ни одной части — заявка не создана'],
       [{ ...PERSON, tour: '27' }, 'Не хватает дат: tour_date — заявка не создана'],
     ];
     for (const [args, words] of cases) {
@@ -764,7 +764,7 @@ describe('отказ говорит, чего не хватает и кого с
     // Род алиаса — в requested_tool (21.11), самого имени там нет.
     const row = query.mock.calls.filter(([sql]) => /INSERT INTO mcp_tool_calls/.test(String(sql))).at(-1)?.[1] as unknown[];
     expect(row[0]).toBe('create_lead');
-    expect(row[5]).toBe('алиас: префикс');
+    expect(row[5]).toBe('алиас: старое имя');
     nothingSent();
   });
 });

@@ -93,7 +93,7 @@ describe('сервер — поведение (настоящий node, кома
     { jsonrpc: '2.0', method: 'notifications/initialized' },
     { jsonrpc: '2.0', id: 2, method: 'tools/list' },
     { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_weather', arguments: { location: 'Елизово' } } },
-    { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'create_lead', arguments: { name: 'А', phone: '+79990000000', consent: true } } },
+    { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'create_trip_request', arguments: { name: 'А', phone: '+79990000000', consent: true } } },
     { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'no_such_tool' } },
     { jsonrpc: '2.0', id: 6, method: 'resources/list' },
     { jsonrpc: '2.0', id: 7, method: 'ping' },

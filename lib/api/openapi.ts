@@ -528,7 +528,7 @@ export function buildOpenApiDocument(base: string): Json {
       properties: { kind: { const: 'data' }, data: ref('ToolCallData') },
     },
     ToolCallData: {
-      description: 'Один из публичных инструментов с его аргументами. Записывающие (create_lead, create_booking_request, create_stay_request, request_charter, create_car_rental_request) — заявки, которые подтверждает человек; вызов даёт черновик и ссылку, отправляет человек на странице Ведара.',
+      description: 'Один из публичных инструментов с его аргументами. Записывающий один — create_trip_request: заявка, которую подтверждает человек; вызов даёт черновик и ссылку, отправляет человек на странице Ведара.',
       oneOf: toolNames.map((n) => ref(`ToolCall_${n}`)),
     },
     ...toolCalls,
@@ -899,7 +899,7 @@ export function buildOpenApiDocument(base: string): Json {
         tags: ['tours'],
         operationId: 'listTours',
         summary: 'Туры операторов на витрине',
-        description: 'Живая занятость по датам — GET /api/tours/{id}/slots или инструмент get_tour_availability. Заявка на тур — инструмент create_booking_request (A2A/MCP), подтверждает оператор.',
+        description: 'Живая занятость по датам — GET /api/tours/{id}/slots или инструмент get_tour_availability. Заявка на тур — инструмент create_trip_request (tour, tour_date; A2A/MCP), подтверждает оператор.',
         parameters: [
           query('category', { type: 'string' }, 'Тип активности (русские значения; английские алиасы fishing, volcanoes, bears и подобные принимаются)'),
           query('search', { type: 'string' }, 'Подстрока по названию и описанию'),
@@ -1140,8 +1140,8 @@ export function buildOpenApiDocument(base: string): Json {
       summary: manifest.description,
       description:
         'Публичный API информационного портала «Ведар Камчатка». Ведар не турагентство и не туроператор. Для программ, которым недоступны MCP и A2A-клиенты. '
-        + 'Всё без авторизации. Запись — заявки через инструменты create_trip_request, create_lead, create_booking_request, '
-        + 'create_stay_request, request_charter, create_car_rental_request (A2A DataPart или MCP tools/call), их подтверждает человек; '
+        + 'Всё без авторизации. Запись — заявка через инструмент create_trip_request '
+        + '(A2A DataPart или MCP tools/call), её подтверждает человек; '
         + 'отмена и перенос заявки на тур — change_request по её ключу: пока оператор не ответил — сразу, после — просьбой ему; '
         + 'мгновенной брони и оплаты нет. Данные на русском. Экстренный вызов на Камчатке — 112. '
         + 'Public API of Vedar Kamchatka, a Kamchatka travel information portal and AI guide, not a travel agency and not a tour operator. For clients without MCP or A2A: read endpoints, A2A REST binding, MCP endpoint. '
@@ -1172,7 +1172,7 @@ export function buildOpenApiDocument(base: string): Json {
           operationId: 'requestUpdated',
           summary: 'Заявка изменилась / Request changed',
           description:
-            'Приходит на notify_url, переданный при создании заявки (create_lead, create_booking_request, request_charter, create_car_rental_request, create_stay_request, create_trip_request), '
+            'Приходит на notify_url, переданный при создании заявки (create_trip_request), '
             + 'когда меняются состояние, дата, предложенная оператором дата, тур или число человек. Сверка идёт по расписанию примерно раз в 30 минут, срок не гарантирован. '
             + NOTIFY_HOW_TO_VERIFY + ' '
             + NOTIFY_RESPONSE_RULES + ' '

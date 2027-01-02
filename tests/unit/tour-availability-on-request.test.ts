@@ -49,7 +49,7 @@ describe('get_tour_availability: тур без расписания и без с
     expect(text).toMatch(/- 10\.07–23\.07(\.2027)?: можно отправить заявку оператору, итого за 2 чел\.: 640[\s  ]000 ₽/);
     // Число мест у тура без календаря — выдумка: его нет ни в одной строке.
     expect(text).not.toMatch(/свободно \d/);
-    expect(text).toMatch(/create_booking_request/);
+    expect(text).toMatch(/create_trip_request/);
     expect(text).toMatch(/Не обещай, что место закреплено/);
     expect(text).not.toMatch(/узнать нельзя|реальная занятость мест/);
   });

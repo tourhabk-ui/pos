@@ -10,7 +10,7 @@
  *  - подбор тот же, что у экрана планера: стоянки по зонам ночёвки, ночи в
  *    турах с проживанием не ищутся, гости — весь состав плана;
  *  - номер жилья бронируется на карточке по ссылке с датами стоянки, гостями
- *    и номером; агенту сказано, что create_stay_request такие объекты не
+ *    и номером; агенту сказано, что create_trip_request такие объекты не
  *    принимает;
  *  - машина и прокат: агенту — инструмент заявки с plan_id, человеку в чате —
  *    форма на странице партнёра, без инструментов, которых у чата нет;
@@ -193,7 +193,7 @@ describe('make_trip_plan по MCP: жильё и машина к плану', ()
     expect(block).not.toMatch(/без разметки зоны/);
     expect(block).toContain('Ещё 1 ночь — в турах с проживанием, на них жильё не искали.');
     expect(block).toContain('Бронь номера — на карточке по ссылке: даты стоянки, гости и номер уже подставлены. Оплата — владельцу при заселении, после подтверждения брони.');
-    expect(block).toContain('create_stay_request такие объекты не принимает');
+    expect(block).toContain('create_trip_request такие объекты не принимает');
   });
 
   it('жильё по заявке хозяину (дом целиком, 08.11): строка с датами, путь заявки агенту; объекты без зоны — числом', async () => {
@@ -206,7 +206,7 @@ describe('make_trip_plan по MCP: жильё и машина к плану', ()
       + 'свободно ли на эти ночи и сколько человек примет, подтверждает хозяин.');
     expect(block).toContain(`/accommodations/${STAY_B}?check_in=2027-07-13&check_out=2027-07-14&adults=4&children=1`);
     expect(block).not.toMatch(/Восточная зона[^\n]*на платформе нет/);
-    expect(block).toMatch(/create_stay_request \(accommodation, даты стоянки, гости\)/);
+    expect(block).toMatch(/create_trip_request \(stay, check_in, check_out, participants\)/);
     expect(block).toContain('Ещё объектов жилья без разметки зоны: 2 — планер их не предлагает, они есть в каталоге');
     // Поиск по заявке — те же стоянки, что у номеров.
     expect(x.byRequest.mock.calls.map((c) => c[0])).toEqual(x.lodging.mock.calls.map((c) => c[0]));
@@ -223,10 +223,10 @@ describe('make_trip_plan по MCP: жильё и машина к плану', ()
     const block = plain(offersBlock(await mcpPlan(PLAN_ARGS)));
     expect(block).toContain('«Шатун» (carrier: shatun), вахтовка, 26 мест — от 75 000 ₽ за машину · 3 направления в прайсе.');
     expect(block).toMatch(/\/transfers\/shatun/);
-    expect(block).toMatch(/request_charter[^\n]*plan_id/);
+    expect(block).toMatch(/Заявка на машину — create_trip_request[^\n]*transfer_destination[^\n]*plan_id/);
     expect(block).toContain('«Лагуна Прокат» (company: laguna-prokat) — от 5 000 ₽ за сутки без водителя · 3 машины в прайсе.');
     expect(block).toMatch(/\/car-rental\/laguna-prokat/);
-    expect(block).toMatch(/create_car_rental_request[^\n]*plan_id/);
+    expect(block).toMatch(/Заявка на прокат — create_trip_request[^\n]*car_company[^\n]*plan_id/);
     expect(x.rental).toHaveBeenCalledWith({ agents: true });
   });
 

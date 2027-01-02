@@ -149,12 +149,12 @@ function ruDate(iso: string): string {
   return `${d}.${m}.${y}`;
 }
 
-const KEY_GONE = `Ключ не найден или истёк (ключ живёт ${REQUEST_KEY_TTL_DAYS} дней). Проверьте, что передан ключ из ответа create_booking_request целиком.`;
+const KEY_GONE = `Ключ не найден или истёк (ключ живёт ${REQUEST_KEY_TTL_DAYS} дней). Проверьте, что передан ключ из ответа create_trip_request целиком.`;
 
 // Почему ключ только статусный, отказ не говорит: «заявка уже была» — ответ на
 // вопрос «просил ли этот телефон этот тур на эту дату» (анти-оракул 29.09).
 const STATUS_ONLY = 'Этот ключ только показывает статус заявки — отменить или перенести её по нему нельзя. '
-  + 'Нужен ключ, который create_booking_request выдал при создании заявки; нет его — отмену и перенос человек согласует с оператором сам. '
+  + 'Нужен ключ, который create_trip_request выдал при создании заявки; нет его — отмену и перенос человек согласует с оператором сам. '
   + 'Заявка не изменена.';
 
 /** Почему по этому ключу менять нельзя — словами; null — ключ годится. */
@@ -169,7 +169,7 @@ function keyRefusal(k: KeyRow): McpUserError | null {
             : k.tool_name === 'create_lead' ? 'заявка на подбор'
               : 'заявка другого вида';
     return new McpUserError(
-      `Этим инструментом меняются только заявки на тур на дату (create_booking_request); этот ключ — ${what}. `
+      `Этим инструментом меняются только заявки на тур на дату (create_trip_request с tour); этот ключ — ${what}. `
       + `Отмену и перенос по ней согласуйте с тем, кто её ведёт (${who.nom} или менеджер Ведара): в переписке на странице заявки `
       + '(get_request_status, поле page), если она открыта, или по телефону. Заявка не изменена.',
       'not_supported',
@@ -216,7 +216,7 @@ const currentDate = (lead: { booking_date: string | null; date: string | null })
 
 type Said = Pick<ChangeRequestResult, 'outcome' | 'changed' | 'human' | 'next' | 'told'>;
 
-const NEXT_NEW = 'Вернуть отменённую заявку нельзя. Новая заявка — create_booking_request.';
+const NEXT_NEW = 'Вернуть отменённую заявку нельзя. Новая заявка — create_trip_request.';
 const NEXT_WATCH = 'Состояние заявки — get_request_status: оно сменится, когда заявку закроют. Повторный вызов просьбу не дублирует.';
 const NEXT_NOTHING = 'Ничего делать не нужно.';
 const NEXT_RETRY = 'Повторите вызов через пару минут. Надёжнее, если человек сам напишет оператору на странице заявки (get_request_status, поле page) или позвонит.';
@@ -257,7 +257,7 @@ export function cancelSaid(o: Exclude<CancelOutcome, { kind: 'failed' }>, head: 
           : 'По заявке уже есть договорённость, поэтому сразу она не отменяется, а передать просьбу менеджеру Ведара сейчас не удалось. Заявка остаётся в силе.',
       };
     case 'already_cancelled':
-      return { outcome: 'already_cancelled', changed: false, told: null, next: 'Ничего делать не нужно. Новая заявка — create_booking_request.',
+      return { outcome: 'already_cancelled', changed: false, told: null, next: 'Ничего делать не нужно. Новая заявка — create_trip_request.',
         human: 'Заявка уже отменена — ничего не изменено.' };
     case 'already_requested':
       return {
@@ -350,9 +350,9 @@ export function dateSaid(o: Exclude<DatePreview, { kind: 'failed' | 'datesFailed
       return { outcome: 'changed_elsewhere', changed: false, told: null, next: 'Прочитайте заявку заново (get_request_status) и решите, нужен ли перенос ещё.',
         human: 'Дату по заявке только что изменили другим вызовом или нажатием — этим вызовом ничего не изменено.' };
     case 'closed':
-      return { outcome: 'closed', changed: false, told: null, next: 'Новая заявка — create_booking_request.', human: 'Заявка закрыта — дату по ней не меняют.' };
+      return { outcome: 'closed', changed: false, told: null, next: 'Новая заявка — create_trip_request.', human: 'Заявка закрыта — дату по ней не меняют.' };
     case 'past':
-      return { outcome: 'past', changed: false, told: null, next: 'Новая заявка — create_booking_request.', human: 'Поездка по заявке уже прошла — дату по ней не меняют.' };
+      return { outcome: 'past', changed: false, told: null, next: 'Новая заявка — create_trip_request.', human: 'Поездка по заявке уже прошла — дату по ней не меняют.' };
     case 'noData':
       return { outcome: 'no_data', changed: false, told: null,
         next: 'Дату человек согласует с оператором напрямую.',
@@ -444,7 +444,7 @@ export async function changeRequest(rawArgs: Record<string, unknown>, via: Chang
     date = parsed.data.date;
   }
   if (isTestKey(key)) {
-    throw new McpUserError('Это ключ пробной заявки (create_booking_request с test: true): заявки нет — менять нечего.', 'test_key');
+    throw new McpUserError('Это ключ пробной заявки (create_trip_request с test: true): заявки нет — менять нечего.', 'test_key');
   }
 
   const hash = requestKeyHash(key);

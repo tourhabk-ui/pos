@@ -37,7 +37,8 @@ describe('unknownToolResponse', () => {
     const r = unknownToolResponse('');
     expect(r.message).toMatch(/^Tool name is missing: tools\/call needs params\.name/);
     expect(r.message).not.toContain('Unknown tool: .');
-    expect(r.data.available).toContain('create_lead');
+    expect(r.data.available).toContain('create_trip_request');
+    expect(r.data.available).not.toContain('create_lead');
   });
 
   it('фраза вместо имени — подсказка, что нужно точное имя, и ближайшее по словам', () => {

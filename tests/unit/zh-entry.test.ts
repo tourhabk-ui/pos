@@ -36,8 +36,8 @@ describe('тексты страницы — один источник, без П
     expect(ZH_PAGE.capabilities.length).toBeGreaterThanOrEqual(3);
   });
 
-  it('четыре заявки названы именами инструментов, оплаты нет', () => {
-    for (const t of ['create_lead', 'create_booking_request', 'create_stay_request', 'request_charter']) {
+  it('заявка названа именем инструмента, оплаты нет', () => {
+    for (const t of ['create_trip_request']) {
       expect(ZH_PAGE.booking).toContain(t);
       expect(OPENAPI_DESCRIPTION_ZH).toContain(t);
     }

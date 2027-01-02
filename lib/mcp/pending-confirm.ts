@@ -99,7 +99,7 @@ export async function sendPendingRequest(token: string, from: { ip: string; cons
  * Чьи тексты согласия человек видит на странице — те же, что запишутся
  * (lib/legal/pd-consent): у поездки целиком — по части, каждой свой адресат.
  */
-export function consentPurposesForTool(tool: string, args: { tour?: unknown; stay?: unknown; stay_wanted?: unknown; transfer_destination?: unknown; carrier?: unknown }): PdConsentPurpose[] {
+export function consentPurposesForTool(tool: string, args: { tour?: unknown; stay?: unknown; stay_wanted?: unknown; transfer_destination?: unknown; carrier?: unknown; car?: unknown; selection?: unknown }): PdConsentPurpose[] {
   switch (tool) {
     case 'create_booking_request': return ['operator'];
     case 'create_lead': return ['operators'];
@@ -110,9 +110,10 @@ export function consentPurposesForTool(tool: string, args: { tour?: unknown; sta
       const out: PdConsentPurpose[] = [];
       if (args.tour) out.push('operator');
       if (args.stay) out.push('stay');
-      // Машина с названным перевозчиком — ему; без перевозчика и жильё на подбор — менеджеру и партнёрам.
+      // Машина с названным перевозчиком — ему; без перевозчика жильё на подбор и подбор тура — менеджеру и партнёрам.
       if (args.transfer_destination && args.carrier) out.push('carrier');
-      if ((args.transfer_destination && !args.carrier) || args.stay_wanted) out.push('operators');
+      if (args.car) out.push('rental');
+      if ((args.transfer_destination && !args.carrier) || args.stay_wanted || args.selection) out.push('operators');
       return out.length ? out : ['operators'];
     }
     default: return ['operator'];
