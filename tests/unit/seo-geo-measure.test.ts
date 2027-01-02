@@ -121,6 +121,8 @@ describe('ответы ИИ', () => {
         expect(out.replace(/\D/g, ''), text).not.toMatch(/9141234567|4152123456/);
       }
     }
+    // Конец номера, похожий на сумму, — не сумма.
+    expect(cleanAnswer('8 4152 412 318 руб. за место', 8000)).not.toContain('412 318');
     for (const link of ['https://wa.me/79141234567', 'https://api.whatsapp.com/send?phone=79141234567', 'https://t.me/+79141234567', 'https://example.com/?tel=79141234567']) {
       expect(cleanAnswer(`пишите ${link}`, 8000), link).not.toContain('79141234567');
       expect(JSON.stringify(aiItems(ai([{ ...ANSWERS[2], sources: [link] }]))), link).not.toContain('79141234567');
