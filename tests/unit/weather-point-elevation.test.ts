@@ -22,7 +22,6 @@
  *    пределом суток.
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { readFileSync } from 'node:fs';
 
 vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn() } }));
 
@@ -85,9 +84,11 @@ describe('город — центром города', () => {
     expect(q).not.toHaveBeenCalled();
   });
 
-  it('точное имя места — первым, а не самое короткое со словом', () => {
-    const src = readFileSync('lib/kuzmich/weather-tool.ts', 'utf8');
-    expect(src).toContain("ORDER BY (lower(${yoFoldedSql('name')}) = lower($2)) DESC, length(name) ASC");
+  // Какое место выбирает база — сцена «ё и е» в tests/integration/mcp-failure-refusal.pg.test.ts.
+  it('имя ищется словами, порядок слов не важен: «Авачинский вулкан» = «Вулкан Авачинский»', async () => {
+    q.mockResolvedValue({ rows: [] });
+    await resolvePlaceCoords('Авачинский вулкан');
+    expect(q.mock.calls[0][1]).toEqual(['%авачинский%', '%вулкан%', 'авачинский вулкан']);
   });
 });
 

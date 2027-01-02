@@ -21,7 +21,7 @@ import { fetchForecastDays, type ForecastDay, type ForecastResult } from '@/lib/
 import { insideKrai } from '@/lib/geo/krai-envelope';
 import { coarseDegrees } from '@/lib/geo/kamchatka';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
-import { containsPattern, foldYo, yoFoldedSql } from '@/lib/db/like';
+import { exactNameKey, placeNameOrAliasSearchSql, placeRankOrderSql } from '@/lib/places/name-match';
 import { dayPartsPhrase, keepDailyDescription } from '@/lib/weather/day-parts';
 import { METEOALERT_PREFIX } from '@/lib/services/safety/meteoalert';
 import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
@@ -75,6 +75,11 @@ export interface WeatherPoint {
 /**
  * Координаты живой точки по её имени. Ровно тот предикат живости, что у
  * переписей: скрытые и слитые записи не считаются местом.
+ *
+ * Имя ищется тем же правилом, что в справке о месте и у стража
+ * (lib/places/name-match): слова в любом порядке, псевдоним, точное имя первым.
+ * До 02.01 здесь была буквальная подстрока, и «Авачинский вулкан» погоды не
+ * получал — каталог зовёт его «Вулкан Авачинский».
  */
 export async function resolvePlaceCoords(name: string): Promise<WeatherPoint | null> {
   // Город — центром города, а не первым местом с этим словом в имени (#2249:
@@ -82,17 +87,18 @@ export async function resolvePlaceCoords(name: string): Promise<WeatherPoint | n
   if (isCityQuery(name)) return { ...DEFAULT_WEATHER_PLACE };
   const settlement = settlementByName(name);
   if (settlement) return { ...settlement };
+  const match = placeNameOrAliasSearchSql('p', name, 1);
   const { rows } = await pool.query<WeatherPoint>(
-    `SELECT name, lat::float AS lat, lng::float AS lng, location_type AS "locationType",
+    `SELECT p.name, p.lat::float AS lat, p.lng::float AS lng, p.location_type AS "locationType",
             (SELECT MAX(lsp.altitude_m) FROM location_safety_profile lsp
-              WHERE lsp.agent_route_id = places.ark_id) AS "altitudeM"
-       FROM places
-      WHERE ${yoFoldedSql('name')} ILIKE $1
-        AND lat IS NOT NULL AND lng IS NOT NULL
-        AND is_visible = true AND merged_into_id IS NULL
-      ORDER BY (lower(${yoFoldedSql('name')}) = lower($2)) DESC, length(name) ASC
+              WHERE lsp.agent_route_id = p.ark_id) AS "altitudeM"
+       FROM places p
+      WHERE ${match.clause}
+        AND p.lat IS NOT NULL AND p.lng IS NOT NULL
+        AND p.is_visible = true AND p.merged_into_id IS NULL
+      ORDER BY ${placeRankOrderSql('p', match.params.length + 1)}
       LIMIT 1`,
-    [containsPattern(foldYo(name)), foldYo(name.trim())],
+    [...match.params, exactNameKey(name)],
   );
   return rows[0] ?? null;
 }
