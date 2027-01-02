@@ -17,7 +17,7 @@
  */
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ChevronDown, ChevronUp, Navigation, Search, Share2, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Navigation, Search, X } from 'lucide-react';
 import { PLACES_BEFORE_CATALOG, type MapCategoryOption, type MapPanelPlace, type MapSearchState } from '@/components/map/MapDesktopPanel';
 import { AREA_EMPTY, AREA_WORDS, MapAreaChips, type MapAreaState } from '@/components/map/MapAreaChips';
 import { MapSearchCatalog } from '@/components/map/MapSearchCatalog';
@@ -27,7 +27,7 @@ import { PlaceThumb } from '@/components/map/PlaceThumb';
 import { PlaceWantButton } from '@/components/places/PlaceWantButton';
 import { FoundTitle, PlaceFacts, PlacesNotFound, SearchReadingNote } from '@/components/map/MapSearchText';
 import { useOverlayEscape } from '@/hooks/use-modal-dialog';
-import { useLocalWishlistIds } from '@/hooks/use-wishlist';
+import { useLocalWishlistIds, useWishlistWaiting } from '@/hooks/use-wishlist';
 import { plural } from '@/lib/home/data-freshness';
 import { hasTours, offersFirst } from '@/lib/map/place-list-order';
 import type { PlaceReach } from '@/lib/map/place-reach';
@@ -93,8 +93,6 @@ export interface MobilePlacesSheetProps {
   reach: PlaceReach;
   onPick: (p: MapPanelPlace) => void;
   onClose: () => void;
-  /** Скопировать адрес карты с текущим запросом и фильтрами. Нет — кнопки нет. */
-  onShare?: () => void;
   size: SheetSize;
   onSize: (size: SheetSize) => void;
   /** Высота шторки: на неё карта поднимает кнопки и подпись источника. */
@@ -122,7 +120,7 @@ function chipClass(on: boolean): string {
 
 export function MobilePlacesSheet({
   places, allCount, onRouteCount, loading, search, start, onSearchFocus, routesKnown, anyWidth = false, searchQuery, onSearchChange, activeFilter, top16Active, withTours, onWithTours,
-  area, group = null, categoryOptions, onSelectPreset, onSelectCategory, catalog, reach, onPick, onClose, onShare, size, onSize, onHeight,
+  area, group = null, categoryOptions, onSelectPreset, onSelectCategory, catalog, reach, onPick, onClose, size, onSize, onHeight,
 }: MobilePlacesSheetProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   useOverlayEscape(true, onClose, rootRef);
@@ -164,6 +162,7 @@ export function MobilePlacesSheet({
   const [sortedFrom, setSortedFrom] = useState<'me' | 'city' | null>(null);
   const nearest = sortedFrom === origin;
   const [savedOnly, setSavedOnly] = useState(false);
+  const savedWaiting = useWishlistWaiting('place');
   const savedIds = useLocalWishlistIds('place');
   const savedSet = useMemo(() => new Set(savedIds), [savedIds]);
   const savedPlaces = useMemo(
@@ -184,12 +183,12 @@ export function MobilePlacesSheet({
     if (nearest) {
       return { list: kept.map((p) => ({ p, d: reach.metres(p) })).sort((a, b) => a.d - b.d).map((x) => x.p), order: reach.fromMe ? 'Ближайшие к вам — первыми' : 'Сначала ближе к Петропавловску' };
     }
-    if (savedOnly) return { list: kept, order: 'Только отмеченные «Хочу сюда»' };
+    if (savedOnly) return { list: kept, order: savedWaiting ?? 'Только отмеченные «Хочу сюда»' };
     if (query) return { list: kept, order: 'По совпадению с запросом' };
     if (top16Active) return { list: kept, order: 'В порядке отчёта МЧС' };
     const { list: ordered, note } = offersFirst(kept);
     return { list: ordered, order: note };
-  }, [places, withTours, nearest, reach, query, top16Active, savedOnly, savedPlaces]);
+  }, [places, withTours, nearest, reach, query, top16Active, savedOnly, savedPlaces, savedWaiting]);
 
   const presets = formatPresetLabels({ onRoute: onRouteCount, all: allCount, loading });
   // При запросе фильтр не действует: поиск идёт по всем местам. Нажатый фильтр
@@ -311,16 +310,6 @@ export function MobilePlacesSheet({
               </button>
             )}
           </div>
-          {onShare && (
-            <button
-              type="button"
-              onClick={onShare}
-              aria-label="Поделиться картой"
-              className="shrink-0 w-11 h-11 flex items-center justify-center rounded-lg text-[var(--text-secondary)]"
-            >
-              <Share2 className="w-5 h-5" />
-            </button>
-          )}
           <button
             type="button"
             onClick={() => onSize(size === 'half' ? 'full' : 'half')}
@@ -365,10 +354,10 @@ export function MobilePlacesSheet({
         </div>
         <div className="flex items-center gap-1 min-h-[44px] pl-4 pr-1 border-b border-[var(--border)]">
           <div role="status" className="flex-1 min-w-0 py-1">
-            <h2 id="mobile-places-title" className="text-sm font-semibold text-[var(--text-primary)] tabular-nums">
+            <h2 id="mobile-places-title" className="text-sm font-semibold text-[var(--text-primary)] tabular-nums text-balance">
               {group && !savedOnly ? clusterGroupHeading(list.length) : loading && allCount === 0 ? 'Места на карте' : active ? `${active} · ${placesWord}` : placesWord}
             </h2>
-            {list.length > 1 && <p className="text-xs text-[var(--text-secondary)]">{order}</p>}
+            {(list.length > 1 || (savedOnly && savedWaiting)) && <p className="text-xs text-[var(--text-secondary)]">{order}</p>}
           </div>
           {(active || group) && (
             <button type="button" onClick={() => { group?.onClear(); reset(); }} className="shrink-0 min-h-[44px] px-2 text-xs font-semibold text-[var(--accent)]">Сбросить</button>

@@ -133,7 +133,8 @@ describe('без входа', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Хочу сюда: Горелый' }));
     const heart = await screen.findByRole('button', { name: /Хочу сюда: Горелый\. .*Войдёте/ });
     expect(heart.getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByRole('button', { name: 'Отложенные · 1' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Отложенные · 1' }));
+    expect(screen.getByText(/Сохранено на этом устройстве\. Войдёте/)).toBeTruthy();
     expect(window.location.href).toBe(at);
   });
 

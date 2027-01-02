@@ -1266,7 +1266,6 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
       catalog={catalogPlaces}
       onPick={handlePickFound}
       onClose={closeMobileList}
-      onShare={() => { void shareMap(); }}
       size={listSize}
       onSize={setListSize}
       onHeight={setListHeight}

@@ -12,7 +12,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import {
-  setWishlisted, isLocallyWishlisted, flushPendingWishlist, localWishlistIds, pendingReason, WISHLIST_CHANGED,
+  setWishlisted, isLocallyWishlisted, flushPendingWishlist, localWishlistIds, pendingReason, waitingReason, WISHLIST_CHANGED,
   type LocalReason,
 } from '@/lib/wishlist/client';
 import { funnelBeacon } from '@/lib/funnel/beacon';
@@ -139,4 +139,20 @@ export function useLocalWishlistIds(type: WishlistItemType): readonly string[] {
     };
   }, [type]);
   return ids;
+}
+
+/** Подсказка, чего ждут отметки типа, — строкой над списком, а не только у кнопки; null — ничего. */
+export function useWishlistWaiting(type: WishlistItemType): string | null {
+  const [reason, setReason] = useState<LocalReason | null>(null);
+  useEffect(() => {
+    const sync = () => setReason(waitingReason(type));
+    sync();
+    window.addEventListener(WISHLIST_CHANGED, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(WISHLIST_CHANGED, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, [type]);
+  return reason === null ? null : WISHLIST_LOCAL_ONLY_HINT[reason];
 }

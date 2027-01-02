@@ -151,6 +151,13 @@ export function pendingReason(type: WishlistItemType, id: string): LocalReason |
   return debt.guest === true ? 'guest' : 'offline';
 }
 
+/** Чего ждут отметки одного типа; «не вошёл» важнее: без входа и связь не поможет. */
+export function waitingReason(type: WishlistItemType): LocalReason | null {
+  const debts = readPending().filter(p => p.type === type && p.on);
+  if (debts.length === 0) return null;
+  return debts.some(p => p.guest === true) ? 'guest' : 'offline';
+}
+
 /** После отказа «не вошёл» сервер не спрашиваем минуту: кнопок на экране десятки. */
 const GUEST_RETRY_MS = 60_000;
 let guestUntil = 0;
