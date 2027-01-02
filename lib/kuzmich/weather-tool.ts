@@ -265,9 +265,14 @@ async function forecastFromToday(lat: number, lng: number, days: number): Return
   const first = await fetchForecastDays(lat, lng, days);
   if (!first.ok || first.days[0]?.date !== yesterday) return first;
   const longer = await fetchForecastDays(lat, lng, days + 1);
-  const best = ahead(longer).length > ahead(first).length ? longer : first;
+  const fresh = (f: ForecastResult) => f.ok && !f.staleSince;
+  // Свежий прогноз короче на день лучше старого запаса; старый — только когда впереди больше ничего нет.
+  const better = ahead(longer).length > ahead(first).length && (fresh(longer) || !fresh(first) || ahead(first).length === 0);
+  const best = better ? longer : first;
   const left = ahead(best);
-  return best.ok && left.length > 0 ? { ...best, days: left } : first;
+  if (best.ok && left.length > 0) return { ...best, days: left };
+  // Впереди пусто: вчерашний день за прогноз не выдаётся.
+  return { ok: false, reason: longer.ok ? 'прогноза на сегодня нет' : longer.reason };
 }
 
 export async function weatherForKuzmich(args: { place?: string; lat?: string; lng?: string; days?: string }): Promise<string> {

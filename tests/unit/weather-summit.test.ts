@@ -142,6 +142,45 @@ describe('разбор и слова', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it('после полуночи источник молчит: вчера не выдаётся за прогноз, а свежий короткий не меняется на старый', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      let lat = 51.4;
+      q.mockImplementation(async (sql: string) => (/FROM places/.test(sql) ? { rows: [{ name: 'Посёлок', lat, lng: 157.9, altitudeM: null, locationType: 'settlement' }] } : { rows: [] }));
+      const serveDays = () => vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+        const dates = Array.from({ length: Number(/forecast_days=(\d+)/.exec(String(url))![1]) }, (_, i) => kamchatkaDate(new Date(Date.now() + i * 86_400_000)));
+        const same = (v: number) => dates.map(() => v);
+        return new Response(JSON.stringify({ elevation: 20, daily: { time: dates, temperature_2m_max: same(-1), temperature_2m_min: same(-5), precipitation_sum: same(0), wind_speed_10m_max: same(20), weather_code: same(3) } }));
+      }));
+      const silent = () => vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', { status: 503 })));
+      const ask = (days: string) => weatherForKuzmich({ place: 'Посёлок', days });
+
+      vi.setSystemTime(new Date('2027-01-02T11:50:00Z'));
+      serveDays();
+      await ask('1');
+      vi.setSystemTime(new Date('2027-01-02T12:10:00Z'));
+      silent();
+      const gone = await ask('1');
+      expect(gone).toContain('ПОГОДА НЕДОСТУПНА');
+      expect(gone).not.toContain('02.01:');
+
+      // Старый запас на три дня взят утром, свежий на два — перед полуночью.
+      lat = 51.6;
+      vi.setSystemTime(new Date('2027-01-02T04:00:00Z'));
+      serveDays();
+      await ask('3');
+      vi.setSystemTime(new Date('2027-01-02T11:50:00Z'));
+      serveDays();
+      await ask('2');
+      vi.setSystemTime(new Date('2027-01-02T12:10:00Z'));
+      silent();
+      const kept = await ask('2');
+      expect(kept).toContain('03.01:');
+      expect(kept).not.toContain('02.01:');
+      expect(kept).not.toContain('источник сейчас не отвечает');
+    } finally { vi.useRealTimers(); }
+  });
+
   it('шкала Бофорта — по стандартным границам', () => {
     expect([13.8, 13.9, 17.2, 20.8].map((ms) => beaufortWords(ms * 3.6 + 0.001)?.match(/(\d) балл/)?.[1] ?? null)).toEqual([null, '7', '8', '9']);
     expect(beaufortWords(null)).toBeNull();
