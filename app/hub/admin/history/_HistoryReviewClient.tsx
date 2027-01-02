@@ -33,6 +33,7 @@ export default function HistoryReviewClient() {
   const [counts, setCounts] = useState<Count[]>([]);
   const [truncated, setTruncated] = useState(false);
   const [placesTotal, setPlacesTotal] = useState(0);
+  const [page, setPage] = useState(0);
   const [showAll, setShowAll] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -44,7 +45,9 @@ export default function HistoryReviewClient() {
     setLoading(true);
     setError('');
     try {
-      const res = await fetch(`/api/admin/history-attestations${showAll ? '?status=all' : ''}`);
+      const qs = new URLSearchParams({ page: String(page) });
+      if (showAll) qs.set('status', 'all');
+      const res = await fetch(`/api/admin/history-attestations?${qs.toString()}`);
       const json = await res.json().catch(() => null) as {
         success?: boolean; error?: string; data?: { items: Item[]; counts: Count[]; truncated: boolean; placesTotal: number };
       } | null;
@@ -58,7 +61,7 @@ export default function HistoryReviewClient() {
     } finally {
       setLoading(false);
     }
-  }, [showAll]);
+  }, [showAll, page]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -122,7 +125,7 @@ export default function HistoryReviewClient() {
             ))}
           </div>
           <label className="inline-flex items-center gap-2 min-h-[44px] text-sm text-[var(--text-primary)]">
-            <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} className="accent-[var(--accent)]" />
+            <input type="checkbox" checked={showAll} onChange={(e) => { setShowAll(e.target.checked); setPage(0); }} className="accent-[var(--accent)]" />
             Показывать и рассмотренные
           </label>
         </header>
@@ -137,10 +140,19 @@ export default function HistoryReviewClient() {
             )}
           </div>
         )}
-        {truncated && (
-          <p className="text-sm text-[var(--warning)]">
-            Показаны первые 25 мест из {placesTotal}, каждое со всеми выписками. Решите их, и список подгрузит следующие.
-          </p>
+        {(truncated || page > 0) && (
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <p className="text-[var(--warning)]">
+              Места {page * 25 + 1}–{Math.min((page + 1) * 25, placesTotal)} из {placesTotal}, каждое со всеми выписками.
+              Места, где есть что решать, идут первыми.
+            </p>
+            <button type="button" disabled={loading || page === 0} onClick={() => setPage((n) => Math.max(0, n - 1))} className="ds-btn ds-btn-secondary">
+              Предыдущие места
+            </button>
+            <button type="button" disabled={loading || !truncated} onClick={() => setPage((n) => n + 1)} className="ds-btn ds-btn-secondary">
+              Следующие места
+            </button>
+          </div>
         )}
 
         {loading ? (
