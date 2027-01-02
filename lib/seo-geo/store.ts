@@ -4,6 +4,7 @@
 import type { PoolClient } from 'pg';
 import { pool } from '@/lib/db-pool';
 import { redactPII } from '@/lib/security/pii-redact';
+import { stripDispatchControls } from './issue-text';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { CRAWL_WINDOW_DAYS, crawledSince, crawlHits, crawlJournalDays } from './crawl';
 import {
@@ -53,7 +54,7 @@ async function insertDrafts(client: PoolClient, measurementId: number, engine: s
     const r = await client.query(
       `INSERT INTO seo_geo_tasks (measurement_id, engine, target_url, target_query, reason, details, check_after)
        VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::date + $8::int)
-       ON CONFLICT (reason, COALESCE(engine, ''), COALESCE(target_url, ''), COALESCE(target_query, '')) WHERE status = 'open' DO NOTHING`,
+       ON CONFLICT (reason, COALESCE(engine, ''), COALESCE(target_url, ''), COALESCE(target_query, '')) WHERE status IN ('open', 'queued_for_claude') DO NOTHING`,
       [measurementId, d.reason === 'not_crawled' ? null : engine, d.target_url, d.target_query, d.reason, JSON.stringify(d.details), measuredOn, CHECK_AFTER_DAYS],
     );
     if (r.rowCount) report.created += 1; else report.already_open += 1;
@@ -178,37 +179,57 @@ const TASK_COLUMNS = `
   t.id, t.measurement_id, t.engine, to_char(o.measured_on, 'YYYY-MM-DD') AS measured_on, t.target_url, t.target_query,
   t.reason, t.details, t.owner, t.status, to_char(t.check_after, 'YYYY-MM-DD') AS check_after,
   (t.status = 'open' AND t.check_after IS NOT NULL AND t.check_after <= (NOW() AT TIME ZONE 'Asia/Kamchatka')::date) AS overdue,
-  t.closed_by_measurement_id, t.notes, to_char(${CREATED_DAY}, 'YYYY-MM-DD') AS created_on, ${CLOSERS_SQL}`;
+  t.closed_by_measurement_id, t.notes, t.github_issue_number, t.github_issue_url, t.github_dispatch_error,
+  t.closed_by_pr_url, to_char(${CREATED_DAY}, 'YYYY-MM-DD') AS created_on, ${CLOSERS_SQL}`;
 
 /** Порядок очереди: пора проверить → крупный недобор кликов → старые раньше новых. */
-export async function listTasks(f: { status?: TaskStatus; owner?: TaskOwner; limit?: number } = {}): Promise<{ tasks: TaskRow[]; total: number }> {
+export async function listTasks(f: { status?: TaskStatus; statuses?: readonly TaskStatus[]; owner?: TaskOwner; limit?: number } = {}): Promise<{ tasks: TaskRow[]; total: number }> {
+  const statuses = f.statuses ?? (f.status ? [f.status] : null);
   const { rows } = await pool.query<TaskRow & { total: number }>(
     `SELECT ${TASK_COLUMNS}, COUNT(*) OVER ()::int AS total
        FROM seo_geo_tasks t LEFT JOIN seo_geo_measurements o ON o.id = t.measurement_id
-      WHERE ($1::text IS NULL OR t.status = $1) AND ($2::text IS NULL OR t.owner = $2)
+      WHERE ($1::text[] IS NULL OR t.status = ANY($1::text[])) AND ($2::text IS NULL OR t.owner = $2)
       ORDER BY overdue DESC, (t.details->>'missed_clicks')::numeric DESC NULLS LAST, t.created_at, t.id
       LIMIT $3`,
-    [f.status ?? null, f.owner ?? null, f.limit ?? 200],
+    [statuses, f.owner ?? null, f.limit ?? 200],
   );
   return { tasks: rows.map(({ total: _total, ...t }) => t), total: rows[0]?.total ?? 0 };
 }
 
-export async function createTask(t: TaskCreate & { target_url?: string }): Promise<{ id: number } | null> {
-  const { rows } = await pool.query<{ id: number }>(
-    `INSERT INTO seo_geo_tasks (target_url, target_query, reason, owner, check_after, notes)
-     VALUES ($1, $2, 'other', $3, $4::date, $5)
-     ON CONFLICT (reason, COALESCE(engine, ''), COALESCE(target_url, ''), COALESCE(target_query, '')) WHERE status = 'open' DO NOTHING
-     RETURNING id`,
-    [t.target_url ?? null, t.target_query ? redactPII(t.target_query) : null, t.owner, t.check_after ?? null, redactPII(t.notes)],
+export async function getTask(id: number): Promise<TaskRow | null> {
+  const { rows } = await pool.query<TaskRow>(
+    `SELECT ${TASK_COLUMNS}
+       FROM seo_geo_tasks t LEFT JOIN seo_geo_measurements o ON o.id = t.measurement_id
+      WHERE t.id = $1`,
+    [id],
   );
   return rows[0] ?? null;
 }
 
-export type PatchResult = { ok: true } | { ok: false; code: 404 | 409; error: string };
+const cleanText = (value: string | null | undefined): string | null => {
+  if (!value) return null;
+  const text = stripDispatchControls(redactPII(value));
+  return text || null;
+};
+
+export async function createTask(t: TaskCreate & { target_url?: string }): Promise<TaskRow | null> {
+  const status = t.owner === 'claude' ? 'queued_for_claude' : 'open';
+  const { rows } = await pool.query<{ id: number }>(
+    `INSERT INTO seo_geo_tasks (target_url, target_query, reason, owner, status, check_after, notes)
+     VALUES ($1, $2, 'other', $3, $4, $5::date, $6)
+     ON CONFLICT (reason, COALESCE(engine, ''), COALESCE(target_url, ''), COALESCE(target_query, '')) WHERE status IN ('open', 'queued_for_claude') DO NOTHING
+     RETURNING id`,
+    [t.target_url ?? null, cleanText(t.target_query), t.owner, status, t.check_after ?? null, cleanText(t.notes)],
+  );
+  return rows[0] ? getTask(rows[0].id) : null;
+}
+
+export type PatchResult = { ok: true; task: TaskRow } | { ok: false; code: 404 | 409 | 422; error: string };
 
 interface ClosingTask {
   id: number; reason: TaskReason; target_url: string | null; target_query: string | null;
   details: Record<string, unknown>; measurement_id: number | null; created_on: string;
+  owner: TaskOwner; status: TaskStatus; github_issue_number: number | null;
 }
 
 /**
@@ -237,9 +258,20 @@ async function closeProblem(task: ClosingTask, by: number | undefined): Promise<
   return verdict === 'still' ? 'Замер показал то же самое — задача остаётся открытой' : null;
 }
 
+function nextStatus(row: ClosingTask, p: TaskPatch): TaskStatus {
+  if (p.status) return p.status;
+  const owner = p.owner ?? row.owner;
+  if (p.owner === 'claude' && row.github_issue_number === null && (row.status === 'open' || row.status === 'queued_for_claude')) {
+    return 'queued_for_claude';
+  }
+  if (owner !== 'claude' && row.status === 'queued_for_claude' && row.github_issue_number === null) return 'open';
+  return row.status;
+}
+
 export async function patchTask(id: number, p: TaskPatch): Promise<PatchResult> {
   const { rows } = await pool.query<ClosingTask>(
-    `SELECT id, reason, target_url, target_query, details, measurement_id, to_char(created_at AT TIME ZONE 'Asia/Kamchatka', 'YYYY-MM-DD') AS created_on
+    `SELECT id, reason, target_url, target_query, details, measurement_id, owner, status, github_issue_number,
+            to_char(created_at AT TIME ZONE 'Asia/Kamchatka', 'YYYY-MM-DD') AS created_on
        FROM seo_geo_tasks WHERE id = $1`,
     [id],
   );
@@ -248,22 +280,32 @@ export async function patchTask(id: number, p: TaskPatch): Promise<PatchResult> 
     const problem = await closeProblem(rows[0], p.closed_by_measurement_id);
     if (problem) return { ok: false, code: 409, error: problem };
   }
+  const owner = p.owner ?? rows[0].owner;
+  const status = nextStatus(rows[0], p);
+  const cancel = owner !== 'claude' && rows[0].owner === 'claude' && rows[0].github_issue_number === null;
   try {
     await pool.query(
       `UPDATE seo_geo_tasks SET
-          status = COALESCE($2::text, status),
-          closed_by_measurement_id = CASE WHEN $2::text IS NULL THEN closed_by_measurement_id ELSE $3::int END,
-          owner = COALESCE($4::text, owner),
-          check_after = CASE WHEN $5::boolean THEN $6::date ELSE check_after END,
-          notes = CASE WHEN $7::boolean THEN $8::text ELSE notes END,
+          status = $2,
+          closed_by_measurement_id = CASE WHEN $3::boolean THEN $4::int ELSE closed_by_measurement_id END,
+          owner = $5,
+          check_after = CASE WHEN $6::boolean THEN $7::date ELSE check_after END,
+          notes = CASE WHEN $8::boolean THEN $9::text ELSE notes END,
+          dispatch_generation = dispatch_generation + $10::int,
+          github_dispatch_error = CASE WHEN $11::boolean THEN NULL ELSE github_dispatch_error END,
           updated_at = NOW()
         WHERE id = $1`,
-      [id, p.status ?? null, p.closed_by_measurement_id ?? null, p.owner ?? null,
-        p.check_after !== undefined, p.check_after ?? null, p.notes !== undefined, p.notes ? redactPII(p.notes) : null],
+      [id, status, p.status !== undefined, p.closed_by_measurement_id ?? null, owner,
+        p.check_after !== undefined, p.check_after ?? null, p.notes !== undefined, p.notes ? cleanText(p.notes) : null,
+        cancel ? 1 : 0, p.owner === 'claude' || cancel],
     );
   } catch (err) {
-    if ((err as { code?: string })?.code === '23505') return { ok: false, code: 409, error: 'Такая же задача уже открыта' };
+    const code = (err as { code?: string })?.code;
+    if (code === '23505') return { ok: false, code: 409, error: 'Такая же задача уже открыта' };
+    if (code === '23514') return { ok: false, code: 409, error: 'Закрыть задачу можно замером или слитым PR, который подтвердил сервер' };
     throw err;
   }
-  return { ok: true };
+  const task = await getTask(id);
+  if (!task) return { ok: false, code: 404, error: 'Такой задачи нет' };
+  return { ok: true, task };
 }

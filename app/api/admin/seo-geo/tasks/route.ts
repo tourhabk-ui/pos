@@ -6,10 +6,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { verifyCronSecret } from '@/lib/auth/cron';
 import { requireAdmin } from '@/lib/auth/middleware';
+import { secretKind } from '@/lib/seo-geo/comment-guard';
+import { syncClaudeQueue } from '@/lib/seo-geo/github-queue';
 import { storedPage } from '@/lib/seo-geo/measure';
 import { TaskCreate } from '@/lib/seo-geo/schema';
 import { TASK_OWNERS, TASK_STATUSES } from '@/lib/seo-geo/words';
-import { createTask, listTasks } from '@/lib/seo-geo/store';
+import { createTask, getTask, listTasks } from '@/lib/seo-geo/store';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,11 +44,18 @@ export async function POST(req: NextRequest) {
   if (!parsed.success) return fail(parsed.error.issues[0].message, 400);
   const url = parsed.data.target_url ? storedPage(parsed.data.target_url) : undefined;
   if (url === null) return fail('target_url — не страница vedarai.ru', 400);
+  const secret = secretKind([parsed.data.notes, parsed.data.target_query, url].filter(Boolean).join('\n'));
+  if (secret) return fail(`В тексте задачи есть секрет (${secret}). Задача не сохранена и не отправлена.`, 422);
   try {
     const row = await createTask({ ...parsed.data, target_url: url });
-    return row
-      ? NextResponse.json({ success: true, data: row }, { status: 201 })
-      : fail('Такая же задача уже открыта', 409);
+    if (!row) return fail('Такая же задача уже открыта', 409);
+    if (row.owner === 'claude') {
+      await syncClaudeQueue().catch((err: unknown) => {
+        console.error('[seo-geo] очередь Клода не разобрана:', reason(err));
+      });
+    }
+    const fresh = row.owner === 'claude' ? await getTask(row.id) : row;
+    return NextResponse.json({ success: true, data: fresh ?? row }, { status: 201 });
   } catch (err) {
     console.error('[seo-geo] задача не заведена:', reason(err));
     return fail('Задача не заведена', 500);

@@ -9,11 +9,13 @@ export const REASON_LABEL: Record<TaskReason, string> = {
   other: 'Заведена вручную',
 };
 
-export const TASK_OWNERS = ['syschik', 'flo', 'glo', 'eskiz'] as const;
+export const TASK_OWNERS = ['syschik', 'flo', 'glo', 'eskiz', 'claude'] as const;
 export type TaskOwner = (typeof TASK_OWNERS)[number];
-export const OWNER_LABEL: Record<TaskOwner, string> = { syschik: 'Сыщик', flo: 'Фло', glo: 'Гло', eskiz: 'Эскиз' };
+export const OWNER_LABEL: Record<TaskOwner, string> = {
+  syschik: 'Сыщик', flo: 'Фло', glo: 'Гло', eskiz: 'Эскиз', claude: 'Клод',
+};
 
-export const TASK_STATUSES = ['open', 'done', 'unchecked'] as const;
+export const TASK_STATUSES = ['open', 'done', 'unchecked', 'queued_for_claude'] as const;
 export type TaskStatus = (typeof TASK_STATUSES)[number];
 
 const ENGINE_LABEL: Record<string, string> = {

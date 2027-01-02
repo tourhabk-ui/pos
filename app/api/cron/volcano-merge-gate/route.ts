@@ -72,6 +72,7 @@ export async function POST(request: NextRequest) {
       metadata: { outcomes },
     });
 
+    await syncClaudeAfterGate(parsed.data.pr_number);
     return NextResponse.json({
       success: status === 'completed',
       status,
@@ -92,6 +93,7 @@ export async function POST(request: NextRequest) {
         errors_count: 1,
         error_msg: err.message,
       });
+      await syncClaudeAfterGate(parsed.data.pr_number);
       return NextResponse.json({
         success: false,
         status: 'unavailable',
@@ -109,9 +111,40 @@ export async function POST(request: NextRequest) {
       errors_count: 1,
       error_msg: msg,
     });
+    await syncClaudeAfterGate(parsed.data.pr_number);
     return NextResponse.json(
       { success: false, status: 'failed', run_logged: runLogged, error: msg },
       { status: 500 },
     );
+  }
+}
+
+/**
+ * Очередь Клода разбирается тем же будильником, что и gate: расписание (тела нет)
+ * и закрытие слитого PR. Ошибка разбора не меняет ответ gate.
+ * Отдельный шаг workflow сюда не встаёт: токен сессии не имеет права workflows.
+ */
+async function syncClaudeAfterGate(prNumber: number | undefined): Promise<void> {
+  try {
+    if (prNumber) {
+      const token = process.env.GITHUB_TOKEN?.trim();
+      if (!token) return;
+      const repo = `${process.env.GITHUB_OWNER ?? 'tourhabk-ui'}/${process.env.GITHUB_REPO ?? 'pos'}`;
+      const { githubFetch } = await import('@/lib/agents/evo/github-fetch');
+      const res = await githubFetch(`https://api.github.com/repos/${repo}/pulls/${prNumber}`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+        },
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!res.ok) return;
+      const pr = await res.json() as { merged?: unknown; base?: { ref?: unknown } };
+      if (pr.merged !== true || pr.base?.ref !== 'main') return;
+    }
+    const { syncClaudeQueue } = await import('@/lib/seo-geo/github-queue');
+    await syncClaudeQueue();
+  } catch (err) {
+    console.error('[seo-geo] очередь Клода не разобрана:', (err instanceof Error ? err.message : String(err)).slice(0, 200));
   }
 }

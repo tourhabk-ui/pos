@@ -23,7 +23,8 @@ const M: MeasurementRow = {
 const MISS: TaskRow = {
   id: 9, measurement_id: 1, engine: 'alisa', measured_on: '2026-12-20', target_url: 'https://vedarai.ru/safety', target_query: null, reason: 'ai_miss',
   details: { questions: ['Опасны ли вулканы?'] }, owner: 'syschik', status: 'open', check_after: '2026-12-25', overdue: true,
-  closed_by_measurement_id: null, notes: null, created_on: '2026-12-20', closers: [{ id: 3, engine: 'alisa', measured_on: '2026-12-26' }],
+  closed_by_measurement_id: null, notes: null, github_issue_number: null, github_issue_url: null,
+  github_dispatch_error: null, closed_by_pr_url: null, created_on: '2026-12-20', closers: [{ id: 3, engine: 'alisa', measured_on: '2026-12-26' }],
 };
 const DATA: SeoGeoOverview = {
   tasks: { ok: true, data: { tasks: [MISS], total: 1 } },
@@ -91,6 +92,27 @@ describe('экран SEO и ИИ-поиск', () => {
     const patch = calls.find((c) => c.init?.method === 'PATCH')!;
     expect(patch.url).toBe('/api/admin/seo-geo/tasks/9');
     expect(JSON.parse(String(patch.init!.body))).toEqual({ status: 'done', closed_by_measurement_id: 3 });
+  });
+
+  it('Клод в списке, ожидание и ссылка на issue видны, комментарий уходит на сервер', async () => {
+    const queued: TaskRow = {
+      ...MISS, id: 4, owner: 'claude', status: 'queued_for_claude', closers: [],
+      github_issue_number: 77, github_dispatch_error: 'Суточный предел исчерпан: 12 запусков за 24 часа при пределе 12.',
+    };
+    const calls = open({ ...DATA, tasks: { ok: true, data: { tasks: [queued], total: 1 } } });
+    const tasks = await section('Задачи');
+    expect(within(tasks).getByLabelText('Исполнитель').textContent).toContain('Клод');
+    expect(tasks.textContent).toContain('Ждёт запуска Клода');
+    expect(tasks.textContent).toContain('Суточный предел исчерпан');
+    expect(within(tasks).getByRole('link', { name: 'Задача на GitHub №77' }).getAttribute('href')).toBe('https://github.com/tourhabk-ui/pos/issues/77');
+    fireEvent.click(within(tasks).getByRole('button', { name: 'Комментарии' }));
+    const box = within(tasks).getByLabelText('Текст') as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: 'Проверь страницу /fish' } });
+    fireEvent.click(within(tasks).getByRole('button', { name: 'Добавить комментарий' }));
+    await waitFor(() => expect(calls.some((c) => c.url.includes('/comments') && c.init?.method === 'POST')).toBe(true));
+    const post = calls.find((c) => c.url.includes('/comments') && c.init?.method === 'POST')!;
+    expect(JSON.parse(String(post.init!.body))).toMatchObject({ author: 'syschik', body: 'Проверь страницу /fish' });
+    expect(tasks.querySelector('#task-4')).toBeTruthy();
   });
 
   it('отказ всего запроса — сообщение и «Повторить», а не пустой экран', async () => {
