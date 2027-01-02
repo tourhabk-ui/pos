@@ -95,7 +95,8 @@ export function parseSummitDays(hourly: Record<string, unknown> | undefined): Su
 }
 
 export async function fetchSummitForecast(lat: number, lng: number, heightM: number, days: number): Promise<SummitForecast> {
-  const key = `${lat.toFixed(2)},${lng.toFixed(2)},${heightM},${days}`;
+  // День в ключе: вчерашний ответ после полуночи короче на день, а на один день — пуст.
+  const key = `${kamchatkaDate(new Date())},${lat.toFixed(2)},${lng.toFixed(2)},${heightM},${days}`;
   const hit = cache.get(key);
   if (hit && hit.until > Date.now()) return hit.result;
   let result: SummitForecast;

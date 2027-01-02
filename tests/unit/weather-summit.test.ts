@@ -13,7 +13,7 @@ vi.mock('@/lib/weather/ugms-forecast', () => ({ loadUgmsForecast: vi.fn(async ()
 
 const { pool } = await import('@/lib/db-pool');
 const { weatherForKuzmich } = await import('@/lib/kuzmich/weather-tool');
-const { beaufortWords, parseSummitDays, summitHeight, summitLines } = await import('@/lib/weather/summit-forecast');
+const { beaufortWords, fetchSummitForecast, parseSummitDays, summitHeight, summitLines } = await import('@/lib/weather/summit-forecast');
 const { kamchatkaDate } = await import('@/lib/analytics/kamchatka-day');
 const q = pool.query as unknown as ReturnType<typeof vi.fn>;
 
@@ -91,6 +91,25 @@ describe('разбор и слова', () => {
     expect(text).not.toMatch(/0°C|туман|мороз/);
     expect(summitLines('Гора', 2000, { ok: true, days: parseSummitDays(hourly('2020-01-01')) }).join()).toMatch(/не получен/);
     expect(parseSummitDays(undefined)).toEqual([]);
+  });
+
+  it('после полуночи по Камчатке вчерашний ответ не берётся — прогноз спрашивается заново', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const days: string[] = [];
+      vi.stubGlobal('fetch', vi.fn(async () => {
+        days.push(kamchatkaDate(new Date()));
+        return new Response(JSON.stringify({ hourly: hourly(days[days.length - 1]) }));
+      }));
+      vi.setSystemTime(new Date('2027-01-02T11:30:00Z')); // 23:30 на Камчатке
+      await fetchSummitForecast(55.5, 160.5, 2000, 1);
+      await fetchSummitForecast(55.5, 160.5, 2000, 1);
+      expect(days).toEqual(['2027-01-02']);
+      vi.setSystemTime(new Date('2027-01-02T12:30:00Z'));
+      const f = await fetchSummitForecast(55.5, 160.5, 2000, 1);
+      expect(days).toEqual(['2027-01-02', '2027-01-03']);
+      expect(summitLines('Гора', 2000, f, new Date()).join('\n')).toContain('- 03.01:');
+    } finally { vi.useRealTimers(); }
   });
 
   it('шкала Бофорта — по стандартным границам', () => {
