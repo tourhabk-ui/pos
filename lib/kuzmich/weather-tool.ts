@@ -17,13 +17,14 @@
  * прогноз не пришёл — это разные ответы, и ни один не выдаётся за погоду.
  */
 import { pool } from '@/lib/db-pool';
-import { fetchForecastDays, type ForecastDay } from '@/lib/planner/intelligence';
+import { fetchForecastDays, type ForecastDay, type ForecastResult } from '@/lib/planner/intelligence';
 import { insideKrai } from '@/lib/geo/krai-envelope';
 import { coarseDegrees } from '@/lib/geo/kamchatka';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { containsPattern, foldYo, yoFoldedSql } from '@/lib/db/like';
 import { dayPartsPhrase, keepDailyDescription } from '@/lib/weather/day-parts';
 import { METEOALERT_PREFIX } from '@/lib/services/safety/meteoalert';
+import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 import { KURIL_NORTH_NOTE, inKurilNorthBox } from '@/lib/safety/kuril-north';
@@ -31,6 +32,7 @@ import { loadUgmsForecast, ugmsLinesForKuzmich, type UgmsRead } from '@/lib/weat
 import type { LiveStamp } from '@/lib/kuzmich/live-source-line';
 import { feedReadStamps, weatherStamp } from '@/lib/kuzmich/live-stamp-facts';
 import { loadSourceRuns } from '@/lib/safety/source-freshness';
+import { fetchSummitForecast, summitHeight, summitLines } from '@/lib/weather/summit-forecast';
 
 export const DEFAULT_WEATHER_PLACE = { name: 'Петропавловск-Камчатский', lat: 53.02, lng: 158.65 } as const;
 export const WEATHER_DAYS_DEFAULT = 3;
@@ -64,20 +66,29 @@ export function settlementByName(name: string): { name: string; lat: number; lng
   }) ?? null;
 }
 
+export interface WeatherPoint {
+  name: string;
+  lat: number;
+  lng: number;
+  /** Высота из профиля места, м; нет — не записана или точка не из каталога. */
+  altitudeM?: number | null;
+  locationType?: string | null;
+}
+
 /**
  * Координаты живой точки по её имени. Ровно тот предикат живости, что у
  * переписей: скрытые и слитые записи не считаются местом.
  */
-export async function resolvePlaceCoords(
-  name: string,
-): Promise<{ name: string; lat: number; lng: number } | null> {
+export async function resolvePlaceCoords(name: string): Promise<WeatherPoint | null> {
   // Город — центром города, а не первым местом с этим словом в имени (#2249:
   // «Петропавловск» уходил в «Вид на Петропавловск-Камчатский», 12 км к ЮЗ).
   if (isCityQuery(name)) return { ...DEFAULT_WEATHER_PLACE };
   const settlement = settlementByName(name);
   if (settlement) return { ...settlement };
-  const { rows } = await pool.query<{ name: string; lat: number; lng: number }>(
-    `SELECT name, lat::float AS lat, lng::float AS lng
+  const { rows } = await pool.query<WeatherPoint>(
+    `SELECT name, lat::float AS lat, lng::float AS lng, location_type AS "locationType",
+            (SELECT MAX(lsp.altitude_m) FROM location_safety_profile lsp
+              WHERE lsp.agent_route_id = places.ark_id) AS "altitudeM"
        FROM places
       WHERE ${yoFoldedSql('name')} ILIKE $1
         AND lat IS NOT NULL AND lng IS NOT NULL
@@ -243,6 +254,29 @@ export async function officialWarningLines(lat: number, lng?: number): Promise<s
   }
 }
 
+/**
+ * Прогноз от сегодняшнего дня по Камчатке. Запас, взятый до полуночи, начинается
+ * со вчера: вчерашний день не печатается, а недостающий в конце спрашивается
+ * горизонтом на день длиннее. Запас старше (источник молчит) отдаётся как есть:
+ * о нём ответ говорит отдельной отметкой.
+ */
+async function forecastFromToday(lat: number, lng: number, days: number): ReturnType<typeof fetchForecastDays> {
+  const today = kamchatkaDate(new Date());
+  const yesterday = kamchatkaDate(new Date(Date.now() - 86_400_000));
+  const ahead = (f: ForecastResult) => (f.ok ? f.days.filter((d) => d.date >= today).slice(0, days) : []);
+  const first = await fetchForecastDays(lat, lng, days);
+  if (!first.ok || first.days[0]?.date !== yesterday) return first;
+  const longer = await fetchForecastDays(lat, lng, days + 1);
+  const fresh = (f: ForecastResult) => f.ok && !f.staleSince;
+  // Свежий прогноз короче на день лучше старого запаса; старый — только когда впереди больше ничего нет.
+  const better = ahead(longer).length > ahead(first).length && (fresh(longer) || !fresh(first) || ahead(first).length === 0);
+  const best = better ? longer : first;
+  const left = ahead(best);
+  if (best.ok && left.length > 0) return { ...best, days: left };
+  // Впереди пусто: вчерашний день за прогноз не выдаётся.
+  return { ok: false, reason: longer.ok ? 'прогноза на сегодня нет' : longer.reason };
+}
+
 function ugmsStamp(read: UgmsRead): LiveStamp | null {
   if (read.kind === 'failed') return weatherStamp({ source: 'Камчатский УГМС', at: null, failed: true });
   const times = read.items.map((i) => i.fetchedAt).filter((t): t is string => !!t).map((t) => Date.parse(t)).filter(Number.isFinite);
@@ -265,7 +299,7 @@ export async function weatherOutcome(
   if (target.kind === 'invalid') return { text: target.message, live: [] };
   const days = parseDays(args.days);
 
-  let point: { name: string; lat: number; lng: number };
+  let point: WeatherPoint;
   let note = '';
   try {
     if (target.kind === 'point') {
@@ -285,7 +319,7 @@ export async function weatherOutcome(
       point = DEFAULT_WEATHER_PLACE;
       note = ' Место не названо — это Петропавловск-Камчатский, в горах погода другая.';
     }
-    const forecast = await fetchForecastDays(point.lat, point.lng, days);
+    const forecast = await forecastFromToday(point.lat, point.lng, days);
     if (!forecast.ok || forecast.days.length === 0) {
       const why = forecast.ok ? 'пустой прогноз' : forecast.reason;
       console.error('[weather-tool] прогноз не получен:', point.name, why);
@@ -298,6 +332,9 @@ export async function weatherOutcome(
       + `${elevationNote(forecast.elevationM)}, дней: ${forecast.days.length}.${note}`
       + `${forecast.staleSince ? ` ВНИМАНИЕ: источник сейчас не отвечает — это последний полученный прогноз, от ${kamchatkaTime(forecast.staleSince)} по Камчатке; так и скажи.` : ''}`;
     const warnings = await officialWarningLines(point.lat, point.lng);
+    const top = summitHeight(point, forecast.elevationM);
+    const summitRead = top === null ? null : await fetchSummitForecast(point.lat, point.lng, top, forecast.days.length);
+    const summit = top === null || !summitRead ? [] : summitLines(point.name, top, summitRead);
     // Прогноз синоптиков Камчатского УГМС по району точки — дословно, рядом с
     // моделью (29.10, владелец: «есть же камчатский гидромет»). Это второй
     // источник, и Кузьмич обязан называть, чей прогноз он пересказывает.
@@ -314,6 +351,9 @@ export async function weatherOutcome(
         saved: Boolean(forecast.staleSince),
       }),
     ];
+    // Прогноз вершины хранится отдельно и бывает старше: строка назовёт более раннее время.
+    // Его отказ назван в самом ответе: «проверить не удалось» рядом с прогнозом точки спорило бы с ним.
+    if (summitRead?.ok) live.push(weatherStamp({ source: 'Open-Meteo', at: summitRead.fetchedAt }));
     const ugmsLive = ugmsRead ? ugmsStamp(ugmsRead) : null;
     if (ugmsLive) live.push(ugmsLive);
     const warningFailed = warnings.some((l) => l.startsWith('Предупреждения Росгидромета проверить не смог'));
@@ -329,7 +369,7 @@ export async function weatherOutcome(
     // и «прогноз на 7 дней» при 3 днях в ответе. Правило едет вместе с цифрами.
     const honesty = `Погоду для «${point.name}» называй ТОЛЬКО по строкам выше, с их датами; `
       + `прогноза дальше ${forecast.days.length} дн. нет — так и скажи. Цифры других мест и блоков сюда не подставляй.`;
-    return { text: [head, ...forecast.days.map(forecastLine), ...ugms, honesty, ...warnings].join('\n'), live };
+    return { text: [head, ...forecast.days.map(forecastLine), ...summit, ...ugms, honesty, ...warnings].join('\n'), live };
   } catch (err) {
     logSwallowedFailure('kuzmich', 'прогноз погоды по месту', err);
     return {
