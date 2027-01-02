@@ -10,6 +10,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react';
 import { MobilePlacesSheet, type SheetPlace } from '@/components/map/MobilePlacesSheet';
 import PlaceActionsRow from '@/components/places/PlaceActionsRow';
+import { placeReach } from '@/lib/map/place-reach';
+import { flushPendingWishlist } from '@/lib/wishlist/client';
 import { savedPlaceFeatures } from '@/lib/map/saved-place-mark';
 import type { MapSearchState } from '@/components/map/MapDesktopPanel';
 
@@ -56,7 +58,7 @@ function renderSheet(onPick = vi.fn()) {
       categoryOptions={[]}
       onSelectPreset={() => {}}
       onSelectCategory={() => {}}
-      distanceTo={null}
+      reach={placeReach(null)}
       onPick={onPick}
       onClose={() => {}}
       size="half"
@@ -110,6 +112,50 @@ describe('«Хочу сюда» в списке мест', () => {
     expect(titles.some((t) => t.includes('Горелый'))).toBe(true);
     expect(titles.some((t) => t.includes('Мутновский'))).toBe(false);
     expect(sheet.getAllByRole('button', { name: /^Хочу сюда:/ })).toHaveLength(2);
+  });
+});
+
+describe('без входа', () => {
+  const calls: Array<[string, string]> = [];
+  let status = 401;
+  beforeEach(() => {
+    calls.length = 0;
+    status = 401;
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: { method?: string; body?: string }) => {
+      calls.push([init?.method ?? 'GET', String(init?.body)]);
+      return new Response(JSON.stringify({ success: status === 200 }), { status });
+    }));
+  });
+
+  it('отметка остаётся на устройстве, страница не меняется, человеку сказано о входе', async () => {
+    const at = window.location.href;
+    renderSheet();
+    fireEvent.click(screen.getByRole('button', { name: 'Хочу сюда: Горелый' }));
+    const heart = await screen.findByRole('button', { name: /Хочу сюда: Горелый\. .*Войдёте/ });
+    expect(heart.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Отложенные · 1' })).toBeTruthy();
+    expect(window.location.href).toBe(at);
+  });
+
+  it('после входа отметка доезжает до аккаунта и больше ничего не ждёт', async () => {
+    renderSheet();
+    fireEvent.click(screen.getByRole('button', { name: 'Хочу сюда: Горелый' }));
+    await screen.findByRole('button', { name: /Войдёте/ });
+    status = 200;
+    calls.length = 0;
+    await expect(flushPendingWishlist({ afterLogin: true })).resolves.toEqual({ sent: 1, left: 0 });
+    expect(calls).toEqual([['POST', JSON.stringify({ itemType: 'place', itemId: 'gorely' })]]);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Хочу сюда: Горелый' }).getAttribute('aria-pressed')).toBe('true'));
+  });
+
+  it('гость с долгом не засыпает сервер: один запрос, а не по одному на кнопку', async () => {
+    localStorage.setItem('wishlist_pending', JSON.stringify([{ type: 'place', id: 'gorely', on: true }, { type: 'place', id: 'avacha', on: true }]));
+    await flushPendingWishlist({ afterLogin: true });
+    calls.length = 0;
+    renderSheet();
+    await flushPendingWishlist();
+    expect(calls).toEqual([]);
+    expect(JSON.parse(localStorage.getItem('wishlist_pending') ?? '[]')).toHaveLength(2);
   });
 });
 

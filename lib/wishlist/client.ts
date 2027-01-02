@@ -191,7 +191,11 @@ async function sendDebts(debts: readonly PendingMark[]): Promise<{ sent: number;
       // 401 — гость. Долг остаётся до входа: отметка доедет до аккаунта сама
       // (до 02.01.2027 он снимался, и гость терял отмеченное). Остальные долги
       // упрутся в то же — проход кончается.
-      if (res.status === 401) { guestUntil = Date.now() + GUEST_RETRY_MS; break; }
+      if (res.status === 401) {
+        guestUntil = Date.now() + GUEST_RETRY_MS;
+        writePending(readPending().map(p => ({ ...p, guest: true })));
+        break;
+      }
       const data = await res.json().catch(() => ({})) as { success?: boolean };
       if (res.ok && data.success !== false) {
         forgetPending(debt.type, debt.id);
