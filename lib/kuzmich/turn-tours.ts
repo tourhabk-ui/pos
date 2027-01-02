@@ -33,6 +33,7 @@ import { matchTour, type TourMatchEntry } from '@/lib/search/tour-match';
 import { loadFreeDatesInWindow, type FreeDate } from '@/lib/tours/nearest-free-date';
 import { toursOnStorefront } from '@/lib/tours/on-storefront';
 import { orderOffersByCompanyTurns, OFFER_ORDER_NOTE_AGENT_TURNS, type OfferKeyInput } from '@/lib/tours/offer-order';
+import { isPublicTourOutput } from '@/lib/mcp/public-tour-output';
 import { seatsForAgent, VEDAR_SEATS_AGENT_NOTE } from '@/lib/tours/seats-origin';
 
 /** Сколько туров печатает блок; остальные — числом и отсылкой к get_tours. */
@@ -43,6 +44,8 @@ const DATES_CAP = 4;
 /** То, что блоку нужно от записи каталога (CatalogTourEntry в lib/kuzmich/core). */
 export interface TurnTourEntry extends TourMatchEntry {
   line: string;
+  /** Та же строка без числа мест — для чата, сайта и агентов. */
+  publicLine?: string;
   activityType?: string | null;
   hasSchedule?: boolean;
   /** Сколько дней занимает тур (`tourDays`); нет поля — не известно. */
@@ -156,7 +159,7 @@ function onDates(entry: TurnTourEntry, window: TurnWindow, free: readonly FreeDa
 }
 
 function dateWords(d: FreeDate): string {
-  return `${ruDate(d.date) ?? d.date} — ${seatsForAgent(d.free, d.vedar)}`;
+  return `${ruDate(d.date) ?? d.date} — ${isPublicTourOutput() && d.vedar !== true ? 'есть места' : seatsForAgent(d.free, d.vedar)}`;
 }
 
 function onDatesWords(on: OnDates): string {
@@ -202,7 +205,7 @@ export async function turnToursBlock(
     const shown = matched.slice(0, TURN_TOURS_CAP);
     return [
       `ТУРЫ ПО ВОПРОСУ${about} (строки каталога). ${orderNote}`,
-      ...shown.map(([, e]) => e.line),
+      ...shown.map(([, e]) => lineOf(e)),
       moreLine(matched.length - shown.length),
     ].filter(Boolean).join('\n');
   }
@@ -234,7 +237,7 @@ export async function turnToursBlock(
     const nearest = topic ? matched.slice(0, TURN_TOURS_CAP) : [];
     return [
       `ТУРЫ ПО ВОПРОСУ${about}: на ${window.label} ${tooLong > 0 ? `нет тура, который помещается в эти дни и имеет свободный выезд (длиннее их — ${tooLong})` : 'ни у одного тура нет свободного выезда в календаре'}. Так и скажи.`,
-      ...(nearest.length > 0 ? ['Эти туры в названные дни не идут или в них не помещаются — на эти дни не предлагай:', ...nearest.map(([, e]) => e.line)] : []),
+      ...(nearest.length > 0 ? ['Эти туры в названные дни не идут или в них не помещаются — на эти дни не предлагай:', ...nearest.map(([, e]) => lineOf(e))] : []),
       topic && matched.length > nearest.length ? `Туров по теме, которые в эти дни тоже не идут, ещё ${matched.length - nearest.length}.` : '',
     ].filter(Boolean).join('\n');
   }
@@ -243,12 +246,16 @@ export async function turnToursBlock(
   const vedar = shown.some((x) => x.dates.slice(0, DATES_CAP).some((d) => d.vedar));
   return [
     `ТУРЫ ПО ВОПРОСУ${about}, даты: ${window.label}. ${orderNote}`,
-    ...shown.map((x) => `${x.entry.line} | НА ЭТИ ДАТЫ: ${onDatesWords(x.on)}`),
+    ...shown.map((x) => `${lineOf(x.entry)} | НА ЭТИ ДАТЫ: ${onDatesWords(x.on)}`),
     moreLine(going.length - shown.length),
     tooLong > 0 ? `Туров длиннее этих дней: ${tooLong}.` : '',
     topic && notGoing > 0 ? `Туров по теме, у которых на эти даты выезда нет: ${notGoing}.` : '',
     vedar ? VEDAR_SEATS_AGENT_NOTE : '',
   ].filter(Boolean).join('\n');
+}
+
+function lineOf(e: TurnTourEntry): string {
+  return isPublicTourOutput() ? (e.publicLine ?? e.line) : e.line;
 }
 
 function moreLine(n: number): string {
