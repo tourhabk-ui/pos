@@ -4,7 +4,8 @@
  *
  * Держится: температура просится для высоты горы; отказ второго запроса не
  * трогает прогноз точки и назван словами; ветер не выдаётся за пересчитанный;
- * где второй запрос ничего не добавит, его нет.
+ * точка у самой вершины порывов и тумана не отнимает (живой случай 02.01,
+ * Авачинский); у не-гор, низких гор и без записанной высоты запроса нет.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
@@ -17,7 +18,7 @@ const { loadUgmsForecast } = await import('@/lib/weather/ugms-forecast');
 const { formatLiveSourceLine } = await import('@/lib/kuzmich/live-source-line');
 type Ask = Parameters<typeof weatherOutcome>[0];
 const weatherForKuzmich = async (args: Ask) => (await weatherOutcome(args)).text;
-const { beaufortWords, fetchSummitForecast, parseSummitDays, summitHeight, summitLines } = await import('@/lib/weather/summit-forecast');
+const { beaufortWords, fetchSummitForecast, parseSummitDays, summitLines } = await import('@/lib/weather/summit-forecast');
 const { kamchatkaDate } = await import('@/lib/analytics/kamchatka-day');
 const q = pool.query as unknown as ReturnType<typeof vi.fn>;
 
@@ -105,9 +106,17 @@ describe('get_weather у горы', () => {
     expect(await line('2027-01-02T04:00:00Z', null)).toBe('Источник: Камчатский УГМС, время данных неизвестно');
   });
 
-  it('второго запроса нет: точка уже на вершине, высота не записана, место не гора, гора низкая', async () => {
+  it('точка уже у вершины — порывы, туман и ноль градусов всё равно названы', async () => {
+    const urls = serve(VOLCANO, 2710, ok);
+    const out = await weatherForKuzmich({ place: 'Авачинский', days: '1' });
+    expect(urls()).toHaveLength(2);
+    expect(out).toContain('высота точки ~2710 м');
+    expect(out).toMatch(/У ВЕРШИНЫ .*2741 м[^]*порывы до 18 м\/с[^]*0°C на высоте ~600 м[^]*туман/);
+  });
+
+  it('второго запроса нет: высота не записана, место не гора, гора низкая', async () => {
     for (const [place, elevation] of [
-      [VOLCANO, 2700], [{ ...VOLCANO, altitudeM: null }, 940], [{ altitudeM: 1500, locationType: 'lake' }, 940], [{ ...VOLCANO, altitudeM: 400 }, 20],
+      [{ ...VOLCANO, altitudeM: null }, 940], [{ altitudeM: 1500, locationType: 'lake' }, 940], [{ ...VOLCANO, altitudeM: 400 }, 20],
     ] as const) {
       const urls = serve(place, elevation, ok);
       const out = await weatherForKuzmich({ place: 'Авачинский', days: '1' });
@@ -219,9 +228,5 @@ describe('разбор и слова', () => {
   it('шкала Бофорта — по стандартным границам', () => {
     expect([13.8, 13.9, 17.2, 20.8].map((ms) => beaufortWords(ms * 3.6 + 0.001)?.match(/(\d) балл/)?.[1] ?? null)).toEqual([null, '7', '8', '9']);
     expect(beaufortWords(null)).toBeNull();
-  });
-
-  it('высота точки не пришла — у горы всё равно спрашивается вершина', () => {
-    expect(summitHeight(VOLCANO, null)).toBe(2741);
   });
 });

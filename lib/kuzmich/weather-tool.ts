@@ -330,7 +330,7 @@ export async function weatherOutcome(
       + `${elevationNote(forecast.elevationM)}, дней: ${forecast.days.length}.${note}`
       + `${forecast.staleSince ? ` ВНИМАНИЕ: источник сейчас не отвечает — это последний полученный прогноз, от ${kamchatkaTime(forecast.staleSince)} по Камчатке; так и скажи.` : ''}`;
     const warnings = await officialWarningLines(point.lat, point.lng);
-    const top = summitHeight(point, forecast.elevationM);
+    const top = summitHeight(point);
     const summitRead = top === null ? null : await fetchSummitForecast(point.lat, point.lng, top, forecast.days.length);
     const summit = top === null || !summitRead ? [] : summitLines(point.name, top, summitRead);
     // Прогноз синоптиков Камчатского УГМС по району точки — дословно, рядом с
