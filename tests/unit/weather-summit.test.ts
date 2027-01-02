@@ -13,6 +13,7 @@ vi.mock('@/lib/weather/ugms-forecast', () => ({ loadUgmsForecast: vi.fn(async ()
 
 const { pool } = await import('@/lib/db-pool');
 const { weatherOutcome } = await import('@/lib/kuzmich/weather-tool');
+const { loadUgmsForecast } = await import('@/lib/weather/ugms-forecast');
 const { formatLiveSourceLine } = await import('@/lib/kuzmich/live-source-line');
 type Ask = Parameters<typeof weatherOutcome>[0];
 const weatherForKuzmich = async (args: Ask) => (await weatherOutcome(args)).text;
@@ -90,6 +91,18 @@ describe('get_weather у горы', () => {
       expect(failed.text).toMatch(/У ВЕРШИНЫ .*не получен/);
       expect(formatLiveSourceLine(failed.live, new Date(at))).toBe('Источник: Open-Meteo, получено в 13:00 по Камчатке');
     } finally { vi.useRealTimers(); }
+  });
+
+  it('прогноз УГМС из дней, прочитанных в разное время: стоит самое раннее, неизвестное время не прячется', async () => {
+    const day = (fetchedAt: string | null) => ({ kind: 'daily', date: TODAY, zone: 'south', text: 'снег', notes: [], fetchedAt });
+    const line = async (...times: (string | null)[]) => {
+      vi.mocked(loadUgmsForecast).mockResolvedValueOnce({ kind: 'ok', zones: ['south'], ambiguous: false, items: times.map(day) } as never);
+      serve({ altitudeM: null, locationType: 'settlement' }, 20, ok);
+      const { live } = await weatherOutcome({ place: 'Посёлок', days: '1' });
+      return formatLiveSourceLine(live.filter((s) => s.source === 'Камчатский УГМС'), new Date('2027-01-02T05:00:00Z'));
+    };
+    expect(await line('2027-01-02T04:00:00Z', '2027-01-02T01:00:00Z')).toBe('Источник: Камчатский УГМС, получено в 13:00 по Камчатке');
+    expect(await line('2027-01-02T04:00:00Z', null)).toBe('Источник: Камчатский УГМС, время данных неизвестно');
   });
 
   it('второго запроса нет: точка уже на вершине, высота не записана, место не гора, гора низкая', async () => {

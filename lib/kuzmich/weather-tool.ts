@@ -277,12 +277,10 @@ async function forecastFromToday(lat: number, lng: number, days: number): Return
   return { ok: false, reason: longer.ok ? 'прогноза на сегодня нет' : longer.reason };
 }
 
-function ugmsStamp(read: UgmsRead): LiveStamp | null {
-  if (read.kind === 'failed') return weatherStamp({ source: 'Камчатский УГМС', at: null, failed: true });
-  const times = read.items.map((i) => i.fetchedAt).filter((t): t is string => !!t).map((t) => Date.parse(t)).filter(Number.isFinite);
-  if (read.items.length === 0) return null;
-  const at = times.length > 0 ? new Date(Math.max(...times)).toISOString() : null;
-  return weatherStamp({ source: 'Камчатский УГМС', at });
+/** По метке на каждый показанный день: какое время назвать одно на всех, решает строка источника. */
+function ugmsStamps(read: UgmsRead): LiveStamp[] {
+  if (read.kind === 'failed') return [weatherStamp({ source: 'Камчатский УГМС', at: null, failed: true })];
+  return read.items.map((i) => weatherStamp({ source: 'Камчатский УГМС', at: i.fetchedAt ?? null }));
 }
 
 export interface WeatherOutcome {
@@ -354,8 +352,7 @@ export async function weatherOutcome(
     // Прогноз вершины хранится отдельно и бывает старше: строка назовёт более раннее время.
     // Его отказ назван в самом ответе: «проверить не удалось» рядом с прогнозом точки спорило бы с ним.
     if (summitRead?.ok) live.push(weatherStamp({ source: 'Open-Meteo', at: summitRead.fetchedAt }));
-    const ugmsLive = ugmsRead ? ugmsStamp(ugmsRead) : null;
-    if (ugmsLive) live.push(ugmsLive);
+    if (ugmsRead) live.push(...ugmsStamps(ugmsRead));
     const warningFailed = warnings.some((l) => l.startsWith('Предупреждения Росгидромета проверить не смог'));
     const warningShown = warnings.some((l) => l.startsWith('ДЕЙСТВУЮЩИЕ ПРЕДУПРЕЖДЕНИЯ'));
     if (warningFailed) {

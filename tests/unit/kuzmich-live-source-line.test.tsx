@@ -71,6 +71,18 @@ describe('формат строки', () => {
     expect(line).toBe('Источник: KVERT, получено в 20:40; Open-Meteo, получено в 20:40 по Камчатке');
   });
 
+  it('две метки одного источника: «сохранённые» и «устарели» не теряются, какая бы ни была раньше', () => {
+    const at = (h: number) => `2027-01-02T0${h}:00:00Z`;
+    const now = new Date('2027-01-02T05:00:00Z');
+    const point = { kind: 'weather', source: 'Open-Meteo', verb: 'received', at: at(3), saved: true } as const;
+    const summit = { kind: 'weather', source: 'Open-Meteo', verb: 'received', at: at(1) } as const;
+    for (const pair of [[point, summit], [summit, point]]) {
+      expect(formatLiveSourceLine(pair, now)).toBe('Источник: Open-Meteo, данные сохранённые, получено в 13:00 по Камчатке');
+    }
+    expect(formatLiveSourceLine([{ ...point, saved: false, stale: true }, summit], now))
+      .toBe('Источник: Open-Meteo, получено в 13:00 по Камчатке, данные устарели');
+  });
+
   it('инструмент звали дважды — одна клауза, с более ранним временем', () => {
     const line = formatLiveSourceLine([
       stamp({ kind: 'weather', source: 'Open-Meteo' }),

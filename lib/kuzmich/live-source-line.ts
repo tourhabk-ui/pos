@@ -190,12 +190,15 @@ export function formatStampClause(stamp: LiveStamp, now: Date = new Date()): str
 /**
  * Один источник — одна клауза. Инструмент звали дважды — стоит более раннее
  * время: свежее, чем есть, данные не выглядят. Время неизвестно — так и есть.
+ * «Сохранённые» и «устарели» у любой из меток остаются и в общей клаузе.
  */
 function oncePerSource(stamps: readonly LiveStamp[]): LiveStamp[] {
   const bySource = new Map<string, LiveStamp>();
   for (const s of stamps) {
     const kept = bySource.get(s.source);
-    if (!kept || (kept.at !== null && (s.at === null || Date.parse(s.at) < Date.parse(kept.at)))) bySource.set(s.source, s);
+    if (!kept) { bySource.set(s.source, s); continue; }
+    const earlier = kept.at !== null && (s.at === null || Date.parse(s.at) < Date.parse(kept.at)) ? s : kept;
+    bySource.set(s.source, { ...earlier, saved: kept.saved || s.saved, stale: kept.stale || s.stale });
   }
   return [...bySource.values()];
 }
