@@ -587,9 +587,10 @@ withPg('PR-студия', () => {
       const rows = await read();
       const midnight = (d: string | null) => (d ? `${d} 00:00` : null);
       // Старое (2019) правило новых записей примет, заполнение — нет: Ведара тогда не было.
-      // Негодный день раньше годного миграцию не роняет.
+      // Негодный день раньше годного миграцию не роняет, и правило у обеих сторон одно.
+      expect(dateFromUrl(urls[7])).toBe('2026-10-31');
       urls.forEach((u, i) => expect(rows.get(ids[i])!.day, u).toBe(
-        u.includes('/2019/') ? null : u.includes('/02/31/2026/') ? '2026-10-31 00:00' : midnight(dateFromUrl(u))));
+        u.includes('/2019/') ? null : midnight(dateFromUrl(u))));
       expect(rows.get(ids[0])!.day).toMatch(/^202\d-/);
       expect(rows.get(ids[2])!.day).toBe('2026-10-31 00:00');
       expect(rows.get(withSnapshot)).toMatchObject({ day: rows.get(ids[0])!.day, snap: dateFromUrl(urls[0]) });
@@ -631,6 +632,15 @@ withPg('PR-студия', () => {
       expect(await send({ date: '2026-12-25' })).toBe('2026-12-25');
       expect(await send({ date: null })).toBe('2026-12-25');
       expect(await send({})).toBe('2026-12-25');
+      // Статус вернул в черновик человек: «опубликовано» агента не записывается, и дата из адреса — тоже.
+      const both = `SELECT status, published_at, planned_at FROM pr_publications WHERE url = $1`;
+      await pool.query(`UPDATE pr_publications SET status = 'draft', published_at = NULL, planned_at = NULL WHERE url = $1`, [url]);
+      await send({ status: 'published' });
+      expect((await pool.query(both, [url])).rows[0]).toEqual({ status: 'draft', published_at: null, planned_at: null });
+      // То же без снимка загрузки.
+      await pool.query(`UPDATE pr_publications SET import_snapshot = NULL WHERE url = $1`, [url]);
+      await send({ status: 'published' });
+      expect((await pool.query(both, [url])).rows[0]).toEqual({ status: 'draft', published_at: null, planned_at: null });
       await pool.query(`DELETE FROM pr_publications WHERE url = $1`, [url]);
     });
 

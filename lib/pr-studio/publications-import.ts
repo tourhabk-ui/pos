@@ -150,8 +150,12 @@ export function dateFromUrl(url: string | null): string | null {
     const day = kamchatkaDate(new Date(ms));
     return day >= FIRST_DAY && ms <= Date.now() ? day : null;
   }
-  const m = /\/(20\d{2})\/(\d{2})\/(\d{2})\//u.exec(url);
-  return m ? real(`${m[1]}-${m[2]}-${m[3]}`) : null;
+  // Первый настоящий день в пути, как и в 1673: «31 февраля» впереди не мешает.
+  for (const m of url.matchAll(/\/(20\d{2})\/(\d{2})\/(\d{2})(?=\/)/gu)) {
+    const day = real(`${m[1]}-${m[2]}-${m[3]}`);
+    if (day) return day;
+  }
+  return null;
 }
 
 /** Модерация уже позади или её нет: «прошло модерацию», «без модерации». */
