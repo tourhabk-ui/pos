@@ -193,7 +193,15 @@ export async function confirmRequest(
     throw err;
   }
   const fresh = (await loadRequest(actor.partnerIds, id))!;
-  if (!moved) return fresh.status === 'confirmed' ? { outcome: 'already', request: fresh } : { outcome: 'refused', why: 'Заявка на перенос уже закрыта — дата не изменена.' };
+  const tellTourist = (): Promise<unknown> =>
+    notifyTourists({ requestId: id }, deps).catch((err: unknown) => logFail('туристу о подтверждении не сообщено', err));
+  if (!moved) {
+    if (fresh.status !== 'confirmed') return { outcome: 'refused', why: 'Заявка на перенос уже закрыта — дата не изменена.' };
+    // Два нажатия разом: замок второго мог заслонить строку от сообщения первого (SKIP LOCKED).
+    // Захват не даст отправить дважды.
+    await tellTourist();
+    return { outcome: 'already', request: fresh };
+  }
   if (request.source.kind !== 'seat_request') {
     await recordSourceEventQuietly({
       kind: 'change', sourceKind: request.source.kind === 'booking' ? 'operator_booking' : 'lead', sourceId: request.source.id,
@@ -201,7 +209,7 @@ export async function confirmRequest(
       payload: { change: 'reschedule', from: request.fromDate, to },
     });
   }
-  await notifyTourists({ requestId: id }, deps).catch((err: unknown) => logFail('туристу о подтверждении не сообщено', err));
+  await tellTourist();
   return { outcome: 'confirmed', request: fresh };
 }
 
