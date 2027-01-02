@@ -161,6 +161,7 @@ export function waitingReason(type: WishlistItemType): LocalReason | null {
 /** После отказа «не вошёл» сервер не спрашиваем минуту: кнопок на экране десятки. */
 const GUEST_RETRY_MS = 60_000;
 let guestUntil = 0;
+let guestRetry: ReturnType<typeof setTimeout> | null = null;
 let flushing: Promise<{ sent: number; left: number }> | null = null;
 
 function forgetPending(type: WishlistItemType, id: string): void {
@@ -181,7 +182,12 @@ export function flushPendingWishlist({ afterLogin = false } = {}): Promise<{ sen
   const debts = readPending();
   if (debts.length === 0) return Promise.resolve({ sent: 0, left: 0 });
   if (flushing) return flushing;
-  if (!afterLogin && Date.now() < guestUntil) return Promise.resolve({ sent: 0, left: debts.length });
+  if (!afterLogin && Date.now() < guestUntil) {
+    // Вход не перезагружает страницу: не повторить через минуту самим — отметка
+    // ждала бы следующего открытия кнопки. Один повтор на всех.
+    guestRetry ??= setTimeout(() => { guestRetry = null; void flushPendingWishlist(); }, guestUntil - Date.now());
+    return Promise.resolve({ sent: 0, left: debts.length });
+  }
   flushing = sendDebts(debts).finally(() => { flushing = null; });
   return flushing;
 }

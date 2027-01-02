@@ -358,7 +358,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
   // подтягивает сама (PlaceMapSheet, /api/places/[id]).
   // Место по ссылке открывается тем же листом, что и тап по карте.
   // Список «Топ-16 МЧС» над картой и ручка своей карты, чтобы подвинуть центр к выбранному месту.
-  const [top16Open, setTop16Open] = useState(false);
+  const [top16Open, setTop16Open] = useState(address.top);
   const [withTours, setWithTours] = useState(address.tours);
   const [searchQuery, setSearchQuery] = useState(address.q);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -667,11 +667,12 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     q: searchQuery.trim(),
     kind: kindFromFilter(activeFilter),
     tours: withTours,
+    top: top16Open,
     route: activeFilter === ON_ROUTE_FILTER,
     place: placeForUrl,
     at: view,
     sheet: mobileListOpen ? listSize : null,
-  }), [searchQuery, activeFilter, withTours, placeForUrl, view, mobileListOpen, listSize]);
+  }), [searchQuery, activeFilter, withTours, top16Open, placeForUrl, view, mobileListOpen, listSize]);
   const addressWriteRef = useRef(addressWrite);
   addressWriteRef.current = addressWrite;
 
@@ -686,6 +687,7 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     setActiveFilter(filterFromAddress(bar));
     setSearchQuery(bar.q);
     setWithTours(bar.tours);
+    setTop16Open(bar.top);
     if (bar.sheet) { setListSize(bar.sheet); setMobileListOpen(true); }
     if (bar.at) { viewRef.current = bar.at; setView(bar.at); setUrlView(bar.at); }
     setBarPlace(bar.place);
@@ -726,6 +728,8 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     setListSize('half');
     setMobileListOpen(true);
   }, []);
+  const isOfflineRef = useRef(isOffline);
+  isOfflineRef.current = isOffline;
   const allRoutesRef = useRef(allRoutes);
   allRoutesRef.current = allRoutes;
   const openClusterList = useCallback((rawIds: string[]) => {
@@ -736,6 +740,14 @@ export default function MapPageClient({ mapPackBaseUrl = null, focus = null, ope
     }
     setSearchQuery('');
     setClusterIds(ids);
+    // Широкий экран со связью: список группы — в левой панели, шторки там нет.
+    if (!isOfflineRef.current && typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 1024px)').matches) {
+      setSelectedPlaceId(null);
+      setVedarPlaceHit(null);
+      setQuakeHit(null);
+      setDesktopPanelCollapsed(false);
+      return;
+    }
     openMobileList();
   }, [openMobileList]);
   const leaveCluster = useCallback(() => {

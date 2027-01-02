@@ -110,6 +110,20 @@ describe('нажатие на группу точек', () => {
       expect(row(s, 'Авачинский вулкан')).toBeTruthy();
     });
   }
+
+  it('широкий экран: список группы — в левой панели, шторка и запись «Назад» не появляются', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: /min-width/.test(q), media: q, addEventListener: () => {}, removeEventListener: () => {} }));
+    const push = vi.spyOn(window.history, 'pushState');
+    render(<MapPageClient mapPackBaseUrl={null} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'группа из 7' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Свернуть панель мест' }));
+    push.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'группа из 7' }));
+    await waitFor(() => expect(screen.getByText('Места в этой группе · 7')).toBeTruthy());
+    expect(screen.queryByTestId('mobile-places-sheet')).toBeNull();
+    expect(push).not.toHaveBeenCalled();
+    expect(window.location.search).not.toContain('sheet');
+  });
 });
 
 describe('правило группы', () => {

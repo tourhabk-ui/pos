@@ -34,6 +34,8 @@ export interface MapAddress {
   kind: string | null;
   /** «С турами». */
   tours: boolean;
+  /** Список «Топ-16 МЧС». Вид под ним остаётся: список закроют — он снова действует. */
+  top: boolean;
   /** «С маршрутом». Вместе с kind не держится: kind точнее, route тогда не включается. */
   route: boolean;
   /** slug или id места. null — карточка по ссылке не просится. */
@@ -48,6 +50,7 @@ export const EMPTY_MAP_ADDRESS: MapAddress = {
   q: '',
   kind: null,
   tours: false,
+  top: false,
   route: false,
   place: null,
   at: null,
@@ -71,7 +74,7 @@ const KIND_IDS = new Set<string>([
   'activity:esoteric',
 ]);
 
-const OWNED = new Set(['q', 'kind', 'tours', 'route', 'place', 'at', 'sheet']);
+const OWNED = new Set(['q', 'kind', 'tours', 'top', 'route', 'place', 'at', 'sheet']);
 
 type Search = Record<string, string | string[] | undefined>;
 
@@ -169,6 +172,7 @@ export function mapAddressFromSearch(params: Search): MapAddress {
     q: parseQ(first(params.q)),
     kind,
     tours: first(params.tours) === '1',
+    top: first(params.top) === '1',
     route: route && !kind,
     place: placeRaw && isMapPlaceRef(placeRaw) ? placeRaw : null,
     at: parseAt(first(params.at)),
@@ -182,13 +186,14 @@ export function mapAddressFromBar(search: string): MapAddress {
 }
 
 export function isEmptyMapAddress(a: MapAddress): boolean {
-  return !a.q && !a.kind && !a.tours && !a.route && !a.place && !a.at && !a.sheet;
+  return !a.q && !a.kind && !a.tours && !a.top && !a.route && !a.place && !a.at && !a.sheet;
 }
 
 export interface MapAddressWrite {
   q: string;
   kind: string | null;
   tours: boolean;
+  top: boolean;
   route: boolean;
   place: string | null;
   at: MapView | null;
@@ -207,6 +212,7 @@ export function buildMapAddressSearch(state: MapAddressWrite, currentSearch: str
   if (q && q.length <= Q_MAX) next.set('q', q);
   if (state.kind && isMapKind(state.kind)) next.set('kind', state.kind);
   if (state.tours) next.set('tours', '1');
+  if (state.top) next.set('top', '1');
   if (state.route && !(state.kind && isMapKind(state.kind))) next.set('route', '1');
   if (state.place && isMapPlaceRef(state.place)) next.set('place', state.place);
   if (state.at) {

@@ -112,11 +112,11 @@ describe('адрес карты', () => {
     expect(mapAddressFromSearch({
       q: 'авач', kind: 'volcano', tours: '1', place: 'vulkan-avachinskij', sheet: 'half', at: '53.1,158.65,10',
     })).toEqual({
-      q: 'авач', kind: 'volcano', tours: true, route: false, place: 'vulkan-avachinskij',
+      q: 'авач', kind: 'volcano', tours: true, top: false, route: false, place: 'vulkan-avachinskij',
       sheet: 'half', at: { lat: 53.1, lng: 158.65, zoom: 10 },
     });
     expect(mapAddressFromSearch({ kind: 'banana', route: 'yes', tours: 'true', sheet: 'tall', at: 'нет', place: '../x' })).toEqual({
-      q: '', kind: null, tours: false, route: false, place: null, at: null, sheet: null,
+      q: '', kind: null, tours: false, top: false, route: false, place: null, at: null, sheet: null,
     });
     expect(mapAddressFromSearch({ route: '1', kind: 'volcano' }).route).toBe(false);
     expect(mapAddressFromSearch({ route: '1' }).route).toBe(true);
@@ -124,13 +124,13 @@ describe('адрес карты', () => {
   });
 
   it('ссылка «поделиться» без payload мессенджера; чужой show в адресе остаётся', () => {
-    const state = { q: 'авач', kind: 'volcano', tours: false, route: false, place: 'vulkan-avachinskij', at: null, sheet: null };
+    const state = { q: 'авач', kind: 'volcano', tours: false, top: false, route: false, place: 'vulkan-avachinskij', at: null, sheet: null };
     expect(mapSharePath(state)).toBe('/map?q=%D0%B0%D0%B2%D0%B0%D1%87&kind=volcano&place=vulkan-avachinskij');
     const kept = buildMapAddressSearch(state, '?show=safety&WebAppStartParam=map');
     expect(new URLSearchParams(kept).get('show')).toBe('safety');
     expect(new URLSearchParams(kept).get('WebAppStartParam')).toBe('map');
     expect(mapSharePath(state)).not.toContain('WebAppStartParam');
-    expect(mapSharePath({ q: '', kind: null, tours: false, route: false, place: null, at: null, sheet: null })).toBe('/map');
+    expect(mapSharePath({ q: '', kind: null, tours: false, top: false, route: false, place: null, at: null, sheet: null })).toBe('/map');
   });
 
   it('каноническая ссылка для поисковика — /map, без параметров', () => {
@@ -193,6 +193,16 @@ describe('адрес карты', () => {
     expect(tours.some((b) => b.getAttribute('aria-pressed') === 'true')).toBe(true);
     const routeBtns = screen.getAllByRole('button', { name: /С маршрутом ·/ }) as HTMLButtonElement[];
     expect(routeBtns.every((b) => b.getAttribute('aria-pressed') !== 'true')).toBe(true);
+  });
+
+  it('«Топ-16» пересылается: включён по адресу и остаётся в нём, закрыт — параметра нет', async () => {
+    await open({ top: '1', kind: 'volcano' });
+    const top = () => screen.getAllByRole('button', { name: /Топ-16/ }).filter((b) => b.getAttribute('aria-pressed') === 'true' || b.className.includes('bg-[var(--accent)]'));
+    await waitFor(() => expect(top().length).toBeGreaterThan(0));
+    expect(new URLSearchParams(window.location.search).get('top')).toBe('1');
+    fireEvent.click(top()[0]);
+    await waitFor(() => expect(new URLSearchParams(window.location.search).has('top')).toBe(false));
+    expect(new URLSearchParams(window.location.search).get('kind')).toBe('volcano');
   });
 
   it('«с маршрутом» включается из адреса, когда вида нет', async () => {
