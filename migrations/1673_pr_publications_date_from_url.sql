@@ -23,7 +23,8 @@ WITH from_url AS (
              THEN (to_timestamp(((substring(url FROM '/status/([12][0-9]{18})')::bigint >> 22) + 1288834974657) / 1000.0)
                    AT TIME ZONE 'Asia/Kamchatka')::date
            WHEN url ~ '/20[0-9]{2}/((0[1-9]|1[0-2])/(0[1-9]|1[0-9]|2[0-8])|(0[13-9]|1[0-2])/(29|30)|(0[13578]|1[02])/31)/'
-             THEN replace(substring(url FROM '/(20[0-9]{2}/[0-9]{2}/[0-9]{2})/'), '/', '-')::date
+             -- Тем же образцом, что и проверка: первый похожий отрезок мог быть 31 февраля.
+             THEN replace(substring(url FROM '/(20[0-9]{2}/(?:(?:0[1-9]|1[0-2])/(?:0[1-9]|1[0-9]|2[0-8])|(?:0[13-9]|1[0-2])/(?:29|30)|(?:0[13578]|1[02])/31))/'), '/', '-')::date
          END AS day
     FROM pr_publications
    WHERE status = 'published'

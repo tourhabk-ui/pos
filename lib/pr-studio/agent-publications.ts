@@ -98,7 +98,7 @@ export function recordFromAgent(input: AgentPublicationInput, line: number): Age
     platformLabel,
     status,
     // Дату не прислали — берётся из адреса, если он её называет.
-    publishedDate: input.date ?? (status === 'published' ? dateFromUrl(url) : null),
+    publishedDate: input.date || (status === 'published' ? dateFromUrl(url) : null),
     url,
     extraUrls: [],
     canonicalUrl: target ?? (utmUrl && /vedarai\.ru/i.test(utmUrl) ? utmUrl.split('?')[0] : null),
@@ -109,7 +109,8 @@ export function recordFromAgent(input: AgentPublicationInput, line: number): Age
     provided: {
       title: input.title !== undefined,
       status: input.status !== undefined,
-      date: input.date !== undefined,
+      // null — «не знаю», а не «сотри»: записанную дату он не трогает.
+      date: typeof input.date === 'string' && input.date !== '',
       canonicalUrl: input.target_url !== undefined || input.utm_url !== undefined,
       utmSets: Boolean(input.utm_url || input.target_url || input.utm_source || input.utm_medium || input.utm_campaign),
     },

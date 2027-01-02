@@ -297,7 +297,9 @@ function keepOmitted(r: AgentImportedPublication, current: ImportValues): Import
     ...r,
     title: r.provided.title ? r.title : current.title,
     status: r.provided.status ? r.status : (current.status as ImportedPublication['status']),
-    publishedDate: r.provided.date ? r.publishedDate : current.date,
+    // Дату не назвали — записанная остаётся, а пустую у опубликованной заполняет адрес.
+    publishedDate: r.provided.date ? r.publishedDate
+      : current.date ?? ((r.provided.status ? r.status : current.status) === 'published' ? r.publishedDate : null),
     canonicalUrl: r.provided.canonicalUrl ? r.canonicalUrl : current.canonicalUrl,
     utmSets: r.provided.utmSets ? r.utmSets : current.utmSets,
   };

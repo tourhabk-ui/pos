@@ -568,7 +568,7 @@ withPg('PR-студия', () => {
         'https://x.com/vedar/status/2002345629118476345', 'https://twitter.com/i/web/status/2002345629118476345?s=20',
         'https://blog.example.com/2026/10/31/post/', 'https://blog.example.com/2026/02/31/post/',
         'https://blog.example.com/2019/05/05/post/', 'https://x.com/vedar/status/12345', 'https://vk.com/wall-1_2026',
-        'https://notx.com/a/status/2002345629118476345', 'https://youtube.com/shorts/abcdef',
+        'https://blog.example.com/2026/02/31/2026/10/31/post/', 'https://notx.com/a/status/2002345629118476345', 'https://youtube.com/shorts/abcdef',
       ];
       const add = async (url: string, more = '') => (await pool.query<{ id: string }>(
         `INSERT INTO pr_publications (title, platform, status, url${more ? ', import_snapshot' : ''})
@@ -587,7 +587,9 @@ withPg('PR-студия', () => {
       const rows = await read();
       const midnight = (d: string | null) => (d ? `${d} 00:00` : null);
       // Старое (2019) правило новых записей примет, заполнение — нет: Ведара тогда не было.
-      urls.forEach((u, i) => expect(rows.get(ids[i])!.day, u).toBe(u.includes('/2019/') ? null : midnight(dateFromUrl(u))));
+      // Негодный день раньше годного миграцию не роняет.
+      urls.forEach((u, i) => expect(rows.get(ids[i])!.day, u).toBe(
+        u.includes('/2019/') ? null : u.includes('/02/31/2026/') ? '2026-10-31 00:00' : midnight(dateFromUrl(u))));
       expect(rows.get(ids[0])!.day).toMatch(/^202\d-/);
       expect(rows.get(ids[2])!.day).toBe('2026-10-31 00:00');
       expect(rows.get(withSnapshot)).toMatchObject({ day: rows.get(ids[0])!.day, snap: dateFromUrl(urls[0]) });
@@ -608,6 +610,28 @@ withPg('PR-студия', () => {
       expect(a.platforms.find((p) => p.code === 'vk')?.label).toBe('ВКонтакте');
       expect(a.platforms.find((p) => p.code === 'catalog')?.label).toBe('Каталоги');
       await pool.query(`DELETE FROM pr_publications WHERE url LIKE '%/labeltest'`);
+    });
+
+    it('дата из адреса: пустую заполняет, записанную не трогает ни пропуск, ни null (#5056)', async () => {
+      const { recordsFromAgent } = await import('@/lib/pr-studio/agent-publications');
+      const { applyImportedRecords } = await import('@/lib/pr-studio/registry-import');
+      const url = 'https://x.com/vedar/status/2134634923422658617';
+      const send = async (item: object) => {
+        const out = recordsFromAgent([{ platform: 'X', url, ...item }]);
+        if ('error' in out) throw new Error(out.error);
+        await applyImportedRecords(out.records);
+        return (await pool.query<{ day: string | null }>(
+          `SELECT to_char(published_at AT TIME ZONE 'Asia/Kamchatka', 'YYYY-MM-DD') AS day FROM pr_publications WHERE url = $1`, [url])).rows[0].day;
+      };
+      await pool.query(`DELETE FROM pr_publications WHERE url = $1`, [url]);
+      expect(await send({ status: 'draft' })).toBeNull();
+      // Статус не назван, запись — черновик: даты по-прежнему нет.
+      expect(await send({})).toBeNull();
+      expect(await send({ status: 'published' })).toBe('2026-12-21');
+      expect(await send({ date: '2026-12-25' })).toBe('2026-12-25');
+      expect(await send({ date: null })).toBe('2026-12-25');
+      expect(await send({})).toBe('2026-12-25');
+      await pool.query(`DELETE FROM pr_publications WHERE url = $1`, [url]);
     });
 
     it('пропущенные title и status не затирают записанное', async () => {
