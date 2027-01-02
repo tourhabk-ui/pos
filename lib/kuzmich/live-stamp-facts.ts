@@ -6,6 +6,7 @@
  */
 import type { LiveStamp } from '@/lib/kuzmich/live-source-line';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
+import type { AvailabilityOutcome } from '@/lib/kuzmich/tour-availability-tool';
 import { KVERT_POLL_STALE_MS, loadVolcanoInput, type VolcanoInput } from '@/lib/kuzmich/volcano-tool';
 import type { PkcBoard } from '@/lib/flights/pkc-board';
 import { isBoardStale } from '@/lib/flights/pkc-board';
@@ -102,15 +103,12 @@ export async function guardianLiveStamps(text: string): Promise<LiveStamp[]> {
   ];
 }
 
-const TOUR_UNCHECKED = /проверить не смог|не проверены|Ошибка при выполнении запроса/i;
-
 /**
- * Все ветки get_tour_availability, где Ведар сверился. Числа мест и размер
- * группы в метку не входят. Не смог проверить — строка источника не ставится.
+ * Метка get_tour_availability — по исходу самой проверки, а не по словам ответа.
+ * Числа мест и размер группы в метку не входят.
  */
-export function tourAvailabilityLive(text: string, checkedAt: string): LiveStamp[] {
-  if (TOUR_UNCHECKED.test(text)) {
-    return [{ kind: 'tour_seats', source: 'Ведар', verb: 'checked', at: null, unavailable: true }];
-  }
+export function tourAvailabilityLive(outcome: AvailabilityOutcome, checkedAt: string): LiveStamp[] {
+  if (outcome === 'none') return [];
+  if (outcome === 'failed') return [{ kind: 'tour_seats', source: 'Ведар', verb: 'checked', at: null, unavailable: true }];
   return [{ kind: 'tour_seats', source: 'Ведар', verb: 'checked', at: checkedAt }];
 }

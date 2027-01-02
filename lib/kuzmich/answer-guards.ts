@@ -43,7 +43,7 @@ import { fixWrongZhPlaceNames, type ZhNameFix } from '@/lib/zh/place-names';
 import { guardOfferClaims, OFFER_HONEST_LINE } from '@/lib/kuzmich/offer-claim-guard';
 import { budgetHeadingLines } from '@/lib/kuzmich/tour-list-complete';
 import { fixBrandName, isNonTravelQuestion } from '@/lib/kuzmich/agent-off-topic';
-import { appendLiveSourceLine, stampsFromRuns, usedLiveStamps, type LiveStamp } from '@/lib/kuzmich/live-source-line';
+import { appendLiveSourceLine, stripModelSourceLines, stampsFromRuns, usedLiveStamps, type LiveStamp } from '@/lib/kuzmich/live-source-line';
 
 /** Где прозвучал ответ. Имя идёт в лог и в журнал проверок безопасности. */
 export type GuardSurface = 'telegram' | 'max' | 'web' | 'web-stream' | 'widget' | 'a2a';
@@ -163,7 +163,7 @@ function shieldBudgetHeadings(answer: string, question: string): { text: string;
 export function finishKuzmichAnswer(raw: FinishInput): FinishedAnswer {
   // Ошибочное китайское название места (库页湖 вместо 库里尔湖) — первым: это
   // замена написания, а не смысла, и сторожа ниже судят уже верный текст.
-  const zhNames = fixWrongZhPlaceNames(raw.answer);
+  const zhNames = fixWrongZhPlaceNames(stripModelSourceLines(raw.answer));
   logZhNames(raw.surface, zhNames);
   // Название платформы: «Vedara» → «Vedar» (06.12, «Vedara portal» в ответе агенту).
   // Длинный ряд пробелов — одним: не всякий ответ прошёл cleanAIResponse, а проверки на таком ряду считают секундами.

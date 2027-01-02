@@ -3106,8 +3106,9 @@ async function runTool(name: string, args: Record<string, string>, opts: ToolSur
     if (name === 'get_tour_availability') {
       const { getTourAvailabilityForKuzmich } = await import('@/lib/kuzmich/tour-availability-tool');
       const { tourAvailabilityLive } = await import('@/lib/kuzmich/live-stamp-facts');
+      const seen: import('@/lib/kuzmich/tour-availability-tool').AvailabilityCheck = { outcome: 'none' };
       const text = await getTourAvailabilityForKuzmich({ tour: args.tour, date_from: args.date_from, days: args.days, people: args.people, context: opts.question });
-      return packLive(text, tourAvailabilityLive(text, new Date().toISOString()));
+      return packLive(text, tourAvailabilityLive(seen.outcome, new Date().toISOString()));
     }
     if (name === 'compare_tours') {
       // 2–4 тура рядом по тому, что важно человеку (слово владельца 29.10) —

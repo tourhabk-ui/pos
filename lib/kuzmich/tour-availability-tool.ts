@@ -1440,7 +1440,7 @@ async function platformClosedLines(tourId: number | string, from: string, to: st
  */
 async function emptyWindowAnswer(
   tour: ResolvedTour, from: string, to: string, today: string, people: number | null,
-  cache: ReturnType<typeof createPlannerCache>, keepsSchedule: true,
+  cache: ReturnType<typeof createPlannerCache>, keepsSchedule: true, seen: AvailabilityCheck,
 ): Promise<string[]> {
   const horizon = yearAhead(today);
   const afterFrom = addDays(to, 1);
@@ -1453,6 +1453,7 @@ async function emptyWindowAnswer(
   const after = afterFrom <= horizon
     ? await firstFreeSlot(tour.id, afterFrom, horizon, people, 'после окна', cache)
     : null;
+  if (before?.state === 'failed' || after?.state === 'failed') seen.outcome = 'failed';
   const forGroup = people !== null ? ` на ${people} чел.` : '';
   // Группу, которую гейт заявки берёт запросом и без мест на дате (тур без
   // предела группы, группа сверх потолка тура), «другим туром» не отсылаем:
@@ -1498,7 +1499,7 @@ async function emptyWindowAnswer(
  */
 async function shortGroupLines(
   tour: ResolvedTour, slots: Array<{ date: string; remaining: number; vedarSeats?: boolean }>, people: number,
-  to: string, today: string, cache: ReturnType<typeof createPlannerCache>,
+  to: string, today: string, cache: ReturnType<typeof createPlannerCache>, seen: AvailabilityCheck,
 ): Promise<string[]> {
   // Дату узнают по словам строки, а не по «свободно N»: на дате с пометкой
   // (число мест назвал Ведар) числа в строке нет.
@@ -1519,6 +1520,7 @@ async function shortGroupLines(
   if (after.state === 'none') {
     return [`${head} До ${dayIn(horizon, today)} даты, где хватит мест на ${people} чел., нет — предложи разделить группу или другой тур.`];
   }
+  seen.outcome = 'failed';
   return [`${head} Ближайшую дату, где хватит мест на ${people} чел., после этого окна проверить не смог — не говори, что её нет.`];
 }
 
@@ -1536,7 +1538,18 @@ export function invalidDateFromText(raw: string): string {
     + 'Свободные места не проверены — уточни дату у человека.';
 }
 
-export async function getTourAvailabilityForKuzmich(args: AvailabilityArgs): Promise<string> {
+/**
+ * Чем кончилась проверка дат. Исход говорит тот, кто проверял: по словам ответа
+ * сбой не узнать — «этим запросом не получены» читалось бы как «проверено».
+ * none — даты не смотрели: тур не назван, не найден или назван список.
+ */
+export type AvailabilityOutcome = 'checked' | 'failed' | 'none';
+export interface AvailabilityCheck { outcome: AvailabilityOutcome }
+
+/** seen — куда записать исход; тому, кому нужен только текст, он не нужен. */
+export async function getTourAvailabilityForKuzmich(
+  args: AvailabilityArgs, seen: AvailabilityCheck = { outcome: 'none' },
+): Promise<string> {
   const tourQuery = (args.tour ?? '').trim();
   if (!tourQuery) return 'Укажи тур: название, ключевое слово или ID.';
 
@@ -1556,7 +1569,8 @@ export async function getTourAvailabilityForKuzmich(args: AvailabilityArgs): Pro
   // Туры нескольких компаний: ответ — о первом по правилу 1в, а первой
   // строкой названы все (агент спрашивает человека, а не выбирает за него).
   const tour = choice.kind === 'one' ? choice.tour : choice.candidates[0];
-  const body = await availabilityForTour(tour, args, dateFrom, today);
+  seen.outcome = 'checked';
+  const body = await availabilityForTour(tour, args, dateFrom, today, seen);
   const head = choice.kind === 'ambiguous' ? [ambiguityNote(tourQuery, choice.candidates)] : [];
   const tail = choice.kind === 'one' ? await samePlaceOffersLine(choice.tour) : '';
   // Как подтвердится заявка и свежи ли даты — до заявки, а не после (#4478).
@@ -1568,6 +1582,7 @@ async function availabilityForTour(
   args: AvailabilityArgs,
   dateFrom: Exclude<CalendarDateRead, { kind: 'invalid' }>,
   today: string,
+  seen: AvailabilityCheck,
 ): Promise<string> {
 
   // «Сегодня» — по Камчатке: даты туров местные. По UTC с 12:00 до 24:00
@@ -1636,6 +1651,7 @@ async function availabilityForTour(
         ].join('\n');
       }
       if (keeps === null) {
+        seen.outcome = 'failed';
         return [...notes,
           `Тур "${tour.title}" (ID${tour.id}): свободных дат с ${shortDate(from)} по ${shortDate(to)} не нашёл, а проверить, ведёт ли тур расписание, не смог. `
           + 'Не утверждай, что мест нет, — предложи уточнить у оператора или повторить позже.',
@@ -1647,7 +1663,7 @@ async function availabilityForTour(
       }
       // Отказ поиска за окном — свой третий исход внутри emptyWindowAnswer,
       // а не внешний «Занятость временно недоступна»: окно-то прочитано.
-      const body = await emptyWindowAnswer(tour, from, to, today, people, cache, keeps);
+      const body = await emptyWindowAnswer(tour, from, to, today, people, cache, keeps, seen);
       return [...notes, ...body, ...await platformClosedLines(tour.id, from, to, today)].join('\n');
     }
     const SHOWN = 12;
@@ -1692,7 +1708,7 @@ async function availabilityForTour(
       : [];
     const groupLines = people !== null
       ? [
-        ...(shown.some(refused) ? await shortGroupLines(tour, slots, people, to, today, cache) : []),
+        ...(shown.some(refused) ? await shortGroupLines(tour, slots, people, to, today, cache, seen) : []),
         ...(shown.some(viaRequest) ? [groupRequestLine(people)] : []),
       ]
       : [];
@@ -1711,6 +1727,7 @@ async function availabilityForTour(
   } catch (err) {
     const e = err as { code?: string; message?: string };
     console.error('[tour-availability] занятость не прочитана', { tourId: tour.id, sqlstate: e?.code, message: e?.message });
+    seen.outcome = 'failed';
     return 'Свободные даты по туру этим запросом не получены — не называй даты по памяти; места и дату подтвердит оператор по заявке, предложи оставить заявку или страницу тура.';
   }
 }

@@ -153,6 +153,22 @@ export function formatLiveSourceLine(stamps: readonly LiveStamp[], now: Date = n
 /** Наш хвост узнаётся по времени или его отсутствию: «Источник: сайт заповедника» — слова ответа, их не трогаем. */
 const FOOTER_RE = /^(?:Источник:.*(?:получено|проверено|опубликовано|время данных неизвестно|данные сохранённые)|Проверить не удалось:)/;
 
+/** Та же строка из-под руки модели: с маркером списка, жирным, в середине ответа. */
+const MODEL_MARK_RE = /^[\s>*_•·–—-]+/;
+
+/**
+ * Строку источника ставит только этот модуль, и только по меткам инструментов.
+ * Написанная моделью снимается из сырого ответа целиком, до проверок: они
+ * дописывают свой текст ниже, и хвостом такая строка уже не была бы.
+ */
+export function stripModelSourceLines(answer: string): string {
+  const lines = answer.split('\n');
+  const kept = lines.filter((l) => !FOOTER_RE.test(l.replace(MODEL_MARK_RE, '').replace(/^(Источник|Проверить не удалось)[*_]*:/, '$1:')));
+  if (kept.length === lines.length) return answer;
+  const text = kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return text || answer;
+}
+
 /** Хвост с нашей строкой — отдельно от текста ответа. Модельная копия того же хвоста снимается. */
 export function splitLiveFooter(text: string): { body: string; footer: string | null } {
   const lines = text.replace(/\s+$/, '').split('\n');

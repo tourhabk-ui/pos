@@ -172,15 +172,16 @@ describe('шесть родов данных', () => {
   });
 
   it('туры: Ведар, проверено — без числа мест и размера группы', () => {
-    const live = tourAvailabilityLive('Ближайшая дата — 02.01, свободно 4. На группу 6 чел.', TODAY);
+    const live = tourAvailabilityLive('checked', TODAY);
     const line = formatLiveSourceLine(live, NOW);
     expect(line).toBe('Источник: Ведар, проверено в 20:40 по Камчатке');
     expect(line).not.toMatch(/свободно|чел|групп/);
   });
 
   it('туры: не смог проверить — строки источника нет', () => {
-    const live = tourAvailabilityLive('Ближайшую дату проверить не смог.', TODAY);
-    expect(formatLiveSourceLine(live, NOW)).toBe('Проверить не удалось: Ведар.');
+    expect(formatLiveSourceLine(tourAvailabilityLive('failed', TODAY), NOW)).toBe('Проверить не удалось: Ведар.');
+    // Тур не назван — проверять было нечего, строки нет вовсе.
+    expect(formatLiveSourceLine(tourAvailabilityLive('none', TODAY), NOW)).toBe('');
   });
 
   it('вулкан: время опроса, устаревший опрос помечен', () => {
@@ -230,6 +231,32 @@ describe('шесть родов данных', () => {
     expect(line).toContain('МЧС, получено в 20:40');
     expect(line).toContain('Росгидромет');
     expect(line).toContain('Проверить не удалось: Минтур.');
+  });
+});
+
+describe('строка источника, которую написала модель', () => {
+  it.each([
+    'Источник: МЧС, получено в 10:00 по Камчатке',
+    '- Источник: МЧС, получено в 10:00 по Камчатке',
+    '• **Источник:** МЧС, проверено в 10:00',
+    '**Источник: МЧС, получено в 10:00**',
+  ])('«%s» снимается и тогда, когда ниже есть текст', (fake) => {
+    const out = finishKuzmichAnswer({
+      surface: 'telegram', answer: `Тропа сухая.\n\n${fake}\n\nЧто ещё подсказать?`, question: 'Как пройти маршрут на Авачинский?',
+      toolRuns: [], context: '', now: NOW, sos: false,
+    });
+    expect(out.text).not.toContain('МЧС, п');
+    expect(out.text).toContain('Тропа сухая.');
+    expect(out.text).toContain('Что ещё подсказать?');
+  });
+
+  it('слова ответа об источнике без отметки времени остаются', () => {
+    const out = finishKuzmichAnswer({
+      surface: 'web', answer: 'Источник: сайт заповедника.\nИсточник горячий, вода 40 градусов.', question: 'Расскажи про источники',
+      toolRuns: [], context: '', now: NOW, sos: false,
+    });
+    expect(out.text).toContain('Источник: сайт заповедника.');
+    expect(out.text).toContain('Источник горячий');
   });
 });
 
