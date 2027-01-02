@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useState } from 'react';
-import { Fish, Clock, Users, Mountain, ChevronRight, Calendar } from 'lucide-react';
+import { Fish, Clock, Mountain, ChevronRight, Calendar } from 'lucide-react';
 import Link from 'next/link';
 import { tourPhotoPosition } from '@/lib/tours/photo-focus';
 import { tourPath } from '@/lib/tours/tour-url';
@@ -17,8 +17,6 @@ interface FishingTour {
   description: string | null;
   base_price: number;
   duration_hours: number;
-  max_participants: number;
-  min_participants: number;
   difficulty: string | null;
   photos: string[];
   included: unknown;
@@ -105,10 +103,6 @@ function TourCard({ tour }: { tour: FishingTour }) {
               <Clock className="w-3.5 h-3.5" />
               {durationLabel(tour.duration_hours)}
             </span>
-            <span className="flex items-center gap-1">
-              <Users className="w-3.5 h-3.5" />
-              до {tour.max_participants} чел.
-            </span>
           </div>
 
           {/* Цена + кнопка */}
@@ -146,8 +140,6 @@ export function FishingPageClient({ tours, failed = false }: { tours: FishingTou
   const minPrice  = hasTours ? Math.min(...tours.map(t => t.base_price)) : null;
   const minDays   = hasTours ? Math.max(1, Math.min(...tours.map(t => Math.round(t.duration_hours / 24)))) : null;
   const maxDays   = hasTours ? Math.max(1, ...tours.map(t => Math.round(t.duration_hours / 24))) : null;
-  const minGroup  = hasTours ? Math.min(...tours.map(t => t.min_participants)) : null;
-  const maxGroup  = hasTours ? Math.max(...tours.map(t => t.max_participants)) : null;
   // Операторы без дублей, с адресом страницы (13.10): имя — ссылка, если карточка открыта.
   const operators = [...new Map(tours.map(t => [t.operator_name, t])).values()];
 
@@ -287,8 +279,7 @@ export function FishingPageClient({ tours, failed = false }: { tours: FishingTou
           <p className="mt-3">
             Туры проводят: {operators.map((o, i) => (
               <Fragment key={o.operator_name}>{i > 0 ? ', ' : ''}<OperatorNameLink name={o.operator_name} slug={o.operator_slug} isPublic={o.operator_public} /></Fragment>
-            ))}. Продолжительность — от {minDays} до {maxDays} дн.,
-            группы от {minGroup} до {maxGroup} человек. Зимой рыбачат со льда.
+            ))}. Продолжительность — от {minDays} до {maxDays} дн. Зимой рыбачат со льда.
           </p>
         )}
       </div>

@@ -5,6 +5,7 @@ import { nearestFreeDateSql, loadOpenDateYears } from '@/lib/tours/nearest-free-
 import { anyDayOpenSql } from '@/lib/tours/schedule-kind';
 import { orderOffersBy } from '@/lib/tours/offer-order';
 import { FishingPageClient } from './_FishingPageClient';
+import { withoutGroupSize } from '@/lib/tours/client-tour';
 import { FishingGuide, fishingFaqJsonLd } from './_FishingGuide';
 import { Header } from '@/components/layout/Header';
 import BottomNav from '@/components/shared/BottomNav';
@@ -60,8 +61,6 @@ interface FishingTour {
   description: string | null;
   base_price: number;
   duration_hours: number;
-  max_participants: number;
-  min_participants: number;
   difficulty: string | null;
   photos: string[];
   included: unknown;
@@ -92,7 +91,6 @@ async function getFishingTours(): Promise<FishingToursRead> {
     SELECT
       ot.id, ot.slug, ot.title, ot.short_description, ot.description,
       ot.base_price::float, ot.duration_hours::float,
-      ot.max_participants, ot.min_participants,
       ot.difficulty, ot.photos, ot.included,
       ot.season_start::text, ot.season_end::text,
       p.name AS operator_name, p.slug AS operator_slug, p.is_public AS operator_public,
@@ -199,7 +197,7 @@ export default async function FishingPage() {
           была тупиком без навигации и без SOS (аудит UI/UX 29.09, P0). */}
       <Header />
       <div className="px-4 pt-20 pb-24 md:pb-10">
-        <FishingPageClient tours={tours} failed={read.kind === 'failed'} />
+        <FishingPageClient tours={tours.map((t) => withoutGroupSize(t))} failed={read.kind === 'failed'} />
         <FishingGuide />
       </div>
       {/* Путёвка через Госуслуги41 — отдельная посадочная (Сыщик, 21.11). */}

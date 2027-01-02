@@ -17,3 +17,11 @@ export function withoutGroupSize<T extends object>(tour: T): WithoutGroupSize<T>
   for (const f of GROUP_SIZE_FIELDS) delete copy[f];
   return copy as WithoutGroupSize<T>;
 }
+
+/** То же для записей поиска, где размер группы называется иначе. */
+export function withoutSearchGroupSize<T extends object>(tour: T): Omit<T, 'maxGroupSize' | 'minGroupSize'> {
+  const copy: Record<string, unknown> = { ...(tour as Record<string, unknown>) };
+  delete copy.maxGroupSize;
+  delete copy.minGroupSize;
+  return copy as Omit<T, 'maxGroupSize' | 'minGroupSize'>;
+}
