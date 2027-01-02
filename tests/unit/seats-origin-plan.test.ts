@@ -18,6 +18,7 @@
  * числом, что и раньше (вопрос 3), — меняются только слова, и «мест не
  * хватит» по этому числу сказано без числа.
  */
+import { hidePlanCapacity } from '@/lib/planner/hide-plan-capacity';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -446,7 +447,7 @@ describe('сравнение туров дня на экране', () => {
     // Предупреждение о потолке тура на дате Ведара — обе строки: они о разном.
     const ceiling = capacityWarningFor(15, 4, 6, true)!;
     const both = currentFacts({ ...compareDay, vedarSeats: true, capacityWarning: ceiling } as never, 6).map((f) => f.text);
-    expect(both).toEqual(expect.arrayContaining([VEDAR_SEATS_DATE_TEXT, ceiling]));
+    expect(both).toEqual(expect.arrayContaining([VEDAR_SEATS_DATE_TEXT, hidePlanCapacity(ceiling)]));
   });
 
   it('поставленный вариант не наследует метку прежнего тура', () => {

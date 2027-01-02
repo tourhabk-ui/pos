@@ -38,6 +38,20 @@ describe('useApiFetch — инлайн transform не вызывает беск�
     expect(result.current.error).toBe('');
   });
 
+  it('поздний ответ первого запроса не затирает ответ повторного', async () => {
+    const answers: Array<(v: unknown) => void> = [];
+    global.fetch = vi.fn().mockImplementation(() => new Promise((r) => { answers.push(r); })) as unknown as typeof fetch;
+    const { result } = renderHook(() => useApiFetch<string[]>('/api/z'));
+    const again = result.current.refetch();
+    const reply = (data: string[]) => ({ json: async () => ({ success: true, data }) });
+    answers[1](reply(['новое']));
+    await again;
+    answers[0](reply(['старое']));
+    await new Promise((r) => setTimeout(r, 10));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.data).toEqual(['новое']);
+  });
+
   it('при ошибке API гаснет loading и показывается errorMessage (не вечный спиннер)', async () => {
     global.fetch = vi.fn().mockResolvedValue({
       json: async () => ({ success: false, error: 'boom' }),

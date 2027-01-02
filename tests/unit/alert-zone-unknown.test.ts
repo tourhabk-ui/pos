@@ -130,7 +130,9 @@ describe('уже сохранённые строки со старым дефо�
   // шага строки с ['avachinsky'] жили бы до пяти суток (flood = 120 ч), и
   // «я же починил» не доходило бы до сопок.
   const src = read('lib/services/safety/seismic-parser.ts');
-  const upd = src.slice(src.indexOf('const dup = await query('), src.indexOf("return 'skipped';", src.indexOf('const dup = await query(')));
+  // Запрос сверки обёрнут в функцию (#4942): повтор сверяется по двум заголовкам.
+  const DEDUP_START = 'const dedupBy = (title: string) => query(';
+  const upd = src.slice(src.indexOf(DEDUP_START), src.indexOf("return 'skipped';", src.indexOf(DEDUP_START)));
 
   it('дедуп-UPDATE переписывает зоны ТОЛЬКО с подписью старого дефолта и только если классификатор даёт другое', () => {
     expect(upd).toMatch(/affected_zones = CASE/);

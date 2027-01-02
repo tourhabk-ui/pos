@@ -113,6 +113,10 @@ const toIso = (v: Date | string | null): string | null => {
 
 const toSeverity = (v: number | null): 1 | 2 | 3 => (v === 3 ? 3 : v === 2 ? 2 : 1);
 
+function isOtherHazards(title: string): boolean {
+  return /^проч(ие|ая)\s+опасност/iu.test(title);
+}
+
 export async function loadMeteoWarnings(now: Date = new Date()): Promise<WarningsRead> {
   try {
     // Только Гидрометцентр (слово владельца 28.11 «1»). Раньше сюда шли и все
@@ -144,6 +148,9 @@ export async function loadMeteoWarnings(now: Date = new Date()): Promise<Warning
         until: toIso(r.expires_at),
       };
     });
+    // «Прочие опасности» — не явление: строка на телефоне называет одно, и при равном
+    // уровне это ветер или метель, а не «прочее» (#5138). Уровень по-прежнему первый.
+    items.sort((a, b) => b.severity - a.severity || Number(isOtherHazards(a.title)) - Number(isOtherHazards(b.title)));
     const checkedAt = toIso(health.rows[0]?.last_nonempty_at ?? null);
     const fresh = checkedAt !== null && METEOALERT_SILENCE_HOURS !== null
       && now.getTime() - Date.parse(checkedAt) <= METEOALERT_SILENCE_HOURS * 3_600_000;

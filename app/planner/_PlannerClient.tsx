@@ -1,5 +1,6 @@
 'use client';
 
+import { hidePlanCapacity } from '@/lib/planner/hide-plan-capacity';
 import { isImeKeyEvent } from '@/lib/ui/ime';
 import { leadPhoneProblem } from '@/lib/leads/lead-phone';
 import { useModalDialog } from '@/hooks/use-modal-dialog';
@@ -2508,7 +2509,7 @@ export function PlannerClient({ initialUserId }: { initialUserId?: string | null
         priceLine: dayPriceLine(d),
         description: d.description ?? '',
         meta: `${zoneName(shownZone(d))}${d.type === 'activity' ? ` | ${d.detailsUnknown ? 'сложность не записана' : DIFFICULTY_LABEL[d.difficulty] ?? d.difficulty}` : ''}`,
-        warnings: d.dayWarnings ?? [],
+        warnings: (d.dayWarnings ?? []).map(hidePlanCapacity),
         weatherKit: d.weatherKit ?? null,
         place: dayCards[d.day] ? { kind: dayCards[d.day].kind, title: dayCards[d.day].title, href: dayCards[d.day].href } : null,
         // Макет 21.11: многодневный тур — одним блоком, ссылка и QR на тур.

@@ -33,6 +33,7 @@ const SURFACES = [
   'components/routes/RoutePathCard.tsx',
   'components/places/PlaceActionsRow.tsx',
   'components/map/PlaceMapSheet.tsx',
+  'components/places/PlaceWantButton.tsx',
 ];
 
 describe('контракт — единственный источник', () => {
@@ -102,10 +103,7 @@ describe('поверхности говорят на одном языке', () 
     }
   });
 
-  it('гость попадает на существующую страницу входа', () => {
-    const hook = read('hooks/use-wishlist.ts');
-    expect(hook).toMatch(/\/auth\/login\?from=/);
-    expect(existsSync(join(ROOT, 'app/auth/login'))).toBe(true);
+  it('гостя ради отметки на вход не уводят, тем более на несуществующий signin', () => {
     for (const f of SURFACES) {
       expect(read(f), `${f} ведёт гостя на несуществующий signin`).not.toMatch(/auth\/signin/);
     }
@@ -134,13 +132,12 @@ describe('сервер принимает то же, что шлёт клиен�
 describe('кабинет показывает причину, а поверхности — ошибку', () => {
   it('клиент возвращает текст отказа, а не молчит', () => {
     const client = read('lib/wishlist/client.ts');
-    expect(client).toMatch(/unauthorized/);
     expect(client).toMatch(/error: data\.error/);
   });
 
   it('офлайн не теряет отметку: локальное зеркало остаётся', () => {
     const client = read('lib/wishlist/client.ts');
-    expect(client).toMatch(/localOnly: true/);
+    expect(client).toMatch(/localOnly: 'offline'/);
   });
 });
 

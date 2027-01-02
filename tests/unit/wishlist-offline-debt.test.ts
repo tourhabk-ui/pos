@@ -57,8 +57,8 @@ describe('долг: что сервер не подтвердил — запис
     expect(forgetAt).toBeGreaterThan(okAt);
     expect(returnOkAt).toBeGreaterThan(forgetAt);
     // Офлайн: зеркало + долг, и исход назван localOnly, а не просто ok.
-    expect(body).toMatch(/rememberPending\(type, itemId, on\);/);
-    expect(body).toMatch(/return \{ ok: true, localOnly: true \};/);
+    expect(body).toMatch(/rememberPending\(type, itemId, on, 'offline'\);/);
+    expect(body).toMatch(/return \{ ok: true, localOnly: 'offline' \};/);
   });
 
   it('один долг на предмет, а не один на нажатие', () => {
@@ -67,11 +67,10 @@ describe('долг: что сервер не подтвердил — запис
   });
 
   it('досылка есть, делает ОДИН проход и не глотает отказ сервера', () => {
-    expect(CLIENT).toMatch(/export async function flushPendingWishlist/);
-    const at = CLIENT.indexOf('export async function flushPendingWishlist');
+    expect(CLIENT).toMatch(/export function flushPendingWishlist/);
+    const at = CLIENT.indexOf('async function sendDebts');
     const body = CLIENT.slice(at);
-    // Гость (401) — долг снимается: висеть вечно он не должен.
-    expect(body).toMatch(/res\.status === 401.*forgetPending/s);
+    // Гость (401): долг ждёт входа — вызовом, place-want-from-list.test.tsx (#5066).
     // Успех — снимается. Отказ сервера — ОСТАЁТСЯ (иначе это тот же дефект).
     expect(body).toMatch(/if \(res\.ok && data\.success !== false\)/);
     // Нет сети — проход прекращается, а не крутится штормом запросов.
@@ -93,8 +92,8 @@ describe('досылку кто-то зовёт — иначе она объяв
 
   it('хук отдаёт localOnly наружу и не приравнивает его к успеху', () => {
     expect(HOOK).toMatch(/localOnly: boolean;/);
-    expect(HOOK).toMatch(/setLocalOnly\(res\.localOnly === true\)/);
-    expect(HOOK).toMatch(/return \{ on, busy, error, localOnly, toggle \}/);
+    expect(HOOK).toMatch(/setReason\(next \? res\.localOnly \?\? null : null\)/);
+    expect(HOOK).toMatch(/localOnly: reason !== null, localHint, toggle/);
   });
 });
 
@@ -114,7 +113,7 @@ describe('у состояния есть читатель на КАЖДОЙ по
   it('каждая читает localOnly — закрашенное сердце без сети значит не то же самое', () => {
     const silent: string[] = [];
     for (const f of surfaces()) {
-      if (!read(f).includes('localOnly')) silent.push(f);
+      if (!/localOnly|localHint/.test(read(f))) silent.push(f);
     }
     expect(silent, `Эти поверхности рисуют отметку, не различая «сохранено» и «сохранено только здесь»:\n${silent.join('\n')}`).toEqual([]);
   });
@@ -125,7 +124,7 @@ describe('у состояния есть читатель на КАЖДОЙ по
     expect(HOOK).toMatch(/export const WISHLIST_LOCAL_ONLY_HINT/);
     expect(HOOK).toMatch(/export function wishlistLabel/);
     for (const f of surfaces()) {
-      expect(read(f), f).toMatch(/WISHLIST_LOCAL_ONLY_HINT|wishlistLabel/);
+      expect(read(f), f).toMatch(/localHint|wishlistLabel/);
     }
   });
 });

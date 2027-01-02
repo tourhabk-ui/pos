@@ -30,18 +30,9 @@ describe('/map открывается обзором края', () => {
     expect(lng).toBeLessThan(161);
   });
 
-  it('карта Ведара и запасная Leaflet стартуют с обзора', () => {
-    // Экран без связи стоит в файле раньше и открывается там, где скачано
-    // (tests/unit/map-offline-own-map.test.tsx); здесь — экран со связью.
-    const vedarAt = SRC.indexOf('<VedarMap\n', SRC.indexOf('ОНЛАЙН-РЕЖИМ'));
-    expect(vedarAt).toBeGreaterThan(0);
-    const vedar = SRC.slice(vedarAt, vedarAt + 3000);
-    // Обзор — всегда, кроме ссылки на место (`/map?place=…`, рендером в
-    // tests/unit/map-page-focus.test.tsx).
-    expect(vedar).toMatch(/center=\{focusCenter \?\? OVERVIEW_CENTER\}\s*\n\s*zoom=\{focusCenter \? PLACE_FOCUS_ZOOM : OVERVIEW_ZOOM\}/);
-    const fallbackAt = SRC.indexOf('<LeafletMap', vedarAt);
-    const fallback = SRC.slice(fallbackAt, fallbackAt + 300);
-    expect(fallback).toMatch(/center=\{focusCenter \?\? OVERVIEW_CENTER\}\s*\n\s*zoom=\{focusCenter \? PLACE_FOCUS_ZOOM_LEAFLET : OVERVIEW_ZOOM_LEAFLET\}/);
+  // Сам старт (обзор без параметров, место или область по ссылке) — рендером:
+  // tests/unit/map-share-address.test.tsx и tests/unit/map-page-focus.test.tsx.
+  it('запасная Leaflet-карта — тот же вид на единицу зума больше', () => {
     expect(SRC).toMatch(/const OVERVIEW_ZOOM_LEAFLET = OVERVIEW_ZOOM \+ 1;/);
   });
 });

@@ -17,17 +17,22 @@
  * прогноз не пришёл — это разные ответы, и ни один не выдаётся за погоду.
  */
 import { pool } from '@/lib/db-pool';
-import { fetchForecastDays, type ForecastDay } from '@/lib/planner/intelligence';
+import { fetchForecastDays, type ForecastDay, type ForecastResult } from '@/lib/planner/intelligence';
 import { insideKrai } from '@/lib/geo/krai-envelope';
 import { coarseDegrees } from '@/lib/geo/kamchatka';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
-import { containsPattern, foldYo, yoFoldedSql } from '@/lib/db/like';
+import { exactNameKey, placeNameOrAliasSearchSql, placeRankOrderSql } from '@/lib/places/name-match';
 import { dayPartsPhrase, keepDailyDescription } from '@/lib/weather/day-parts';
 import { METEOALERT_PREFIX } from '@/lib/services/safety/meteoalert';
+import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
 import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 import { KURIL_NORTH_NOTE, inKurilNorthBox } from '@/lib/safety/kuril-north';
-import { loadUgmsForecast, ugmsLinesForKuzmich } from '@/lib/weather/ugms-forecast';
+import { loadUgmsForecast, ugmsLinesForKuzmich, type UgmsRead } from '@/lib/weather/ugms-forecast';
+import type { LiveStamp } from '@/lib/kuzmich/live-source-line';
+import { feedReadStamps, weatherStamp } from '@/lib/kuzmich/live-stamp-facts';
+import { loadSourceRuns } from '@/lib/safety/source-freshness';
+import { fetchSummitForecast, summitHeight, summitLines } from '@/lib/weather/summit-forecast';
 
 export const DEFAULT_WEATHER_PLACE = { name: 'Петропавловск-Камчатский', lat: 53.02, lng: 158.65 } as const;
 export const WEATHER_DAYS_DEFAULT = 3;
@@ -61,27 +66,42 @@ export function settlementByName(name: string): { name: string; lat: number; lng
   }) ?? null;
 }
 
+export interface WeatherPoint {
+  name: string;
+  lat: number;
+  lng: number;
+  /** Высота из профиля места, м; нет — не записана или точка не из каталога. */
+  altitudeM?: number | null;
+  locationType?: string | null;
+}
+
 /**
  * Координаты живой точки по её имени. Ровно тот предикат живости, что у
  * переписей: скрытые и слитые записи не считаются местом.
+ *
+ * Имя ищется тем же правилом, что в справке о месте и у стража
+ * (lib/places/name-match): слова в любом порядке, псевдоним, точное имя первым.
+ * До 02.01 здесь была буквальная подстрока, и «Авачинский вулкан» погоды не
+ * получал — каталог зовёт его «Вулкан Авачинский».
  */
-export async function resolvePlaceCoords(
-  name: string,
-): Promise<{ name: string; lat: number; lng: number } | null> {
+export async function resolvePlaceCoords(name: string): Promise<WeatherPoint | null> {
   // Город — центром города, а не первым местом с этим словом в имени (#2249:
   // «Петропавловск» уходил в «Вид на Петропавловск-Камчатский», 12 км к ЮЗ).
   if (isCityQuery(name)) return { ...DEFAULT_WEATHER_PLACE };
   const settlement = settlementByName(name);
   if (settlement) return { ...settlement };
-  const { rows } = await pool.query<{ name: string; lat: number; lng: number }>(
-    `SELECT name, lat::float AS lat, lng::float AS lng
-       FROM places
-      WHERE ${yoFoldedSql('name')} ILIKE $1
-        AND lat IS NOT NULL AND lng IS NOT NULL
-        AND is_visible = true AND merged_into_id IS NULL
-      ORDER BY (lower(${yoFoldedSql('name')}) = lower($2)) DESC, length(name) ASC
+  const match = placeNameOrAliasSearchSql('p', name, 1);
+  const { rows } = await pool.query<WeatherPoint>(
+    `SELECT p.name, p.lat::float AS lat, p.lng::float AS lng, p.location_type AS "locationType",
+            (SELECT MAX(lsp.altitude_m) FROM location_safety_profile lsp
+              WHERE lsp.agent_route_id = p.ark_id) AS "altitudeM"
+       FROM places p
+      WHERE ${match.clause}
+        AND p.lat IS NOT NULL AND p.lng IS NOT NULL
+        AND p.is_visible = true AND p.merged_into_id IS NULL
+      ORDER BY ${placeRankOrderSql('p', match.params.length + 1)}
       LIMIT 1`,
-    [containsPattern(foldYo(name)), foldYo(name.trim())],
+    [...match.params, exactNameKey(name)],
   );
   return rows[0] ?? null;
 }
@@ -187,7 +207,6 @@ function kamchatkaTime(iso: string): string {
   return new Date(iso).toLocaleString('ru-RU', { timeZone: 'Asia/Kamchatka', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 }
 
-/** Ответ инструмента `get_weather` — текстом для модели. */
 /**
  * Зоны тревог для точки — по той же границе, что у приёма Росгидромета
  * (lib/services/safety/meteoalert): север края — от 55,5° с. ш. Юг у
@@ -241,12 +260,50 @@ export async function officialWarningLines(lat: number, lng?: number): Promise<s
   }
 }
 
-export async function weatherForKuzmich(args: { place?: string; lat?: string; lng?: string; days?: string }): Promise<string> {
+/**
+ * Прогноз от сегодняшнего дня по Камчатке. Запас, взятый до полуночи, начинается
+ * со вчера: вчерашний день не печатается, а недостающий в конце спрашивается
+ * горизонтом на день длиннее. Запас старше (источник молчит) отдаётся как есть:
+ * о нём ответ говорит отдельной отметкой.
+ */
+async function forecastFromToday(lat: number, lng: number, days: number): ReturnType<typeof fetchForecastDays> {
+  const today = kamchatkaDate(new Date());
+  const yesterday = kamchatkaDate(new Date(Date.now() - 86_400_000));
+  const ahead = (f: ForecastResult) => (f.ok ? f.days.filter((d) => d.date >= today).slice(0, days) : []);
+  const first = await fetchForecastDays(lat, lng, days);
+  if (!first.ok || first.days[0]?.date !== yesterday) return first;
+  const longer = await fetchForecastDays(lat, lng, days + 1);
+  const fresh = (f: ForecastResult) => f.ok && !f.staleSince;
+  // Свежий прогноз короче на день лучше старого запаса; старый — только когда впереди больше ничего нет.
+  const better = ahead(longer).length > ahead(first).length && (fresh(longer) || !fresh(first) || ahead(first).length === 0);
+  const best = better ? longer : first;
+  const left = ahead(best);
+  if (best.ok && left.length > 0) return { ...best, days: left };
+  // Впереди пусто: вчерашний день за прогноз не выдаётся.
+  return { ok: false, reason: longer.ok ? 'прогноза на сегодня нет' : longer.reason };
+}
+
+/** По метке на каждый показанный день: какое время назвать одно на всех, решает строка источника. */
+function ugmsStamps(read: UgmsRead): LiveStamp[] {
+  if (read.kind === 'failed') return [weatherStamp({ source: 'Камчатский УГМС', at: null, failed: true })];
+  return read.items.map((i) => weatherStamp({ source: 'Камчатский УГМС', at: i.fetchedAt ?? null }));
+}
+
+export interface WeatherOutcome {
+  text: string;
+  live: LiveStamp[];
+}
+
+/** Ответ инструмента и метки источника. Текст для модели — как раньше. */
+export async function weatherOutcome(
+  args: { place?: string; lat?: string; lng?: string; days?: string },
+  now: number = Date.now(),
+): Promise<WeatherOutcome> {
   const target = weatherTarget(args);
-  if (target.kind === 'invalid') return target.message;
+  if (target.kind === 'invalid') return { text: target.message, live: [] };
   const days = parseDays(args.days);
 
-  let point: { name: string; lat: number; lng: number };
+  let point: WeatherPoint;
   let note = '';
   try {
     if (target.kind === 'point') {
@@ -255,24 +312,33 @@ export async function weatherForKuzmich(args: { place?: string; lat?: string; ln
     } else if (target.kind === 'place') {
       const found = await resolvePlaceCoords(target.query);
       if (!found) {
-        return `Места «${target.query}» нет в справочнике платформы — прогноз именно для него дать не могу. `
-          + 'Можно спросить по координатам (lat, lng). Погоду другого места не выдавай за его погоду.';
+        return {
+          text: `Места «${target.query}» нет в справочнике платформы — прогноз именно для него дать не могу. `
+            + 'Можно спросить по координатам (lat, lng). Погоду другого места не выдавай за его погоду.',
+          live: [],
+        };
       }
       point = found;
     } else {
       point = DEFAULT_WEATHER_PLACE;
       note = ' Место не названо — это Петропавловск-Камчатский, в горах погода другая.';
     }
-    const forecast = await fetchForecastDays(point.lat, point.lng, days);
+    const forecast = await forecastFromToday(point.lat, point.lng, days);
     if (!forecast.ok || forecast.days.length === 0) {
       const why = forecast.ok ? 'пустой прогноз' : forecast.reason;
       console.error('[weather-tool] прогноз не получен:', point.name, why);
-      return `ПОГОДА НЕДОСТУПНА для «${point.name}»: прогноз не пришёл (${why}). Не называй погоду по памяти — скажи, что проверить не смог.`;
+      return {
+        text: `ПОГОДА НЕДОСТУПНА для «${point.name}»: прогноз не пришёл (${why}). Не называй погоду по памяти — скажи, что проверить не смог.`,
+        live: [weatherStamp({ source: 'Open-Meteo', at: null, failed: true })],
+      };
     }
     const head = `Прогноз Open-Meteo для «${point.name}» (${point.lat.toFixed(2)}, ${point.lng.toFixed(2)})`
       + `${elevationNote(forecast.elevationM)}, дней: ${forecast.days.length}.${note}`
       + `${forecast.staleSince ? ` ВНИМАНИЕ: источник сейчас не отвечает — это последний полученный прогноз, от ${kamchatkaTime(forecast.staleSince)} по Камчатке; так и скажи.` : ''}`;
     const warnings = await officialWarningLines(point.lat, point.lng);
+    const top = summitHeight(point, forecast.elevationM);
+    const summitRead = top === null ? null : await fetchSummitForecast(point.lat, point.lng, top, forecast.days.length);
+    const summit = top === null || !summitRead ? [] : summitLines(point.name, top, summitRead);
     // Прогноз синоптиков Камчатского УГМС по району точки — дословно, рядом с
     // моделью (29.10, владелец: «есть же камчатский гидромет»). Это второй
     // источник, и Кузьмич обязан называть, чей прогноз он пересказывает.
@@ -280,14 +346,38 @@ export async function weatherForKuzmich(args: { place?: string; lat?: string; ln
     // (Сахалинская область, своя записка в officialWarningLines) он не
     // подставляется — иначе «южные районы края» выдавались бы за Парамушир.
     const ugmsApplies = insideKrai(point.lat, point.lng) === true && !inKurilNorthBox(point.lat, point.lng);
-    const ugms = ugmsApplies ? ugmsLinesForKuzmich(await loadUgmsForecast(point.lat, point.lng)) : [];
+    const ugmsRead = ugmsApplies ? await loadUgmsForecast(point.lat, point.lng) : null;
+    const ugms = ugmsRead ? ugmsLinesForKuzmich(ugmsRead) : [];
+    const live: LiveStamp[] = [
+      weatherStamp({
+        source: 'Open-Meteo',
+        at: forecast.staleSince ?? forecast.fetchedAt ?? null,
+        saved: Boolean(forecast.staleSince),
+      }),
+    ];
+    // Прогноз вершины хранится отдельно и бывает старше: строка назовёт более раннее время.
+    // Его отказ назван в самом ответе: «проверить не удалось» рядом с прогнозом точки спорило бы с ним.
+    if (summitRead?.ok) live.push(weatherStamp({ source: 'Open-Meteo', at: summitRead.fetchedAt }));
+    if (ugmsRead) live.push(...ugmsStamps(ugmsRead));
+    const warningFailed = warnings.some((l) => l.startsWith('Предупреждения Росгидромета проверить не смог'));
+    const warningShown = warnings.some((l) => l.startsWith('ДЕЙСТВУЮЩИЕ ПРЕДУПРЕЖДЕНИЯ'));
+    if (warningFailed) {
+      live.push({ kind: 'warning', source: 'Росгидромет', verb: 'received', at: null, unavailable: true });
+    } else if (warningShown) {
+      const hydro = feedReadStamps(await loadSourceRuns(), now).find((s) => s.source === 'Росгидромет');
+      if (hydro && !hydro.unavailable) live.push({ ...hydro, kind: 'warning' });
+      else live.push({ kind: 'warning', source: 'Росгидромет', verb: 'received', at: null });
+    }
     // Экзамен 22.10: для Мутновского (−13…−10 °C, снег) Кузьмич назвал «+1…+4, дождь»
     // и «прогноз на 7 дней» при 3 днях в ответе. Правило едет вместе с цифрами.
     const honesty = `Погоду для «${point.name}» называй ТОЛЬКО по строкам выше, с их датами; `
       + `прогноза дальше ${forecast.days.length} дн. нет — так и скажи. Цифры других мест и блоков сюда не подставляй.`;
-    return [head, ...forecast.days.map(forecastLine), ...ugms, honesty, ...warnings].join('\n');
+    return { text: [head, ...forecast.days.map(forecastLine), ...summit, ...ugms, honesty, ...warnings].join('\n'), live };
   } catch (err) {
     logSwallowedFailure('kuzmich', 'прогноз погоды по месту', err);
-    return 'ПОГОДА НЕДОСТУПНА: свериться с прогнозом не удалось — не называй погоду по памяти.';
+    return {
+      text: 'ПОГОДА НЕДОСТУПНА: свериться с прогнозом не удалось — не называй погоду по памяти.',
+      live: [weatherStamp({ source: 'Open-Meteo', at: null, failed: true })],
+    };
   }
 }

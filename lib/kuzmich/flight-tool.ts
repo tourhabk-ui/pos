@@ -170,12 +170,13 @@ export function boardSourceNote(board: PkcBoard): SourceNote | null {
   return board.held ? 'airport_held' : null;
 }
 
-export async function flightBoardForKuzmich(
+export async function flightBoardOutcome(
   args: { flight?: string; scope?: string },
-  opts: { onSourceNote?: (code: SourceNote) => void } = {},
-): Promise<string> {
+  opts: { onSourceNote?: (code: SourceNote) => void; now?: Date } = {},
+): Promise<{ text: string; live: import('@/lib/kuzmich/live-source-line').LiveStamp[] }> {
   const [board, metar] = await Promise.all([loadPkcBoard(), airportMetarInTime()]);
   const note = boardSourceNote(board);
   if (note) opts.onSourceNote?.(note);
-  return flightBoardText(board, args, metar);
+  const { flightLiveStamps } = await import('@/lib/kuzmich/live-stamp-facts');
+  return { text: flightBoardText(board, args, metar), live: flightLiveStamps(board, opts.now) };
 }

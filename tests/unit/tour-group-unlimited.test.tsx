@@ -114,7 +114,8 @@ describe('тур без календаря: запрос мест у опера�
     // места» упёрлась бы в max_participants (assertDaysOpen).
     expect(people.max).toBe('10');
     const hint = document.getElementById(people.getAttribute('aria-describedby') ?? '');
-    expect(hint?.textContent).toContain('одним запросом — до 10 человек');
+    expect(hint?.textContent).toContain('Для большой группы оставьте обычную заявку');
+    expect(hint?.textContent).not.toMatch(/\d+ человек/);
     expect(hint?.textContent).toContain('напишите о группе в пожеланиях');
   });
 

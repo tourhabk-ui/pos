@@ -33,6 +33,7 @@ import { roadAlertNamesRoute, routeRoadKind } from '@/lib/safety/road-route-aler
 import { isInlandRoute, ROUTE_ARK_LOCATION_TYPE } from '@/lib/safety/marine-inland';
 import { extractTrackpoints } from '@/lib/routes/track';
 import { isMarineAlert } from '@/lib/safety/marine-alert';
+import { isMchsEmergency } from '@/lib/safety/mchs-emergency';
 import { logSwallowedFailure } from '@/lib/observability/swallowed';
 import { kraiAvalancheKey } from '@/lib/safety/feed-filter';
 import { isVolcanoObservationStale } from '@/lib/services/safety/kvert-vona';
@@ -135,12 +136,15 @@ interface AlertRow {
   title: string; severity: number | null; alert_type: string | null; zonal: boolean | null;
   /** Глубина очага (NUMERIC приходит строкой); у дорожных ограничений её нет. */
   depth_km?: string | number | null;
+  /** По ним узнаётся лента записи (lib/safety/alert-origin); у дорожных ограничений их нет. */
+  external_id?: string | null;
+  source_url?: string | null;
 }
 interface VolcanoRow { name: string; acc: string; observed_at?: string | null; kfegs_color?: string | null; kfegs_date?: string | null }
 interface ClosureRow { name: string; reason: string | null }
 
 /** Опорные точки маршрута: он сам плюс его путевые точки. */
-interface RouteShape {
+export interface RouteShape {
   /** `kamchatka_routes.id` найденной строки: на нём живут путевые точки. */
   dbId: string;
   /** Название маршрута: по нему дорожное ограничение узнаёт свою дорогу (#3858). */
@@ -181,7 +185,7 @@ export const ROUTE_ROW_BY_ANY_ID_SQL = `
    ORDER BY (id::text = $1) DESC
    LIMIT 1`;
 
-async function loadRouteShape(routeId: string, q: QueryFn): Promise<RouteShape | null> {
+export async function loadRouteShape(routeId: string, q: QueryFn): Promise<RouteShape | null> {
   try {
     const route = await q<RouteRow>(ROUTE_ROW_BY_ANY_ID_SQL, [routeId]);
     const r = route.rows[0];
@@ -334,7 +338,7 @@ async function loadNamedRoadAlerts(routeTitle: string | null, q: QueryFn): Promi
 async function loadAlerts(
   zones: string[], points: Array<{ lat: number; lng: number }>, routeId: string, routeTitle: string | null, q: QueryFn,
   marineInland = false,
-): Promise<Array<{ title: string; severity: number; type: string | null; zonal: boolean }> | null> {
+): Promise<Array<{ title: string; severity: number; type: string | null; zonal: boolean; emergency?: string }> | null> {
   try {
     const lats = points.map((p) => p.lat);
     const lngs = points.map((p) => p.lng);
@@ -369,6 +373,7 @@ async function loadAlerts(
                ) a
        )
        SELECT ea.title, ea.severity::int AS severity, ea.alert_type, ea.depth_km,
+              ea.external_id, ea.source_url,
               -- Пришёл ли алерт к маршруту только по зоне (решение владельца
               -- 03.10, #2195): такой уровня 2 даёт «Осторожно», а не «нет».
               -- Прямой запрет туристам зональным не считается. Признак тот
@@ -377,7 +382,7 @@ async function loadAlerts(
          FROM external_alerts ea
          JOIN ark ON (${ALERT_MATCH_SQL})
         WHERE (ea.expires_at IS NULL OR ea.expires_at > ${UTC_WALL_NOW_SQL})
-        GROUP BY ea.id, ea.title, ea.severity, ea.alert_type, ea.depth_km, ea.created_at
+        GROUP BY ea.id, ea.title, ea.severity, ea.alert_type, ea.depth_km, ea.external_id, ea.source_url, ea.created_at
         ORDER BY severity DESC NULLS LAST, ea.created_at DESC
         LIMIT 50`,
       [zones, lats, lngs, routeId, marineInland ? ROUTE_ARK_LOCATION_TYPE : null],
@@ -402,7 +407,7 @@ async function loadAlerts(
     // Убираем повтор, только если оставшаяся запись того же рода не слабее:
     // важность не меньше, прямой запрет и видимость на карточке сохранены.
     // Несравнимые записи остаются обе (#5109): сомнение — в сторону охвата.
-    type Out = { title: string; severity: number; type: string | null; zonal: boolean };
+    type Out = { title: string; severity: number; type: string | null; zonal: boolean; emergency?: string };
     const covers = (a: AlertRow & { sourceTitle: string }, b: AlertRow & { sourceTitle: string }): boolean =>
       (a.alert_type ?? null) === (b.alert_type ?? null)
       && Number(a.severity) >= Number(b.severity)
@@ -424,11 +429,20 @@ async function loadAlerts(
         // «Не установлено» не равно «зональное»: без ответа сервера алерт
         // судится как свой, то есть строже (§4.0).
         zonal: r.zonal === true,
+        ...(isMchsEmergency(r.title, r.external_id, r.source_url) ? { emergency: r.title } : {}),
       };
       const norm = { ...r, severity: alert.severity, zonal: alert.zonal, sourceTitle: r.title };
-      if (selected.some((k) => k.key === key && covers(k.r, norm))) continue;
+      // Сведённый повтор отдаёт оставшейся записи экстренный заголовок МЧС: то же
+      // лавинное объявление публикуется и с этими словами, и без них.
+      const kept = selected.find((k) => k.key === key && covers(k.r, norm));
+      if (kept) {
+        if (alert.emergency) kept.alert.emergency ??= alert.emergency;
+        continue;
+      }
       for (let i = selected.length - 1; i >= 0; i--) {
-        if (selected[i].key === key && covers(norm, selected[i].r)) selected.splice(i, 1);
+        if (selected[i].key !== key || !covers(norm, selected[i].r)) continue;
+        if (selected[i].alert.emergency) alert.emergency ??= selected[i].alert.emergency;
+        selected.splice(i, 1);
       }
       selected.push({ key, r: norm, alert });
     }

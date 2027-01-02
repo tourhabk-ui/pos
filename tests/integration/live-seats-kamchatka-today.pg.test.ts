@@ -158,8 +158,12 @@ withPg('«Другая дата»: сегодня — по Камчатке, н�
     const { loadOwnTours } = await import('@/lib/guides/own-tours');
     expect((await loadOwnTours(ids.operator)).map((t) => t.open_dates)).toEqual([2]);
 
+    // Роут зовёт настоящий прогноз погоды (таймаут 12 с) — дольше лимита теста
+    // 5 с: на CI без ответа сети тест падал по времени (PR 5128, 02.01). Дата
+    // выезда от погоды не зависит — сеть в тесте закрыта.
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('сеть в тесте закрыта'))));
     const { GET } = await import('@/app/api/public/now/route');
-    const now = await (await GET()).json() as { data?: { nextDeparture: { date: string } }; nextDeparture?: { date: string } };
+    const now = await (await GET().finally(() => vi.unstubAllGlobals())).json() as { data?: { nextDeparture: { date: string } }; nextDeparture?: { date: string } };
     expect(dayOf((now.data ?? now).nextDeparture?.date)).toBe((await offered([0, 3]))[0]);
   });
 

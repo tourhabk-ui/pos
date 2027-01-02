@@ -71,8 +71,8 @@ describe('«Сравнить и заменить»: честные «за» и �
     const facts = optionFacts(option(), heli, PEOPLE);
     const text = facts.map((f) => `${f.tone}:${f.text}`);
     expect(text).toContain('pro:96 000 ₽ на группу — дешевле на 14 000 ₽');
-    expect(text).toContain('pro:На эту дату есть места (свободно 6)');
-    expect(text).toContain('con:Нужен набор от 4 чел., вас 2 — выезд подтверждает оператор');
+    expect(text).toContain('pro:На эту дату есть места');
+    expect(text).toContain('con:Нужен набор группы, вас 2 — выезд подтверждает оператор');
     expect(text.some((t) => t.startsWith('con:Зависит от погоды: вертолёт'))).toBe(true);
     expect(text).toContain('info:Оператор: Вертолёты Камчатки');
   });
@@ -90,7 +90,7 @@ describe('«Сравнить и заменить»: честные «за» и �
     const request = optionFacts(option({ calendar: 'request' }), heli, PEOPLE).map((f) => f.text);
     expect(request).toContain('Календаря выездов нет — дату подтвердит оператор по заявке');
     const noMin = optionFacts(option({ minParticipants: null }), heli, PEOPLE).map((f) => f.text);
-    expect(noMin).toContain('Минимум группы оператор не указал');
+    expect(noMin.some((t) => /минимум группы|нужен набор/i.test(t))).toBe(false);
   });
 
   it('«Поставить»: тур в дне, цена — «ещё не перечитали», строка набора группы; ответ перечитки ставит цену', () => {

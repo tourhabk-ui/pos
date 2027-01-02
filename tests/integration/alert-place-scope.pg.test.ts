@@ -222,6 +222,8 @@ withPg('кого накрывает предупреждение', () => {
     parks?: string[] | null; magnitude?: number;
     /** Охват вулканической тревоги (1301); не задан — по умолчанию колонки, ring. */
     volcanoScope?: 'ring' | 'named';
+    /** Лента записи узнаётся по нему (lib/safety/alert-origin); не задан — случайный, «источник не записан». */
+    externalId?: string;
     /** Глубина очага (1517); не задана — NULL, «неизвестна». */
     depthKm?: number;
     /** Сколько часов назад записано (окно окраски, #3904); не задано — сейчас. */
@@ -248,7 +250,7 @@ withPg('кого накрывает предупреждение', () => {
        RETURNING id::text AS id`,
       [fields.type, fields.title, fields.zones, fields.lat ?? null, fields.lng ?? null,
         fields.volcanoName ?? null, fields.volcanoArk ?? null,
-        `${fields.type}-${Math.random().toString(36).slice(2)}`,
+        fields.externalId ?? `${fields.type}-${Math.random().toString(36).slice(2)}`,
         // Заголовок и описание — РАЗНЫМИ параметрами: title это varchar, а
         // description text, и один $2 на оба даёт тот же 42P08.
         fields.title,
@@ -1413,6 +1415,29 @@ withPg('кого накрывает предупреждение', () => {
       const covered = await coveredBy(alertIds[1]);
       for (const p of [SHIVELUCH, KLYUCHEVSKOY, KL_PARK, BYSTR_PARK]) expect(covered, p.id).not.toContain(p.id);
       expect(covered).toContain(COAST_PARK.id);
+    });
+
+    it('экстренное предупреждение МЧС: маршрут своей зоны несёт его заголовок, чужая зона и чужой источник — нет (02.01.2027)', async () => {
+      const q: QueryFn = (sql, params) => pool.query(sql, params) as never;
+      const MINE = 'Экстренное предупреждение на 2-4 января 2027 г. (комплекс метеорологических явлений, тест)';
+      const OTHER_ZONE = 'Экстренное предупреждение на 7 января 2027 г. (очень сильный снег, тест)';
+      const MEDIA = 'Экстренное предупреждение на 8 января 2027 г. (метель, тест)';
+      const { rows } = await pool.query<{ zone: string }>('SELECT zone FROM kamchatka_routes WHERE id = $1', [R_INLAND]);
+      const own = rows[0].zone;
+      const foreign = ['avachinsky', 'northern', 'western'].find((z) => z !== own)!;
+      const ids = [
+        await insertAlert({ type: 'weather', title: MINE, zones: [own], externalId: 'mchs/ttest1' }),
+        await insertAlert({ type: 'weather', title: OTHER_ZONE, zones: [foreign], externalId: 'mchs/ttest2' }),
+        await insertAlert({ type: 'weather', title: MEDIA, zones: [own], externalId: 'kamtoday/ttest3' }),
+      ];
+      try {
+        const s = await collectRouteSignals(R_INLAND, { query: q, month: 1 });
+        expect(s.alerts!.filter((a) => a.emergency).map((a) => a.emergency)).toEqual([MINE]);
+        expect(s.alerts!.map((a) => a.title)).toContain(MEDIA);
+        expect(s.alerts!.map((a) => a.title)).not.toContain(OTHER_ZONE);
+      } finally {
+        await pool.query('DELETE FROM external_alerts WHERE id::text = ANY($1)', [ids]);
+      }
     });
 
     it('сухопутная тревога по той же зоне парк «Ключевской» по-прежнему получает', async () => {

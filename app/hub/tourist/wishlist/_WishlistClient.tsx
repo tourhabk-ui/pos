@@ -2,14 +2,21 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Protected } from '@/components/auth/Protected';
 import { Heart, Loader2, ExternalLink, Mountain } from 'lucide-react';
 import { useApiFetch } from '@/hooks/use-api-fetch';
+import { flushPendingWishlist } from '@/lib/wishlist/client';
 import { WISHLIST_TYPE_LABELS, wishlistHref, isWishlistType } from '@/lib/wishlist/contract';
 import { photoSrc } from '@/lib/images/variant';
 import { CompareToggle } from '@/components/tours/CompareToggle';
 import { CompareBar } from '@/components/tours/CompareBar';
+import { TripDates } from '@/components/marketplace/TripDates';
+import { useTripTours } from '@/hooks/use-trip-tours';
+import { kamchatkaDate } from '@/lib/analytics/kamchatka-day';
+import { plural } from '@/lib/home/data-freshness';
+import { rememberedTrip, rememberTrip } from '@/lib/tours/trip-memory';
+import { tripLabel, tripParam, type TripWindow } from '@/lib/tours/trip-window';
 
 interface WishlistItem {
   id: string;
@@ -44,20 +51,51 @@ const DIFFICULTY_LABELS: Record<string, string> = {
   hard: 'Сложный',
 };
 
+/** Тур, о датах которого можно спросить: сервер отвечает по номерам, чужой адрес записи — не «выезда нет». */
+const isCheckedTour = (item: WishlistItem): boolean => item.item_type === 'tour' && /^\d+$/.test(item.item_id);
+
 /** Все роли аккаунта: страница /wishlist открыта любой вошедшей роли (09.10). */
 const ANY_ROLE = ['tourist', 'operator', 'guide', 'transfer', 'agent', 'stay', 'gear', 'cars', 'admin'];
 
 export default function WishlistClient({ anyRole = false }: { anyRole?: boolean } = {}) {
-  const { data, loading, error, setData } = useApiFetch<WishlistItem[], WishlistItem[]>(
+  const { data, loading, error, setData, refetch } = useApiFetch<WishlistItem[], WishlistItem[]>(
     '/api/tourist/wishlist',
     (d) => d ?? [],
     { errorMessage: 'Не удалось загрузить избранное' },
   );
 
+  // Отмеченное до входа ждёт на устройстве: первая вошедшая страница его досылает.
+  useEffect(() => {
+    void flushPendingWishlist({ afterLogin: true }).then(({ sent }) => { if (sent > 0) void refetch(); });
+  }, [refetch]);
+
   const [tourDetails, setTourDetails] = useState<Map<string, TourDetail>>(new Map());
   const fetchedIdsRef = useRef<Set<string>>(new Set());
 
-  const items = data ?? [];
+  // Дни поездки (#5034): какой из сохранённых туров идёт в эти дни — тем же
+  // ответом сервера, что у каталога. Чисел мест в нём нет.
+  const [trip, setTrip] = useState<TripWindow | null>(null);
+  useEffect(() => { setTrip(rememberedTrip(kamchatkaDate(new Date()))); }, []);
+  const changeTrip = (next: TripWindow | null) => { rememberTrip(next); setTrip(next); };
+  const hasTours = (data ?? []).some(isCheckedTour);
+  const tripTours = useTripTours(trip && hasTours ? tripParam(trip) : '');
+  const tripDates = tripTours.tours;
+
+  // С датами: сначала туры с выездом, затем «подтвердит оператор», затем без
+  // выезда; места и маршруты — после туров. Внутри части порядок прежний.
+  const items = useMemo(() => {
+    const list = data ?? [];
+    if (!tripDates) return list;
+    const rank = (item: WishlistItem): number => {
+      if (!isCheckedTour(item)) return 3;
+      const date = tripDates[item.item_id];
+      return date === undefined ? 2 : date === null ? 1 : 0;
+    };
+    return [...list].sort((a, b) => rank(a) - rank(b));
+  }, [data, tripDates]);
+  const tourFits = tripDates ? items.filter(isCheckedTour).map((i) => tripDates[i.item_id]) : [];
+  const tripOpen = tourFits.filter((d) => typeof d === 'string').length;
+  const tripAsk = tourFits.filter((d) => d === null).length;
 
   useEffect(() => {
     if (!data) return;
@@ -113,9 +151,57 @@ export default function WishlistClient({ anyRole = false }: { anyRole?: boolean 
   return (
     <Protected roles={anyRole ? ANY_ROLE : ['tourist', 'admin']}>
       <div className="max-w-5xl mx-auto px-4 py-6 lg:py-8">
-        <h1 className="font-playfair text-2xl sm:text-3xl font-bold text-[var(--text-primary)] mb-6">
-          Избранное
-        </h1>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 sm:mb-6">
+          <h1 className="font-playfair text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
+            Избранное
+          </h1>
+          {hasTours && (
+            <TripDates
+              trip={trip}
+              onChange={changeTrip}
+              hint="Проверим, какие из сохранённых туров идут в дни вашей поездки."
+              applyLabel="Проверить"
+            />
+          )}
+        </div>
+
+        {trip && hasTours && (
+          <div role="status" data-testid="wishlist-trip" className="mb-4 text-sm text-[var(--text-primary)] sm:mb-6">
+            <p className="font-semibold">{tripLabel(trip)}</p>
+            {tripTours.loading && <p className="mt-1 text-[var(--text-secondary)]">Проверяем даты…</p>}
+            {tripTours.failed && (
+              <p className="mt-1">
+                Даты туров не проверились.{' '}
+                <button type="button" onClick={tripTours.retry} className="min-h-[44px] underline">Повторить</button>
+              </p>
+            )}
+            {tripDates && (tripOpen + tripAsk > 0 ? (
+              // Короткие отдельные строки вместо одной длинной: что с выездом
+              // и что уточнит оператор, видно сразу.
+              <ul className="mt-2 flex flex-wrap gap-2">
+                {tripOpen > 0 && (
+                  <li className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-2.5 py-1 font-semibold">
+                    {tripOpen} {plural(tripOpen, 'тур', 'тура', 'туров')} с выездом в эти дни
+                  </li>
+                )}
+                {tripAsk > 0 && (
+                  <li className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-2.5 py-1 text-[var(--text-secondary)]">
+                    {tripAsk} {plural(tripAsk, 'тур', 'тура', 'туров')} — дату подтвердит оператор
+                  </li>
+                )}
+              </ul>
+            ) : (
+              // Ссылка отдельной строкой: внутри фразы её высота 44 px
+              // растягивала межстрочный интервал.
+              <div className="mt-1">
+                <p>У сохранённых туров выезда в эти дни нет.</p>
+                <Link href={`/catalog?trip=${tripParam(trip)}`} className="inline-flex min-h-[44px] items-center underline">
+                  Другие туры на эти даты
+                </Link>
+              </div>
+            ))}
+          </div>
+        )}
 
         {loading ? (
           <div className="flex items-center justify-center py-20">
@@ -140,12 +226,14 @@ export default function WishlistClient({ anyRole = false }: { anyRole?: boolean 
             </Link>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-3">
             {items.map((item) => {
               const typeLabel = isWishlistType(item.item_type)
                 ? WISHLIST_TYPE_LABELS[item.item_type]
                 : item.item_type;
-              const href = wishlistHref(item.item_type, item.item_id);
+              // undefined — в эти дни не идёт, null — дату подтвердит оператор.
+              const tripDate = tripDates && isCheckedTour(item) ? tripDates[item.item_id] : undefined;
+              const href = wishlistHref(item.item_type, item.item_id) + (tripDate ? `?date=${tripDate}` : '');
               const detail = item.item_type === 'tour'
                 ? tourDetails.get(item.item_id)
                 : undefined;
@@ -158,15 +246,18 @@ export default function WishlistClient({ anyRole = false }: { anyRole?: boolean 
                   key={item.id}
                   className="bg-[var(--bg-card)] border border-[var(--border)] rounded-lg overflow-hidden flex flex-col"
                 >
+                  {/* На телефоне фото слева, текст справа: карточка ниже, на экран
+                      помещается больше сохранённого. С планшета — как раньше, фото сверху. */}
+                  <div className="flex flex-1 sm:flex-col">
                   {/* Cover image / placeholder */}
-                  <div className="relative h-40 flex flex-col items-center justify-center gap-2 bg-[var(--bg-primary)]">
+                  <div className="relative flex w-28 shrink-0 flex-col items-center justify-center gap-2 bg-[var(--bg-primary)] sm:h-40 sm:w-full">
                     {coverImage ? (
                       <Image
                         src={photoSrc(coverImage, 640)}
                         alt={displayName}
                         fill
                         className="object-cover"
-                        sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+                        sizes="(max-width: 640px) 112px, (max-width: 1024px) 50vw, 33vw"
                       />
                     ) : (
                       <Mountain className="w-10 h-10 text-[var(--text-muted)]" />
@@ -176,7 +267,7 @@ export default function WishlistClient({ anyRole = false }: { anyRole?: boolean 
                     </span>
                   </div>
 
-                  <div className="p-4 space-y-3 flex flex-col flex-1">
+                  <div className="flex min-w-0 flex-1 flex-col space-y-1.5 p-3 sm:space-y-3 sm:p-4">
                     <h3
                       className="font-semibold text-base text-[var(--text-primary)] line-clamp-2"
                       title={displayName}
@@ -199,34 +290,48 @@ export default function WishlistClient({ anyRole = false }: { anyRole?: boolean 
                       </div>
                     )}
 
+                    {tripDates && isCheckedTour(item) && (
+                      <p
+                        data-testid="wishlist-tour-trip"
+                        className={`text-sm ${tripDate ? 'font-semibold text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'}`}
+                      >
+                        {tripDate
+                          ? `Выезд ${tripLabel({ from: tripDate, to: tripDate })} — в дни вашей поездки`
+                          : tripDate === null ? 'Дату в эти дни подтвердит оператор' : 'На эти даты выезда не нашли'}
+                      </p>
+                    )}
+
                     <p className="text-xs text-[var(--text-muted)]">
                       Добавлено: {new Date(item.created_at).toLocaleDateString('ru-RU')}
                     </p>
 
+                  </div>
+                  </div>
+
+                  {/* Телефон: «Открыть» и удаление в строке под фото и текстом, «Сравнение» —
+                      строкой ниже во всю ширину, чтобы подпись не ломалась. С планшета — столбиком, как раньше. */}
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 px-3 pb-3 sm:flex sm:flex-col sm:px-4 sm:pb-4">
                     {item.item_type === 'tour' && detail && /^\d+$/.test(item.item_id) && (
-                      <CompareToggle tourId={Number(item.item_id)} hint={false} className="mt-auto" />
+                      <CompareToggle tourId={Number(item.item_id)} hint={false} className="order-last col-span-2 min-w-0 sm:order-none" />
                     )}
+                    <Link
+                      href={href}
+                      className="ds-btn ds-btn-primary min-h-[44px] flex-1 px-3 flex items-center justify-center gap-1"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                      Открыть
+                    </Link>
 
-                    <div className="flex gap-2 mt-auto">
-                      <Link
-                        href={href}
-                        className="ds-btn ds-btn-primary flex-1 min-h-[44px] px-4 flex items-center justify-center gap-1"
-                      >
-                        <ExternalLink className="w-4 h-4" />
-                        Открыть
-                      </Link>
-
-                      <button
-                        onClick={() => handleRemove(item.id)}
-                        className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg border border-[var(--border)] hover:bg-[var(--bg-hover)] transition-colors"
-                        aria-label="Удалить из избранного"
-                      >
-                        <Heart
-                          className="w-5 h-5 text-[var(--danger)]"
-                          fill="currentColor"
-                        />
-                      </button>
-                    </div>
+                    <button
+                      onClick={() => handleRemove(item.id)}
+                      className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg border border-[var(--border)] hover:bg-[var(--bg-hover)] transition-colors"
+                      aria-label="Удалить из избранного"
+                    >
+                      <Heart
+                        className="w-5 h-5 text-[var(--danger)]"
+                        fill="currentColor"
+                      />
+                    </button>
                   </div>
                 </div>
               );

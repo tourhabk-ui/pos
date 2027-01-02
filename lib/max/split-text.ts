@@ -13,6 +13,7 @@
  */
 import { splitTelegramHtmlReport, TELEGRAM_MAX_PARTS } from '@/lib/notifications/telegram-html';
 import { MAX_MESSAGE_CHARS } from '@/lib/operators/chat-dates/texts';
+import { splitKeepingLiveFooter } from '@/lib/kuzmich/live-source-line';
 
 export const MAX_TEXT_LIMIT = MAX_MESSAGE_CHARS;
 
@@ -26,7 +27,13 @@ export function splitMaxText(text: string, limit: number = MAX_TEXT_LIMIT): MaxS
   if (text.length <= limit) return { parts: [text], droppedChars: 0 };
   // Как MAX считает предел — видимым текстом или сырым HTML, — не проверено,
   // поэтому целое меряется сырой длиной, а не видимой, как у Bot API.
-  const { parts, droppedChars } = splitTelegramHtmlReport(text, limit, TELEGRAM_MAX_PARTS, rawLength);
+  // Строка источника не теряется на разрезе (#5032).
+  const { parts, droppedChars } = splitKeepingLiveFooter(text, limit, (body) => {
+    const split = splitTelegramHtmlReport(body, limit, TELEGRAM_MAX_PARTS, rawLength);
+    return split.parts.length > 0
+      ? split
+      : { parts: [body.slice(0, limit)], droppedChars: Math.max(0, body.length - limit) };
+  });
   return parts.length > 0 ? { parts, droppedChars } : { parts: [text.slice(0, limit)], droppedChars: Math.max(0, text.length - limit) };
 }
 

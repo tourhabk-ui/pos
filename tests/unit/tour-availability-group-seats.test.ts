@@ -21,7 +21,7 @@ const honest = vi.fn();
 vi.mock('@/lib/tours/honest-price', () => ({ honestTourPrice: (...a: unknown[]) => honest(...a) }));
 
 import { pool } from '@/lib/db-pool';
-import { getTourAvailabilityForKuzmich } from '@/lib/kuzmich/tour-availability-tool';
+import { getTourAvailabilityForKuzmich, type AvailabilityCheck } from '@/lib/kuzmich/tour-availability-tool';
 import { parseAvailabilityText } from '@/lib/quality/channel-parity';
 import { HOW_CONFIRMED_SQL } from '@/lib/bookings/how-confirmed';
 
@@ -105,6 +105,33 @@ describe('get_tour_availability: группа больше свободных м
     const failed = await getTourAvailabilityForKuzmich({ tour: '37', date_from: '2027-01-15', days: '1', people: '4' });
     expect(failed).toMatch(/проверить не смог — не говори, что её нет/);
     expect(failed).toContain('на 4 чел. мест не хватит');
+  });
+
+  const checkTourAvailability = async (args: Parameters<typeof getTourAvailabilityForKuzmich>[0]) => {
+    const seen: AvailabilityCheck = { outcome: 'none' };
+    return { text: await getTourAvailabilityForKuzmich(args, seen), outcome: seen.outcome };
+  };
+  it('исход проверки называет инструмент, а не слова ответа (#5032)', async () => {
+    const ask = { tour: '37', date_from: '2027-01-15', days: '1', people: '4' };
+    calendarTour();
+    availability.mockResolvedValueOnce([{ date: '2027-01-15', remaining: 4 }]);
+    honest.mockResolvedValueOnce({ total: 72000 });
+    expect((await checkTourAvailability(ask)).outcome).toBe('checked');
+
+    calendarTour();
+    availability.mockRejectedValueOnce(Object.assign(new Error('x'), { code: '57014' }));
+    const broken = await checkTourAvailability(ask);
+    expect(broken.text).toContain('этим запросом не получены');
+    expect(broken.outcome).toBe('failed');
+
+    calendarTour();
+    availability.mockResolvedValueOnce([{ date: '2027-01-15', remaining: 2 }]).mockRejectedValueOnce(Object.assign(new Error('x'), { code: '57014' }));
+    const beyond = await checkTourAvailability(ask);
+    // Дата, о которой спросили, прочитана; не вышло заглянуть дальше — это говорит сам ответ.
+    expect(beyond.text).toContain('после этого окна проверить не смог');
+    expect(beyond.outcome).toBe('checked');
+
+    expect((await checkTourAvailability({ tour: ' ' })).outcome).toBe('none');
   });
 
   it('группа помещается везде — ответ прежний, без строки о нехватке и без лишнего поиска', async () => {

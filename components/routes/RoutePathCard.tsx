@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import Link from 'next/link';
 import { photoSrc as variantPhotoSrc } from '@/lib/images/variant';
 import { catalogHref } from '@/lib/routes/url-slug';
-import { useWishlist, wishlistLabel, WISHLIST_LOCAL_ONLY_HINT } from '@/hooks/use-wishlist';
+import { useWishlist, wishlistLabel } from '@/hooks/use-wishlist';
 import { Heart, Clock, Ruler, TrendingUp } from 'lucide-react';
 import type { RouteItem } from './RouteCard';
 import { formatPhotoPricePill } from '@/lib/places/place-tours-line';
@@ -131,7 +131,7 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
       type="button"
       onClick={fav.toggle}
       aria-label={wishlistLabel(fav)}
-      title={fav.localOnly ? WISHLIST_LOCAL_ONLY_HINT : undefined}
+      title={fav.localHint ?? undefined}
       className="flex h-11 w-11 flex-none items-center justify-center rounded-full border border-[var(--border)] transition-all duration-200"
       style={{ background: fav.on ? 'var(--accent)' : 'var(--bg-card)', opacity: fav.busy ? 0.5 : 1 }}
     >
@@ -171,7 +171,7 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
             type="button"
             onClick={fav.toggle}
             aria-label={wishlistLabel(fav)}
-            title={fav.localOnly ? WISHLIST_LOCAL_ONLY_HINT : undefined}
+            title={fav.localHint ?? undefined}
             className="w-11 h-11 shrink-0 rounded-full flex items-center justify-center transition-all duration-200"
             style={{ opacity: fav.busy ? 0.5 : 1 }}
           >
@@ -267,7 +267,7 @@ export default function RoutePathCard({ route, eager = false, compactNoPhoto = f
           type="button"
           onClick={fav.toggle}
           aria-label={wishlistLabel(fav)}
-            title={fav.localOnly ? WISHLIST_LOCAL_ONLY_HINT : undefined}
+            title={fav.localHint ?? undefined}
           className="absolute top-2 right-2 w-11 h-11 rounded-full flex items-center justify-center transition-all duration-200 border border-[var(--border)]"
           style={{ background: fav.on ? 'var(--accent)' : 'var(--bg-card)', opacity: fav.busy ? 0.5 : 1 }}
         >

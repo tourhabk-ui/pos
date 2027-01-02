@@ -3,7 +3,7 @@
 import { useMemo } from 'react';
 import Link from 'next/link';
 import { catalogHref } from '@/lib/routes/url-slug';
-import { useWishlist, wishlistLabel, WISHLIST_LOCAL_ONLY_HINT } from '@/hooks/use-wishlist';
+import { useWishlist, wishlistLabel } from '@/hooks/use-wishlist';
 import {
   Heart, MapPin, Flame, Wind, Thermometer, Droplets,
   Mountain, Waves, Anchor, TreePine, Landmark, Eye, Home, Navigation,
@@ -119,7 +119,7 @@ export default function PlaceCard({ route, eager = false }: { route: RouteItem; 
           type="button"
           onClick={fav.toggle}
           aria-label={wishlistLabel(fav)}
-          title={fav.localOnly ? WISHLIST_LOCAL_ONLY_HINT : undefined}
+          title={fav.localHint ?? undefined}
           className="absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-full border border-white/15 backdrop-blur-md transition-all duration-200"
           style={{ background: fav.on ? 'var(--accent)' : 'rgba(0,0,0,0.4)', opacity: fav.busy ? 0.6 : 1 }}
         >

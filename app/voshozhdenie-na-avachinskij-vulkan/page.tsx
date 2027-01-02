@@ -10,6 +10,7 @@
  */
 import { LandingPage, landingPageMetadata } from '@/components/landings/LandingPage';
 import { AvachinskyLiveStatus, AvachinskyParamsGrid } from '@/components/landings/AvachinskyHeroBlocks';
+import { AvachinskyDryRiverLink } from '@/components/landings/AvachinskyDryRiverLink';
 import { loadAvachinskyStatus } from '@/lib/landings/avachinsky-status';
 import { landingBySlug } from '@/lib/landings/landings';
 import { loadToursFor } from '@/lib/landings/tours';
@@ -35,7 +36,12 @@ export default async function Page() {
   return (
     <LandingPage
       slug={SLUG}
-      beforeLead={<AvachinskyLiveStatus status={status} />}
+      beforeLead={(
+        <>
+          <AvachinskyLiveStatus status={status} />
+          <AvachinskyDryRiverLink />
+        </>
+      )}
       afterLead={<AvachinskyParamsGrid tourPriceLabel={summitPrice} />}
       liveModifiedAt={status.dateModified}
       liveData={status.liveData}

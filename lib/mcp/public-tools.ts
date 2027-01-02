@@ -19,6 +19,7 @@ import { NOTIFY_URL_PROPERTY, NOTIFY_TOOL_PHRASE } from '@/lib/mcp/request-notif
 import { IDEMPOTENCY_MIN_CHARS, IDEMPOTENCY_MAX_CHARS } from '@/lib/mcp/idempotency';
 import { WRITE_OUTPUT_SCHEMA, WRITE_NO_TOUR_OUTPUT_SCHEMA } from '@/lib/mcp/test-run';
 import { GUARDIAN_OUTPUT_SCHEMA } from '@/lib/mcp/place-status-schema';
+import { MCP_SKILLS_ENABLED } from '@/lib/mcp/skills/registry';
 import { TOOL_APP_URIS } from '@/lib/mcp/apps/tours-app';
 import { TOURS_OUTPUT_SCHEMA } from '@/lib/mcp/tours-structured';
 import { compactOutputSchema } from '@/lib/mcp/compact-output-schema';
@@ -898,9 +899,19 @@ function withCompactOutput(tool: PublicMcpTool): PublicMcpTool {
 }
 
 /** Инструмент с карточкой MCP Apps объявляет её ресурс; остальные — как были. */
+/**
+ * Карточка объявляется, только когда её ресурс читается: ui:// отдаёт тот же
+ * resources/*, что навыки, и с выключенными навыками resources/read ответил
+ * бы -32601 на объявленный адрес (ревью Bugbot после #5115).
+ */
+export function appMetaFor(name: string, resourcesOn: boolean = MCP_SKILLS_ENABLED): { ui: { resourceUri: string } } | null {
+  const uri = TOOL_APP_URIS[name];
+  return uri && resourcesOn ? { ui: { resourceUri: uri } } : null;
+}
+
 function withAppMeta(tool: PublicMcpTool): PublicMcpTool {
-  const uri = TOOL_APP_URIS[tool.name];
-  return uri ? { ...tool, _meta: { ui: { resourceUri: uri } } } : tool;
+  const meta = appMetaFor(tool.name);
+  return meta ? { ...tool, _meta: meta } : tool;
 }
 
 export const PUBLIC_MCP_TOOLS: PublicMcpTool[] = SOURCE_TOOLS.map(withAnnotations).map(withCompactOutput).map(withAppMeta);
