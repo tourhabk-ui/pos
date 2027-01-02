@@ -95,7 +95,7 @@ describe('/map ставит запасную карту', () => {
     render(<MapPageClient mapPackBaseUrl={PACKS} />);
     await waitFor(() => expect(screen.getByTestId('mobile-list-pill').textContent).toContain('1'));
     fireEvent.click(screen.getByTestId('mobile-list-pill'));
-    fireEvent.click(screen.getAllByRole('button', { name: /Вулкан Авачинский/ })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: /^Вулкан Авачинский/ })[0]);
   };
 
   it('место из списка: запасная карта едет к нему и в сети (#4935)', async () => {
