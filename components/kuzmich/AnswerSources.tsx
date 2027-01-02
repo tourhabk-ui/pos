@@ -20,7 +20,7 @@ export default function AnswerSources({
   if (!line && links.length === 0) return null;
   return (
     <div data-answer="sources" className={`${compact ? 'text-[11px]' : 'text-xs'} max-w-full break-words text-[var(--text-muted)]`}>
-      {line ? <p className="break-words">{line}</p> : <span className="font-medium text-[var(--text-secondary)]">Источники: </span>}
+      {line ? <p className="whitespace-pre-line break-words">{line}</p> : <span className="font-medium text-[var(--text-secondary)]">Источники: </span>}
       {links.length > 0 && (
         <p className={line ? 'mt-1 break-words' : 'inline'}>
           {links.map((s, i) => (
