@@ -28,6 +28,7 @@ import { UTC_WALL_NOW_SQL } from '@/lib/db/timestamp-iso';
 import { decodeAlertText, decodeAlertTextOpt } from '@/lib/safety/alert-text';
 import { KURIL_NORTH_NOTE, inKurilNorthBox } from '@/lib/safety/kuril-north';
 import { loadUgmsForecast, ugmsLinesForKuzmich } from '@/lib/weather/ugms-forecast';
+import { fetchSummitForecast, summitHeight, summitLines } from '@/lib/weather/summit-forecast';
 
 export const DEFAULT_WEATHER_PLACE = { name: 'Петропавловск-Камчатский', lat: 53.02, lng: 158.65 } as const;
 export const WEATHER_DAYS_DEFAULT = 3;
@@ -61,20 +62,29 @@ export function settlementByName(name: string): { name: string; lat: number; lng
   }) ?? null;
 }
 
+export interface WeatherPoint {
+  name: string;
+  lat: number;
+  lng: number;
+  /** Высота из профиля места, м; нет — не записана или точка не из каталога. */
+  altitudeM?: number | null;
+  locationType?: string | null;
+}
+
 /**
  * Координаты живой точки по её имени. Ровно тот предикат живости, что у
  * переписей: скрытые и слитые записи не считаются местом.
  */
-export async function resolvePlaceCoords(
-  name: string,
-): Promise<{ name: string; lat: number; lng: number } | null> {
+export async function resolvePlaceCoords(name: string): Promise<WeatherPoint | null> {
   // Город — центром города, а не первым местом с этим словом в имени (#2249:
   // «Петропавловск» уходил в «Вид на Петропавловск-Камчатский», 12 км к ЮЗ).
   if (isCityQuery(name)) return { ...DEFAULT_WEATHER_PLACE };
   const settlement = settlementByName(name);
   if (settlement) return { ...settlement };
-  const { rows } = await pool.query<{ name: string; lat: number; lng: number }>(
-    `SELECT name, lat::float AS lat, lng::float AS lng
+  const { rows } = await pool.query<WeatherPoint>(
+    `SELECT name, lat::float AS lat, lng::float AS lng, location_type AS "locationType",
+            (SELECT MAX(lsp.altitude_m) FROM location_safety_profile lsp
+              WHERE lsp.agent_route_id = places.ark_id) AS "altitudeM"
        FROM places
       WHERE ${yoFoldedSql('name')} ILIKE $1
         AND lat IS NOT NULL AND lng IS NOT NULL
@@ -246,7 +256,7 @@ export async function weatherForKuzmich(args: { place?: string; lat?: string; ln
   if (target.kind === 'invalid') return target.message;
   const days = parseDays(args.days);
 
-  let point: { name: string; lat: number; lng: number };
+  let point: WeatherPoint;
   let note = '';
   try {
     if (target.kind === 'point') {
@@ -273,6 +283,8 @@ export async function weatherForKuzmich(args: { place?: string; lat?: string; ln
       + `${elevationNote(forecast.elevationM)}, дней: ${forecast.days.length}.${note}`
       + `${forecast.staleSince ? ` ВНИМАНИЕ: источник сейчас не отвечает — это последний полученный прогноз, от ${kamchatkaTime(forecast.staleSince)} по Камчатке; так и скажи.` : ''}`;
     const warnings = await officialWarningLines(point.lat, point.lng);
+    const top = summitHeight(point, forecast.elevationM);
+    const summit = top === null ? [] : summitLines(point.name, top, await fetchSummitForecast(point.lat, point.lng, top, forecast.days.length));
     // Прогноз синоптиков Камчатского УГМС по району точки — дословно, рядом с
     // моделью (29.10, владелец: «есть же камчатский гидромет»). Это второй
     // источник, и Кузьмич обязан называть, чей прогноз он пересказывает.
@@ -285,7 +297,7 @@ export async function weatherForKuzmich(args: { place?: string; lat?: string; ln
     // и «прогноз на 7 дней» при 3 днях в ответе. Правило едет вместе с цифрами.
     const honesty = `Погоду для «${point.name}» называй ТОЛЬКО по строкам выше, с их датами; `
       + `прогноза дальше ${forecast.days.length} дн. нет — так и скажи. Цифры других мест и блоков сюда не подставляй.`;
-    return [head, ...forecast.days.map(forecastLine), ...ugms, honesty, ...warnings].join('\n');
+    return [head, ...forecast.days.map(forecastLine), ...summit, ...ugms, honesty, ...warnings].join('\n');
   } catch (err) {
     logSwallowedFailure('kuzmich', 'прогноз погоды по месту', err);
     return 'ПОГОДА НЕДОСТУПНА: свериться с прогнозом не удалось — не называй погоду по памяти.';

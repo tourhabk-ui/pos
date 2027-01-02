@@ -1,0 +1,104 @@
+// @vitest-environment node
+/**
+ * Погода у вершины (#5114): отдельный запрос на высоту из профиля места.
+ *
+ * Держится: температура просится для высоты горы; отказ второго запроса не
+ * трогает прогноз точки и назван словами; ветер не выдаётся за пересчитанный;
+ * где второй запрос ничего не добавит, его нет.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+vi.mock('@/lib/db-pool', () => ({ pool: { query: vi.fn() } }));
+vi.mock('@/lib/weather/ugms-forecast', () => ({ loadUgmsForecast: vi.fn(async () => null), ugmsLinesForKuzmich: () => [] }));
+
+const { pool } = await import('@/lib/db-pool');
+const { weatherForKuzmich } = await import('@/lib/kuzmich/weather-tool');
+const { beaufortWords, parseSummitDays, summitHeight, summitLines } = await import('@/lib/weather/summit-forecast');
+const { kamchatkaDate } = await import('@/lib/analytics/kamchatka-day');
+const q = pool.query as unknown as ReturnType<typeof vi.fn>;
+
+const TODAY = kamchatkaDate(new Date());
+const DM = `${TODAY.slice(8)}.${TODAY.slice(5, 7)}`;
+const hourly = (day = TODAY) => ({
+  time: Array.from({ length: 24 }, (_, h) => `${day}T${String(h).padStart(2, '0')}:00`),
+  // Ночью крайние значения — в день они не входят.
+  temperature_2m: Array.from({ length: 24 }, (_, h) => (h < 6 ? -40 : -12 + (h === 14 ? 4 : 0))),
+  wind_gusts_10m: Array.from({ length: 24 }, (_, h) => (h < 6 ? 150 : h === 10 ? 66 : 30)),
+  visibility: Array.from({ length: 24 }, (_, h) => (h === 9 ? 180 : 20000)),
+  freezing_level_height: Array.from({ length: 24 }, () => 610),
+});
+const point = (elevation: number) => JSON.stringify({
+  elevation,
+  daily: { time: [TODAY], temperature_2m_max: [-1], temperature_2m_min: [-5], precipitation_sum: [0], wind_speed_10m_max: [20], weather_code: [3] },
+});
+
+let n = 0;
+/** Ответы точки и вершины; у каждого теста своя точка — кэш прогноза общий на процесс. */
+function serve(place: object, pointElevation: number, summit: () => Response) {
+  n += 1;
+  q.mockImplementation(async (sql: string) => (/FROM places/.test(sql)
+    ? { rows: [{ name: 'Вулкан Авачинский', lat: 53 + n / 10, lng: 158.8, ...place }] } : { rows: [] }));
+  const fetchMock = vi.fn(async (url: string) => (String(url).includes('&elevation=') ? summit() : new Response(point(pointElevation))));
+  vi.stubGlobal('fetch', fetchMock);
+  return () => fetchMock.mock.calls.map(([u]) => String(u));
+}
+const VOLCANO = { altitudeM: 2741, locationType: 'volcano' };
+const ok = () => new Response(JSON.stringify({ hourly: hourly() }));
+
+beforeEach(() => { vi.spyOn(console, 'error').mockImplementation(() => {}); });
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); q.mockReset(); });
+
+describe('get_weather у горы', () => {
+  it('просит прогноз для высоты горы отдельным запросом; ночные крайности в день не входят', async () => {
+    const urls = serve(VOLCANO, 940, ok);
+    const out = await weatherForKuzmich({ place: 'Авачинский', days: '1' });
+    expect(urls()).toHaveLength(2);
+    expect(urls()[0]).not.toContain('elevation=');
+    expect(urls()[1]).toMatch(/&elevation=2741&hourly=.*freezing_level_height/);
+    expect(out).toContain('высота точки ~940 м');
+    expect(out).toContain('У ВЕРШИНЫ («Вулкан Авачинский», 2741 м)');
+    expect(out).toContain(`- ${DM}: днём -12…-8°C, порывы до 18 м/с (ветер такой силы — 8 баллов по шкале Бофорта, идти против него очень трудно), 0°C на высоте ~600 м, выше мороз, видимость падает до 180 м — туман`);
+    expect(out).toMatch(/ветер — нет: на гребне и у вершины он обычно сильнее/);
+    expect(out).toMatch(/не разрешение и не запрет/);
+  });
+
+  it('вершина не ответила — прогноз точки цел, а о вершине сказано «не получен»', async () => {
+    serve(VOLCANO, 940, () => new Response('{}', { status: 503 }));
+    const out = await weatherForKuzmich({ place: 'Авачинский', days: '1' });
+    expect(out).toContain(`${DM}: -5…-1°C`);
+    expect(out).toMatch(/У ВЕРШИНЫ .*не получен/);
+    expect(out).not.toMatch(/Бофорта|мороз/);
+  });
+
+  it('второго запроса нет: точка уже на вершине, высота не записана, место не гора, гора низкая', async () => {
+    for (const [place, elevation] of [
+      [VOLCANO, 2700], [{ ...VOLCANO, altitudeM: null }, 940], [{ altitudeM: 1500, locationType: 'lake' }, 940], [{ ...VOLCANO, altitudeM: 400 }, 20],
+    ] as const) {
+      const urls = serve(place, elevation, ok);
+      const out = await weatherForKuzmich({ place: 'Авачинский', days: '1' });
+      expect(urls(), JSON.stringify(place)).toHaveLength(1);
+      expect(out).not.toContain('У ВЕРШИНЫ');
+    }
+  });
+});
+
+describe('разбор и слова', () => {
+  it('пропуск — «нет данных», а не ноль; прошедший день из кэша не печатается', () => {
+    const days = parseSummitDays({ time: [`${TODAY}T12:00`], temperature_2m: [null], wind_gusts_10m: ['x'] });
+    expect(days).toEqual([{ date: TODAY, tempMin: null, tempMax: null, gustKmh: null, visibilityM: null, freezingMinM: null, freezingMaxM: null }]);
+    const text = summitLines('Гора', 2000, { ok: true, days }).join('\n');
+    expect(text).toContain('температура — нет данных, порывы — нет данных');
+    expect(text).not.toMatch(/0°C|туман|мороз/);
+    expect(summitLines('Гора', 2000, { ok: true, days: parseSummitDays(hourly('2020-01-01')) }).join()).toMatch(/не получен/);
+    expect(parseSummitDays(undefined)).toEqual([]);
+  });
+
+  it('шкала Бофорта — по стандартным границам', () => {
+    expect([13.8, 13.9, 17.2, 20.8].map((ms) => beaufortWords(ms * 3.6 + 0.001)?.match(/(\d) балл/)?.[1] ?? null)).toEqual([null, '7', '8', '9']);
+    expect(beaufortWords(null)).toBeNull();
+  });
+
+  it('высота точки не пришла — у горы всё равно спрашивается вершина', () => {
+    expect(summitHeight(VOLCANO, null)).toBe(2741);
+  });
+});
