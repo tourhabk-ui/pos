@@ -857,7 +857,14 @@ export function isVolcanoApproachBan(event: Pick<SeismicEvent, 'alert_type' | 'v
 
 export { APPROACH_TITLE_RE };
 
-export async function saveEvent(event: SeismicEvent): Promise<'inserted' | 'skipped'> {
+export async function saveEvent(incoming: SeismicEvent): Promise<'inserted' | 'skipped'> {
+  // Заголовок записывается в том виде, в каком его оставит чистка ленты
+  // (`fragmentTitleReplacement`, #4942), каким бы путём событие ни пришло: пост
+  // со своим заголовком, дорожное сообщение канала. Иначе чистка поправила бы
+  // строку после записи, а повтор того же текста новым постом не сошёлся бы с
+  // ней по заголовку и лёг бы второй строкой.
+  const tidyTitle = tidyAlertTitle(incoming.title);
+  const event: SeismicEvent = tidyTitle === incoming.title ? incoming : { ...incoming, title: tidyTitle };
   const payloadHash = hashPayload({
     alert_type: event.alert_type,
     title: event.title,
@@ -949,7 +956,7 @@ export async function saveEvent(event: SeismicEvent): Promise<'inserted' | 'skip
     // Условие «ещё жива и не снята» — и на самой строке, а не только в `prev`:
     // при параллельном прогоне (GET и POST) снятая между снимком и записью
     // строка перепроверяется по новой версии и не воскресает.
-    const dup = await query(
+    const dedupBy = (title: string) => query(
       `UPDATE external_alerts
        SET expires_at = GREATEST(external_alerts.expires_at, $4),
            severity = GREATEST(external_alerts.severity, $5),
@@ -1011,12 +1018,19 @@ export async function saveEvent(event: SeismicEvent): Promise<'inserted' | 'skip
                  (external_alerts.volcano_scope IS DISTINCT FROM prev.volcano_scope) AS rescoped,
                  prev.affected_zones AS prev_zones,
                  prev.affected_parks AS prev_parks`,
-      [event.alert_type, event.title, event.description, expiresAt, event.severity, event.affected_zones, [...KRAI_FAR_ZONES],
+      [event.alert_type, title, event.description, expiresAt, event.severity, event.affected_zones, [...KRAI_FAR_ZONES],
         event.published_at_inferred ? null : event.published_at,
         event.affected_parks && event.affected_parks.length > 0 ? event.affected_parks : null,
         isVolcanoApproachBan(event),
         event.volcano_scope ?? null]
     );
+    let dup = await dedupBy(event.title);
+    // Живая запись, принятая до #4942, лежит с заголовком как пришёл, пока её
+    // не поправит чистка ленты, а чистка идёт в прогоне после приёма (ревью
+    // Bugbot 02.01). Повтор того же текста новым постом сверяется и с ним:
+    // иначе он лёг бы рядом, и после чистки в ленте стояли бы две одинаковые
+    // строки. Запрос тот же, меняется только заголовок для сверки.
+    if ((dup.rowCount ?? 0) === 0 && event.title !== incoming.title) dup = await dedupBy(incoming.title);
     if ((dup.rowCount ?? 0) > 0) {
       // Запись только если срок ДЕЙСТВИТЕЛЬНО сдвинулся. Лента отдаёт один и
       // тот же пост каждые пять минут, и `GREATEST` в 287 случаях из 288
@@ -1916,13 +1930,71 @@ export function titleFromText(text: string): string {
   const clean = noGreeting.length >= 10 && !isWellWishPost(noGreeting) ? noGreeting : raw;
   const sentence = (sentencesOf(clean)[0] ?? clean).replace(/[.!?]+$/u, '').trim();
   const first = headingLine(body) ?? (sentence.length >= 10 ? sentence : clean);
-  if (first.length <= ALERT_TITLE_MAX) return first;
+  // Сначала обрезка, потом чистка (#4942, ревью Bugbot 02.01) — в том же
+  // порядке, в каком чистка ленты правит уже записанный заголовок: он лежит
+  // обрезанным. Наоборот длинная фраза с вводным словом дала бы на приёме
+  // заголовок на слово длиннее, чем у записи, и повтор лёг бы второй строкой.
+  if (first.length <= ALERT_TITLE_MAX) return tidyAlertTitle(first);
   // Место под многоточие; последнее слово, не влезшее целиком, и висящая
   // пунктуация перед ним уходят.
   const room = first.slice(0, ALERT_TITLE_MAX - 1);
   const space = room.lastIndexOf(' ');
   const head = (space > ALERT_TITLE_MAX / 2 ? room.slice(0, space) : room).replace(/[\s,;:—–-]+$/u, '');
-  return `${head}…`;
+  return tidyAlertTitle(`${head}…`);
+}
+
+/**
+ * Вводное слово продолжения в начале заголовка. Уже, чем
+ * `CONTINUATION_START_RE`: ошибиться можно только в сторону «оставить».
+ *   - «так», «кроме того», «помимо этого» — только с запятой: «Так
+ *     называемый…», «Кроме того случая…», «Помимо этого маршрута закрыт…» —
+ *     не вводные. «Кроме того, что …» — придаточное, его не трогаем.
+ *   - «при этом» запятой не отделяется, а перед существительным это предлог с
+ *     местоимением: «При этом ветре выход в море закрыт» (ревью Bugbot 02.01).
+ *     Снимается только перед предлогом: «При этом в селе Соболево…».
+ */
+const TITLE_LEAD_IN_RE = new RegExp(
+  '^(?:'
+  + '(?:так|кроме\\s+того|помимо\\s+этого),\\s+(?!что(?![а-яё]))'
+  + '|также,?\\s+'
+  + '|при\\s+этом,?\\s+(?=(?:в|во|на|по|у|с|со|к|ко|из|за|от|до|для|над|под|около|возле|вблизи)\\s)'
+  + ')',
+  'iu',
+);
+
+/**
+ * Заголовок без следов соседней строки (#4942, 31.12).
+ *
+ * Пункт сводки, ставший своим предупреждением, нёс в заголовке знаки того, что
+ * он часть списка. Лента 30–31.12 дословно:
+ *   - «Природный парк «Южно-Камчатский», маршруты закрыты,» — пункт списка
+ *     кончается запятой или точкой с запятой (так пишет турпортал: «„Налычево“,»
+ *     в сводке 19.12), а первая фраза теряла только `. ! ?`;
+ *   - «Кроме того, лавинная опасность объявлена на территориях Кроноцкого
+ *     заповедника и Ключевской группы вулканов» — строка законно осталась своим
+ *     пунктом (`glueContinuations`: она называет вулкан), но её заголовок
+ *     начинался со слов, которые отсылают к строке выше. На карточке места
+ *     строки выше нет.
+ * Такая строка стояла причиной красного статуса на 17 местах и читалась как
+ * сбой ленты.
+ *
+ * Правится только заголовок. Текст пункта (описание) и отпечаток поста
+ * (`titleKeyFromText`) прежние: иначе уже записанный пост лёг бы второй
+ * строкой. Остаток короче 10 знаков заголовком не служит — тогда вводное
+ * слово остаётся на месте.
+ */
+export function tidyAlertTitle(title: string): string {
+  let out = title.replace(/[\s,;]+$/u, '');
+  // До неподвижной точки (ревью Bugbot 02.01): «Кроме того, также …» несёт два
+  // вводных слова. Заголовок чистят и приём, и запись, и чистка ленты; сняв по
+  // одному слову за вызов, они дали бы одной строке разные заголовки.
+  for (;;) {
+    const lead = TITLE_LEAD_IN_RE.exec(out);
+    if (!lead) return out;
+    const rest = out.slice(lead[0].length);
+    if (rest.length < 10) return out;
+    out = rest.charAt(0).toLocaleUpperCase('ru-RU') + rest.slice(1);
+  }
 }
 
 /**
