@@ -49,6 +49,7 @@ export default function HistoryReviewClient() {
 
   const load = useCallback(async () => {
     const seq = ++loadSeq.current;
+    let redirected = false;
     setLoading(true);
     setError('');
     try {
@@ -65,6 +66,14 @@ export default function HistoryReviewClient() {
       // а не «ждущих нет» (Bugbot к #5147).
       const lastPage = Math.max(0, Math.ceil((Number(json.data.placesTotal) || 0) / PLACES_PER_PAGE) - 1);
       if (json.data.items.length === 0 && page > lastPage) {
+        // Старые строки убираются сразу и экран остаётся в загрузке до ответа
+        // на новую страницу: иначе прежний список был бы виден и нажимаем под
+        // чужим номером страницы (Bugbot к #5147).
+        redirected = true;
+        setItems([]);
+        setCounts(json.data.counts);
+        setPlacesTotal(json.data.placesTotal);
+        setTruncated(false);
         setPage(lastPage);
         return;
       }
@@ -75,7 +84,7 @@ export default function HistoryReviewClient() {
     } catch (e) {
       if (seq === loadSeq.current) setError(e instanceof Error ? e.message : 'Список не загрузился');
     } finally {
-      if (seq === loadSeq.current) setLoading(false);
+      if (seq === loadSeq.current && !redirected) setLoading(false);
     }
   }, [showAll, page]);
 

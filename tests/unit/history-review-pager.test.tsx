@@ -24,6 +24,29 @@ const pageOf = (url: string) => Number(new URL(url, 'http://x').searchParams.get
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('листание списка проверки', () => {
+  it('пока грузится новая страница после перехода, прежних строк на экране нет', async () => {
+    let total = 30;
+    let releaseFirstPage: (() => void) | undefined;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('/review')) { total = 25; return new Response(JSON.stringify({ success: true })); }
+      const page = pageOf(url);
+      if (page === 1) return answer(total > 25 ? [item('26', 'Двадцать шестое место')] : [], total, false);
+      if (total === 25) await new Promise<void>((r) => { releaseFirstPage = r; });
+      return answer([item('1', 'Первое место')], total, total > 25);
+    }));
+    render(<HistoryReviewClient />);
+    await waitFor(() => expect(screen.getByText('Первое место')).toBeTruthy());
+    fireEvent.click(screen.getByText('Следующие места'));
+    await waitFor(() => expect(screen.getByText('Двадцать шестое место')).toBeTruthy());
+    fireEvent.click(screen.getByText('Не наше место'));
+    await waitFor(() => expect(releaseFirstPage).toBeDefined());
+    expect(screen.queryByText('Двадцать шестое место')).toBeNull();
+    expect(screen.queryByText('Не наше место')).toBeNull();
+    expect(screen.getByText(/Загружаю/)).toBeTruthy();
+    releaseFirstPage!();
+    await waitFor(() => expect(screen.getByText('Первое место')).toBeTruthy());
+  });
+
   it('устаревший ответ отбрасывается: на экране то, что просили последним', async () => {
     const pending: Array<() => void> = [];
     vi.stubGlobal('fetch', vi.fn((url: string) => new Promise<Response>((resolve) => {
@@ -61,6 +84,7 @@ describe('листание списка проверки', () => {
     fireEvent.click(screen.getByText('Не наше место'));
     await waitFor(() => expect(screen.getByText('Первое место')).toBeTruthy());
     expect(calls).toEqual([0, 1, 1, 0]);
+    expect(screen.queryByText('Двадцать шестое место')).toBeNull();
     expect(screen.queryByText('Выписок, ждущих проверки, нет.')).toBeNull();
   });
 });
