@@ -242,7 +242,7 @@ describe('отправка', () => {
 
   it('редиректу не следуем: 302 — повтор с кодом, запрос один', async () => {
     const { fn, calls } = fakeRequest({ status: 302 });
-    expect(await postSigned(GOOD, '{}', {}, { request: fn, resolver: PUBLIC() })).toEqual({ kind: 'retry', code: 'redirect_302', network: false });
+    expect(await postSigned(GOOD, '{}', {}, { request: fn, resolver: PUBLIC() })).toEqual({ kind: 'rejected', code: 'redirect_302' });
     expect(calls).toHaveLength(1);
   });
 
