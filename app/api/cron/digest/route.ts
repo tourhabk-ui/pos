@@ -55,6 +55,7 @@ import { READING_MS, SUSPECTED_MIN_REPEATS, VISITS_IN_PERIOD_SQL } from '@/lib/a
 import { KUZMICH_ANSWER_ACTION } from '@/lib/kuzmich/answer-ceiling';
 import { readReturning, returningLine } from '@/lib/analytics/returning';
 import { readSourceQuality, sourceQualityLine } from '@/lib/analytics/source-quality';
+import { needDigest } from '@/lib/analytics/need-weeks';
 import { publicTourSql } from '@/lib/tours/public-visibility';
 import { nearestFreeDateInWindowSql, nearestFreeDateSql } from '@/lib/tours/nearest-free-date';
 import { escapeHtml, escapeLine } from '@/lib/text/escape-html';
@@ -477,6 +478,8 @@ export async function GET(request: NextRequest) {
   const returning = await readReturning(period.weekFrom, period.to);
   // Какой источник даёт пользу и возврат, а не только визиты (#4948).
   const sources = await readSourceQuality(period.weekFrom, period.to);
+  // «Нужен ли Ведар» неделя к неделе (#4949): по понедельникам — блоком.
+  const need = await needDigest(nowDate);
   const messages = buildPrompt(metrics, date, period);
 
   // Без закреплённого id (29.11.2026, CLAUDE.md §8): модель выбирает водопад
@@ -598,6 +601,11 @@ export async function GET(request: NextRequest) {
     await tgSend(intelMsg);
   }
 
+  // Отдельным сообщением: в одном с цифрами дня они упёрлись бы в предел Telegram.
+  const needSent = need.lines === null
+    || await tgSend([`<b>${escapeLine(need.lines[0])}</b>`, ...need.lines.slice(1).map(escapeLine)].join('\n'));
+  if (!needSent) console.error('[digest] Telegram не принял блок «Нужен ли Ведар»');
+
   // Отметка «отправлено» — после ответа Telegram и до ответа крона: следующий
   // вызов в окне обязан её увидеть. Только числа и дата, текста дайджеста нет.
   // Ручной вызов `?force=1` отметку не пишет: он не должен гасить настоящий дайджест дня.
@@ -607,7 +615,8 @@ export async function GET(request: NextRequest) {
   // Непрочитанное число — тоже `partial`, с именем числа.
   const problems = [
     ...(noAnalysis ? [`дайджест ушёл без разбора модели: ${NO_ANALYSIS_WORDS[noAnalysis]}`] : []),
-    ...(metrics.unread.length > 0 ? [`не прочитано: ${metrics.unread.join(', ')}`] : []),
+    ...(metrics.unread.length + need.unread.length > 0 ? [`не прочитано: ${[...metrics.unread, ...need.unread].join(', ')}`] : []),
+    ...(needSent ? [] : ['Telegram не принял блок «Нужен ли Ведар»']),
   ];
   const runStatus = problems.length > 0 ? 'partial' : 'success';
   const runError = problems.length > 0 ? problems.join('; ') : undefined;
