@@ -53,6 +53,7 @@ import { locationTypeLabel } from '@/lib/places/location-types';
 import { varietyByType } from '@/lib/home/explore-variety';
 import { EXPLORE_PINNED_PLACES, exploreWithPinned } from '@/lib/home/explore-pinned';
 import { rentalSitePauseActive } from '@/lib/rental/site-pause';
+import { REPORT_TYPE_LABELS, TRAIL_CONDITIONS_CLEAR, isTrailCondition, showsOnHazardRadar } from '@/lib/safety/report-type-labels';
 
 export interface SafetyAlert {
   title: string;
@@ -815,17 +816,21 @@ async function fetchReportHazards(): Promise<Hazard[]> {
          FROM trail_reports
         WHERE lat IS NOT NULL AND lng IS NOT NULL
           AND ${FRESH_APPROVED_SQL}
+          -- «Снега нет», «проходит легковая» — не опасность; отсекаются до
+          -- LIMIT, иначе дюжина таких отметок вытеснила бы с радара медведя.
+          AND report_type <> ALL($2::text[])
         ORDER BY created_at DESC
         LIMIT 12`,
-      [SIGHTING_WINDOW_DAYS],
+      [SIGHTING_WINDOW_DAYS, [...TRAIL_CONDITIONS_CLEAR]],
     );
-    return res.rows.map((r) => {
+    // Второй рубеж к SQL выше: «спокойная» отметка точкой не встаёт (#5040).
+    return res.rows.filter((r) => showsOnHazardRadar(r.report_type)).map((r) => {
       const ago = sightingAgeLabel(r.hours_ago);
       return {
         lat: r.lat, lng: r.lng,
         level: (r.report_type === 'bear' ? 'danger' : 'warning') as HazardLevel,
         kind: (r.report_type === 'bear' ? 'bear' : 'report') as HazardKind,
-        label: REPORT_HAZARD_LABEL[r.report_type] ?? 'Наблюдение',
+        label: REPORT_HAZARD_LABEL[r.report_type] ?? (isTrailCondition(r.report_type) ? REPORT_TYPE_LABELS[r.report_type] : undefined) ?? 'Наблюдение',
         note: `${r.text.slice(0, 90)} · ${ago} · наблюдение туриста, прошло модерацию.`,
       };
     });

@@ -18,6 +18,10 @@
  * края), очередь не держит: оно откладывается с причиной, и форма
  * показывает его человеку — исправить или удалить.
  *
+ * Состояние пути (#5040, миграция 1676): снег, брод, дорога — по три
+ * ступени одним нажатием. Отметка сама и есть наблюдение, описание к ней
+ * необязательно: уходит название отметки («Брод: по колено»).
+ *
  * Категории — полевые (миграция 917): Медведь, Животное, Растение,
  * Опасность, Тропа, Другое. «Медведь» — отдельной кнопкой (#2095): из
  * подтверждённых `bear` строится медвежья зона геофенса
@@ -39,6 +43,7 @@ import {
   TRAIL_OBSERVATIONS, TRAIL_OBSERVATION_QUEUE_EVENT,
 } from '@/lib/offline/field-queues';
 import { QueueRefusals, type RefusalRow } from '@/components/field/QueueRefusals';
+import { REPORT_TYPE_LABELS, TRAIL_CONDITION_GROUPS, isTrailCondition, optionsOf } from '@/lib/safety/report-type-labels';
 
 const PHOTO_LIMIT = 3;
 /** Полевая цель под палец в перчатке — не меньше 44 px, лучше больше. */
@@ -80,7 +85,7 @@ function logDeleteFailure(what: string, err: unknown): void {
 }
 
 function categoryLabel(value: string): string {
-  return CATEGORIES.find(c => c.value === value)?.label ?? 'Наблюдение';
+  return CATEGORIES.find(c => c.value === value)?.label ?? REPORT_TYPE_LABELS[value] ?? 'Наблюдение';
 }
 
 function queuedAtLabel(ms: number): string {
@@ -171,7 +176,9 @@ export function ObservationSheet({ open, onClose, lat, lng }: ObservationSheetPr
   }, [photos.length]);
 
   const submit = useCallback(async () => {
-    const trimmed = text.trim();
+    // Отметка состояния пути говорит сама за себя: без описания уходит её название.
+    const condition = isTrailCondition(category);
+    const trimmed = text.trim() || (condition ? categoryLabel(category) : '');
     if (trimmed.length < 3) {
       setError('Опишите наблюдение — хотя бы пару слов');
       return;
@@ -376,15 +383,45 @@ export function ObservationSheet({ open, onClose, lat, lng }: ObservationSheetPr
               })}
             </div>
 
+            {/* Состояние пути: одна отметка — одно наблюдение (#5040) */}
+            <fieldset className="mb-4 space-y-2" aria-label="Состояние пути">
+              <legend className="text-sm font-medium text-[var(--text-primary)] mb-1.5">Состояние пути</legend>
+              {TRAIL_CONDITION_GROUPS.map(g => (
+                <div key={g.key} className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-[var(--text-muted)] w-full">{g.title}</span>
+                  {optionsOf(g).map(o => {
+                    const active = category === o.value;
+                    return (
+                      <button
+                        key={o.value}
+                        onClick={() => setCategory(o.value)}
+                        aria-pressed={active}
+                        aria-label={`${g.title}: ${o.word}`}
+                        className="inline-flex items-center rounded-full px-3.5 text-sm font-medium transition-colors duration-200"
+                        style={{
+                          minHeight: 40,
+                          background: active ? 'var(--accent)' : 'var(--bg-hover)',
+                          color: active ? 'var(--on-accent)' : 'var(--text-secondary)',
+                          border: active ? '1px solid transparent' : '1px solid var(--border)',
+                        }}
+                      >
+                        {o.word}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
+            </fieldset>
+
             <label className="block text-sm font-medium text-[var(--text-primary)] mb-1.5">
-              Что заметили?
+              {isTrailCondition(category) ? 'Подробности, если есть' : 'Что заметили?'}
             </label>
             <textarea
               value={text}
               onChange={e => setText(e.target.value)}
               maxLength={500}
               rows={2}
-              placeholder="Короткое описание"
+              placeholder={isTrailCondition(category) ? 'Необязательно: уйдёт отметка' : 'Короткое описание'}
               className="ds-input w-full text-sm resize-none mb-3"
             />
 

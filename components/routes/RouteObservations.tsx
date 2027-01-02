@@ -86,7 +86,10 @@ export function RouteObservationsView({ data }: { data: Loaded }) {
                         <span className="font-semibold text-[var(--text-primary)]">{o.typeLabel}</span>
                         {' · '}{daysAgoWords(o.daysAgo)}{' · '}{kmWords(o.km)}
                       </p>
-                      <p className="text-[var(--text-secondary)] break-words">{o.text}</p>
+                      {/* Отметка без описания уходит под своим названием — не повторяем его. */}
+                      {o.text.trim() !== o.typeLabel && (
+                        <p className="text-[var(--text-secondary)] break-words">{o.text}</p>
+                      )}
                     </li>
                   ))}
                 </ul>
