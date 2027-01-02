@@ -85,8 +85,10 @@ describe('избранное на даты поездки', () => {
     expect(titles().slice(0, 3)).toEqual(['С выездом', 'По заявке', 'Не идёт']);
     expect(titles()).toHaveLength(4);
     // Тур 99 не сохранён — в счёт не идёт.
-    expect(screen.getByTestId('wishlist-trip').textContent)
-      .toBe(`${tripLabel({ from, to })}: 1 тур с открытой датой; ещё 1 тур — дату подтвердит оператор.`);
+    const summary = screen.getByTestId('wishlist-trip');
+    expect(summary.textContent).toContain(tripLabel({ from, to }));
+    expect([...summary.querySelectorAll('li')].map((li) => li.textContent))
+      .toEqual(['1 тур с выездом в эти дни', '1 тур — дату подтвердит оператор']);
     const hrefs = screen.getAllByRole('link', { name: 'Открыть' }).map((a) => a.getAttribute('href'));
     expect(hrefs).toEqual([`/catalog/tours/3?date=${out}`, '/catalog/tours/2', '/catalog/tours/1', '/places/p1']);
     expect(asked()).toEqual([`/api/hub/marketplace/tours/trip?from=${from}&to=${to}`]);
@@ -102,7 +104,10 @@ describe('избранное на даты поездки', () => {
     serve(SAVED, () => reply({ tours: { 99: out } }));
     render(<WishlistClient />);
     expect((await screen.findByRole('link', { name: 'Другие туры на эти даты' })).getAttribute('href')).toBe(`/catalog?trip=${from}_${to}`);
-    expect(screen.getByTestId('wishlist-trip').textContent).toContain('у сохранённых туров выезда не нашли');
+    const summary = screen.getByTestId('wishlist-trip');
+    expect(summary.textContent).toContain('У сохранённых туров выезда в эти дни нет.');
+    // Ссылка стоит своей строкой, а не внутри фразы.
+    expect(screen.getByRole('link', { name: 'Другие туры на эти даты' }).closest('p')).toBeNull();
   });
 
   it('сбой проверки — не «выезда нет»: строк у туров нет, есть «Повторить»', async () => {
@@ -112,7 +117,7 @@ describe('избранное на даты поездки', () => {
     serve(SAVED, () => (broken ? reply({}, 503) : reply({ tours: { 3: out } })));
     render(<WishlistClient />);
     const again = await screen.findByRole('button', { name: 'Повторить' });
-    expect(screen.getByTestId('wishlist-trip').textContent).toContain('даты туров не проверились');
+    expect(screen.getByTestId('wishlist-trip').textContent).toContain('Даты туров не проверились');
     expect(lines()).toEqual([]);
     broken = false;
     fireEvent.click(again);

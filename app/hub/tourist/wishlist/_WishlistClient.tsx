@@ -145,7 +145,7 @@ export default function WishlistClient({ anyRole = false }: { anyRole?: boolean 
   return (
     <Protected roles={anyRole ? ANY_ROLE : ['tourist', 'admin']}>
       <div className="max-w-5xl mx-auto px-4 py-6 lg:py-8">
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 sm:mb-6">
           <h1 className="font-playfair text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
             Избранное
           </h1>
@@ -160,30 +160,41 @@ export default function WishlistClient({ anyRole = false }: { anyRole?: boolean 
         </div>
 
         {trip && hasTours && (
-          <p role="status" data-testid="wishlist-trip" className="mb-6 text-sm text-[var(--text-primary)]">
-            {tripLabel(trip)}:{' '}
-            {tripTours.loading && 'проверяем даты…'}
+          <div role="status" data-testid="wishlist-trip" className="mb-4 text-sm text-[var(--text-primary)] sm:mb-6">
+            <p className="font-semibold">{tripLabel(trip)}</p>
+            {tripTours.loading && <p className="mt-1 text-[var(--text-secondary)]">Проверяем даты…</p>}
             {tripTours.failed && (
-              <>
-                даты туров не проверились.{' '}
+              <p className="mt-1">
+                Даты туров не проверились.{' '}
                 <button type="button" onClick={tripTours.retry} className="min-h-[44px] underline">Повторить</button>
-              </>
+              </p>
             )}
             {tripDates && (tripOpen + tripAsk > 0 ? (
-              <>
-                {tripOpen > 0 && `${tripOpen} ${plural(tripOpen, 'тур', 'тура', 'туров')} с открытой датой`}
-                {tripOpen > 0 && tripAsk > 0 && '; ещё '}
-                {tripAsk > 0 && `${tripAsk} ${plural(tripAsk, 'тур', 'тура', 'туров')} — дату подтвердит оператор`}.
-              </>
+              // Короткие отдельные строки вместо одной длинной: что с выездом
+              // и что уточнит оператор, видно сразу.
+              <ul className="mt-2 flex flex-wrap gap-2">
+                {tripOpen > 0 && (
+                  <li className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-2.5 py-1 font-semibold">
+                    {tripOpen} {plural(tripOpen, 'тур', 'тура', 'туров')} с выездом в эти дни
+                  </li>
+                )}
+                {tripAsk > 0 && (
+                  <li className="rounded-lg border border-[var(--border)] bg-[var(--bg-card)] px-2.5 py-1 text-[var(--text-secondary)]">
+                    {tripAsk} {plural(tripAsk, 'тур', 'тура', 'туров')} — дату подтвердит оператор
+                  </li>
+                )}
+              </ul>
             ) : (
-              <>
-                у сохранённых туров выезда не нашли.{' '}
+              // Ссылка отдельной строкой: внутри фразы её высота 44 px
+              // растягивала межстрочный интервал.
+              <div className="mt-1">
+                <p>У сохранённых туров выезда в эти дни нет.</p>
                 <Link href={`/catalog?trip=${tripParam(trip)}`} className="inline-flex min-h-[44px] items-center underline">
                   Другие туры на эти даты
                 </Link>
-              </>
+              </div>
             ))}
-          </p>
+          </div>
         )}
 
         {loading ? (
@@ -209,7 +220,7 @@ export default function WishlistClient({ anyRole = false }: { anyRole?: boolean 
             </Link>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-3">
             {items.map((item) => {
               const typeLabel = isWishlistType(item.item_type)
                 ? WISHLIST_TYPE_LABELS[item.item_type]
@@ -229,15 +240,18 @@ export default function WishlistClient({ anyRole = false }: { anyRole?: boolean 
                   key={item.id}
                   className="bg-[var(--bg-card)] border border-[var(--border)] rounded-lg overflow-hidden flex flex-col"
                 >
+                  {/* На телефоне фото слева, текст справа: карточка ниже, на экран
+                      помещается больше сохранённого. С планшета — как раньше, фото сверху. */}
+                  <div className="flex flex-1 sm:flex-col">
                   {/* Cover image / placeholder */}
-                  <div className="relative h-40 flex flex-col items-center justify-center gap-2 bg-[var(--bg-primary)]">
+                  <div className="relative flex w-28 shrink-0 flex-col items-center justify-center gap-2 bg-[var(--bg-primary)] sm:h-40 sm:w-full">
                     {coverImage ? (
                       <Image
                         src={photoSrc(coverImage, 640)}
                         alt={displayName}
                         fill
                         className="object-cover"
-                        sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 33vw"
+                        sizes="(max-width: 640px) 112px, (max-width: 1024px) 50vw, 33vw"
                       />
                     ) : (
                       <Mountain className="w-10 h-10 text-[var(--text-muted)]" />
@@ -247,7 +261,7 @@ export default function WishlistClient({ anyRole = false }: { anyRole?: boolean 
                     </span>
                   </div>
 
-                  <div className="p-4 space-y-3 flex flex-col flex-1">
+                  <div className="flex min-w-0 flex-1 flex-col space-y-1.5 p-3 sm:space-y-3 sm:p-4">
                     <h3
                       className="font-semibold text-base text-[var(--text-primary)] line-clamp-2"
                       title={displayName}
@@ -285,30 +299,33 @@ export default function WishlistClient({ anyRole = false }: { anyRole?: boolean 
                       Добавлено: {new Date(item.created_at).toLocaleDateString('ru-RU')}
                     </p>
 
+                  </div>
+                  </div>
+
+                  {/* Телефон: «Открыть» и удаление в строке под фото и текстом, «Сравнение» —
+                      строкой ниже во всю ширину, чтобы подпись не ломалась. С планшета — столбиком, как раньше. */}
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 px-3 pb-3 sm:flex sm:flex-col sm:px-4 sm:pb-4">
                     {item.item_type === 'tour' && detail && /^\d+$/.test(item.item_id) && (
-                      <CompareToggle tourId={Number(item.item_id)} hint={false} className="mt-auto" />
+                      <CompareToggle tourId={Number(item.item_id)} hint={false} className="order-last col-span-2 min-w-0 sm:order-none" />
                     )}
+                    <Link
+                      href={href}
+                      className="ds-btn ds-btn-primary min-h-[44px] flex-1 px-3 flex items-center justify-center gap-1"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                      Открыть
+                    </Link>
 
-                    <div className="flex gap-2 mt-auto">
-                      <Link
-                        href={href}
-                        className="ds-btn ds-btn-primary flex-1 min-h-[44px] px-4 flex items-center justify-center gap-1"
-                      >
-                        <ExternalLink className="w-4 h-4" />
-                        Открыть
-                      </Link>
-
-                      <button
-                        onClick={() => handleRemove(item.id)}
-                        className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg border border-[var(--border)] hover:bg-[var(--bg-hover)] transition-colors"
-                        aria-label="Удалить из избранного"
-                      >
-                        <Heart
-                          className="w-5 h-5 text-[var(--danger)]"
-                          fill="currentColor"
-                        />
-                      </button>
-                    </div>
+                    <button
+                      onClick={() => handleRemove(item.id)}
+                      className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg border border-[var(--border)] hover:bg-[var(--bg-hover)] transition-colors"
+                      aria-label="Удалить из избранного"
+                    >
+                      <Heart
+                        className="w-5 h-5 text-[var(--danger)]"
+                        fill="currentColor"
+                      />
+                    </button>
                   </div>
                 </div>
               );
