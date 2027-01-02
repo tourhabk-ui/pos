@@ -44,6 +44,10 @@ import { applyOverviewLandCover, overviewOceanId, type OverviewLandCoverMap } fr
 import { ON_ROUTE_FILTER } from '@/lib/places/on-route';
 import { maplibreWorkerUrl } from '@/lib/map/maplibre-worker';
 import { placeMarkerSvg, PLACE_MARKER_SIZE } from '@/lib/map/place-marker-icons';
+import {
+  SAVED_PLACE_IMAGE, SAVED_PLACE_LAYER, SAVED_PLACE_SOURCE, savedMarkSvg, savedPlaceFeatures,
+  type SavedPlacePoint,
+} from '@/lib/map/saved-place-mark';
 import { placeLayerFilterExpr } from '@/lib/map/place-filter';
 import { handMark, onHandGesture, placesOnScreen, type MapAreaSource } from '@/lib/map/places-in-view';
 import { actOnCluster, readClusterCount } from '@/lib/map/cluster-sheet';
@@ -288,6 +292,11 @@ interface VedarMapProps {
   top16Points?: MapOverlayPoint[];
   /** Границы заповедников и парков (#5038); тап мимо мест отдаёт `onMapClick`. */
   protectedAreas?: ProtectedAreasData | null;
+  /**
+   * Отложенные места (#5066): небольшая отметка на точке. Не слой мест —
+   * тап по ней карточку не открывает. Список держать стабильным (useMemo).
+   */
+  savedPlacePoints?: readonly SavedPlacePoint[];
   /**
    * Только /map: за краем обзорного пакета фон цвета воды, под океаном —
    * суша без прямых краёв в кадре зума 4. На рельефе закрыта заливка тайлов
@@ -737,6 +746,7 @@ export default function VedarMap({
   closurePoints,
   top16Points,
   protectedAreas,
+  savedPlacePoints,
   overviewEdges = false,
 }: VedarMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -980,8 +990,12 @@ export default function VedarMap({
               });
             return;
           }
+          // Отметка избранного лежит на точке, но сама местом не является:
+          // тап только по ней карточку не открывает и карту не двигает.
+          const savedHit = under.some(f => f.layer?.id === SAVED_PLACE_LAYER);
           const hit = under
             .find(f => typeof f.layer?.id === 'string' && (f.layer.id.startsWith('vedar-places') || f.layer.id === PLACE_CLUSTER_DOTS_LAYER));
+          if (savedHit && !hit) return;
           const placeId = hit?.properties?.id;
           const coords = hit?.geometry?.type === 'Point' ? hit.geometry.coordinates : null;
           if (typeof placeId === 'string' && placeId && coords && onPlaceClickRef.current) {
@@ -1793,6 +1807,58 @@ export default function VedarMap({
       if (map.getLayer(PLACE_HOVER_LAYER)) map.moveLayer(PLACE_HOVER_LAYER);
     } catch { /* стиль ещё не готов */ }
   }, [ready, top16Points]);
+
+  // Отложенные места — маленькое сердечко на точке (#5066). Слой не называется
+  // `vedar-places*`: иначе тап по отметке открыл бы карточку.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    let cancelled = false;
+    const points = savedPlacePoints ?? [];
+    const fc = { type: 'FeatureCollection' as const, features: savedPlaceFeatures(points) };
+    const paint = () => {
+      if (cancelled || mapRef.current !== map) return;
+      try {
+        const src = map.getSource(SAVED_PLACE_SOURCE) as GeoJSONSource | undefined;
+        if (src) {
+          src.setData(fc as never);
+        } else if (fc.features.length > 0) {
+          map.addSource(SAVED_PLACE_SOURCE, { type: 'geojson', data: fc as never });
+          map.addLayer({
+            id: SAVED_PLACE_LAYER,
+            type: 'symbol',
+            source: SAVED_PLACE_SOURCE,
+            layout: {
+              'icon-image': SAVED_PLACE_IMAGE,
+              'icon-size': 0.85,
+              'icon-anchor': 'bottom-left',
+              'icon-offset': [2, -6],
+              'icon-allow-overlap': true,
+              'icon-ignore-placement': true,
+            },
+          } as unknown as Parameters<MLMap['addLayer']>[0]);
+        }
+        if (map.getLayer(SAVED_PLACE_LAYER)) {
+          map.setLayoutProperty(SAVED_PLACE_LAYER, 'visibility', fc.features.length > 0 && placesVisible ? 'visible' : 'none');
+          if (map.getLayer(PLACE_HOVER_LAYER)) map.moveLayer(PLACE_HOVER_LAYER);
+        }
+      } catch (err) {
+        console.error('[VedarMap] отметка избранного не встала', err instanceof Error ? err.message : String(err));
+      }
+    };
+    if (map.hasImage(SAVED_PLACE_IMAGE)) {
+      paint();
+      return () => { cancelled = true; };
+    }
+    rasterizePlaceIcon(savedMarkSvg(), 16, 16).then((img) => {
+      if (cancelled || mapRef.current !== map) return;
+      if (!map.hasImage(SAVED_PLACE_IMAGE)) map.addImage(SAVED_PLACE_IMAGE, img, { pixelRatio: 2 });
+      paint();
+    }).catch((err: unknown) => {
+      console.error('[VedarMap] сердечко избранного не собралось', err instanceof Error ? err.message : String(err));
+    });
+    return () => { cancelled = true; };
+  }, [ready, savedPlacePoints, placesVisible]);
 
   // ── Соседние районы — по видимой области ────────────────────────────────
   // Скрин владельца 02.09 08:21: при отдалении виден один пакет, остальные

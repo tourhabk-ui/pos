@@ -11,8 +11,10 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
-import { useRouter } from 'next/navigation';
-import { setWishlisted, isLocallyWishlisted, flushPendingWishlist } from '@/lib/wishlist/client';
+import {
+  setWishlisted, isLocallyWishlisted, flushPendingWishlist, localWishlistIds, pendingReason, WISHLIST_CHANGED,
+  type LocalReason,
+} from '@/lib/wishlist/client';
 import { funnelBeacon } from '@/lib/funnel/beacon';
 import type { WishlistItemType } from '@/lib/wishlist/contract';
 
@@ -22,12 +24,14 @@ export interface UseWishlist {
   /** Причина отказа словами — показывается рядом с кнопкой, а не в консоли. */
   error: string | null;
   /**
-   * Отметка сохранена только на этом устройстве: сети не было, сервер её ещё
-   * не подтвердил. Третье состояние рядом с «получилось» и «не получилось»
+   * Отметка сохранена только на этом устройстве: сети не было или человек не
+   * вошёл, сервер её ещё не подтвердил. Третье состояние рядом с «получилось» и «не получилось»
    * (§4.0): закрашенное сердце при нём значит не то же самое, что обычно, и
-   * человек имеет право это знать. Досылка уйдёт сама, когда связь вернётся.
+   * человек имеет право это знать. Досылка уйдёт сама: со связью или после входа.
    */
   localOnly: boolean;
+  /** Чего ждёт отметка — словами для подсказки; null — подтверждена или снята. */
+  localHint: string | null;
   toggle: (e?: { preventDefault?: () => void; stopPropagation?: () => void }) => Promise<void>;
 }
 
@@ -37,26 +41,41 @@ export interface UseWishlist {
  * состояния разъехались бы при первой же правке (тот же урок, что у линий
  * карты в §12).
  */
-export const WISHLIST_LOCAL_ONLY_HINT = 'Сохранено на этом устройстве — отправим, когда вернётся связь';
+export const WISHLIST_LOCAL_ONLY_HINT: Record<LocalReason, string> = {
+  offline: 'Сохранено на этом устройстве — отправим, когда вернётся связь',
+  guest: 'Сохранено на этом устройстве. Войдёте — появится и в аккаунте',
+};
 
 /** Подпись кнопки. Закрашенное сердце без сети значит НЕ то же самое. */
-export function wishlistLabel(fav: Pick<UseWishlist, 'on' | 'localOnly'>): string {
-  if (fav.localOnly) return 'В избранном — сохранено на этом устройстве, ждёт связи';
+export function wishlistLabel(fav: Pick<UseWishlist, 'on' | 'localHint'>): string {
+  if (fav.on && fav.localHint) return `В избранном. ${fav.localHint}`;
   return fav.on ? 'В избранном' : 'В избранное';
 }
 
 export function useWishlist(type: WishlistItemType, id: string | number): UseWishlist {
-  const router = useRouter();
   const itemId = String(id);
   const [on, setOn] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [localOnly, setLocalOnly] = useState(false);
+  const [reason, setReason] = useState<LocalReason | null>(null);
 
   // Локальное зеркало даёт мгновенное состояние без запроса на карточку в
   // списке; истина сервера видна в личном кабинете и на странице тура.
+  // Событие — чтобы вторая кнопка того же места (список и страница) закрасилась
+  // от одной записи, а не ждала размонтирования.
   useEffect(() => {
-    setOn(isLocallyWishlisted(type, itemId));
+    const sync = () => {
+      setOn(isLocallyWishlisted(type, itemId));
+      setReason(pendingReason(type, itemId));
+    };
+    sync();
+    if (typeof window === 'undefined') return;
+    window.addEventListener(WISHLIST_CHANGED, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(WISHLIST_CHANGED, sync);
+      window.removeEventListener('storage', sync);
+    };
   }, [type, itemId]);
 
   // Досылка неподтверждённых отметок (13.09). До этой правки отметка,
@@ -69,9 +88,8 @@ export function useWishlist(type: WishlistItemType, id: string | number): UseWis
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const flush = () => {
-      void flushPendingWishlist().then(({ left }) => {
-        if (left === 0) setLocalOnly(false);
-      });
+      // Итог кнопка узнаёт из события хранилища, а не отсюда: проход один на всех.
+      void flushPendingWishlist();
     };
     flush();
     window.addEventListener('online', flush);
@@ -86,20 +104,39 @@ export function useWishlist(type: WishlistItemType, id: string | number): UseWis
     setError(null);
     const next = !on;
     const res = await setWishlisted(type, itemId, next);
-    if (res.unauthorized) {
-      const from = typeof window !== 'undefined' ? window.location.pathname : '/catalog';
-      router.push(`/auth/login?from=${encodeURIComponent(from)}`);
-    } else if (res.ok) {
+    if (res.ok) {
       setOn(next);
       // Исход «сохранено только здесь» не приравнивается к «сохранено»:
       // именно этим сетевой сбой и маскировался под успех.
-      setLocalOnly(res.localOnly === true);
+      setReason(next ? res.localOnly ?? null : null);
       if (next) funnelBeacon('tool_favorite', type);
     } else {
       setError(res.error ?? 'Не удалось обновить избранное');
     }
     setBusy(false);
-  }, [busy, on, type, itemId, router]);
+  }, [busy, on, type, itemId]);
 
-  return { on, busy, error, localOnly, toggle };
+  const localHint = reason === null ? null : WISHLIST_LOCAL_ONLY_HINT[reason];
+  return { on, busy, error, localOnly: reason !== null, localHint, toggle };
+}
+
+/**
+ * Отмеченные идентификаторы одного типа — из того же зеркала, что кнопка.
+ * Нужны фильтру «Отложенные» и отметке на точке карты: по одной кнопке на
+ * строку их не собрать.
+ */
+export function useLocalWishlistIds(type: WishlistItemType): readonly string[] {
+  const [ids, setIds] = useState<readonly string[]>([]);
+  useEffect(() => {
+    const sync = () => setIds(localWishlistIds(type));
+    sync();
+    if (typeof window === 'undefined') return;
+    window.addEventListener(WISHLIST_CHANGED, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(WISHLIST_CHANGED, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, [type]);
+  return ids;
 }

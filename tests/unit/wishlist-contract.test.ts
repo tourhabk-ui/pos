@@ -33,6 +33,7 @@ const SURFACES = [
   'components/routes/RoutePathCard.tsx',
   'components/places/PlaceActionsRow.tsx',
   'components/map/PlaceMapSheet.tsx',
+  'components/places/PlaceWantButton.tsx',
 ];
 
 describe('контракт — единственный источник', () => {

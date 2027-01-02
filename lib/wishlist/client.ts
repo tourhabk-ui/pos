@@ -33,14 +33,19 @@ import { wishlistFailureText, type WishlistItemType } from './contract';
 const LS_KEY = 'wishlist_local';
 const PENDING_KEY = 'wishlist_pending';
 
+/**
+ * Почему отметка живёт только на устройстве. «Нет связи» и «не вошёл» — разные
+ * слова человеку: первая уйдёт сама, вторая ждёт входа (#5066 — вход ради
+ * отметки не требуется).
+ */
+export type LocalReason = 'offline' | 'guest';
+
 export interface WishlistResult {
   ok: boolean;
-  /** Гость: поверхность сама решает, вести ли на вход. */
-  unauthorized?: boolean;
   /** Причина словами — её показывают рядом с кнопкой. */
   error?: string;
-  /** Сохранено только локально: сервер недоступен. */
-  localOnly?: boolean;
+  /** Сохранено только на устройстве: нет связи или человек не вошёл. */
+  localOnly?: LocalReason;
 }
 
 function localKey(type: WishlistItemType, id: string): string {
@@ -61,13 +66,36 @@ export function isLocallyWishlisted(type: WishlistItemType, id: string): boolean
   return readLocal().includes(localKey(type, id));
 }
 
+/**
+ * Событие той же вкладки: `storage` приходит только в другие вкладки, а фильтр
+ * списка и точка карты должны увидеть отметку сразу, без своей копии правила.
+ */
+export const WISHLIST_CHANGED = 'vedar-wishlist-changed';
+
+function notifyWishlist(): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new Event(WISHLIST_CHANGED));
+}
+
+/** Идентификаторы одного типа из зеркала. Ключ — `place:id`, не своё хранилище. */
+export function localWishlistIds(type: WishlistItemType): string[] {
+  const prefix = `${type}:`;
+  return readLocal().flatMap((key) => (key.startsWith(prefix) && key.length > prefix.length ? [key.slice(prefix.length)] : []));
+}
+
 function writeLocal(type: WishlistItemType, id: string, on: boolean): void {
   if (typeof localStorage === 'undefined') return;
   const key = localKey(type, id);
   const next = on
     ? Array.from(new Set([...readLocal(), key]))
     : readLocal().filter(k => k !== key);
-  try { localStorage.setItem(LS_KEY, JSON.stringify(next)); } catch { /* квота или приватный режим */ }
+  try {
+    localStorage.setItem(LS_KEY, JSON.stringify(next));
+  } catch (err) {
+    console.error('[wishlist] зеркало не записалось', err instanceof Error ? err.message : String(err));
+    return;
+  }
+  notifyWishlist();
 }
 
 /** Неподтверждённая сервером отметка: что досылать, когда связь вернётся. */
@@ -76,6 +104,8 @@ interface PendingMark {
   id: string;
   /** Желаемое состояние, не переключатель — как и у setWishlisted. */
   on: boolean;
+  /** Ждёт входа, а не связи. У записей до 02.01.2027 поля нет — ждали связи. */
+  guest?: boolean;
 }
 
 function readPending(): PendingMark[] {
@@ -95,7 +125,13 @@ function readPending(): PendingMark[] {
 
 function writePending(list: PendingMark[]): void {
   if (typeof localStorage === 'undefined') return;
-  try { localStorage.setItem(PENDING_KEY, JSON.stringify(list)); } catch { /* квота или приватный режим */ }
+  try {
+    localStorage.setItem(PENDING_KEY, JSON.stringify(list));
+  } catch (err) {
+    console.error('[wishlist] долг не записался', err instanceof Error ? err.message : String(err));
+    return;
+  }
+  notifyWishlist();
 }
 
 /**
@@ -103,10 +139,22 @@ function writePending(list: PendingMark[]): void {
  * человек может поставить и снять отметку пять раз без сети, и досылать это
  * пятью запросами незачем — серверу важно последнее состояние.
  */
-function rememberPending(type: WishlistItemType, id: string, on: boolean): void {
+function rememberPending(type: WishlistItemType, id: string, on: boolean, reason: LocalReason): void {
   const rest = readPending().filter(p => !(p.type === type && p.id === id));
-  writePending([...rest, { type, id, on }]);
+  writePending([...rest, reason === 'guest' ? { type, id, on, guest: true } : { type, id, on }]);
 }
+
+/** Ждёт ли отметка отправки, и чего именно; null — сервер её подтвердил или её нет. */
+export function pendingReason(type: WishlistItemType, id: string): LocalReason | null {
+  const debt = readPending().find(p => p.type === type && p.id === id);
+  if (!debt?.on) return null;
+  return debt.guest === true ? 'guest' : 'offline';
+}
+
+/** После отказа «не вошёл» сервер не спрашиваем минуту: кнопок на экране десятки. */
+const GUEST_RETRY_MS = 60_000;
+let guestUntil = 0;
+let flushing: Promise<{ sent: number; left: number }> | null = null;
 
 function forgetPending(type: WishlistItemType, id: string): void {
   writePending(readPending().filter(p => !(p.type === type && p.id === id)));
@@ -118,11 +166,20 @@ function forgetPending(type: WishlistItemType, id: string): void {
  * Один проход, без повторов внутри: не дошло — долг остаётся, следующий
  * `online` попробует снова. Цикл повторов здесь превратил бы потерю связи в
  * шторм запросов ровно в тот момент, когда сеть и так плохая.
+ *
+ * Зовёт каждая кнопка на экране, поэтому проход один на всех. `afterLogin` —
+ * страница избранного: человек вошёл, ждать минуту незачем.
  */
-export async function flushPendingWishlist(): Promise<{ sent: number; left: number }> {
+export function flushPendingWishlist({ afterLogin = false } = {}): Promise<{ sent: number; left: number }> {
   const debts = readPending();
-  if (debts.length === 0) return { sent: 0, left: 0 };
+  if (debts.length === 0) return Promise.resolve({ sent: 0, left: 0 });
+  if (flushing) return flushing;
+  if (!afterLogin && Date.now() < guestUntil) return Promise.resolve({ sent: 0, left: debts.length });
+  flushing = sendDebts(debts).finally(() => { flushing = null; });
+  return flushing;
+}
 
+async function sendDebts(debts: readonly PendingMark[]): Promise<{ sent: number; left: number }> {
   let sent = 0;
   for (const debt of debts) {
     try {
@@ -131,9 +188,10 @@ export async function flushPendingWishlist(): Promise<{ sent: number; left: numb
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ itemType: debt.type, itemId: debt.id }),
       });
-      // 401 — гость. Долг снимаем: висеть вечно он не должен, а после входа
-      // человек поставит отметку заново, уже с аккаунтом.
-      if (res.status === 401) { forgetPending(debt.type, debt.id); continue; }
+      // 401 — гость. Долг остаётся до входа: отметка доедет до аккаунта сама
+      // (до 02.01.2027 он снимался, и гость терял отмеченное). Остальные долги
+      // упрутся в то же — проход кончается.
+      if (res.status === 401) { guestUntil = Date.now() + GUEST_RETRY_MS; break; }
       const data = await res.json().catch(() => ({})) as { success?: boolean };
       if (res.ok && data.success !== false) {
         forgetPending(debt.type, debt.id);
@@ -147,6 +205,7 @@ export async function flushPendingWishlist(): Promise<{ sent: number; left: numb
       break;
     }
   }
+  if (sent > 0) notifyWishlist();
   return { sent, left: readPending().length };
 }
 
@@ -169,7 +228,14 @@ export async function setWishlisted(
       body,
     });
 
-    if (res.status === 401) return { ok: false, unauthorized: true };
+    // Гость: отметка остаётся на устройстве и ждёт входа. На страницу входа не
+    // уводим — человек листает список мест и потерял бы его (#5066).
+    if (res.status === 401) {
+      guestUntil = Date.now() + GUEST_RETRY_MS;
+      writeLocal(type, itemId, on);
+      rememberPending(type, itemId, on, 'guest');
+      return { ok: true, localOnly: 'guest' };
+    }
     // 403 — роль не туриста (Edge отвечает «Forbidden» по-английски): текст свой.
     if (res.status === 403) return { ok: false, error: wishlistFailureText(403) };
 
@@ -186,8 +252,8 @@ export async function setWishlisted(
     // Нет сети — отметка живёт локально до возвращения связи, и теперь это
     // правда: долг записан, flushPendingWishlist его дошлёт.
     writeLocal(type, itemId, on);
-    rememberPending(type, itemId, on);
-    return { ok: true, localOnly: true };
+    rememberPending(type, itemId, on, 'offline');
+    return { ok: true, localOnly: 'offline' };
   }
 }
 

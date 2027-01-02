@@ -22,6 +22,7 @@ import {
 } from '@/lib/map/v2-helpers';
 import { MapCategoryOptions } from '@/components/map/MapCategoryOptions';
 import { FoundTitle, PlacesNotFound, SearchReadingNote } from '@/components/map/MapSearchText';
+import { PlaceWantButton } from '@/components/places/PlaceWantButton';
 import { AREA_EMPTY, AREA_WORDS, MapAreaChips, type MapAreaState } from '@/components/map/MapAreaChips';
 import { MapSearchCatalog } from '@/components/map/MapSearchCatalog';
 import { MapToursToggle } from '@/components/map/MapToursToggle';
@@ -340,6 +341,7 @@ export function MapDesktopPanel({
                             {mapCategoryLabel(place.locationType)}
                           </div>
                         </Link>
+                        <PlaceWantButton placeId={place.id} name={place.title} />
                         <button
                           type="button"
                           onClick={() => onFocusPlace(place)}
