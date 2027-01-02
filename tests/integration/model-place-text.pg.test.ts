@@ -2384,6 +2384,11 @@ describe('очередь Editor', () => {
       await mountain('opala', 'Правильный конус высотой 2475 метров.', 2460);
       await mountain('bezymyannyj', 'Текст исправлен: высота меняется после извержений.', null);
       await mountain('unana', 'Абсолютная высота — 2192 м.', null, false);
+      // Число исправлено, а прежнее осталось куском нового или чужим числом.
+      await mountain('gruppa-olhovogo', 'Высота — 1681 м.', null);
+      await mountain('sopka-goryachaya', 'Высота — 1 721 м.', null);
+      await mountain('golaya', 'Высота — 860 м, по старой карте отметка 858.', null);
+      await mountain('uka', 'Вершина, 1607\u00A0м, видна с моря.', null);
       await pool.query(MIGRATION_1675);
       await pool.query(MIGRATION_1675);
       expect(await height('vulkan-avachinskij')).toEqual({ altitude_m: 2751, profile_source: 'type_template' });
@@ -2391,6 +2396,8 @@ describe('очередь Editor', () => {
       expect((await height('opala')).altitude_m).toBe(2460);
       expect((await height('bezymyannyj')).altitude_m).toBeNull();
       expect(await height('unana')).toBeUndefined();
+      for (const slug of ['gruppa-olhovogo', 'sopka-goryachaya', 'golaya']) expect((await height(slug)).altitude_m, slug).toBeNull();
+      expect((await height('uka')).altitude_m).toBe(1607);
     });
 
     it('в списке одна строка на гору, высоты — в пределах края', () => {

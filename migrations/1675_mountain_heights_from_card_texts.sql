@@ -113,7 +113,9 @@ BEGIN
    WHERE sp.agent_route_id = p.ark_id
      AND p.merged_into_id IS NULL
      AND sp.altitude_m IS NULL
-     AND position(h.said IN COALESCE(p.description, '')) > 0;
+     -- Число целиком и в метрах: «681» внутри «1681» или «1 681» — другая высота.
+     AND COALESCE(p.description, '')
+         ~ (E'(?<![0-9])(?<![0-9][ .,\u00A0\u202F])' || h.said || E'[ \u00A0\u202F]?м');
   GET DIAGNOSTICS v_done = ROW_COUNT;
 
   SELECT COUNT(*) INTO v_total FROM _heights_1675;
