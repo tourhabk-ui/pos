@@ -12,6 +12,9 @@ vi.mock('@/lib/offline/pending-queue', () => ({ installSOSFlush: vi.fn() }));
 vi.mock('@/lib/offline/field-queues', () => ({ installFieldQueuesFlush: vi.fn() }));
 vi.mock('@/lib/offline/sw-status', () => ({ reportSwRegistration: vi.fn() }));
 
+const nav = vi.hoisted(() => ({ path: '/' }));
+vi.mock('next/navigation', () => ({ usePathname: () => nav.path }));
+
 import { ServiceWorkerRegistrar, isMiniappHome } from '@/components/PWA/ServiceWorkerRegistrar';
 
 const register = vi.fn(async () => ({}));
@@ -30,7 +33,7 @@ beforeEach(() => {
   shell.ask.mockClear();
   Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { register, ready, controller: null } });
 });
-afterEach(() => { cleanup(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe('воркер на /m', () => {
   it('узнаёт /m и вложенные, но не /map и не /mx', () => {
@@ -121,7 +124,35 @@ describe('воркер на /m', () => {
     at('/catalog', 'complete');
     render(<ServiceWorkerRegistrar />);
     await vi.advanceTimersByTimeAsync(10_000);
+    expect(postMessage.mock.calls.map(([m]) => m.type)).toEqual(['WARM_PAGES']);
+  });
+
+  it('первый визит на сайт (#5121): открытое до воркера уходит ему одним сообщением, когда он встал', async () => {
+    let activate: (r: unknown) => void = () => undefined;
+    const sw = { register, ready: new Promise((r) => { activate = r; }), controller: null as unknown };
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: sw });
+    const shown = ['https://x.org/a.jpg', `${window.location.origin}/api/images/7`, `${window.location.origin}/api/auth/me`];
+    vi.spyOn(performance, 'getEntriesByType').mockReturnValue(shown.map((name) => ({ name }) as PerformanceEntry));
+    at('/places/avacha?ysclid=m1#foto', 'complete');
+    nav.path = '/places/avacha';
+    const view = render(<ServiceWorkerRegistrar />);
+    at('/routes/gorelyj', 'complete');
+    nav.path = '/routes/gorelyj';
+    view.rerender(<ServiceWorkerRegistrar />);
+    await vi.advanceTimersByTimeAsync(0);
     expect(postMessage).not.toHaveBeenCalled();
+    activate({ active: { postMessage } });
+    await vi.advanceTimersByTimeAsync(0);
+    const o = window.location.origin;
+    expect(postMessage.mock.calls).toEqual([[{ type: 'WARM_PAGES', pages: [`${o}/places/avacha?ysclid=m1`, `${o}/routes/gorelyj`], assets: [`${o}/api/images/7`] }]]);
+
+    // Воркер встал и управляет страницей — дальше сохраняет сам.
+    sw.controller = {};
+    at('/weather', 'complete');
+    nav.path = '/weather';
+    view.rerender(<ServiceWorkerRegistrar />);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(postMessage).toHaveBeenCalledTimes(1);
   });
 
   it('остальной сайт без перемен: регистрация сразу, просьба о прекэше через 4 с', async () => {

@@ -3,6 +3,7 @@
 import { pageContainer } from '@/lib/layout/page-width';
 import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
+import { EmergencyAction } from '@/components/shared/EmergencyAction';
 import { AutoMapsSection } from '@/components/Offline/AutoMapsSection';
 import { REGIONS_LIST } from '@/lib/geo/regions';
 import { getStorageEstimate, listRegions, type RegionMeta } from '@/lib/offline/db';
@@ -64,7 +65,7 @@ export default function OfflineManagePage() {
                 <path strokeLinecap="round" strokeLinejoin="round" d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z" />
               </svg>
             </div>
-            <div>
+            <div className="min-w-0 flex-1">
               <h1 className="font-semibold text-[var(--text-primary)] text-lg leading-tight">
                 Офлайн-карты
               </h1>
@@ -72,6 +73,7 @@ export default function OfflineManagePage() {
                 Скачайте регион перед поездкой — карта и маршруты без интернета
               </p>
             </div>
+            <EmergencyAction light />
           </div>
         </div>
       </div>

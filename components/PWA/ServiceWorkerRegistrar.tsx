@@ -1,11 +1,13 @@
 'use client';
 
 import { useEffect } from 'react';
+import { usePathname } from 'next/navigation';
 import { installSOSFlush } from '@/lib/offline/pending-queue';
 import { installFieldQueuesFlush } from '@/lib/offline/field-queues';
 import { reportSwRegistration } from '@/lib/offline/sw-status';
 import { isForeignSurface, MINIAPP_APP_PATH } from '@/lib/embed/widget-frame';
 import { askShellRefresh } from '@/lib/offline/shell-refresh';
+import { rememberOpenedPage } from '@/lib/offline/first-visit';
 
 /** Мини-приложение туриста `/m` (MAX и Telegram): своя лёгкая поверхность, прекэша сайта на ней нет. */
 export function isMiniappHome(pathname: string): boolean {
@@ -90,6 +92,17 @@ export function ServiceWorkerRegistrar() {
     installFieldQueuesFlush();
     return () => { cancelLoad?.(); };
   }, []);
+
+  // Первый визит (#5121): пока воркер ставится, открытые страницы мимо памяти.
+  // У /m свой прогрев, на чужом сайте воркера нет.
+  const pathname = usePathname();
+  useEffect(() => {
+    const path = window.location.pathname;
+    if (isForeignSurface(path) || isMiniappHome(path)) return;
+    rememberOpenedPage().catch((err: unknown) => {
+      console.error('Страница первого визита не названа воркеру:', err instanceof Error ? err.message : err);
+    });
+  }, [pathname]);
 
   return null;
 }

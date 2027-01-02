@@ -13,7 +13,7 @@
  */
 import { decodeHtmlEntities } from '@/lib/html/entities';
 
-export type SavedPageKind = 'route' | 'place' | 'tour' | 'trip';
+export type SavedPageKind = 'route' | 'place' | 'tour' | 'trip' | 'weather' | 'catalog';
 
 export interface SavedPage {
   path: string;
@@ -24,7 +24,7 @@ export interface SavedPage {
 }
 
 export const SAVED_PAGE_KIND_LABEL: Record<SavedPageKind, string> = {
-  route: 'Маршрут', place: 'Место', tour: 'Тур', trip: 'План поездки',
+  route: 'Маршрут', place: 'Место', tour: 'Тур', trip: 'План поездки', weather: 'Погода', catalog: 'Каталог',
 };
 
 /** Сколько показываем: дальше список не просматривают, а чтение копий стоит времени. */
@@ -36,13 +36,15 @@ export const ROUTE_SECTIONS: ReadonlySet<string> = new Set([
   'medvedi', 'snegohod', 'dzhip', 'lakes', 'mountains', 'rivers', 'eco',
 ]);
 
-/** Род карточки по адресу; null — не карточка (раздел, форма, данные). */
+/** Род страницы по адресу; null — в списке ей не место (раздел, форма, данные). */
 export function savedPageKind(path: string): SavedPageKind | null {
   const route = /^\/routes\/([^/]+)$/.exec(path)?.[1];
   if (route) return ROUTE_SECTIONS.has(route) ? null : 'route';
   if (/^\/places\/[^/]+$/.test(path)) return 'place';
   if (/^\/catalog\/tours\/[^/]+$/.test(path)) return 'tour';
   if (/^\/trip\/[a-f0-9-]{36}$/i.test(path)) return 'trip';
+  if (/^\/weather(?:\/[^/]+)?$/.test(path)) return 'weather';
+  if (path === '/catalog') return 'catalog';
   return null;
 }
 
