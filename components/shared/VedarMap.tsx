@@ -46,6 +46,7 @@ import { maplibreWorkerUrl } from '@/lib/map/maplibre-worker';
 import { placeMarkerSvg, PLACE_MARKER_SIZE } from '@/lib/map/place-marker-icons';
 import { placeLayerFilterExpr } from '@/lib/map/place-filter';
 import { handMark, onHandGesture, placesOnScreen, type MapAreaSource } from '@/lib/map/places-in-view';
+import { actOnCluster, readClusterCount } from '@/lib/map/cluster-sheet';
 import {
   PLACE_CLUSTER_CIRCLE_LAYER,
   PLACE_CLUSTER_COUNT_LAYER,
@@ -267,6 +268,12 @@ interface VedarMapProps {
    * выключено: полевые экраны рисуют места как раньше.
    */
   clusterPlaces?: boolean;
+  /**
+   * Нажатие на группу мест (#5065): номера мест этой группы, если их немного
+   * или дальше приближать некуда. Крупная группа по-прежнему только приближает.
+   * Нет колбэка — всегда приближение, полевые экраны не меняются.
+   */
+  onClusterPlaces?: (ids: string[]) => void;
   /** Место под курсором или под наведённой карточкой списка — кольцо подсветки. */
   highlightPlaceId?: string | null;
   /** Курсор вошёл на маркер места (id) или ушёл с него (null). */
@@ -722,6 +729,7 @@ export default function VedarMap({
   placesVisible = true,
   onControls,
   clusterPlaces = false,
+  onClusterPlaces,
   highlightPlaceId = null,
   onPlaceHover,
   baseLayer = 'relief',
@@ -752,6 +760,8 @@ export default function VedarMap({
   placesFilterNowRef.current = placesFilter;
   const clusterPlacesRef = useRef(clusterPlaces);
   clusterPlacesRef.current = clusterPlaces;
+  const onClusterPlacesRef = useRef(onClusterPlaces);
+  onClusterPlacesRef.current = onClusterPlaces;
   const onPlaceHoverRef = useRef(onPlaceHover);
   useEffect(() => { onPlaceHoverRef.current = onPlaceHover; }, [onPlaceHover]);
   const onSatelliteErrorRef = useRef(onSatelliteError);
@@ -933,15 +943,37 @@ export default function VedarMap({
             const q = quakesRef.current?.find(x => x.id === quakeId);
             if (q) { onQuakeClickRef.current(q); return; }
           }
-          // Кластер мест (/map v2, PR 2): плавно приблизить к его точкам.
+          // Группа мест: немного или дальше некуда — список в шторке, иначе зум (#5065).
           const clusterHit = under.find(f => f.layer?.id === PLACE_CLUSTER_CIRCLE_LAYER || f.layer?.id === PLACE_CLUSTER_COUNT_LAYER);
           const clusterId = clusterHit?.properties?.cluster_id;
           if (clusterHit && typeof clusterId === 'number' && clusterHit.geometry.type === 'Point') {
-            const clusterSrc = map.getSource(PLACE_CLUSTER_SOURCE) as GeoJSONSource | undefined;
+            const clusterSrc = map.getSource(PLACE_CLUSTER_SOURCE) as (GeoJSONSource & {
+              getClusterExpansionZoom(id: number): Promise<number>;
+              getClusterLeaves(id: number, limit: number, offset: number): Promise<Array<{ properties?: Record<string, unknown> | null }>>;
+            }) | undefined;
             const [clng, clat] = clusterHit.geometry.coordinates as [number, number];
-            clusterSrc?.getClusterExpansionZoom(clusterId)
+            const count = readClusterCount(clusterHit.properties?.point_count);
+            const zoomTo = (z: number) => {
+              if (mapRef.current === map) map.easeTo({ center: [clng, clat], zoom: Math.max(z, map.getZoom() + 1), duration: 500 }, BY_HAND);
+            };
+            if (!clusterSrc) return;
+            clusterSrc.getClusterExpansionZoom(clusterId)
               .then((z) => {
-                if (mapRef.current === map) map.easeTo({ center: [clng, clat], zoom: Math.max(z, map.getZoom() + 1), duration: 500 }, BY_HAND);
+                if (mapRef.current !== map) return;
+                if (!onClusterPlacesRef.current) { zoomTo(z); return; }
+                return actOnCluster(
+                  { count, expansionZoom: z, currentZoom: map.getZoom(), maxZoom: map.getMaxZoom() },
+                  {
+                    leaves: () => clusterSrc.getClusterLeaves(clusterId, count ?? 0, 0),
+                    zoom: () => zoomTo(z),
+                    open: (ids) => {
+                      if (mapRef.current !== map) return;
+                      const open = onClusterPlacesRef.current;
+                      if (open) open(ids);
+                      else zoomTo(z);
+                    },
+                  },
+                );
               })
               .catch((err: unknown) => {
                 console.error('[VedarMap] зум раскрытия кластера не получен:', err instanceof Error ? err.message : String(err));
