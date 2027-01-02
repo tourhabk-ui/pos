@@ -8,6 +8,7 @@ import {
   baselineMessage, cutSnapshotDiff, diffLines, fullPageText, isVolatileLine, legacyReadWasCut, meaningfulDiff, ownerMessages,
   robotsDisallows, sameDepartureTimes, textHash, watchEvent, withoutRollingShifts, LEGACY_BODY_LIMIT, LEGACY_TEXT_CAP, ROLLING_MAX_DAYS,
   SITE_WIDE_MIN_PAGES, TEXT_CAP, WATCH_BODY_LIMIT, WATCH_USER_AGENT, partnerIssues, partnerIssueMarker, toursSharingOnePage,
+  withoutCopyrightYears,
   type PageReport,
 } from '@/lib/partners/site-watch';
 
@@ -191,6 +192,68 @@ describe('разница текстов', () => {
 
 // Отчёт 23.10: все показанные «изменения» 24 страниц «Местечка Камчатка» —
 // цифры капчи формы (Contact Form 7, `wpcf7-quiz`), две формы на странице.
+// #5130, слово владельца 02.01: у «Края Вулканов» на 11 страницах сменился
+// только год в подвале «© 2012-2026» → «© 2012-2027», а пришло «изменений — 1».
+describe('год в копирайте — не изменение (02.01, Край Вулканов)', () => {
+  const page = (copyright: string, price = '45 000', text = 'Восхождение на Авачинский вулкан, 1 день') =>
+    `Авачинский вулкан\n${text}\nЦена: ${price} ₽\n${copyright}`;
+
+  it('сменился только год в подвале — изменений нет', () => {
+    expect(meaningfulDiff(page('© 2012-2026 Край Вулканов. Все права защищены'), page('© 2012-2027 Край Вулканов. Все права защищены'))).toBeNull();
+    expect(meaningfulDiff(page('© 2026 Край Вулканов'), page('© 2027 Край Вулканов'))).toBeNull();
+    expect(meaningfulDiff(page('(c) 2012–2026'), page('(c) 2012–2027'))).toBeNull();
+    expect(meaningfulDiff(page('Copyright © 2012 - 2026 Край Вулканов'), page('Copyright © 2012 - 2027 Край Вулканов'))).toBeNull();
+    expect(meaningfulDiff(page('© Край Вулканов, 2012–2026 гг.'), page('© Край Вулканов, 2012–2027 гг.'))).toBeNull();
+    expect(meaningfulDiff(page('Край Вулканов 2012-2026 ©'), page('Край Вулканов 2012-2027 ©'))).toBeNull();
+  });
+
+  it('сменилась цена или описание тура — изменение, как и раньше', () => {
+    expect(meaningfulDiff(page('© 2012-2026 Край Вулканов', '45 000'), page('© 2012-2027 Край Вулканов', '48 000'))).toEqual({
+      removed: ['Цена: 45 000 ₽'], added: ['Цена: 48 000 ₽'],
+    });
+    const d = meaningfulDiff(page('© 2012-2026'), page('© 2012-2027', '45 000', 'Восхождение на Авачинский вулкан, 2 дня'));
+    expect(d).toEqual({ removed: ['Восхождение на Авачинский вулкан, 1 день'], added: ['Восхождение на Авачинский вулкан, 2 дня'] });
+  });
+
+  it('подвал склеен с ценой в одну строку — смена цены видна, смена года — нет', () => {
+    const glued = (price: string, year: string) => `Тур\nЦена: ${price} ₽ Забронировать © 2012-${year} Край Вулканов`;
+    expect(meaningfulDiff(glued('9 000', '2026'), glued('9 000', '2027'))).toBeNull();
+    expect(meaningfulDiff(glued('9 000', '2026'), glued('9 500', '2027'))).toEqual({
+      removed: ['Цена: 9 000 ₽ Забронировать © Край Вулканов'], added: ['Цена: 9 500 ₽ Забронировать © Край Вулканов'],
+    });
+  });
+
+  it('год без знака копирайта и дата выезда рядом со знаком — по-прежнему судятся', () => {
+    expect(meaningfulDiff('Тур\nСезон 2026', 'Тур\nСезон 2027')).toEqual({ removed: ['Сезон 2026'], added: ['Сезон 2027'] });
+    expect(withoutCopyrightYears('Выезд 12.07.2027 © Край Вулканов')).toBe('Выезд 12.07.2027 © Край Вулканов');
+    expect(withoutCopyrightYears('© Край Вулканов. Выезд 12.07.2027')).toBe('© Край Вулканов. Выезд 12.07.2027');
+    expect(withoutCopyrightYears('Строка без знака 2027')).toBe('Строка без знака 2027');
+    expect(withoutCopyrightYears('© Выезд 2027-07-12')).toBe('© Выезд 2027-07-12');
+  });
+
+  it('цена и год без вида копирайта рядом со знаком — изменение (ревью безопасности #5173)', () => {
+    const pairs: [string, string][] = [
+      ['© Край Вулканов. Трансфер: 1900 ₽', '© Край Вулканов. Трансфер: 2000 ₽'],
+      ['(с) питанием — 1950 ₽', '(с) питанием — 2050 ₽'],
+      ['© Край Вулканов. Сезон 2026', '© Край Вулканов. Сезон 2027'],
+      ['(с) 1950 ₽', '(с) 2050 ₽'],
+      ['Трансфер: 1900 ©', 'Трансфер: 2000 ©'],
+      ['© Край Вулканов обед 2026 за человека', '© Край Вулканов обед 2027 за человека'],
+    ];
+    for (const [a, b] of pairs) {
+      expect(meaningfulDiff(`Тур\n${a}`, `Тур\n${b}`), a).toEqual({ removed: [a], added: [b] });
+    }
+  });
+
+  it('длинная строка из одних знаков и цифр разбирается быстро', () => {
+    const t0 = Date.now();
+    withoutCopyrightYears('©'.repeat(50_000) + '2'.repeat(50_000));
+    withoutCopyrightYears('© ' + 'а'.repeat(100_000));
+    withoutCopyrightYears('а'.repeat(100_000) + ' ©');
+    expect(Date.now() - t0).toBeLessThan(2000);
+  });
+});
+
 describe('капча формы — не изменение', () => {
   const quiz = (q: string) =>
     `<p>Защита от роботов: <span class="wpcf7-form-control-wrap"><label><span class="wpcf7-quiz-label">${q}</span> <input type="text" /></label></span></p>`;
