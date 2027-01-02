@@ -44,8 +44,8 @@ import { aiChatAgentLoop, KUZMICH_SYSTEM, kuzmichTurnFacts, kuzmichSystemContent
 import { cleanAIResponse } from '@/lib/kuzmich/clean-answer';
 import { linkNamedPlaces } from '@/lib/kuzmich/answer-place-links';
 import { answerTours, withTourLinks, NO_ANSWER_TOURS, type AnswerTours } from '@/lib/ai/answer-tours';
-import { checkAnswerPrices } from '@/lib/kuzmich/answer-quality';
 import { mapAnswerBody } from '@/lib/kuzmich/live-source-line';
+import { checkAnswerPrices } from '@/lib/kuzmich/answer-quality';
 import { resolveCommercialTurn } from '@/lib/kuzmich/commercial-turn';
 import { finishKuzmichAnswer } from '@/lib/kuzmich/answer-guards';
 import { catalogToolRuns } from '@/lib/kuzmich/offer-claim-guard';
